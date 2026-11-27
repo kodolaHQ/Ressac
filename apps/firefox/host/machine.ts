@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { cpus, homedir, totalmem } from "node:os";
+import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -129,6 +129,12 @@ const older = (a: string, b: string): boolean => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const BROKEN_WAIT_MS = 10_000;
 const BROKEN_STEP_MS = 500;
+/** A pausable machine is paused (saved by lima-driver-ressac-vz) after this long with nothing using it. */
+export const PAUSE_IDLE_MS = 30_000;
+export const PAUSE_POLL_MS = 10_000;
+/** Files of lima-driver-ressac-vz in the instance folder: a stop saves while the request exists; a start restores a valid state. */
+const SAVE_REQUEST = "ressac-vz.save";
+const SAVED_STATE = "ressac-vz.state.json";
 
 /**
  * The packaged engine folder copied to `<dataDir>/engine-<content hash>`, at a path that stays when the app moves
@@ -164,7 +170,8 @@ export function engineCopy(shipped: string, dataDir: string): string {
 /**
  * The Lima + Podman machine that runs the workshop. Every limactl call runs with Ressac's own LIMA_HOME, so the user's
  * `~/.lima` (and its `_config/override.yaml`) never applies. Started on demand by `wake`, stopped by a poll: right away
- * when woken only for a harvest, after `idleMs` with nothing busy otherwise.
+ * when woken only for a harvest, after `idleMs` with nothing busy otherwise. Pausable (arm64, macOS 14+, the driver
+ * present): paused instead (saved, restored at the next start), right away after a harvest, after 30 s otherwise.
  */
 export function createMachine(o: {
   home?: string;
@@ -191,13 +198,20 @@ export function createMachine(o: {
   image?: { version: string; url: string; sha256: string; bytes: number };
   /** The Mac's memory in bytes (os.totalmem() by default): it sizes the VM. */
   totalMemory?: number;
+  /** Path of lima-driver-ressac-vz: with it, on arm64 and macOS 14+, the machine pauses instead of stopping. */
+  driver?: string;
+  darwinMajor?: number;
+  arch?: string;
+  /** Runs before each pause (idle chat engines close): a wake meanwhile cancels the pause. */
+  beforePause?: () => Promise<void>;
 }) {
   const home = o.home ?? MACHINE_HOME;
   const run = o.run ?? createRunner(hostLocale);
   const image = o.image ?? VM_IMAGE;
-  const idleOption = o.idleMs ?? 5 * 60_000; // short: the VM never gives back memory it touched until it stops
+  const pausable = !!o.driver && (o.arch ?? process.arch) === "arm64" && (o.darwinMajor ?? Number(release().split(".")[0])) >= 23 && existsSync(o.driver);
+  const idleOption = pausable ? PAUSE_IDLE_MS : (o.idleMs ?? 5 * 60_000); // short: the VM never gives back memory it touched until it stops
   const idleMs = typeof idleOption === "function" ? idleOption : () => idleOption;
-  const pollMs = o.pollMs ?? 60_000;
+  const pollMs = o.pollMs ?? (pausable ? PAUSE_POLL_MS : 60_000);
   const brokenWaitMs = o.brokenWaitMs ?? BROKEN_WAIT_MS;
   const memoryGiB = smallMac(o.totalMemory) ? 1.5 : 3;
   const dir = join(home, NAME);
@@ -205,13 +219,17 @@ export function createMachine(o: {
   const { limactl, podman } = o;
   const tar = join(home, `${VOLUME_HOME}.tar`);
   const raw = join(home, `ressac-vm-${image.version}.raw`);
-  const tooLong = Buffer.byteLength(socket) > SOCKET_MAX;
+  // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer.
+  const longSocket = [socket, ...(pausable ? [join(dir, "ressac-vz.drv.sock")] : [])].find((p) => Buffer.byteLength(p) > SOCKET_MAX);
+  const tooLong = longSocket !== undefined;
   /** Written by a removal, deleted by the user's « Installer »: until then nothing installs the machine on its own. */
   const removedMark = join(home, "removed");
   const absent = (): MachineStatus => (existsSync(removedMark) ? { kind: "absent", removed: true } : { kind: "absent" });
   const removedError = () => new Error(hostSay("host-machine-removed"));
 
-  const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env: { LIMA_HOME: home } });
+  // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz instance (Broken): every limactl call carries it, detached ones too.
+  const env: Record<string, string> = { LIMA_HOME: home, ...(pausable && { LIMA_DRIVERS_PATH: o.driver! }) };
+  const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env });
   const shell = (args: string[], x: { delayMs?: number; input?: string } = {}) => lima(["shell", "--workdir", "/", NAME, ...args], x);
   const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
   const detail = (r: RunResult) => (r.stderr || r.stdout).trim().split("\n").at(-1) ?? "";
@@ -220,7 +238,7 @@ export function createMachine(o: {
   const forceable = (message: string) => Object.assign(new Error(message), { forceRemovable: true as const });
   const damaged = () => forceable(hostSay("host-machine-damaged"));
 
-  let status: MachineStatus = tooLong ? { kind: "error", message: hostSay("host-machine-socket-too-long", { path: socket }) } : absent();
+  let status: MachineStatus = tooLong ? { kind: "error", message: hostSay("host-machine-socket-too-long", { path: longSocket }) } : absent();
   const listeners = new Set<(s: MachineStatus) => void>();
   const set = (s: MachineStatus) => {
     status = s;
@@ -261,7 +279,7 @@ export function createMachine(o: {
       if (claimed) return claimed.then(() => claim()); // again at each use: another Ressac's quit may have taken it
       return (claimed = claim().then(
         // Should the host die without its quit (crash, kill -9), this stops the machine; a quit or a newer launch takes the token from it.
-        () => detach([QUIT_STOP, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], { LIMA_HOME: home }),
+        () => detach([QUIT_STOP, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], env),
         (e) => {
           claimed = undefined; // tried again at the next change
           throw e;
@@ -283,7 +301,7 @@ export function createMachine(o: {
     // Lima lists "Broken" for a moment between the host agent's PID file and the driver's: wait it out before calling it damaged.
     const t0 = Date.now();
     let found: { name: string; status: string } | undefined;
-    for (;;) {
+    for (let switched = false; ;) {
       const r = await lima(["list", "--json"]);
       if (r.code !== 0) throw startFailed(detail(r));
       found = r.stdout
@@ -291,12 +309,26 @@ export function createMachine(o: {
         .filter((l) => l.trim())
         .map((l) => JSON.parse(l) as { name: string; status: string })
         .find((i) => i.name === NAME);
-      if (found?.status !== "Broken" || !hasDisk() || Date.now() - t0 >= brokenWaitMs) break;
+      if (found?.status !== "Broken" || !hasDisk()) break;
+      if (Date.now() - t0 >= brokenWaitMs) {
+        if (switched || pausable || !(await backToVz())) break;
+        switched = true; // listed once more as a vz instance
+        continue;
+      }
       await sleep(BROKEN_STEP_MS);
     }
     if (!found) return "absent";
     if (!hasDisk()) return "empty";
     return found.status === "Running" || found.status === "Stopped" ? found.status : "damaged";
+  }
+
+  /** A ressac-vz instance seen by a launch without a usable driver (Lima lists it Broken): it becomes a vz one again. */
+  async function backToVz(): Promise<boolean> {
+    const file = join(dir, "lima.yaml");
+    const yaml = await readFile(file, "utf8").catch(() => "");
+    if (!/^vmType: ressac-vz$/m.test(yaml)) return false;
+    await writeFile(file, yaml.replace(/^vmType: ressac-vz$/m, "vmType: vz"));
+    return true;
   }
 
   /** Paths go inside double-quoted YAML (and Lima templates some fields): refuse any that could escape them. */
@@ -311,8 +343,9 @@ export function createMachine(o: {
       ENGINE: safe(o.engine),
       CPUS: String(Math.max(1, Math.floor(cpus().length / 2))),
       MEMORY: `${memoryGiB}GiB`,
+      VMTYPE: pausable ? "ressac-vz" : "vz",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY)\}\}/g, (_, k: string) => values[k]!);
+    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;
@@ -382,10 +415,15 @@ export function createMachine(o: {
     if (!running) {
       await writeFile(join(dir, "lima.yaml"), await render());
       set({ kind: "starting" });
-      const r = await lima(["start", "--tty=false", NAME], { delayMs: 5 * 60_000 });
+      const saved = existsSync(join(dir, SAVED_STATE));
+      const limaStart = () => lima(["start", "--tty=false", NAME], { delayMs: 5 * 60_000 });
+      let r = await limaStart();
+      if (r.code !== 0 && saved) r = await limaStart(); // the state is gone by now: a cold boot
       if (r.code !== 0) throw startFailed(detail(r));
       await pruneEngines();
     }
+    // A restored guest's clock is late by the pause; Lima's own time sync comes only later. A failure is ignored.
+    const clock = running ? undefined : shell(["sudo", "hwclock", "-s", "-u"], { delayMs: 10_000 }).catch(() => {});
     const guestVersion = async () => parts((await shell(["cat", "/etc/ressac-vm-version"])).stdout.trim());
     const want = parts(image.version);
     const owed = (g: ReturnType<typeof parts>) => g.branch === want.branch && g.setup === want.setup && (older(g.alpine, want.alpine) || older(g.podman, want.podman));
@@ -402,6 +440,7 @@ export function createMachine(o: {
       }
       await sleep(500);
     }
+    await clock;
     if (running) return;
     const guest = await guestVersion();
     // apk stays on the guest's Alpine branch and never runs guest-setup.sh: only a new machine brings those.
@@ -456,7 +495,7 @@ export function createMachine(o: {
       if ((await o.busy()) || (await upgrading())) idleSince = Date.now();
       else if (mode === "harvest" ? quiet : Date.now() - idleSince >= idleMs())
         await serial(async () => {
-          if (wakes === seen && timer) await stopInner(); // a wake since the busy check wins
+          if (wakes === seen && timer) await idleStop(); // a wake since the busy check wins
         });
     } catch {
       // The next poll tries again.
@@ -468,6 +507,29 @@ export function createMachine(o: {
     clearInterval(timer);
     timer = undefined;
   };
+
+  /** Saves the machine (lima-driver-ressac-vz) instead of shutting it down; no fstrim. On failure the poll tries again. */
+  async function pauseInner(): Promise<void> {
+    const seen = wakes;
+    await o.beforePause?.();
+    if (wakes !== seen) return; // a wake during beforePause wins
+    if ((await instance()) === "Running") {
+      const request = join(dir, SAVE_REQUEST);
+      await writeFile(request, "");
+      try {
+        if ((await lima(["stop", NAME], { delayMs: 60_000 })).code !== 0) {
+          const f = await lima(["stop", "--force", NAME]);
+          if (f.code !== 0) throw startFailed(detail(f));
+        }
+      } finally {
+        await rm(request, { force: true }); // a later real stop must never save
+      }
+    }
+    unwatch();
+    set({ kind: "stopped" });
+  }
+  /** What the idle poll and memory pressure do. */
+  const idleStop = () => (pausable ? pauseInner() : stopInner());
 
   /** On failure the poll stays armed and tries again. */
   async function stopInner(): Promise<void> {
@@ -571,8 +633,9 @@ export function createMachine(o: {
       if (tooLong || !(await supported())) return false;
       return (await instance().catch(() => "absent")) === "Running" && (await pod(["info"], 10_000)).code === 0;
     },
-    wake: (reason: WakeReason) =>
-      serial(async () => {
+    wake: (reason: WakeReason) => {
+      wakes++; // seen at once by a pause in progress (beforePause), ahead of this wake's turn
+      return serial(async () => {
         // Checked in turn (after the launch's status and any removal before it), outside `guard`: the status stays.
         if (existsSync(removedMark)) throw removedError();
         if (reason === "harvest" && !harvestable()) throw new Error(hostSay("kernel-err-machine-stopped"));
@@ -582,10 +645,13 @@ export function createMachine(o: {
           if (was === "absent" || was === "empty" || was === "damaged") return installInner(reason);
           await boot(reason, was);
         });
-      }),
+      });
+    },
     /** False when a harvest's wake would be refused (the machine removed, or failing): the background work then waits. */
     harvestable: async () => (await known, harvestable()),
     status: () => status,
+    /** Paused instead of stopped when idle (Réglages hides the idle delay then). */
+    pausable: () => pausable,
     onStatus(l: (s: MachineStatus) => void) {
       listeners.add(l);
       return () => void listeners.delete(l);
@@ -601,7 +667,7 @@ export function createMachine(o: {
     relieve: () =>
       serial(async () => {
         if (!timer || wakes !== polled || (await o.busy()) || (await upgrading())) return;
-        await stopInner();
+        await idleStop();
       }),
     /** AI off: the image download in flight stops (its part is kept for the next try); a machine booting or running stops once up. */
     cancel(): Promise<void> {
@@ -666,7 +732,7 @@ export function createMachine(o: {
       // The stop duty is this quit's: a script of an older launch, and this launch's crash watcher, stand down.
       const quit = `${token}-quit`;
       await claim(quit).catch(() => {});
-      detach([QUIT_STOP, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], { LIMA_HOME: home });
+      detach([QUIT_STOP, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
     },
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
@@ -711,6 +777,7 @@ export function fakeMachine(spec: string, log: string, delayMs = 0): ReturnType<
     wake: async () => {},
     harvestable: async () => status.kind !== "absent",
     status: () => status,
+    pausable: () => false,
     onStatus: () => () => {},
     install: async (r = {}) => {
       if (existsSync(removedMark)) {

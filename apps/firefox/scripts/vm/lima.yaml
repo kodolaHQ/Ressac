@@ -1,8 +1,12 @@
 # The Ressac machine (Lima). Rendered by apps/firefox/host/machine.ts, which fills {{IMAGE}} (the decompressed
-# ressac-vm-*.raw), {{RESSAC_ROOT}} (~/Ressac), {{ENGINE}} (the app's docker/engine folder), {{CPUS}}
-# and {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise).
+# ressac-vm-*.raw), {{RESSAC_ROOT}} (~/Ressac), {{ENGINE}} (the app's docker/engine folder), {{CPUS}},
+# {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise) and {{VMTYPE}}: ressac-vz (lima-driver-ressac-vz, which
+# pauses the VM) on arm64 macOS 14+ with the driver present, vz otherwise.
 # {{.Dir}} is left to Lima. Everything is baked into the image: no provisioning, no download at start.
-vmType: vz
+vmType: {{VMTYPE}}
+# Lima gives the guest the usernet resolver only for vmType vz: set here, ressac-vz gets the same as vz.
+hostResolver: {enabled: false}
+dns: [192.168.5.2]
 cpus: {{CPUS}}
 memory: {{MEMORY}}
 images:

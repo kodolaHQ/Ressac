@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Runner } from "../../../packages/kernel/src/index.ts";
-import { QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, type MachineStatus } from "../host/machine";
 
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
 const dirs: string[] = [];
@@ -26,7 +26,7 @@ interface Call {
 }
 
 /** A fake world: one Lima instance, a Podman that answers when it runs, the guest's version file and the logins volume. */
-function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[] } = {}) {
+function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[]; pausable?: boolean; failStarts?: number; failClock?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "m-"));
   dirs.push(root);
   const home = o.home ?? join(root, "h");
@@ -34,7 +34,11 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   mkdirSync(resources, { recursive: true });
   writeFileSync(join(resources, "lima.yaml"), TEMPLATE);
   const dir = join(home, "ressac");
-  const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null };
+  const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0 };
+  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it.
+  const driver = join(root, "lima-driver-ressac-vz");
+  writeFileSync(driver, "");
+  const pause = o.pausable ? { driver, darwinMajor: 23, arch: "arm64" } : {};
   if (s.instance) {
     mkdirSync(dir, { recursive: true });
     if (s.instance.disk !== false) writeFileSync(join(dir, "disk"), "");
@@ -44,7 +48,9 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
     s.calls.push({ cmd, args, env: opts.env, input: opts.input });
     const line = args.join(" ");
     if (cmd.endsWith("limactl")) {
-      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: (o.statuses?.length ?? 0) > 1 ? o.statuses!.shift()! : (o.statuses?.[0] ?? s.instance.status), dir }) + "\n" : "");
+      // As Lima: a ressac-vz instance is Broken to a limactl that was not given the driver.
+      const unknown = !opts.env?.LIMA_DRIVERS_PATH && /^vmType: ressac-vz$/m.test(existsSync(join(dir, "lima.yaml")) ? readFileSync(join(dir, "lima.yaml"), "utf8") : "");
+      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: unknown ? "Broken" : (o.statuses?.length ?? 0) > 1 ? o.statuses!.shift()! : (o.statuses?.[0] ?? s.instance.status), dir }) + "\n" : "");
       if (args[0] === "create") {
         mkdirSync(dir, { recursive: true });
         const yaml = readFileSync(args.at(-1) as string, "utf8");
@@ -55,16 +61,19 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
       }
       if (args[0] === "start") {
         await new Promise((r) => setTimeout(r, 5));
+        if (s.failStarts > 0) return s.failStarts--, { code: 1, stdout: "", stderr: "vz: restore failed" };
         s.starts++;
         writeFileSync(join(dir, "disk"), "");
         s.instance!.status = "Running";
         return ok();
       }
       if (args[0] === "stop") {
+        s.saveSeen.push(existsSync(join(dir, "ressac-vz.save")));
         if (s.failStops > 0) return s.failStops--, { code: 1, stdout: "", stderr: "stop failed" };
         return (s.instance!.status = "Stopped"), ok();
       }
       if (line === "delete --force ressac") return rmSync(dir, { recursive: true, force: true }), (s.instance = null), ok();
+      if (line.endsWith("sudo hwclock -s -u") && o.failClock) return { code: 1, stdout: "", stderr: "hwclock: boom" };
       if (line.endsWith("cat /etc/ressac-vm-version")) return ok(s.guestVersion + "\n");
       if (line.endsWith("pgrep -x apk")) return s.apk > 0 ? (s.apk--, ok("1")) : { code: 1, stdout: "", stderr: "" };
       if (line.endsWith("ressac sudo sh") && String(opts.input).includes("apk fix")) return (s.healed = true), ok();
@@ -82,11 +91,11 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
     }
     return ok();
   };
-  return { s, home, resources, root, run, dir, ressacRoot: join(root, "Ressac") };
+  return { s, home, resources, root, run, dir, ressacRoot: join(root, "Ressac"), driver, pause };
 }
 
 function machine(w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) {
-  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, ...o });
+  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, ...w.pause, ...o });
   machines.push(m);
   return m;
 }
@@ -931,6 +940,187 @@ describe("the workshop machine", () => {
       expect(existsSync(join(data, "engine-new"))).toBe(true);
       expect(existsSync(join(data, "other"))).toBe(true);
     }
+  });
+});
+
+describe("pause (macOS 14+, driver present)", () => {
+  const limaCalls = (w: ReturnType<typeof world>) => w.s.calls.filter((c) => c.cmd.endsWith("limactl"));
+  /** Two minutes later on the wall clock, while `f` waits. */
+  async function later<T>(f: () => Promise<T>): Promise<T> {
+    const real = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + PAUSE_IDLE_MS + 1_000);
+    try {
+      return await f();
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it("pausable renders vmType ressac-vz and gives LIMA_DRIVERS_PATH to every limactl call; not pausable renders vz without it", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const m = machine(w);
+    await m.wake("user");
+    expect(m.pausable()).toBe(true);
+    expect(readFileSync(join(w.dir, "lima.yaml"), "utf8")).toMatch(/^vmType: ressac-vz$/m);
+    expect(limaCalls(w).length).toBeGreaterThan(2);
+    for (const c of limaCalls(w)) expect(c.env).toEqual({ LIMA_HOME: w.home, LIMA_DRIVERS_PATH: w.driver });
+    for (const o of [{ darwinMajor: 22 }, { arch: "x64" }, { driver: join(w.root, "missing") }]) {
+      const v = world({ instance: { status: "Stopped" }, pausable: true });
+      const n = machine(v, o);
+      await n.wake("user");
+      expect(n.pausable()).toBe(false);
+      expect(readFileSync(join(v.dir, "lima.yaml"), "utf8")).toMatch(/^vmType: vz$/m);
+      for (const c of limaCalls(v)) expect(c.env).toEqual({ LIMA_HOME: v.home });
+    }
+  });
+
+  it("a pausable machine pauses PAUSE_IDLE_MS after nothing is busy: the request exists during the stop, is gone after, no fstrim", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const m = machine(w, { idleMs: 10 }); // ignored when pausable
+    await m.wake("user");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(stops(w)).toBe(0);
+    await later(() => vi.waitFor(() => expect(m.status().kind).toBe("stopped")));
+    expect(w.s.saveSeen).toEqual([true]);
+    expect(limactl(w).some((l) => /fstrim/.test(l))).toBe(false);
+    expect(existsSync(join(w.dir, "ressac-vz.save"))).toBe(false);
+  });
+
+  it("a harvest wake on a pausable machine pauses as soon as it is quiet", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const m = machine(w);
+    await m.wake("harvest");
+    await vi.waitFor(() => expect(m.status().kind).toBe("stopped"));
+    expect(w.s.saveSeen).toEqual([true]);
+  });
+
+  it("beforePause runs first; a wake during it cancels the pause", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    let calls = 0;
+    const m: ReturnType<typeof machine> = machine(w, {
+      beforePause: async () => {
+        calls++;
+        void m.wake("user");
+      },
+    });
+    await m.wake("harvest");
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stops(w)).toBe(0);
+    expect(m.status().kind).toBe("running");
+    // Without a wake, beforePause runs before the stop.
+    const v = world({ instance: { status: "Stopped" }, pausable: true });
+    const order: string[] = [];
+    const run: Runner = (cmd, args, x) => (args[0] === "stop" && order.push("stop"), v.run(cmd, args, x));
+    const n = machine(v, { run, beforePause: async () => void order.push("beforePause") });
+    await n.wake("harvest");
+    await vi.waitFor(() => expect(n.status().kind).toBe("stopped"));
+    expect(order).toEqual(["beforePause", "stop"]);
+  });
+
+  it("relieve pauses; close, cancel and remove stop without a request", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const m = machine(w, { pollMs: 60_000 });
+    await m.wake("user");
+    await m.relieve(); // just woken: kept
+    expect(stops(w)).toBe(0);
+    const w2 = world({ instance: { status: "Stopped" }, pausable: true });
+    let p2 = 0;
+    let busy = true;
+    const m2 = machine(w2, { busy: async () => (p2++, busy), pollMs: 5 });
+    await m2.wake("user");
+    await vi.waitFor(() => expect(p2).toBeGreaterThan(0));
+    busy = false;
+    await m2.relieve();
+    expect(w2.s.saveSeen).toEqual([true]);
+    // cancel: a real stop.
+    const w3 = world({ instance: { status: "Stopped" }, pausable: true });
+    const m3 = machine(w3, { pollMs: 60_000 });
+    await m3.wake("user");
+    await m3.cancel();
+    expect(w3.s.saveSeen).toEqual([false]);
+    expect(limactl(w3)).toContain("shell --workdir / ressac sudo fstrim -a");
+    // close: the quit script, no request left for it.
+    const w4 = world({ instance: { status: "Stopped" }, pausable: true });
+    const m4 = machine(w4, { pollMs: 60_000 });
+    await m4.wake("user");
+    await m4.close();
+    expect(existsSync(join(w4.dir, "ressac-vz.save"))).toBe(false);
+    // remove: deleted, never saved.
+    const w5 = world({ instance: { status: "Stopped" }, pausable: true });
+    await machine(w5).remove();
+    expect(w5.s.saveSeen.every((x) => !x)).toBe(true);
+    expect(limactl(w5)).toContain("delete --force ressac");
+  });
+
+  it("the detached quit script and crash watcher get LIMA_DRIVERS_PATH", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const detach = vi.fn();
+    const m = machine(w, { detach, pollMs: 60_000 });
+    await m.wake("user");
+    await m.close();
+    expect(detach.mock.calls.map((c) => c[0][1])).toEqual(["ressac-vm-watch", "ressac-vm-stop"]);
+    for (const c of detach.mock.calls) expect(c[1]).toEqual({ LIMA_HOME: w.home, LIMA_DRIVERS_PATH: w.driver });
+  });
+
+  it("after every start the guest clock is set from the RTC; a failing hwclock does not fail the boot", async () => {
+    for (const pausable of [true, false]) {
+      const w = world({ instance: { status: "Stopped" }, pausable, failClock: true });
+      const m = machine(w, { pollMs: 60_000 });
+      await m.wake("user");
+      expect(m.status().kind).toBe("running");
+      const l = limactl(w);
+      expect(l).toContain("shell --workdir / ressac sudo hwclock -s -u");
+      expect(l.indexOf("shell --workdir / ressac sudo hwclock -s -u")).toBeGreaterThan(l.findIndex((x) => x.startsWith("start")));
+      await m.wake("user"); // already running: no start, no clock
+      expect(limactl(w).filter((x) => x.endsWith("hwclock -s -u"))).toHaveLength(1);
+    }
+  });
+
+  it("a failed start after a pause is tried once more; a failed cold start is not", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true, failStarts: 1 });
+    writeFileSync(join(w.dir, "ressac-vz.state.json"), "{}");
+    const m = machine(w, { pollMs: 60_000 });
+    await m.wake("user");
+    expect(limactl(w).filter((l) => l.startsWith("start"))).toHaveLength(2);
+    expect(m.status().kind).toBe("running");
+    const v = world({ instance: { status: "Stopped" }, pausable: true, failStarts: 1 });
+    const n = machine(v, { pollMs: 60_000 });
+    await expect(n.wake("user")).rejects.toThrow();
+    expect(limactl(v).filter((l) => l.startsWith("start"))).toHaveLength(1);
+    expect(n.status().kind).toBe("error");
+  });
+
+  it("the driver's socket counts in the path length check", async () => {
+    // home + "/ressac/sock/podman.sock" is 102 bytes, home + "/ressac/ressac-vz.drv.sock" 104.
+    const home = "/tmp/" + "x".repeat(73);
+    expect(machine(world({ home })).status().kind).not.toBe("error");
+    const s = machine(world({ home, pausable: true })).status();
+    expect(s).toMatchObject({ kind: "error" });
+    expect((s as { message: string }).message).toContain("ressac-vz.drv.sock");
+  });
+
+  it("a lasting Broken ressac-vz instance on a launch without a usable driver is switched back to vz, never damaged", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replaceAll("{{VMTYPE}}", "ressac-vz"));
+    const m = machine(w);
+    await m.harvestable();
+    expect(m.status()).toEqual({ kind: "stopped" });
+    expect(readFileSync(join(w.dir, "lima.yaml"), "utf8")).toMatch(/^vmType: vz$/m);
+    // A plain Broken one (not ressac-vz) stays damaged.
+    const v = world({ instance: { status: "Broken" } });
+    const n = machine(v);
+    await n.harvestable();
+    expect(n.status()).toMatchObject({ kind: "error", forceRemovable: true });
+  });
+
+  it("not pausable keeps the idleMs rule and the setting (macOS 13)", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const m = machine(w, { darwinMajor: 22, idleMs: 30 });
+    await m.wake("user");
+    await vi.waitFor(() => expect(stops(w)).toBe(1));
+    expect(w.s.saveSeen).toEqual([false]);
+    expect(limactl(w)).toContain("shell --workdir / ressac sudo fstrim -a");
   });
 });
 
