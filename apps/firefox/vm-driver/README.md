@@ -37,7 +37,9 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
   id (read from `cidata.iso`) into `/run/lima-ssh-ready` and `/run/lima-boot-done`, which Lima's host agent waits for,
   and reads them back; if that fails the VM is stopped, so `limactl start` fails in seconds instead of Lima's 10 min
   (Ressac starts again: cold). Then, while the balloon is held, the guest's MemAvailable is read every 5 s and the
-  balloon deflated once, for good, under 192 MiB. `Idle`.
+  balloon deflated once, for good, under 192 MiB. Before a save, `deflateForSave` ends that watcher and empties the
+  balloon (guest `nr_balloon_pages` 0, at most 3 s): a state saved inflated would restore with the whole guest RAM
+  charged. `Idle`.
 - `main.go`: on SIGTERM with no VM running, exit at once. Lima 2.3.0's server otherwise waits on the open Start stream
   and the host agent SIGKILLs the driver 10 s later (every `limactl stop` took 13 s instead of 3).
 
