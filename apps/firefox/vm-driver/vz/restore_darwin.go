@@ -93,7 +93,8 @@ func markRestoredGuestReady(ctx context.Context, inst *limatype.Instance) error 
 	if err == nil {
 		err = errors.New("the guest kept another instance id")
 	}
-	return fmt.Errorf("%w: %s", err, out)
+	// Only a size from the guest reaches the log, never its output.
+	return fmt.Errorf("%w (read back %d bytes)", err, len(out))
 }
 
 var memAvailablePattern = regexp.MustCompile(`(?m)^MemAvailable:[ \t]+([0-9]{1,15}) kB$`)

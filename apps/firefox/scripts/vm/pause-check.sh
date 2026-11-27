@@ -131,7 +131,9 @@ wait $sampler; sampler=
 info "5 memory (${PAUSE_CHECK_MEMORY:-3GiB}), balloon held: $(tr '\n' ';' <$base/mem.txt | sed 's/;$//; s/;/; /g')"
 held=$([[ $(grep -c 'deflating the balloon' $inst/driver.stderr.log) == $deflates ]] && print yes || print no)
 avail=$(g "awk '/^MemAvailable:/ { print int(\$2 / 1024) }' /proc/meminfo")
-info "5 guest MemAvailable ${avail} MiB at +60 s, balloon still held: $held"
+# The guest is not short here: a deflate already would mean the balloon was not held.
+[[ $held == yes ]] && ok "5 balloon still held at +60 s, guest MemAvailable ${avail} MiB" \
+  || fail "5 balloon deflated within 60 s with nothing allocated (guest MemAvailable ${avail} MiB)"
 
 # 5b. The guest runs short (MemAvailable − 150 MiB in a tmpfs): the driver deflates within ~10 s, the write completes.
 if [[ $held == yes ]] && (( avail > 200 )); then
@@ -205,7 +207,7 @@ save
 start
 first=$startrc firstwall=$startwall
 start
-[[ $first != 0 ]] && (( ${firstwall%.*} < 60 )) && [[ $startrc == 0 && $(lstatus) == Running ]] && ! ticking && [[ -z $(statefiles) ]] \
+[[ $first != 0 && -n $(driverlog 'could not mark the restored guest ready') ]] && (( ${firstwall%.*} < 60 )) && [[ $startrc == 0 && $(lstatus) == Running ]] && ! ticking && [[ -z $(statefiles) ]] \
   && ok "10 unready restore: start failed in ${firstwall} s ($(driverlog 'could not mark' | sed 's/.*msg="//; s/"$//' | cut -c1-100)), next start cold in ${startwall} s" \
   || fail "10 unready restore: first start rc $first in ${firstwall} s, then rc $startrc, status $(lstatus), tick $(ticking && print alive || print gone)"
 
