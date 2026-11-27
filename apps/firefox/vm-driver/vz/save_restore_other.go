@@ -12,7 +12,7 @@ import (
 	"github.com/Code-Hex/vz/v3"
 )
 
-func saveVM(*vz.VirtualMachine, string) error {
+func saveVM(*vz.VirtualMachine, string, func()) error {
 	return errors.New("saving the VM needs Apple silicon")
 }
 

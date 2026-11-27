@@ -65,15 +65,18 @@ save() { touch $inst/ressac-vz.save; stop }
 TICK='while :; do date +%s >/tmp/tick; sleep 1; done'
 tick() { g "setsid sh -c '$TICK' </dev/null >/dev/null 2>&1 & echo \$!" }
 ticking() { g "grep -q tmp/tick /proc/$tickpid/cmdline" }
-# Footprint (phys_footprint: what jetsam counts) and vmmap's resident and dirty totals of the VZ process. A restore
-# keeps the guest RAM resident; the clean part is what the balloon took back.
-mem() {
+# Memory of the VZ process, in MB: phys_footprint (what top, Activity Monitor and jetsam read; after a restore VZ also
+# counts each guest page once more on its first write, without taking RAM) and vmmap's dirty total (the RAM taken).
+# footprint's headline is the dirty sum, not phys_footprint, after a restore.
+mb() { awk -v v="$1" 'BEGIN { n = v + 0; u = toupper(substr(v, match(v, /[KMGkmg]/), 1)); print int(u == "G" ? n * 1024 : u == "K" ? n / 1024 : n) }' }
+memnums() {
   local p=$(vzpid)
-  [[ -z $p ]] && { print "no vz process"; return }
-  local f=$(footprint $p 2>/dev/null | sed -n 's/.*Footprint: *\([0-9.]* [A-Z]*\).*/\1/p' | head -1)
-  local r=$(vmmap --summary $p 2>/dev/null | awk '$1 == "TOTAL" && $2 != "minus" { print "resident " $3 ", dirty " $4; exit }')
-  print "footprint $f, $r"
+  [[ -z $p ]] && return 1
+  local f=$(footprint $p 2>/dev/null | awk '$1 == "phys_footprint:" { print $2 $3; exit }')
+  local d=$(vmmap --summary $p 2>/dev/null | awk '$1 == "TOTAL" && $2 != "minus" { print $4; exit }')
+  [[ -n $f && -n $d ]] && print "$(mb $f) $(mb $d)"
 }
+mem() { local n=($(memnums)); (( $#n == 2 )) && print "phys_footprint $n[1] MB, dirty $n[2] MB" || print "no vz process" }
 
 # 1. Cold start, a tick loop and a 300 MB node buffer in a container.
 start
@@ -210,6 +213,22 @@ start
 [[ $first != 0 && -n $(driverlog 'could not mark the restored guest ready') ]] && (( ${firstwall%.*} < 60 )) && [[ $startrc == 0 && $(lstatus) == Running ]] && ! ticking && [[ -z $(statefiles) ]] \
   && ok "10 unready restore: start failed in ${firstwall} s ($(driverlog 'could not mark' | sed 's/.*msg="//; s/"$//' | cut -c1-100)), next start cold in ${startwall} s" \
   || fail "10 unready restore: first start rc $first in ${firstwall} s, then rc $startrc, status $(lstatus), tick $(ticking && print alive || print gone)"
+
+# 11. Three save/restore cycles in a row cost the same: a restore's balloon is emptied before the next save, so every
+# restore inflates afresh (a state saved inflated used to restore with the whole guest RAM charged, every other time).
+g "sudo podman run -d --rm --name pc-node --entrypoint node ressac-workshop:1 -e 'const b=Buffer.alloc(300<<20,1);setInterval(()=>b[0]++,1000)' >/dev/null"
+sleep 3
+cycles=()
+for c in 1 2 3; do
+  save; s1=$stopwall
+  start
+  sleep 10 # the balloon inflates within a few seconds of the restore
+  n=($(memnums))
+  info "11 restore $c: stop with save ${s1} s ($(driverlog 'saved the machine state' | sed 's/.*msg="//; s/"$//')), start ${startwall} s, phys_footprint $n[1] MB, dirty $n[2] MB"
+  cycles+=("$n[1] $n[2]")
+done
+same=$(print -l $cycles | awk 'NR == 1 { p = $1; d = $2 } { if ($1 > p * 1.1 || $1 < p * 0.9 || $2 > d * 1.1 || $2 < d * 0.9) bad = 1 } END { print (NR == 3 && !bad) ? "yes" : "no" }')
+[[ $same == yes ]] && ok "11 three restores in a row within 10 % (phys_footprint, dirty)" || fail "11 restores differ: $(print -l $cycles | tr '\n' ';')"
 
 print "$fails failed (logs copied to $keep at exit)"
 (( fails == 0 ))

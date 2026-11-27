@@ -542,7 +542,7 @@ func (l *LimaVzDriver) Stop(ctx context.Context) error {
 	defer l.removePIDFile()
 	// Ressac: save instead of shutting down when asked (state.go); any failure falls back to the shutdown below.
 	if SaveRequested(l.Instance.Dir) {
-		err := saveVM(l.machine.VirtualMachine, l.Instance.Dir)
+		err := saveVM(l.machine.VirtualMachine, l.Instance.Dir, func() { l.machine.hold.deflateForSave(ctx, l.Instance) })
 		if err == nil {
 			return nil
 		}

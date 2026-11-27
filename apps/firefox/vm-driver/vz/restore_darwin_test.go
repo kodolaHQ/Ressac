@@ -38,3 +38,24 @@ func TestMemAvailable(t *testing.T) {
 		}
 	}
 }
+
+func TestBalloonPages(t *testing.T) {
+	if n, ok := balloonPages([]byte("nr_free_pages 12\nnr_balloon_pages 196608\nnr_foo 1\n")); !ok || n != 196608 {
+		t.Fatalf("got %d, %v", n, ok)
+	}
+	for _, bad := range []string{"", "nr_balloon_pages -1\n", "nr_balloon_pages 1e5\n", "xnr_balloon_pages 3\n"} {
+		if _, ok := balloonPages([]byte(bad)); ok {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+}
+
+func TestBalloonHoldLetsGoOnce(t *testing.T) {
+	calls := 0
+	h := newBalloonHold(func() { calls++ })
+	if !h.letGo() || h.letGo() || calls != 1 {
+		t.Fatalf("calls %d", calls)
+	}
+	var none *balloonHold
+	none.deflateForSave(t.Context(), nil) // a cold boot holds nothing
+}

@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Modified by Ressac: startVM restores a saved state or cold boots (and ignores a stale Stopped notice),
-// attachDisks attaches the cidata copy.
+// Modified by Ressac: startVM restores a saved state or cold boots (and ignores a stale Stopped notice), the
+// wrapper keeps a restore's balloon hold, attachDisks attaches the cidata copy.
 
 package vz
 
@@ -53,6 +53,7 @@ type virtualMachineWrapper struct {
 	*vz.VirtualMachine
 	mu      sync.Mutex
 	stopped bool
+	hold    *balloonHold // Ressac: the balloon a restore holds, emptied before a save
 }
 
 // retainedFileDescriptors holds descriptors that Virtualization.framework keeps
@@ -175,9 +176,12 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 	}
 
 	wrapper := &virtualMachineWrapper{VirtualMachine: machine, stopped: false}
+	if releaseBalloon != nil {
+		wrapper.hold = newBalloonHold(releaseBalloon)
+	}
 	signals := newStartSignals()
 	if restored {
-		go watchRestoredGuest(ctx, machine, inst, signals.sshPortAccessible, releaseBalloon)
+		go watchRestoredGuest(ctx, machine, inst, signals.sshPortAccessible, wrapper.hold)
 	}
 
 	go func() {

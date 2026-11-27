@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -112,10 +113,73 @@ func memAvailable(meminfo []byte) (uint64, bool) {
 // lowMemAvailable is when the held balloon is let go: the guest is about to run short.
 const lowMemAvailable = 192 << 20
 
+// balloonHold is the balloon a restore inflated, until it is let go: by the guest running short, or before a save.
+type balloonHold struct {
+	mu      sync.Mutex
+	release func() // nil once let go
+	stop    chan struct{}
+	once    sync.Once
+}
+
+func newBalloonHold(release func()) *balloonHold {
+	return &balloonHold{release: release, stop: make(chan struct{})}
+}
+
+// letGo deflates the balloon, once; false when it already was.
+func (h *balloonHold) letGo() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.release == nil {
+		return false
+	}
+	h.release()
+	h.release = nil
+	return true
+}
+
+var balloonPagesPattern = regexp.MustCompile(`(?m)^nr_balloon_pages ([0-9]{1,15})$`)
+
+func balloonPages(vmstat []byte) (uint64, bool) {
+	m := balloonPagesPattern.FindSubmatch(vmstat)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(m[1]), 10, 64)
+	return n, err == nil
+}
+
+// deflateForSave empties the balloon before a save. A state saved with its balloon inflated restores with the whole
+// guest RAM charged, and the restore's same-size target inflates nothing: every other restore cost the full guest
+// size. Deflating costs nothing here, a restored VM's pages are charged already and it stops right after.
+// It waits for the guest's nr_balloon_pages to reach 0, at most 3 s, then the save goes on either way.
+func (h *balloonHold) deflateForSave(ctx context.Context, inst *limatype.Instance) {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() { close(h.stop) })
+	if !h.letGo() {
+		return
+	}
+	t0 := time.Now()
+	pages, read := uint64(0), false
+	for time.Since(t0) < 3*time.Second {
+		if out, err := guestSSH(ctx, inst, "cat /proc/vmstat"); err == nil {
+			if pages, read = balloonPages(out); read && pages == 0 {
+				logrus.Infof("vz: balloon emptied for the save in %s", time.Since(t0).Round(time.Millisecond))
+				return
+			}
+		}
+		if !sleepCtx(ctx, 100*time.Millisecond) {
+			return
+		}
+	}
+	logrus.Warnf("vz: balloon not empty after %s (%d pages, read %t), saving anyway", time.Since(t0).Round(time.Millisecond), pages, read)
+}
+
 // watchRestoredGuest marks the restored guest ready, or stops it so that limactl start fails in seconds (Ressac then
 // starts again, cold: the state is gone). Then, while a balloon is held, it reads the guest's MemAvailable every 5 s
-// and deflates once, for good, when it falls under 192 MiB.
-func watchRestoredGuest(ctx context.Context, vm *vz.VirtualMachine, inst *limatype.Instance, sshReady <-chan any, releaseBalloon func()) {
+// and deflates once, for good, when it falls under 192 MiB; a save (deflateForSave) ends it first.
+func watchRestoredGuest(ctx context.Context, vm *vz.VirtualMachine, inst *limatype.Instance, sshReady <-chan any, hold *balloonHold) {
 	select {
 	case <-sshReady:
 	case <-ctx.Done():
@@ -128,11 +192,18 @@ func watchRestoredGuest(ctx context.Context, vm *vz.VirtualMachine, inst *limaty
 		}
 		return
 	}
-	if releaseBalloon == nil {
+	if hold == nil {
 		return
 	}
 	warned := false
-	for sleepCtx(ctx, 5*time.Second) {
+	for {
+		select {
+		case <-time.After(5 * time.Second):
+		case <-hold.stop:
+			return
+		case <-ctx.Done():
+			return
+		}
 		switch vm.State() {
 		case vz.VirtualMachineStateStopped, vz.VirtualMachineStateError:
 			return
@@ -150,8 +221,9 @@ func watchRestoredGuest(ctx context.Context, vm *vz.VirtualMachine, inst *limaty
 			continue
 		}
 		if avail < lowMemAvailable {
-			logrus.Infof("vz: guest MemAvailable %d MiB, deflating the balloon", avail>>20)
-			releaseBalloon()
+			if hold.letGo() {
+				logrus.Infof("vz: guest MemAvailable %d MiB, deflating the balloon", avail>>20)
+			}
 			return
 		}
 	}
