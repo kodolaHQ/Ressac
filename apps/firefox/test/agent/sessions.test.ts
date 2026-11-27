@@ -905,3 +905,18 @@ describe("memory pressure: idle sessions sleep", () => {
     expect(sessions[0]!.stopped).toBe(true);
   });
 });
+
+test("live while a terminal session runs or starts; an asleep one is not", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const s = new FakeSession();
+  const { management: manager } = prepare(async () => (await gate, s));
+  expect(manager.live()).toBe(false);
+  const started = manager.start("F", size);
+  expect(manager.live()).toBe(true); // starting
+  release();
+  await started;
+  expect(manager.live()).toBe(true); // running
+  await manager.sleepIdle(0);
+  expect(manager.live()).toBe(false); // asleep
+});

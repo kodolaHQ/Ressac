@@ -216,13 +216,18 @@ const vmTools = (() => {
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
     const vm = join(shipped, "..", "vm");
-    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml") };
+    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), driver: join(vm, "libexec", "lima", "lima-driver-ressac-vz") };
   }
   const app = join(import.meta.dirname, "..");
   const pins = readFileSync(join(app, "scripts", "vm-tools.sh"), "utf8");
   const version = (tool: string) => new RegExp(`^${tool}_version=(\\S+)`, "m").exec(pins)?.[1];
   const cache = join(app, "dist", "cache", "vm-tools");
-  return { limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"), podman: join(cache, `podman-${version("podman")}`, "podman"), template: join(app, "scripts", "vm", "lima.yaml") };
+  return {
+    limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"),
+    podman: join(cache, `podman-${version("podman")}`, "podman"),
+    template: join(app, "scripts", "vm", "lima.yaml"),
+    driver: join(cache, "ressac-vz", "lima-driver-ressac-vz"),
+  };
 })();
 // Tests never touch a real machine. RESSAC_TEST_MACHINE (e2e): a fake one with a fixed status (or removed), that never
 // takes over from the fake Docker (no hand-over nor Docker start, its own marker).
@@ -230,14 +235,22 @@ const testMachine = process.env.RESSAC_TEST_MACHINE;
 // The machine mounts the engine folder by its path, and the harvests name that path: a translocated app (opened from
 // the DMG or Downloads) moves at each launch, so the packaged one runs a copy at a path that stays (outside the workspace).
 const engineFolder = process.env.RESSAC_KERNEL_RESOURCES ? engineCopy(join(DEFAULT_DOCKER_FOLDER, "engine"), dataDir) : join(DEFAULT_DOCKER_FOLDER, "engine");
+// In use (spec § 4): a chat turn or open, a terminal or sign-in session, then the workshop's own uses; an idle chat engine is
+// not one (it closes before a pause, beforePause). Every name is read at poll time, after the module set them up.
+const machineBusy = async () => chats.busy() || sessions.live() || logins.active() || (await workshop.busy(machine, { agentSessions: false }));
+// Inside the machine's serial chain: closing a chat engine stops its process (podman exec) and never wakes the machine.
+const beforePause = () => chats.pauseIdle();
+const fakeIdleMs = Number(process.env.RESSAC_TEST_MACHINE_IDLE_MS) || 0;
 const machine: ReturnType<typeof createMachine> = testMachine
-  ? fakeMachine(testMachine, join(root, "fake-machine-calls.log"), Number(process.env.RESSAC_TEST_MACHINE_DELAY_MS) || 0)
+  ? fakeMachine(testMachine, join(root, "fake-machine-calls.log"), Number(process.env.RESSAC_TEST_MACHINE_DELAY_MS) || 0, fakeIdleMs ? { busy: machineBusy, beforePause, idleMs: fakeIdleMs } : {})
   : createMachine({
       ...vmTools,
       engine: engineFolder,
       ressacRoot: root,
       run: runTool,
-      busy: () => workshop.busy(machine),
+      // Not pausable: today's rule unchanged (a stop would cut an idle chat engine, nothing closes it first).
+      busy: () => (machine.pausable() ? machineBusy() : workshop.busy(machine)),
+      beforePause,
       idleMs: () => machineIdleMinutes * 60_000,
       image: vmImage(),
       ...(process.env.RESSAC_TEST_NO_SYSTEM ? { supported: async () => false } : {}),
@@ -1784,6 +1797,8 @@ const rpc = createRpc({
     // Chips while typing: masked with the discussion's table (the labels it issues are the ones the send gives); never typed, never sent.
     "chat.preview": (p: { window?: unknown; text?: unknown }) => {
       const chat = activeChat(p?.window);
+      // Typing pre-warms a paused discussion: its engine (and the machine) resume ahead of the send.
+      if (chat) chats.warm(chat.id);
       const session = chat && chats.sessionIdOf(chat.id);
       if (!session || !kernel || typeof p?.text !== "string" || p.text.length > DRAFT_MAX) return null;
       try {

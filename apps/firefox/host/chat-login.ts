@@ -41,6 +41,8 @@ export function createLoginTerminals(o: {
       return !!l;
     },
     has: (win: string) => running.has(win),
+    /** A sign-in runs: it holds the machine. */
+    active: () => running.size > 0,
     /**
      * The sweep before a first agent session kills every process of the agent's user, a sign-in in progress included: it
      * waits for the running ones, at most `maxMs`, then stops what is left.

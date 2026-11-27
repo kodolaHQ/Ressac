@@ -53,3 +53,13 @@ test("a login left open is stopped after the hold, then the sweep goes on", asyn
   expect(pty.stop).toHaveBeenCalled();
   expect(logins.has("w1")).toBe(false);
 });
+
+test("active while a sign-in terminal runs, not after it ended", async () => {
+  const pty = fakePty();
+  const logins = createLoginTerminals({ open: async () => pty, data: () => {}, ended: () => {} });
+  expect(logins.active()).toBe(false);
+  await logins.start("w1", "claude", size);
+  expect(logins.active()).toBe(true);
+  pty.end(0);
+  expect(logins.active()).toBe(false);
+});

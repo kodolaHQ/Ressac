@@ -319,6 +319,11 @@ export class SessionsAgent {
     return this.inputs.has(f);
   }
 
+  /** A terminal session runs or starts in some window: it holds the machine (an asleep one does not). */
+  live(): boolean {
+    return [...this.inputs.values()].some((e) => e.session?.active || !!e.startup);
+  }
+
   active(f: WindowId): boolean {
     return this.inputs.get(f)?.session?.active ?? false;
   }

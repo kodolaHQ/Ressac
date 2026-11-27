@@ -11,7 +11,7 @@ const result = (o) => out({ type: "result", subtype: "success", is_error: false,
 const text = (id, t) => out({ type: "assistant", parent_tool_use_id: null, message: { id, type: "message", role: "assistant", model: "m", content: [{ type: "text", text: t }], stop_reason: null, usage: {} } });
 const delta = (t) => out({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } } });
 
-log({ argv: process.argv.slice(2) });
+log({ argv: process.argv.slice(2), pid: process.pid });
 // The model picker's list (the CLI's own `models`, « default » first as Claude Code sends it).
 const MODELS = [
   { value: "default", displayName: "Default (recommended)", description: "Opus 5.5" },
@@ -74,7 +74,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       delta("Bonjour, ");
       hold(() => (delta("Camille."), text("msg_b", "Bonjour, Camille."), result({ result: "Bonjour, Camille." })));
     } else if (said !== "wait") {
-      text(`msg_${++n}`, "Bien reçu.");
+      text(`msg_${process.pid}_${++n}`, "Bien reçu."); // unique across engine starts, as real message ids are
       result({ result: "Bien reçu." });
     }
     // "wait": nothing until an interrupt.

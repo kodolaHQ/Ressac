@@ -192,6 +192,17 @@ export class Chats {
     await Promise.all([...this.entries.values()].filter(idle).map((e) => this.close(e)));
   }
 
+  /** The machine is in use: a turn runs, a message waits or a discussion opens (`starting` stays set after its open, `opening` does not). */
+  busy(): boolean {
+    return [...this.entries.values()].some((e) => e.turn || e.pending.length > 0 || !!e.opening);
+  }
+
+  /** The user types in a paused discussion: it reopens ahead of the send (the machine resumes meanwhile). */
+  warm(chatId: string): void {
+    const e = this.entries.get(chatId);
+    if (e?.state === "paused") this.live(e);
+  }
+
   /** The app's mode changed: idle discussions pause, and every one not live shows the mode it will reopen in. */
   async modeChanged(): Promise<void> {
     await this.pauseIdle();

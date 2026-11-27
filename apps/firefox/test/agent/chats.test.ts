@@ -782,3 +782,37 @@ test("a model the engine no longer lists falls back to its default at open", asy
   expect(chats.modelOf(a.summary.id)).toBeUndefined();
   expect(await chats.models(a.summary.id)).toEqual(opens[0]!.conv.list);
 });
+
+test("busy while a turn runs, a message waits or a discussion opens; an open idle discussion is not busy", async () => {
+  const { chats, opens } = prepare(false);
+  expect(chats.busy()).toBe(false);
+  const a = await chats.create("w1", opts);
+  expect(chats.busy()).toBe(true); // opening
+  opens[0]!.resolve();
+  await tick();
+  expect(chats.busy()).toBe(false); // open, idle
+  chats.prompt(a.summary.id, "un", "un");
+  expect(chats.busy()).toBe(true); // turn running
+  opens[0]!.conv.endTurn();
+  expect(chats.busy()).toBe(false);
+  await chats.pause(a.summary.id);
+  chats.prompt(a.summary.id, "deux", "deux");
+  expect(chats.busy()).toBe(true); // reopening, a message waits
+});
+
+test("warm resumes a paused discussion once and leaves a live one alone", async () => {
+  const { chats, opens } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "un", "un");
+  opens[0]!.conv.endTurn();
+  chats.warm(a.summary.id); // live: nothing
+  expect(opens).toHaveLength(1);
+  await chats.pause(a.summary.id);
+  chats.warm(a.summary.id);
+  chats.warm(a.summary.id);
+  await tick();
+  expect(opens).toHaveLength(2);
+  expect(opens[1]!.o.resumeId).toBe(opens[0]!.conv.engineSessionId);
+  chats.warm("unknown");
+});

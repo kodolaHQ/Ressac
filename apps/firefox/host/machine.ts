@@ -202,7 +202,10 @@ export function createMachine(o: {
   driver?: string;
   darwinMajor?: number;
   arch?: string;
-  /** Runs before each pause (idle chat engines close): a wake meanwhile cancels the pause. */
+  /**
+   * Runs before each pause (idle chat engines close): a wake meanwhile cancels the pause. It runs inside the serial chain:
+   * it must never await a machine operation (wake, stop, install, cancel, ensureStarted), or the chain deadlocks.
+   */
   beforePause?: () => Promise<void>;
 }) {
   const home = o.home ?? MACHINE_HOME;
@@ -753,8 +756,14 @@ export function createMachine(o: {
  * `log`, and answer after `delayMs` (RESSAC_TEST_MACHINE_DELAY_MS). `absent:auto` installs at AI start (running after
  * `delayMs`); a retry on an error fails with its message, as the real one does. A removal leaves `<log>.removed`, as the real one
  * leaves its mark: absent and removed from then on (later launches included) until « Installer », which shows a download.
+ * `o.idleMs`: a 200 ms poll pauses (logs `pause`) after that long with `busy()` false, as a pausable machine does.
  */
-export function fakeMachine(spec: string, log: string, delayMs = 0): ReturnType<typeof createMachine> {
+export function fakeMachine(
+  spec: string,
+  log: string,
+  delayMs = 0,
+  o: { busy?: () => Promise<boolean>; beforePause?: () => Promise<void>; idleMs?: number } = {},
+): ReturnType<typeof createMachine> {
   const [kind, extra] = spec.split(":") as [MachineStatus["kind"], string | undefined];
   const removedMark = `${log}.removed`;
   let status = (
@@ -767,6 +776,32 @@ export function fakeMachine(spec: string, log: string, delayMs = 0): ReturnType<
     await appendFile(log, `${line}\n`);
     await sleep(delayMs);
   };
+  let since = Date.now();
+  let pausing = false;
+  // Paused until a use or a wake: the real machine, stopped, has nothing to pause (here the chats run on the fake Docker, which never wakes it).
+  let paused = false;
+  let wakes = 0;
+  if (o.idleMs)
+    setInterval(async () => {
+      if (pausing) return;
+      pausing = true;
+      try {
+        if (await o.busy?.()) {
+          since = Date.now();
+          paused = false;
+        } else if (!paused && Date.now() - since >= o.idleMs!) {
+          const seen = wakes;
+          await o.beforePause?.();
+          if (wakes !== seen) return; // a wake during beforePause wins, as in the real pause
+          paused = true;
+          await note("pause");
+        }
+      } catch (e) {
+        console.error("[ressac] fake pause:", e);
+      } finally {
+        pausing = false;
+      }
+    }, 200).unref();
   return {
     kind: "machine",
     // A path that cannot exist: no e2e ever reaches a real podman.
@@ -774,10 +809,15 @@ export function fakeMachine(spec: string, log: string, delayMs = 0): ReturnType<
     args: () => [],
     hostAddress: () => HOST_ADDRESS,
     up: async () => false,
-    wake: async () => {},
+    wake: async (reason: WakeReason) => {
+      wakes++;
+      since = Date.now();
+      paused = false;
+      if (o.idleMs) await appendFile(log, `wake ${reason}\n`);
+    },
     harvestable: async () => status.kind !== "absent",
     status: () => status,
-    pausable: () => false,
+    pausable: () => process.env.RESSAC_TEST_MACHINE_PAUSABLE === "1",
     onStatus: () => () => {},
     install: async (r = {}) => {
       if (existsSync(removedMark)) {
