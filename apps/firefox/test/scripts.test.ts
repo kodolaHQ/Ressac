@@ -128,3 +128,17 @@ describe("package.sh update archive", () => {
     expect(at("umask 077")).toBeLessThan(at("pk12util -i $mar_p12 -d $db -w $node_x/mar-pw"));
   });
 });
+
+describe("vm-tools.sh driver build", () => {
+  const sh = readFileSync(new URL("../scripts/vm-tools.sh", import.meta.url), "utf8");
+  it("pins Go by version and SHA-256 and builds offline-safe", () => {
+    expect(sh).toMatch(/^go_version=1\.26\.11$/m);
+    expect(sh).toContain("e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57");
+    expect(sh).toContain("GOTOOLCHAIN=local");
+    expect(sh).toMatch(/-mod=readonly/);
+  });
+  it("signs the driver with the virtualization entitlement and stamps its source hash", () => {
+    expect(sh).toMatch(/codesign .*--entitlements .*limactl-entitlements\.plist .*lima-driver-ressac-vz/);
+    expect(sh).toContain("-X main.version=2.3.0-ressac-");
+  });
+});

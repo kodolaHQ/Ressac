@@ -7,6 +7,12 @@ lima_sha256=b7af444bd8f91d3c307477e562f2cf3bd7595d62b9429185e4fa841563578cfc
 podman_version=5.8.10
 podman_zip=podman-remote-release-darwin_arm64.zip
 podman_sha256=3f8aa144b49c9e8eaa8c8a0321e09d786660e0fdc3d42ea2913b548ba64b205e
+# Go builds vm-driver/ (lima-driver-ressac-vz); SHA-256 from go.dev/dl.
+go_version=1.26.11
+go_tar=go$go_version.darwin-arm64.tar.gz
+go_sha256=e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57
+# apps/firefox, wherever this file is sourced from.
+vm_tools_app=${${(%):-%x}:A:h:h}
 
 # vm_tools_download <cache> <file> <url> <sha256>: downloads <file> into <cache> once, then checks it.
 vm_tools_download() {
@@ -42,4 +48,38 @@ fetch_vm_tools() {
     rm -rf $x
     mv $podman.part $podman
   fi
+}
+
+# fetch_go <cache>: makes <cache>/go-<version>/bin/go the pinned Go toolchain. A no-op when already there.
+fetch_go() {
+  local cache=$1
+  local go=$cache/go-$go_version
+  [[ -x $go/bin/go ]] && return 0
+  vm_tools_download $cache $go_tar https://go.dev/dl/$go_tar $go_sha256 || return 1
+  rm -rf $go.part
+  mkdir -p $go.part
+  tar -xzf $cache/$go_tar -C $go.part
+  mv $go.part/go $go && rm -rf $go.part
+}
+
+# build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-vz/lima-driver-ressac-vz, ad hoc signed for
+# Virtualization.framework, with <cache>/ressac-vz/stamp holding the hash of the sources it was built from.
+# A no-op when the sources did not change.
+build_vm_driver() {
+  local cache=${1:A}
+  local out=$cache/ressac-vz src=$vm_tools_app/vm-driver
+  local bin=$out/lima-driver-ressac-vz sum
+  # Names and contents of every source file, so a rename or a new file also rebuilds.
+  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | shasum -a 256 | cut -c1-12)
+  [[ -x $bin && $(cat $out/stamp 2>/dev/null) == $sum ]] && return 0
+  fetch_go $cache || return 1
+  mkdir -p $out
+  rm -f $bin.part
+  # GOTOOLCHAIN=local: never fetch another Go; -mod=readonly: go.mod and go.sum are the whole truth.
+  (cd $src && GOTOOLCHAIN=local CGO_ENABLED=1 $cache/go-$go_version/bin/go build -mod=readonly -trimpath \
+    -ldflags "-s -w -X main.version=2.3.0-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
+  codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $out/lima-driver-ressac-vz.part || return 1
+  # The .part keeps a cut build from ever leaving a half binary under the real name.
+  mv $bin.part $bin
+  print -r -- $sum > $out/stamp
 }
