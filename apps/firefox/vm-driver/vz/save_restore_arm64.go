@@ -86,25 +86,19 @@ func restoreVM(vm *vz.VirtualMachine, statePath string) error {
 	return nil
 }
 
-// shrinkBalloonAfterRestore takes back what a restore mapped and the guest does not use: a restore makes the whole
-// guest RAM resident. The guest gives free pages to the balloon (seconds); deflating hands them back to it as free,
-// untouched pages.
-func shrinkBalloonAfterRestore(vm *vz.VirtualMachine, memory uint64) {
-	var balloon *vz.VirtioTraditionalMemoryBalloonDevice
+// holdBalloonAfterRestore takes back what a restore mapped and the guest does not use: a restore makes the whole
+// guest RAM resident host-side, the guest gives its free pages to the balloon within seconds. The balloon stays
+// inflated: any deflate is charged back to the VM's footprint in full within 2 s (measured), used or not. It returns
+// the deflate, for a guest about to run short; nil without a balloon or a size.
+func holdBalloonAfterRestore(vm *vz.VirtualMachine, memory uint64) (release func()) {
+	if memory == 0 {
+		return nil
+	}
 	for _, d := range vm.MemoryBalloonDevices() {
 		if b, ok := d.(*vz.VirtioTraditionalMemoryBalloonDevice); ok {
-			balloon = b
+			b.SetTargetVirtualMachineMemorySize(min(max(memory/2, 768<<20), memory))
+			return func() { b.SetTargetVirtualMachineMemorySize(memory) }
 		}
 	}
-	if balloon == nil {
-		return
-	}
-	target := min(max(memory/2, 768<<20), memory)
-	go func() {
-		balloon.SetTargetVirtualMachineMemorySize(target)
-		time.Sleep(10 * time.Second)
-		if vm.State() == vz.VirtualMachineStateRunning {
-			balloon.SetTargetVirtualMachineMemorySize(memory)
-		}
-	}()
+	return nil
 }

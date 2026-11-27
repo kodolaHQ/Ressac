@@ -9,10 +9,12 @@ package vz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -46,41 +48,112 @@ func cidataIID(iso string) (string, error) {
 	return string(m[1]), nil
 }
 
+// guestSSH runs one command in the guest over the instance's ssh config (no control master), bounded in time:
+// a paused or dying guest must not hold the caller.
+func guestSSH(ctx context.Context, inst *limatype.Instance, command string) ([]byte, error) {
+	sshExe, err := sshutil.NewSSHExe()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// ssh joins its arguments into one remote command line: pass the command as one argument.
+	args := append(sshutil.DisableControlMasterOptsFromSSHArgs(sshExe.Args), "-F", inst.SSHConfigFile, inst.Hostname, "--", command)
+	return exec.CommandContext(ctx, sshExe.Exe, args...).Output() // stdout only: ssh warnings go to stderr
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // markRestoredGuestReady writes this start's instance id where Lima's host agent waits for it (its « user session »
 // and « boot scripts » requirements): a restored guest ran its boot scripts with the id of the start it booted in,
-// and limactl start would wait 10 minutes for them.
-func markRestoredGuestReady(ctx context.Context, inst *limatype.Instance, sshReady <-chan any) {
+// and limactl start would wait 10 minutes for them. It reads the files back: only the host agent's check counts.
+func markRestoredGuestReady(ctx context.Context, inst *limatype.Instance) error {
 	iid, err := cidataIID(filepath.Join(inst.Dir, filenames.CIDataISO))
 	if err != nil {
-		logrus.WithError(err).Warn("vz: restored guest, but this start's instance id is unknown")
-		return
+		return err
 	}
+	cmd := "sudo sh -c 'echo " + iid + " | tee /run/lima-ssh-ready /run/lima-boot-done >/dev/null'; cat /run/lima-ssh-ready /run/lima-boot-done"
+	var out []byte
+	for range 15 {
+		if out, err = guestSSH(ctx, inst, cmd); err == nil && string(out) == iid+"\n"+iid+"\n" {
+			logrus.Infof("vz: restored guest marked ready for %s", iid)
+			return nil
+		}
+		if !sleepCtx(ctx, time.Second) {
+			return ctx.Err()
+		}
+	}
+	if err == nil {
+		err = errors.New("the guest kept another instance id")
+	}
+	return fmt.Errorf("%w: %s", err, out)
+}
+
+var memAvailablePattern = regexp.MustCompile(`(?m)^MemAvailable:[ \t]+([0-9]{1,15}) kB$`)
+
+// memAvailable parses MemAvailable (bytes) out of /proc/meminfo.
+func memAvailable(meminfo []byte) (uint64, bool) {
+	m := memAvailablePattern.FindSubmatch(meminfo)
+	if m == nil {
+		return 0, false
+	}
+	kb, err := strconv.ParseUint(string(m[1]), 10, 64)
+	return kb << 10, err == nil
+}
+
+// lowMemAvailable is when the held balloon is let go: the guest is about to run short.
+const lowMemAvailable = 192 << 20
+
+// watchRestoredGuest marks the restored guest ready, or stops it so that limactl start fails in seconds (Ressac then
+// starts again, cold: the state is gone). Then, while a balloon is held, it reads the guest's MemAvailable every 5 s
+// and deflates once, for good, when it falls under 192 MiB.
+func watchRestoredGuest(ctx context.Context, vm *vz.VirtualMachine, inst *limatype.Instance, sshReady <-chan any, releaseBalloon func()) {
 	select {
 	case <-sshReady:
 	case <-ctx.Done():
 		return
 	}
-	sshExe, err := sshutil.NewSSHExe()
-	if err != nil {
-		logrus.WithError(err).Warn("vz: no ssh to mark the restored guest ready")
+	if err := markRestoredGuestReady(ctx, inst); err != nil {
+		logrus.WithError(err).Warn("vz: could not mark the restored guest ready, stopping it")
+		if vm.CanStop() {
+			_ = vm.Stop()
+		}
 		return
 	}
-	args := append(sshutil.DisableControlMasterOptsFromSSHArgs(sshExe.Args), "-F", inst.SSHConfigFile, inst.Hostname, "--",
-		// ssh joins its arguments into one remote command line: a single argument keeps the pipe under sudo.
-		"sudo sh -c 'echo "+iid+" | tee /run/lima-ssh-ready /run/lima-boot-done >/dev/null'")
-	var out []byte
-	for range 30 {
-		if out, err = exec.CommandContext(ctx, sshExe.Exe, args...).CombinedOutput(); err == nil {
-			logrus.Infof("vz: restored guest marked ready for %s", iid)
+	if releaseBalloon == nil {
+		return
+	}
+	warned := false
+	for sleepCtx(ctx, 5*time.Second) {
+		switch vm.State() {
+		case vz.VirtualMachineStateStopped, vz.VirtualMachineStateError:
 			return
+		case vz.VirtualMachineStateRunning:
+		default:
+			continue // pausing for a save
 		}
-		select {
-		case <-time.After(time.Second):
-		case <-ctx.Done():
+		out, err := guestSSH(ctx, inst, "cat /proc/meminfo")
+		avail, ok := memAvailable(out)
+		if err != nil || !ok {
+			if !warned {
+				warned = true
+				logrus.WithError(err).Info("vz: cannot read the guest's MemAvailable yet, polling on")
+			}
+			continue
+		}
+		if avail < lowMemAvailable {
+			logrus.Infof("vz: guest MemAvailable %d MiB, deflating the balloon", avail>>20)
+			releaseBalloon()
 			return
 		}
 	}
-	logrus.WithError(err).Warnf("vz: could not mark the restored guest ready: %s", out)
 }
 
 // Idle reports whether no VM runs in this driver process: never started, stopped or saved.

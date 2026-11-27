@@ -26,3 +26,15 @@ func TestCidataIID(t *testing.T) {
 		t.Fatal("a malformed id must be refused")
 	}
 }
+
+func TestMemAvailable(t *testing.T) {
+	info := []byte("MemTotal:        2980864 kB\nMemFree:          100 kB\nMemAvailable:     196608 kB\nBuffers: 1 kB\n")
+	if b, ok := memAvailable(info); !ok || b != 192<<20 {
+		t.Fatalf("got %d, %v", b, ok)
+	}
+	for _, bad := range []string{"", "MemAvailable: -5 kB\n", "MemAvailable: 12 MB\n", "XMemAvailable: 1 kB\n", "MemAvailable: 1e9 kB\n"} {
+		if _, ok := memAvailable([]byte(bad)); ok {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+}

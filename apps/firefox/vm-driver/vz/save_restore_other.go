@@ -20,4 +20,4 @@ func restoreVM(*vz.VirtualMachine, string) error {
 	return errors.New("restoring the VM needs Apple silicon")
 }
 
-func shrinkBalloonAfterRestore(*vz.VirtualMachine, uint64) {}
+func holdBalloonAfterRestore(*vz.VirtualMachine, uint64) func() { return nil }

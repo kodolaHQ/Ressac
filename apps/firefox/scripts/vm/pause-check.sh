@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Real-VM check of lima-driver-ressac-vz's save on stop and restore on start (not run by CI).
-# Usage: zsh scripts/vm/pause-check.sh <image.raw>   (the decompressed ressac-vm-*.raw; build the driver first:
+# Usage: [PAUSE_CHECK_MEMORY=1.5GiB] zsh scripts/vm/pause-check.sh <image.raw>   (VM size, default 3GiB; the decompressed ressac-vm-*.raw; build the driver first:
 # corepack pnpm --filter firefox-ressac run vm-driver). Prints one ok/FAIL line per check, exits 1 on any FAIL.
 # Everything lives on a throwaway 4 GB sparse APFS image mounted at /private/tmp/claude-501/rvz (the full-disk check
 # needs a small volume), deleted at the end. Never touches ~/.ressac-vm or ~/Ressac. Needs no sudo on the Mac.
@@ -40,7 +40,7 @@ trap cleanup EXIT INT TERM
 mkdir -p $LIMA_HOME $base/root $base/engine
 
 # The yaml as machine.ts renders it, on the ressac-vz type (spec § 2.3: the stock-vz guest DNS).
-sed -e "s|{{IMAGE}}|$raw|; s|{{RESSAC_ROOT}}|$base/root|; s|{{ENGINE}}|$base/engine|; s|{{CPUS}}|2|; s|{{MEMORY}}|3GiB|" \
+sed -e "s|{{IMAGE}}|$raw|; s|{{RESSAC_ROOT}}|$base/root|; s|{{ENGINE}}|$base/engine|; s|{{CPUS}}|2|; s|{{MEMORY}}|${PAUSE_CHECK_MEMORY:-3GiB}|" \
   -e 's|^vmType: .*|vmType: ressac-vz|' $here/lima.yaml >$base/ressac.yaml
 grep -q '^hostResolver:' $base/ressac.yaml || print 'hostResolver: {enabled: false}' >>$base/ressac.yaml
 grep -q '^dns:' $base/ressac.yaml || print 'dns: [192.168.5.2]' >>$base/ressac.yaml
@@ -48,6 +48,7 @@ grep -q '^dns:' $base/ressac.yaml || print 'dns: [192.168.5.2]' >>$base/ressac.y
 fails=0
 ok() { print -r -- "ok    $*" }
 fail() { print -r -- "FAIL  $*"; fails=$((fails + 1)) }
+info() { print -r -- "info  $*" }
 elapsed() { printf '%.2f' $((EPOCHREALTIME - $1)) }
 g() { $limactl shell --workdir / ressac sh -c "$1" 2>>$log }
 lstatus() { $limactl list --format '{{.Status}}' ressac 2>>$log }
@@ -103,7 +104,8 @@ fi
 sleep 20
 start
 : >$base/mem.txt
-(print "at start: $(mem)" >>$base/mem.txt; sleep 5; print "+5 s: $(mem)" >>$base/mem.txt; sleep 10; print "+15 s: $(mem)" >>$base/mem.txt) &
+deflates=$(grep -c 'deflating the balloon' $inst/driver.stderr.log)
+(sleep 2; print "+2 s: $(mem)" >>$base/mem.txt; sleep 13; print "+15 s: $(mem)" >>$base/mem.txt; sleep 45; print "+60 s: $(mem)" >>$base/mem.txt) &
 sampler=$!
 if [[ $startrc == 0 && $(lstatus) == Running ]]; then ok "3 restore: Running in ${startwall} s ($(driverlog 'restored the machine state' | sed 's/.*msg="//; s/"$//'))"
 else fail "3 restore: rc $startrc, status $(lstatus)"; fi
@@ -120,13 +122,37 @@ for _ in {1..30}; do info=$($podman --url unix://$inst/sock/podman.sock info --f
 
 # 4. Guest clock, before and after hwclock.
 d1=$(( $(g "date +%s") - $(date +%s) ))
-g "sudo hwclock -s -u"
+hw=$($limactl shell --workdir / ressac sh -c 'sudo hwclock -s -u; echo rc=$?' 2>&1)
 d2=$(( $(g "date +%s") - $(date +%s) ))
-(( d2 >= -1 && d2 <= 1 )) && ok "4 clock: guest − Mac ${d1} s before hwclock -s -u, ${d2} s after" || fail "4 clock: ${d1} s before, ${d2} s after hwclock"
+(( d2 >= -1 && d2 <= 1 )) && ok "4 clock: guest − Mac ${d1} s before hwclock -s -u, ${d2} s after" || fail "4 clock: ${d1} s before, ${d2} s after hwclock [$hw] rtc [$(g 'sudo hwclock -r -u')]"
 
-# 5. Memory of the VZ process after the restore (balloon to max(memory/2, 768 MiB) for 10 s, then back).
+# 5. Memory of the VZ process after the restore, the balloon held at max(memory/2, 768 MiB) (times from the start's end).
 wait $sampler; sampler=
-ok "5 memory: $(tr '\n' ';' <$base/mem.txt | sed 's/;$//; s/;/; /g')"
+info "5 memory (${PAUSE_CHECK_MEMORY:-3GiB}), balloon held: $(tr '\n' ';' <$base/mem.txt | sed 's/;$//; s/;/; /g')"
+held=$([[ $(grep -c 'deflating the balloon' $inst/driver.stderr.log) == $deflates ]] && print yes || print no)
+avail=$(g "awk '/^MemAvailable:/ { print int(\$2 / 1024) }' /proc/meminfo")
+info "5 guest MemAvailable ${avail} MiB at +60 s, balloon still held: $held"
+
+# 5b. The guest runs short (MemAvailable − 150 MiB in a tmpfs): the driver deflates within ~10 s, the write completes.
+if [[ $held == yes ]] && (( avail > 200 )); then
+  n=$(( avail - 150 ))
+  t0=$EPOCHREALTIME
+  wrote=$(g "sudo mkdir -p /mnt/pc && sudo mount -t tmpfs -o size=4g tmpfs /mnt/pc && sudo dd if=/dev/zero of=/mnt/pc/f bs=1M count=$n 2>/dev/null && echo done")
+  wrotein=$(elapsed $t0); t1=$EPOCHREALTIME
+  for _ in {1..30}; do [[ $(grep -c 'deflating the balloon' $inst/driver.stderr.log) != $deflates ]] && break; sleep 0.5; done
+  deflatedin=$(elapsed $t1)
+  t2=$EPOCHREALTIME; alive=$(g "echo alive"); alivein=$(elapsed $t2)
+  if [[ $wrote == done && $alive == alive && $(grep -c 'deflating the balloon' $inst/driver.stderr.log) != $deflates ]] && (( ${deflatedin%.*} < 10 )); then
+    ok "5b ${n} MiB written in ${wrotein} s, deflated ${deflatedin} s later ($(driverlog 'deflating the balloon' | sed 's/.*msg="//; s/"$//')), guest answers in ${alivein} s"
+  else
+    fail "5b write '$wrote' in ${wrotein} s, deflate after ${deflatedin} s, guest '$alive' in ${alivein} s"
+  fi
+  sleep 3
+  info "5b after the deflate: $(mem)"
+  g "sudo umount /mnt/pc"
+else
+  info "5b skipped: balloon held $held, MemAvailable ${avail} MiB"
+fi
 
 # 6. A corrupt commit marker: cold boot, nothing left.
 tickpid=$(tick); save
@@ -169,6 +195,19 @@ start
 stop
 [[ $stoprc == 0 && $(lstatus) == Stopped && -z $(statefiles) ]] && ok "9 plain stop: shutdown in ${stopwall} s, no state" \
   || fail "9 plain stop: rc $stoprc, status $(lstatus), files [$(statefiles | tr '\n' ' ')]"
+
+# 10. The restored guest cannot be marked ready (its ssh-ready file pinned to /dev/null): the driver stops it and
+# limactl start fails in seconds, not Lima's 10 minutes; the next start (machine.ts does it) is cold.
+start
+tickpid=$(tick)
+g "sudo mount --bind /dev/null /run/lima-ssh-ready"
+save
+start
+first=$startrc firstwall=$startwall
+start
+[[ $first != 0 ]] && (( ${firstwall%.*} < 60 )) && [[ $startrc == 0 && $(lstatus) == Running ]] && ! ticking && [[ -z $(statefiles) ]] \
+  && ok "10 unready restore: start failed in ${firstwall} s ($(driverlog 'could not mark' | sed 's/.*msg="//; s/"$//' | cut -c1-100)), next start cold in ${startwall} s" \
+  || fail "10 unready restore: first start rc $first in ${firstwall} s, then rc $startrc, status $(lstatus), tick $(ticking && print alive || print gone)"
 
 print "$fails failed (logs copied to $keep at exit)"
 (( fails == 0 ))

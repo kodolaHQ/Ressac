@@ -151,11 +151,13 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 	}
 
 	restored := false
+	var releaseBalloon func()
 	if restore {
 		if err = restoreVM(machine, statePath); err == nil {
 			restored = true
-			memory, _ := units.RAMInBytes(*inst.Config.Memory)
-			shrinkBalloonAfterRestore(machine, uint64(memory))
+			if memory, merr := units.RAMInBytes(*inst.Config.Memory); merr == nil && memory > 0 {
+				releaseBalloon = holdBalloonAfterRestore(machine, uint64(memory))
+			}
 		} else {
 			logrus.WithError(err).Warn("vz: restore failed, cold boot instead")
 			// A cold boot reads this start's cidata (its instance id is what the host agent waits for); same file,
@@ -175,7 +177,7 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 	wrapper := &virtualMachineWrapper{VirtualMachine: machine, stopped: false}
 	signals := newStartSignals()
 	if restored {
-		go markRestoredGuestReady(ctx, inst, signals.sshPortAccessible)
+		go watchRestoredGuest(ctx, machine, inst, signals.sshPortAccessible, releaseBalloon)
 	}
 
 	go func() {

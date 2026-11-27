@@ -23,17 +23,21 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
   `saveVM` and return; any save failure falls back to the stock shutdown (or returns at once when VZ already ended
   the VM, as on a full disk).
 - `vz/vm_darwin.go`: `startVM` removes `ressac-vz.save`, then `Take`s a saved state matching the current fingerprint:
-  restore (`restoreVM`, balloon shrink, `markRestoredGuestReady`) or cold boot. A cold boot copies `cidata.iso` to
+  restore (`restoreVM`, `holdBalloonAfterRestore`, `watchRestoredGuest`) or cold boot. A cold boot copies `cidata.iso` to
   `ressac-vz.cidata.iso`; a failed restore rewrites that copy from `cidata.iso` and cold boots the same VM. The state
   goroutine ignores a stale Stopped notice (state not Stopped any more). `attachDisks` attaches `ressac-vz.cidata.iso`
   instead of `cidata.iso`.
 - `vz/version.go` (new): `DriverVersion`, set by `main` from `main.version` (`-X main.version=2.3.0-ressac-<source hash>`).
 - `vz/state.go` (new): saved-state files, fingerprint, atomic commit, take-once.
 - `vz/save_restore_arm64.go` (new, adapted from the draft lima-vm/lima#2900): `saveVM` (pause, save to `.part`, stop,
-  commit), `restoreVM`, `shrinkBalloonAfterRestore` (target `max(memory/2, 768 MiB)` for 10 s, then `memory`).
+  commit), `restoreVM`, `holdBalloonAfterRestore` (target `min(max(memory/2, 768 MiB), memory)`, kept: any deflate
+  is charged back to the VM's footprint in full).
   `vz/save_restore_other.go`: the same, failing, off Apple silicon.
-- `vz/restore_darwin.go` (new): `markRestoredGuestReady` writes this start's instance id (read from `cidata.iso`) into
-  `/run/lima-ssh-ready` and `/run/lima-boot-done` over ssh, which Lima's host agent waits for; `Idle`.
+- `vz/restore_darwin.go` (new): `watchRestoredGuest`. Over ssh, `markRestoredGuestReady` writes this start's instance
+  id (read from `cidata.iso`) into `/run/lima-ssh-ready` and `/run/lima-boot-done`, which Lima's host agent waits for,
+  and reads them back; if that fails the VM is stopped, so `limactl start` fails in seconds instead of Lima's 10 min
+  (Ressac starts again: cold). Then, while the balloon is held, the guest's MemAvailable is read every 5 s and the
+  balloon deflated once, for good, under 192 MiB. `Idle`.
 - `main.go`: on SIGTERM with no VM running, exit at once. Lima 2.3.0's server otherwise waits on the open Start stream
   and the host agent SIGKILLs the driver 10 s later (every `limactl stop` took 13 s instead of 3).
 
