@@ -142,3 +142,40 @@ describe("vm-tools.sh driver build", () => {
     expect(sh).toContain("-X main.version=2.3.0-ressac-");
   });
 });
+
+describe("package.sh vm driver", () => {
+  const sh = readFileSync(new URL("../scripts/package.sh", import.meta.url), "utf8");
+  const at = (s: string) => {
+    const i = sh.indexOf(s);
+    expect(i, s).toBeGreaterThan(-1);
+    return i;
+  };
+  const driver = "$host/vm/libexec/lima/lima-driver-ressac-vz";
+
+  it("builds the driver and copies it where host.ts looks for it", () => {
+    expect(at("build_vm_driver $node_cache/vm-tools")).toBeLessThan(at(`cp $node_cache/vm-tools/ressac-vz/lima-driver-ressac-vz ${driver}`));
+  });
+
+  it("with an identity, signs it with the virtualization entitlement before the app reseal", () => {
+    const sign = at(`codesign --force --timestamp --options runtime --entitlements $app_dir/scripts/limactl-entitlements.plist --sign "$identity" ${driver}`);
+    expect(sign).toBeLessThan(at('--entitlements $node_x/app-entitlements.plist --sign "$identity" $app'));
+  });
+
+  it("the ad hoc signature keeps nested entitlements", () => {
+    expect(sh).toContain("codesign --force --deep --preserve-metadata=entitlements --sign - $app");
+  });
+
+  it("fails the build unless the shipped driver carries the virtualization entitlement", () => {
+    const check = at(`codesign -d --entitlements - ${driver} 2>/dev/null | grep -q com.apple.security.virtualization || fail`);
+    expect(check).toBeGreaterThan(at("codesign --verify --deep --strict $app"));
+    expect(check).toBeLessThan(at('step "DMG"'));
+  });
+
+  it("ships Lima's NOTICE and the driver's notice and third-party licences", () => {
+    expect(sh).toContain("cp $node_cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE");
+    expect(sh).toContain("$host/LICENSES/lima-driver-ressac-vz-NOTICE.txt");
+    expect(sh).toContain("$host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt");
+    expect(sh).toContain("go list -deps -f");
+    expect(sh).toContain('fail "no licence file for the Go module');
+  });
+});

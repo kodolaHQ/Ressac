@@ -107,6 +107,8 @@ llama_src=$node_cache/llama-$llama_version
 step "Lima $lima_version, Podman $podman_version"
 fetch_vm_tools $node_cache/vm-tools || fail "could not fetch Lima or Podman"
 lima_src=$node_cache/vm-tools/lima-$lima_version
+step "lima-driver-ressac-vz"
+build_vm_driver $node_cache/vm-tools || fail "could not build the VM driver"
 
 # 5. The bundled host: the layout chrome/agent/command.ts expects (see test/host-bundle.test.ts).
 step "ressac-host"
@@ -127,6 +129,30 @@ cp -R $lima_src/share/lima/templates $host/vm/share/lima/
 cp $node_cache/vm-tools/podman-$podman_version/podman $host/vm/podman
 cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
+# Our Lima driver (vm-driver/), where host/host.ts vmTools.driver looks for it; LIMA_DRIVERS_PATH points limactl there.
+mkdir -p $host/vm/libexec/lima
+cp $node_cache/vm-tools/ressac-vz/lima-driver-ressac-vz $host/vm/libexec/lima/lima-driver-ressac-vz
+# Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
+cp $node_cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE
+{
+  print -r -- "lima-driver-ressac-vz is derived from Lima $lima_version pkg/driver/vz (https://github.com/lima-vm/lima),"
+  print -r -- "Apache License 2.0 (lima-LICENSE, lima-NOTICE), modified by Ressac. What was copied and every change:"
+  print
+  sed -n '/^## What is copied/,/^## Rebasing/p' $app_dir/vm-driver/README.md | sed '$d'
+} > $host/LICENSES/lima-driver-ressac-vz-NOTICE.txt
+grep -q '^## Every change' $host/LICENSES/lima-driver-ressac-vz-NOTICE.txt || fail "no change list in vm-driver/README.md"
+# The LICENSE/NOTICE of every module the driver links, read from the module cache it was built from.
+go_mods=$(cd $app_dir/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$node_cache/vm-tools/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
+  $node_cache/vm-tools/go-$go_version/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \
+  || fail "go list could not read the VM driver's modules"
+[[ -n $go_mods ]] || fail "no Go module listed for the VM driver"
+: > $host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt
+while read -r mod_path mod_version mod_dir; do
+  # Any case: some modules name it License (and (#i) does not reach a [cs] class).
+  () { setopt localoptions extendedglob; mod_files=($mod_dir/(#i)(licence|license|notice|copying)*(N.)) }
+  (( ${#mod_files} )) || fail "no licence file for the Go module $mod_path $mod_version in $mod_dir"
+  { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt
+done <<< $go_mods
 # Podman's release zip carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
 { print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
 # The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
@@ -195,7 +221,8 @@ plutil -replace LSMinimumSystemVersion -string 13.3 $app/Contents/Info.plist
 identity=${RESSAC_SIGN_IDENTITY:-}
 if [[ -z $identity ]]; then
   print -ru2 -- "warning: RESSAC_SIGN_IDENTITY is empty, ad hoc signature (Gatekeeper will block the app)"
-  codesign --force --deep --sign - $app
+  # --preserve-metadata=entitlements: without com.apple.security.virtualization neither limactl nor the driver starts a VM.
+  codesign --force --deep --preserve-metadata=entitlements --sign - $app
 else
   # Firefox's own signer: each helper gets its entitlements from the engine's taskcluster/config.yml.
   # without-restricted: no passkey entitlement until Apple grants it (it needs a provisioning profile).
@@ -208,11 +235,13 @@ else
   codesign --force --timestamp --options runtime --sign "$identity" $host/llama/*.dylib
   codesign --force --timestamp --options runtime --sign "$identity" $host/llama/llama-server
   codesign --force --timestamp --options runtime --entitlements $app_dir/scripts/limactl-entitlements.plist --sign "$identity" $host/vm/bin/limactl
+  codesign --force --timestamp --options runtime --entitlements $app_dir/scripts/limactl-entitlements.plist --sign "$identity" $host/vm/libexec/lima/lima-driver-ressac-vz
   codesign --force --timestamp --options runtime --sign "$identity" $host/vm/podman
   codesign -d --entitlements - --xml $app > $node_x/app-entitlements.plist
   codesign --force --timestamp --options runtime --entitlements $node_x/app-entitlements.plist --sign "$identity" $app
 fi
 codesign --verify --deep --strict $app || fail "codesign --verify failed"
+codesign -d --entitlements - $host/vm/libexec/lima/lima-driver-ressac-vz 2>/dev/null | grep -q com.apple.security.virtualization || fail "the VM driver lost its virtualization entitlement"
 
 # 9. Full update archive of the signed app, signed with our MAR key (scripts/mar-key.sh), and its update.xml. Nothing is uploaded.
 mar_p12=$HOME/.config/ressac/mar-signing.p12
