@@ -26,7 +26,7 @@ interface Call {
 }
 
 /** A fake world: one Lima instance, a Podman that answers when it runs, the guest's version file and the logins volume. */
-function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean } = {}) {
+function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "m-"));
   dirs.push(root);
   const home = o.home ?? join(root, "h");
@@ -44,7 +44,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
     s.calls.push({ cmd, args, env: opts.env, input: opts.input });
     const line = args.join(" ");
     if (cmd.endsWith("limactl")) {
-      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: s.instance.status, dir }) + "\n" : "");
+      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: (o.statuses?.length ?? 0) > 1 ? o.statuses!.shift()! : (o.statuses?.[0] ?? s.instance.status), dir }) + "\n" : "");
       if (args[0] === "create") {
         mkdirSync(dir, { recursive: true });
         const yaml = readFileSync(args.at(-1) as string, "utf8");
@@ -86,7 +86,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
 }
 
 function machine(w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) {
-  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, detach: () => {}, ...o });
+  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, ...o });
   machines.push(m);
   return m;
 }
@@ -249,6 +249,34 @@ describe("the workshop machine", () => {
     await expect(m.install()).rejects.toThrow();
     expect(limactl(w).some((l) => l.startsWith("create"))).toBe(false);
     expect(m.status().kind).toBe("error");
+  });
+
+  it("a Broken listing that clears within 10 s is waited out: the launch shows the real status, never damaged", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const w = world({ instance: { status: "Stopped" }, statuses: ["Broken", "Broken", "Stopped"] });
+      const m = machine(w, { brokenWaitMs: 10_000 });
+      const done = m.harvestable();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(m.status()).toEqual({ kind: "stopped" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a Broken listing that lasts past 10 s is damaged, forced removal offered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const w = world({ instance: { status: "Broken" } });
+      const m = machine(w, { brokenWaitMs: 10_000 });
+      const done = m.harvestable();
+      await vi.advanceTimersByTimeAsync(11_000);
+      await done;
+      expect(m.status()).toMatchObject({ kind: "error", forceRemovable: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a damaged instance (disk present, neither Running nor Stopped) is never deleted unasked", async () => {

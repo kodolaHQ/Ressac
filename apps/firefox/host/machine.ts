@@ -127,6 +127,8 @@ const older = (a: string, b: string): boolean => {
   return false;
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const BROKEN_WAIT_MS = 10_000;
+const BROKEN_STEP_MS = 500;
 
 /**
  * The packaged engine folder copied to `<dataDir>/engine-<content hash>`, at a path that stays when the app moves
@@ -179,6 +181,8 @@ export function createMachine(o: {
   /** Read at each poll: a change applies to a machine already running. */
   idleMs?: number | (() => number);
   pollMs?: number;
+  /** How long a "Broken" listing is waited out before it counts as damaged (tests shorten it). */
+  brokenWaitMs?: number;
   supported?: () => Promise<boolean>;
   /** Runs the quit stop script (`sh -c <script> <args>`) so that it outlives the host; tests replace it. */
   detach?: (args: string[], env: Record<string, string>) => void;
@@ -194,6 +198,7 @@ export function createMachine(o: {
   const idleOption = o.idleMs ?? 5 * 60_000; // short: the VM never gives back memory it touched until it stops
   const idleMs = typeof idleOption === "function" ? idleOption : () => idleOption;
   const pollMs = o.pollMs ?? 60_000;
+  const brokenWaitMs = o.brokenWaitMs ?? BROKEN_WAIT_MS;
   const memoryGiB = smallMac(o.totalMemory) ? 1.5 : 3;
   const dir = join(home, NAME);
   const socket = join(dir, "sock", "podman.sock");
@@ -267,21 +272,30 @@ export function createMachine(o: {
     throw new Error(hostSay("host-machine-unsupported"));
   }
 
+  // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
+  const hasDisk = () => ["disk", "diffdisk", "basedisk"].some((f) => existsSync(join(dir, f)));
+
   /**
    * The instance as Lima lists it. "empty": listed with no disk at all (a create or first start that did not finish), safe
    * to delete. "damaged": a disk but neither Running nor Stopped; it may hold the logins, so it is never deleted unasked.
    */
   async function instance(): Promise<"absent" | "empty" | "damaged" | "Stopped" | "Running"> {
-    const r = await lima(["list", "--json"]);
-    if (r.code !== 0) throw startFailed(detail(r));
-    const found = r.stdout
-      .split("\n")
-      .filter((l) => l.trim())
-      .map((l) => JSON.parse(l) as { name: string; status: string })
-      .find((i) => i.name === NAME);
+    // Lima lists "Broken" for a moment between the host agent's PID file and the driver's: wait it out before calling it damaged.
+    const t0 = Date.now();
+    let found: { name: string; status: string } | undefined;
+    for (;;) {
+      const r = await lima(["list", "--json"]);
+      if (r.code !== 0) throw startFailed(detail(r));
+      found = r.stdout
+        .split("\n")
+        .filter((l) => l.trim())
+        .map((l) => JSON.parse(l) as { name: string; status: string })
+        .find((i) => i.name === NAME);
+      if (found?.status !== "Broken" || !hasDisk() || Date.now() - t0 >= brokenWaitMs) break;
+      await sleep(BROKEN_STEP_MS);
+    }
     if (!found) return "absent";
-    // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
-    if (!["disk", "diffdisk", "basedisk"].some((f) => existsSync(join(dir, f)))) return "empty";
+    if (!hasDisk()) return "empty";
     return found.status === "Running" || found.status === "Stopped" ? found.status : "damaged";
   }
 
