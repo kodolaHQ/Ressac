@@ -166,7 +166,8 @@ describe("package.sh vm driver", () => {
   });
 
   it("fails the build unless the shipped driver carries the virtualization entitlement", () => {
-    const check = at(`codesign -d --entitlements - ${driver} 2>/dev/null | grep -q com.apple.security.virtualization || fail`);
+    const check = at(`ents=$(codesign -d --entitlements - ${driver} 2>/dev/null)`);
+    expect(sh).toContain('[[ $ents == *com.apple.security.virtualization* ]] || fail "the VM driver lost its virtualization entitlement"');
     expect(check).toBeGreaterThan(at("codesign --verify --deep --strict $app"));
     expect(check).toBeLessThan(at('step "DMG"'));
   });

@@ -241,7 +241,9 @@ else
   codesign --force --timestamp --options runtime --entitlements $node_x/app-entitlements.plist --sign "$identity" $app
 fi
 codesign --verify --deep --strict $app || fail "codesign --verify failed"
-codesign -d --entitlements - $host/vm/libexec/lima/lima-driver-ressac-vz 2>/dev/null | grep -q com.apple.security.virtualization || fail "the VM driver lost its virtualization entitlement"
+# Captured, not piped to grep -q: under pipefail an early grep exit can SIGPIPE codesign and fail falsely.
+ents=$(codesign -d --entitlements - $host/vm/libexec/lima/lima-driver-ressac-vz 2>/dev/null)
+[[ $ents == *com.apple.security.virtualization* ]] || fail "the VM driver lost its virtualization entitlement"
 
 # 9. Full update archive of the signed app, signed with our MAR key (scripts/mar-key.sh), and its update.xml. Nothing is uploaded.
 mar_p12=$HOME/.config/ressac/mar-signing.p12
