@@ -259,23 +259,51 @@ function validateBlocks(blocks: PlanBlock[], ctx: Context): PlanBlock[] {
     }
     if (v.reference) ctx.references++;
     const kept: PlanBlock = { component: b.component, props: v.props };
-    const children = def.origin === "builtin" ? (CHILDREN[def.name] ?? []) : [];
+    const children = def.origin === "builtin" ? CHILDREN[def.name] : undefined;
     for (const key of ["blocks", "left", "right"] as const) {
       const list = b[key];
       if (list === undefined) continue;
-      if (children.includes(key)) kept[key] = validateBlocks(list, ctx);
+      if (children?.includes(key)) kept[key] = validateBlocks(list, ctx);
       else ctx.n += list.reduce((s, e) => s + 1 + countBlocks(e), 0);
+    }
+    // An empty container would draw a title over nothing: the writer hears of it instead.
+    if (children && children.every((k) => !kept[k]?.length)) {
+      ctx.discarded.push(cut(`${n}. ${b.component} : vide, aucun bloc à l'intérieur`));
+      continue;
     }
     guards.push(kept);
   }
   return guards;
 }
 
+/**
+ * A container's children written inside its props (`props.blocks`, `props.left`…), as Haiku does about one time in two,
+ * moved up to the block: otherwise they are dropped with the unknown props. Runs after precheck (bounded depth).
+ */
+function liftChildren(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(liftChildren);
+  if (v === null || typeof v !== "object") return v;
+  const o = { ...(v as Record<string, unknown>) };
+  const keys = typeof o.component === "string" && Object.hasOwn(CHILDREN, o.component) ? CHILDREN[o.component]! : [];
+  if (keys.length > 0 && o.props !== null && typeof o.props === "object" && !Array.isArray(o.props)) {
+    const rest = { ...(o.props as Record<string, unknown>) };
+    for (const k of keys) {
+      if (Array.isArray(rest[k]) && o[k] === undefined) {
+        o[k] = rest[k];
+        delete rest[k];
+      }
+    }
+    o.props = rest;
+  }
+  for (const k of ["blocks", "left", "right"]) if (Array.isArray(o[k])) o[k] = liftChildren(o[k]);
+  return o;
+}
+
 export function validatePlan(raw: unknown, o: { catalog: ComponentDefinition[]; results: unknown }): ValidationResult {
   try {
     const too = precheck(raw);
     if (too) return { ok: false, errors: [too] };
-    const r = PlanPage.safeParse(raw);
+    const r = PlanPage.safeParse(liftChildren(raw));
     if (!r.success) {
       return {
         ok: false,

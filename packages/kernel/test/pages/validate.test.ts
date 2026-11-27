@@ -175,6 +175,59 @@ describe("validatePlan", () => {
     ]);
   });
 
+  describe("children written inside props", () => {
+    // Shape Haiku writes about one time in two: a group's children under props.blocks, columns under props.left/right.
+    const haiku = {
+      blocks: [
+        { component: "title", props: { text: "Récap du jour" } },
+        {
+          component: "group",
+          props: {
+            title: "Tickets",
+            blocks: [
+              { component: "figure", props: { value: "count(tickets)", label: "Tickets" } },
+              { component: "list", props: { items: "tickets", title: "title", link: "url" } },
+            ],
+          },
+        },
+        { component: "columns", props: { left: [figure], right: [{ component: "fields", props: { object: "project" } }] } },
+      ],
+    };
+
+    it("are lifted to the block and validated like normal children", () => {
+      const r = validate(haiku);
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.discarded).toEqual([]);
+      expect(r.plan.blocks[1]).toEqual({ component: "group", props: { title: "Tickets" }, blocks: haiku.blocks[1]!.props.blocks });
+      expect(r.plan.blocks[2]).toEqual({ component: "columns", props: {}, left: [figure], right: [{ component: "fields", props: { object: "project" } }] });
+    });
+
+    it("a lifted child that fails is dropped with its reason, numbered in order", () => {
+      const r = validate({ blocks: [{ component: "group", props: { title: "G", blocks: [figure, { component: "list", props: { items: "absent", title: "t" } }] } }] });
+      expect(r.ok && r.discarded).toEqual(["3. list : items : chemin absent : absent"]);
+    });
+
+    it("only containers lift: a list's props.blocks stays an ignored prop", () => {
+      const r = validate({ blocks: [{ component: "list", props: { items: "tickets", title: "title", blocks: [figure] } }] });
+      expect(r.ok && r.plan.blocks).toEqual([{ component: "list", props: { items: "tickets", title: "title" } }]);
+    });
+  });
+
+  it("a container left empty is dropped and reported; a plan of empty containers is refused", () => {
+    const r = validate({ blocks: [figure, { component: "group", props: { title: "G" }, blocks: [{ component: "list", props: { items: "absent", title: "t" } }] }] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.blocks).toEqual([figure]);
+    expect(r.discarded).toEqual(["3. list : items : chemin absent : absent", "2. group : vide, aucun bloc à l'intérieur"]);
+    expect(validate({ blocks: [{ component: "group", props: { title: "G" } }, { component: "columns", props: {}, left: [] }] }).ok).toBe(false);
+  });
+
+  it("a hyphenated source key (a widget id) can be referenced", () => {
+    const r = validate({ blocks: [{ component: "list", props: { items: "actus-tech.items", title: "titre-court" } }] }, { "actus-tech": { items: [{ "titre-court": "x" }] } });
+    expect(r).toEqual({ ok: true, plan: { blocks: [{ component: "list", props: { items: "actus-tech.items", title: "titre-court" } }] }, discarded: [] });
+  });
+
   describe("plan hostile", () => {
     it("composed link or literal address instead of a field: dropped", () => {
       const r = validate({
