@@ -110,7 +110,7 @@ export interface SettingsOptions {
   ai: Pick<LocalAi, "check" | "cancelInstall"> & { embed: Pick<LlamaModel, "install" | "state"> };
   docker: DockerRuntime;
   /** The workshop machine (host/machine.ts); `install` also hands the workshop over to it once installed. */
-  machine: Pick<ReturnType<typeof createMachine>, "status" | "usage" | "install" | "remove"> & {
+  machine: Pick<ReturnType<typeof createMachine>, "status" | "usage" | "install" | "remove" | "pausable"> & {
     /** Ready, but waiting for the sessions in Docker's workshop to end before it takes over (host/engines.ts). */
     waiting(): boolean;
     /** Takes over at once, cutting those sessions. */
@@ -370,7 +370,7 @@ export function createSettingsHandlers(o: SettingsOptions): Record<(typeof SETTI
       }
     },
     "settings.workshopOperation": () => operation,
-    "settings.machine": (): MachineShown => ({ ...o.machine.status(), ...(o.machine.waiting() && { waiting: true as const }) }),
+    "settings.machine": (): MachineShown => ({ ...o.machine.status(), ...(o.machine.waiting() && { waiting: true as const }), ...(o.machine.pausable() && { pausable: true as const }) }),
     "settings.machineUsage": () => o.machine.usage(),
     "settings.machineInstall": async (): Promise<SettingsResult> => {
       try {

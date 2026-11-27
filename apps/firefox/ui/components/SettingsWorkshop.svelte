@@ -158,6 +158,7 @@
             {/snippet}
           </SettingsRow>
         </div>
+        {#if !machine.pausable}
         <div class="appear" out:fade={{ duration: 150 }}>
           <SettingsRow label={t("settings-workshop-machine-idle-label")} id="settings-machine-idle" help={t("settings-workshop-machine-idle-help")}>
             <select id="settings-machine-idle" data-testid="machine-idle" aria-describedby="settings-machine-idle-help" value={appState.value?.settings.machineIdleMinutes ?? 5} onchange={(e) => api.dispatch({ type: "chooseMachineIdle", minutes: Number(e.currentTarget.value) as MachineIdleMinutes })}>
@@ -165,6 +166,7 @@
             </select>
           </SettingsRow>
         </div>
+        {/if}
       {/if}
     </div>
     {#if removable && machine}

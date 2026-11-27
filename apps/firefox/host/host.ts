@@ -2092,6 +2092,7 @@ const settings = createSettingsHandlers({
     status: machine.status,
     usage: machine.usage,
     remove: machine.remove,
+    pausable: machine.pausable,
     // A retry from Réglages: once installed, the workshop moves over as at AI start (in the background, it waits for Docker's to idle).
     install: async () => {
       await machine.install();

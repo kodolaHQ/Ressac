@@ -327,6 +327,15 @@ describe("Settings page", () => {
       expect(await idle()).toBe("30");
     });
 
+    it("pausable: no idle delay to choose", async () => {
+      await launch({ RESSAC_TEST_MACHINE: "stopped", RESSAC_TEST_MACHINE_PAUSABLE: "1" });
+      await openPage();
+      await go("workshop");
+      // The machine row has rendered (its usage line is in it): only then is the idle row's absence meaningful.
+      await shows("machine-usage", "1,8 Go sur le disque");
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="machine-idle"]')`)).toBe(false);
+    });
+
     it("unsupported, Docker stopped: today's Docker texts, no machine row", async () => {
       await launch({ RESSAC_TEST_MACHINE: "unsupported", FAKE_DOCKER_ABSENT: "1", RESSAC_TEST_DOCKER_KIND: "stopped" });
       await openPage();

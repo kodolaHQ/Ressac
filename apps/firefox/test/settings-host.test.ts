@@ -37,6 +37,7 @@ function setup(over: { state?: string; started?: string; exec?: (argv: string[])
       usage: async () => ({ memoryMB: 614, diskMB: 1843 }),
       install: vi.fn(async () => void calls.push("machine.install")),
       remove: vi.fn(async (r?: { force?: boolean }) => void calls.push(r?.force ? "machine.remove --force" : "machine.remove")),
+      pausable: vi.fn(() => false),
       waiting: vi.fn(() => false),
       switchNow: vi.fn(async () => void calls.push("machine.switchNow")),
     },
@@ -102,6 +103,9 @@ describe("settings host", () => {
     expect(calls).toEqual([]); // nothing waits: nothing done
     o.machine.waiting.mockReturnValue(true);
     expect(await h["settings.machine"]!({})).toEqual({ kind: "running", waiting: true });
+    o.machine.pausable.mockReturnValue(true);
+    expect(await h["settings.machine"]!({})).toEqual({ kind: "running", waiting: true, pausable: true });
+    o.machine.pausable.mockReturnValue(false);
     expect(await h["settings.machineSwitchNow"]!({})).toEqual({ ok: true });
     await vi.waitFor(() => expect(calls).toEqual(["stopApps", "machine.switchNow", "relaunch"]));
     o.machine.switchNow.mockRejectedValueOnce(new Error("docker stop: no"));
