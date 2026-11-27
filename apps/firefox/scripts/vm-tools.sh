@@ -76,7 +76,7 @@ build_vm_driver() {
   mkdir -p $out
   rm -f $bin.part
   # GOTOOLCHAIN=local: never fetch another Go; -mod=readonly: go.mod and go.sum are the whole truth.
-  (cd $src && GOTOOLCHAIN=local CGO_ENABLED=1 $cache/go-$go_version/bin/go build -mod=readonly -trimpath \
+  (cd $src && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 $cache/go-$go_version/bin/go build -mod=readonly -modcacherw -trimpath \
     -ldflags "-s -w -X main.version=2.3.0-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
   codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $out/lima-driver-ressac-vz.part || return 1
   # The .part keeps a cut build from ever leaving a half binary under the real name.

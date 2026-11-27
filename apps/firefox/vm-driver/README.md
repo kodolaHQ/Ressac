@@ -19,7 +19,7 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
 
 ## Every change
 
-- `vz/vz_driver_darwin.go`: `Info().Name` is `"ressac-vz"` instead of `"vz"`; a header line says the file is modified.
+- `vz/vz_driver_darwin.go`: `Info().Name` is `"ressac-vz"` instead of `"vz"`; its header line says so (`// Modified by Ressac: ...`).
 - `vz/version.go` (new): `DriverVersion`, set by `main` from `main.version` (`-X main.version=2.3.0-ressac-<source hash>`).
 
 ## Rebasing on a new Lima

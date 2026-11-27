@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Ressac: modified from Lima v2.3.0 pkg/driver/vz, see ../README.md for every change.
+// Modified by Ressac: Info().Name is "ressac-vz".
 
 package vz
 
