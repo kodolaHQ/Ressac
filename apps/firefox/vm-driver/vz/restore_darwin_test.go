@@ -5,9 +5,11 @@
 package vz
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCidataIID(t *testing.T) {
@@ -58,4 +60,30 @@ func TestBalloonHoldLetsGoOnce(t *testing.T) {
 	}
 	var none *balloonHold
 	none.deflateForSave(t.Context(), nil) // a cold boot holds nothing
+}
+
+func TestWaitBalloonEmpty(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	pages := []string{"nr_balloon_pages 5\n", "nr_balloon_pages 0\n"}
+	n := 0
+	if got := waitBalloonEmpty(t.Context(), limit, func(context.Context) ([]byte, error) {
+		n++
+		return []byte(pages[min(n-1, 1)]), nil
+	}); got != "empty" || n != 2 {
+		t.Fatalf("got %s after %d reads", got, n)
+	}
+	if got := waitBalloonEmpty(t.Context(), limit, func(context.Context) ([]byte, error) { return []byte("nr_free_pages 1\n"), nil }); got != "unknown" {
+		t.Fatalf("no line: got %s", got)
+	}
+	// A guest whose ssh hangs: the limit holds even though each call would wait on its own.
+	t0 := time.Now()
+	hang := func(c context.Context) ([]byte, error) { <-c.Done(); return nil, c.Err() }
+	if got := waitBalloonEmpty(t.Context(), limit, hang); got != "timeout" || time.Since(t0) > 2*limit {
+		t.Fatalf("hung guest: got %s after %s", got, time.Since(t0))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := waitBalloonEmpty(ctx, limit, hang); got != "cancelled" {
+		t.Fatalf("cancelled: got %s", got)
+	}
 }

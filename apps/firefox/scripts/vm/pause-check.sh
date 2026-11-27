@@ -218,17 +218,19 @@ start
 # restore inflates afresh (a state saved inflated used to restore with the whole guest RAM charged, every other time).
 g "sudo podman run -d --rm --name pc-node --entrypoint node ressac-workshop:1 -e 'const b=Buffer.alloc(300<<20,1);setInterval(()=>b[0]++,1000)' >/dev/null"
 sleep 3
-cycles=()
+cycles=() restored=0
 for c in 1 2 3; do
-  save; s1=$stopwall
+  tickpid=$(tick); save; s1=$stopwall
   start
+  # Only a restore counts: the tick loop started before the save must still run.
+  [[ $startrc == 0 ]] && ticking && restored=$((restored + 1))
   sleep 10 # the balloon inflates within a few seconds of the restore
   n=($(memnums))
   info "11 restore $c: stop with save ${s1} s ($(driverlog 'saved the machine state' | sed 's/.*msg="//; s/"$//')), start ${startwall} s, phys_footprint $n[1] MB, dirty $n[2] MB"
   cycles+=("$n[1] $n[2]")
 done
 same=$(print -l $cycles | awk 'NR == 1 { p = $1; d = $2 } { if ($1 > p * 1.1 || $1 < p * 0.9 || $2 > d * 1.1 || $2 < d * 0.9) bad = 1 } END { print (NR == 3 && !bad) ? "yes" : "no" }')
-[[ $same == yes ]] && ok "11 three restores in a row within 10 % (phys_footprint, dirty)" || fail "11 restores differ: $(print -l $cycles | tr '\n' ';')"
+[[ $same == yes && $restored == 3 ]] && ok "11 three restores in a row within 10 % (phys_footprint, dirty)" || fail "11 restores ${restored}/3, figures: $(print -l $cycles | tr '\n' ';')"
 
 print "$fails failed (logs copied to $keep at exit)"
 (( fails == 0 ))

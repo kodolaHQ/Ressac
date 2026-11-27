@@ -157,23 +157,37 @@ func (h *balloonHold) deflateForSave(ctx context.Context, inst *limatype.Instanc
 		return
 	}
 	h.once.Do(func() { close(h.stop) })
-	if !h.letGo() {
-		return
-	}
+	h.letGo() // already let go by the watcher: still wait for the guest to finish deflating
+	waitBalloonEmpty(ctx, 3*time.Second, func(c context.Context) ([]byte, error) { return guestSSH(c, inst, "cat /proc/vmstat") })
+}
+
+// waitBalloonEmpty polls the guest's /proc/vmstat until nr_balloon_pages is 0, for at most limit in all (a hung guest
+// must not hold the stop). It returns how it ended: "empty", "unknown" (no such line: nothing to wait on), "timeout"
+// or "cancelled" (the caller's context, silently).
+func waitBalloonEmpty(ctx context.Context, limit time.Duration, vmstat func(context.Context) ([]byte, error)) string {
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	t0 := time.Now()
 	pages, read := uint64(0), false
-	for time.Since(t0) < 3*time.Second {
-		if out, err := guestSSH(ctx, inst, "cat /proc/vmstat"); err == nil {
-			if pages, read = balloonPages(out); read && pages == 0 {
+	for {
+		if out, err := vmstat(cctx); err == nil {
+			if pages, read = balloonPages(out); !read {
+				logrus.Info("vz: the guest reports no balloon pages, saving without waiting")
+				return "unknown"
+			}
+			if pages == 0 {
 				logrus.Infof("vz: balloon emptied for the save in %s", time.Since(t0).Round(time.Millisecond))
-				return
+				return "empty"
 			}
 		}
-		if !sleepCtx(ctx, 100*time.Millisecond) {
-			return
+		if !sleepCtx(cctx, 100*time.Millisecond) || cctx.Err() != nil {
+			if ctx.Err() != nil {
+				return "cancelled"
+			}
+			logrus.Warnf("vz: balloon not empty after %s (%d pages, read %t), saving anyway", time.Since(t0).Round(time.Millisecond), pages, read)
+			return "timeout"
 		}
 	}
-	logrus.Warnf("vz: balloon not empty after %s (%d pages, read %t), saving anyway", time.Since(t0).Round(time.Millisecond), pages, read)
 }
 
 // watchRestoredGuest marks the restored guest ready, or stops it so that limactl start fails in seconds (Ressac then
