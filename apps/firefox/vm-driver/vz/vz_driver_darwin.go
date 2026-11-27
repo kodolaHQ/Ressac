@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Modified by Ressac: Info().Name is "ressac-vz".
+// Modified by Ressac: Info().Name is "ressac-vz"; Stop saves the VM when Ressac asked for it.
 
 package vz
 
@@ -539,8 +539,20 @@ func (l *LimaVzDriver) requestStopViaSSH(ctx context.Context) error {
 const gracefulStopTimeout = 30 * time.Second
 
 func (l *LimaVzDriver) Stop(ctx context.Context) error {
-	logrus.Info("Shutting down VZ")
 	defer l.removePIDFile()
+	// Ressac: save instead of shutting down when asked (state.go); any failure falls back to the shutdown below.
+	if SaveRequested(l.Instance.Dir) {
+		err := saveVM(l.machine.VirtualMachine, l.Instance.Dir)
+		if err == nil {
+			return nil
+		}
+		logrus.WithError(err).Warn("vz: save failed, shutting down instead")
+		// A VM VZ already ended (state Error: its disk hit a full Mac disk while it ran) has nothing to shut down.
+		if l.Idle() {
+			return nil
+		}
+	}
+	logrus.Info("Shutting down VZ")
 
 	requested := false
 	if l.machine.CanRequestStop() {

@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: Copyright The Lima Authors
 // SPDX-License-Identifier: Apache-2.0
 
+// Modified by Ressac: startVM restores a saved state or cold boots (and ignores a stale Stopped notice),
+// attachDisks attaches the cidata copy.
+
 package vz
 
 import (
@@ -122,14 +125,48 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 		return nil, nil, nil, err
 	}
 
+	// Ressac: restore a saved state when it matches this machine exactly, else cold boot (state.go).
+	os.Remove(filepath.Join(inst.Dir, saveName))
+	statePath, reason := "", "no fingerprint"
+	restore := false
+	if fp, fpErr := CurrentFingerprint(inst.Dir); fpErr == nil {
+		statePath, _, restore, reason = Take(inst.Dir, fp)
+	} else {
+		Discard(inst.Dir)
+	}
+	if !restore {
+		logrus.Infof("vz: cold boot (%s)", reason)
+		// The guest keeps the cidata it booted with: limactl start rewrites cidata.iso at every start.
+		if err := copyFile(filepath.Join(inst.Dir, filenames.CIDataISO), filepath.Join(inst.Dir, cidataCopy)); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
 	retainedFDs := newRetainedFileDescriptors()
 	machine, err := createVM(ctx, inst, retainedFDs)
 	if err != nil {
+		Discard(inst.Dir)
 		retainedFDs.CloseAll()
 		return nil, nil, nil, err
 	}
 
-	err = machine.Start()
+	restored := false
+	if restore {
+		if err = restoreVM(machine, statePath); err == nil {
+			restored = true
+			memory, _ := units.RAMInBytes(*inst.Config.Memory)
+			shrinkBalloonAfterRestore(machine, uint64(memory))
+		} else {
+			logrus.WithError(err).Warn("vz: restore failed, cold boot instead")
+			// A cold boot reads this start's cidata (its instance id is what the host agent waits for); same file,
+			// rewritten in place under the attachment.
+			err = copyFile(filepath.Join(inst.Dir, filenames.CIDataISO), filepath.Join(inst.Dir, cidataCopy))
+		}
+		Discard(inst.Dir)
+	}
+	if err == nil && !restored {
+		err = machine.Start()
+	}
 	if err != nil {
 		retainedFDs.CloseAll()
 		return nil, nil, nil, err
@@ -137,6 +174,9 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 
 	wrapper := &virtualMachineWrapper{VirtualMachine: machine, stopped: false}
 	signals := newStartSignals()
+	if restored {
+		go markRestoredGuestReady(ctx, inst, signals.sshPortAccessible)
+	}
 
 	go func() {
 		// Handle errors via errCh and handle stop vm during context close
@@ -221,6 +261,10 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 						}
 					}()
 				case vz.VirtualMachineStateStopped:
+					// Ressac: a failed restore can leave a stale Stopped notice before the cold boot.
+					if machine.State() != vz.VirtualMachineStateStopped {
+						continue
+					}
 					logrus.Info("[VZ] - vm state change: stopped")
 					wrapper.mu.Lock()
 					wrapper.stopped = true
@@ -621,7 +665,7 @@ func validateDiskFormat(diskPath string) error {
 func attachDisks(ctx context.Context, inst *limatype.Instance, vmConfig *vz.VirtualMachineConfiguration, retainedFDs *retainedFileDescriptors) (retErr error) {
 	diskPath := filepath.Join(inst.Dir, filenames.Disk)
 	isoPath := filepath.Join(inst.Dir, filenames.ISO)
-	ciDataPath := filepath.Join(inst.Dir, filenames.CIDataISO)
+	ciDataPath := filepath.Join(inst.Dir, cidataCopy) // Ressac: the cold boot's copy (startVM)
 	var configurations []vz.StorageDeviceConfiguration
 
 	if osutil.FileExists(diskPath) {

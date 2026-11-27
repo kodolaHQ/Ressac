@@ -19,8 +19,25 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
 
 ## Every change
 
-- `vz/vz_driver_darwin.go`: `Info().Name` is `"ressac-vz"` instead of `"vz"`; its header line says so (`// Modified by Ressac: ...`).
+- `vz/vz_driver_darwin.go`: `Info().Name` is `"ressac-vz"` instead of `"vz"`. `Stop`: when `ressac-vz.save` exists,
+  `saveVM` and return; any save failure falls back to the stock shutdown (or returns at once when VZ already ended
+  the VM, as on a full disk).
+- `vz/vm_darwin.go`: `startVM` removes `ressac-vz.save`, then `Take`s a saved state matching the current fingerprint:
+  restore (`restoreVM`, balloon shrink, `markRestoredGuestReady`) or cold boot. A cold boot copies `cidata.iso` to
+  `ressac-vz.cidata.iso`; a failed restore rewrites that copy from `cidata.iso` and cold boots the same VM. The state
+  goroutine ignores a stale Stopped notice (state not Stopped any more). `attachDisks` attaches `ressac-vz.cidata.iso`
+  instead of `cidata.iso`.
 - `vz/version.go` (new): `DriverVersion`, set by `main` from `main.version` (`-X main.version=2.3.0-ressac-<source hash>`).
+- `vz/state.go` (new): saved-state files, fingerprint, atomic commit, take-once.
+- `vz/save_restore_arm64.go` (new, adapted from the draft lima-vm/lima#2900): `saveVM` (pause, save to `.part`, stop,
+  commit), `restoreVM`, `shrinkBalloonAfterRestore` (target `max(memory/2, 768 MiB)` for 10 s, then `memory`).
+  `vz/save_restore_other.go`: the same, failing, off Apple silicon.
+- `vz/restore_darwin.go` (new): `markRestoredGuestReady` writes this start's instance id (read from `cidata.iso`) into
+  `/run/lima-ssh-ready` and `/run/lima-boot-done` over ssh, which Lima's host agent waits for; `Idle`.
+- `main.go`: on SIGTERM with no VM running, exit at once. Lima 2.3.0's server otherwise waits on the open Start stream
+  and the host agent SIGKILLs the driver 10 s later (every `limactl stop` took 13 s instead of 3).
+
+`scripts/vm/pause-check.sh <image.raw>` checks all of this on a real machine (not run by CI).
 
 ## Rebasing on a new Lima
 
