@@ -1,11 +1,10 @@
-import type { PlanBlock, PlanPage } from "./plan.js";
+import { readReference, type PlanBlock, type PlanPage } from "./plan.js";
 
 // The fallback layout, without Gemma: a simple presentation of the results, made of built-in components.
 // It only references paths that exist and that the reference language can write; it passes validatePlan.
 
 type Dict = Record<string, unknown>;
 const isObject = (v: unknown): v is Dict => v !== null && typeof v === "object" && !Array.isArray(v);
-const WORD = /^[\p{L}\p{N}_]+$/u;
 const simple = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 const IMAGE = /\.(?:jpe?g|png|webp|gif)(?:\?[^\s]*)?$/i;
 const IMAGE_NAMES = ["image", "photo", "vignette"];
@@ -24,7 +23,11 @@ const LABEL_MAX = 60;
 
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 const block = (component: string, props: Record<string, unknown>): PlanBlock => ({ component: component, props });
-const keyValid = (k: string) => WORD.test(k);
+/** A key the reference language writes as itself: one path segment, no operation (« -3 » reads as a number, not a key). */
+const keyValid = (k: string) => {
+  const r = readReference(k);
+  return !("error" in r) && r.ops.length === 0 && r.path === k;
+};
 const byName = (fieldList: string[], names: string[]) => fieldList.find((c) => names.includes(c.toLowerCase()));
 
 /** A key as a label: camelCase and snake_case split, first letter capitalized, acronyms kept (« viewCount » → « View count »). */

@@ -137,9 +137,10 @@ describe("fallbackLayout", () => {
 
 describe("fallback: never an empty page when there are results", () => {
   const cas: [string, unknown][] = [
-    ["clé non écrivable", { "clé-x": 1 }],
-    ["liste sous une clé non écrivable", { "a-b": [{ "x-y": 1 }] }],
-    ["objets de liste sans champ simple écrivable", [{ "x-y": 1 }, { "z-w": "t" }]],
+    ["clé non écrivable", { "clé x": 1 }],
+    ["liste sous une clé non écrivable", { "a b": [{ "x y": 1 }] }],
+    ["objets de liste sans champ simple écrivable", [{ "x y": 1 }, { "z/w": "t" }]],
+    ["clé à tiret (un id de widget)", { "actus-tech": [{ "titre-court": "x" }], "-3": 1 }],
     ["imbrication profonde", { a: { b: { c: 1 } } }],
     ["liste de listes", [[1, 2], [3]]],
   ];

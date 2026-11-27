@@ -29,7 +29,8 @@ type Token =
   | { t: "text"; v: string }
   | { t: "sym"; v: "(" | ")" | "," | "." | "$" | "=" | "~" | ">" | "<" };
 
-const WORD = /^[\p{L}\p{N}_]+$/u;
+// The hyphen: widget, site and action ids (`actus-tech`) are keys of the results.
+const WORD = /^[\p{L}\p{N}_-]+$/u;
 
 function split(text: string): Token[] | string {
   const tokens: Token[] = [];
@@ -45,7 +46,7 @@ function split(text: string): Token[] | string {
       i = end + 1;
       continue;
     }
-    const count = /^-?\d+(?:\.\d+)?(?![\p{L}\p{N}_])/u.exec(text.slice(i));
+    const count = /^-?\d+(?:\.\d+)?(?![\p{L}\p{N}_-])/u.exec(text.slice(i));
     if (count) { tokens.push({ t: "number", v: Number(count[0]) }); i += count[0].length; continue; }
     let j = i;
     while (j < text.length && WORD.test(text[j]!)) j++;

@@ -103,9 +103,25 @@ test("10,000-character text refused", () => {
 });
 test("syntaxe invalide", () => {
   for (const t of ["", "a.", ".a", "a b", "count(", "count(t", "count(t))", "inconnue(t)", "keep(t)", "sort(t)", "filter(t, x)", "filter(t, x = )",
-    'filter(t, x = "ab)', "group(t)", "count(t, x)", "sort(t, x, asc)", "$.a", "a..b", "a-b", "sort(t, a.)"]) {
+    'filter(t, x = "ab)', "group(t)", "count(t, x)", "sort(t, x, asc)", "$.a", "a..b", "a b-", "sort(t, a.)", "a/b", "a[0]", "a\\b"]) {
     expect(readReference(t), t).toHaveProperty("error");
   }
+});
+test("keys the product writes: hyphen, digits, underscore, accents", () => {
+  const r = { "actus-tech": { items: [1, 2] }, "2024-11": 3, "123abc": 4, "a_b": 5, "été-2": 6, "1": 7 };
+  expect(val("count(actus-tech.items)", r)).toEqual({ value: 2 });
+  expect(val("2024-11", r)).toEqual({ value: 3 });
+  expect(val("123abc", r)).toEqual({ value: 4 });
+  expect(val("a_b", r)).toEqual({ value: 5 });
+  expect(val("été-2", r)).toEqual({ value: 6 });
+  expect(val("1", r)).toEqual({ value: 7 });
+  expect(readReference("filter(t, d = 2024-01-01)")).toEqual({ path: "t", ops: [{ op: "filter", field: "d", comparison: "=", value: "2024-01-01" }] });
+  expect(readReference("filter(t, n > -3)")).toEqual({ path: "t", ops: [{ op: "filter", field: "n", comparison: ">", value: -3 }] });
+});
+test("prototype keys read nothing unless own", () => {
+  expect(val("constructor", {})).toEqual({ error: "chemin absent : constructor" });
+  expect(val("__proto__", {})).toEqual({ error: "chemin absent : __proto__" });
+  expect(val("a.constructor.name", { a: {} })).toEqual({ error: "chemin absent : a.constructor.name" });
 });
 test("the read ref: ops from the inside out", () => {
   expect(readReference('keep(sort(a.b, k, "desc"), 3)')).toEqual({
