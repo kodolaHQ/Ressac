@@ -8,7 +8,8 @@ import { click, pressKeys, typeText, waitUi } from "./ui";
 
 // An idle discussion does not hold the machine (spec § 4): the fake machine (RESSAC_TEST_MACHINE_IDLE_MS) polls the host's
 // machineBusy, runs beforePause (idle chat engines close) and logs `pause` once idle that long. The fake Claude (see
-// agent-chat.e2e.ts) logs its argv and pid to fake-chat-claude.jsonl; « Bonjour » holds until fake-chat-go.
+// agent-chat.e2e.ts) logs its argv and pid to fake-chat-claude.jsonl; « Bonjour » holds until fake-chat-go. Pausable
+// (RESSAC_TEST_MACHINE_PAUSABLE): typing pre-warms only where the machine pauses.
 const IDLE_MS = 3000;
 
 let w: LaunchedRessac | undefined;
@@ -20,7 +21,8 @@ afterEach(async () => {
 
 const root = () => join(w!.dataDir, "workspace");
 const read = (f: string) => (existsSync(join(root(), f)) ? readFileSync(join(root(), f), "utf8") : "");
-const pauses = () => read("fake-machine-calls.log").split("\n").filter((l) => l === "pause").length;
+const calls = (line: string) => read("fake-machine-calls.log").split("\n").filter((l) => l === line).length;
+const pauses = () => calls("pause");
 type Line = { argv?: string[]; pid?: number };
 /** Each engine start: its argv and pid. */
 const launches = (): Line[] => read("fake-chat-claude.jsonl").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Line).filter((l) => l.argv);
@@ -38,7 +40,7 @@ const alive = (pid: number) => {
 };
 
 async function launch(env: Record<string, string> = {}): Promise<void> {
-  w = await launchRessac({ agentView: "chat", writer: "claude", env: { RESSAC_TEST_MACHINE: "running", RESSAC_TEST_MACHINE_IDLE_MS: String(IDLE_MS), ...env } });
+  w = await launchRessac({ agentView: "chat", writer: "claude", env: { RESSAC_TEST_MACHINE: "running", RESSAC_TEST_MACHINE_PAUSABLE: "1", RESSAC_TEST_MACHINE_IDLE_MS: String(IDLE_MS), ...env } });
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
@@ -59,20 +61,22 @@ const answers = (text: string) => waitAgent<number>("return [...doc.querySelecto
 const answered = (text: string, count: number) =>
   waitAgent("return [...doc.querySelectorAll('[data-testid=\"chat-agent\"]')].filter((e) => e.textContent.includes(arguments[0])).length === arguments[1]", [text, count]);
 
-/** « salut » answered, then the pause that follows (the turn's end restarted the idle clock: any earlier pause is counted). */
+/**
+ * « salut » answered, then the pause that follows: the answering engine's process ended. Counted from before the send: an
+ * idle pause may land any time after the answer, and an earlier one (the discussion open, unused) ended another engine.
+ */
 async function answeredThenPaused(): Promise<Line> {
+  const n = pauses();
   await send("salut");
   await answered("Bien reçu.", 1);
   const engine = launches().at(-1)!;
-  const n = pauses();
-  await expect.poll(pauses, { timeout: 15_000 }).toBe(n + 1);
+  await expect.poll(() => pauses() > n && !alive(engine.pid!), { timeout: 15_000 }).toBe(true);
   return engine;
 }
 
 it("an answered discussion does not hold the machine: it pauses, the engine process ended, the next message resumes the same conversation", async () => {
   await launch();
   const engine = await answeredThenPaused();
-  await expect.poll(() => alive(engine.pid!), { timeout: 15_000 }).toBe(false);
   const before = launches().length;
   await send("encore");
   await answered("Bien reçu.", 2);
@@ -104,10 +108,17 @@ it("typing pre-warms a paused discussion", async () => {
   expect(await answers("Bien reçu.")).toBe(1); // nothing sent yet
 });
 
-it("sending during the pause loses nothing", async () => {
-  // The fake's `pause` note takes 1.5 s after its line: the send lands while the pause is still running.
-  await launch({ RESSAC_TEST_MACHINE_DELAY_MS: "1500" });
-  await answeredThenPaused();
-  await send("encore");
-  await answered("Bien reçu.", 2);
+it("a message sent while a pause is on its way keeps its turn: the pause is cancelled", async () => {
+  // The fake holds its first pause between the busy check and beforePause (`pausing`), until fake-machine-calls.log.go.
+  await launch({ RESSAC_TEST_MACHINE_HOLD_PAUSE: "1" });
+  await expect.poll(() => calls("pausing") === 1 && launches().length === 1, { timeout: 20_000 }).toBe(true);
+  // To the live idle discussion: a prompt, no wake. « Bonjour » holds its turn (until fake-chat-go) across the release.
+  await send("Bonjour");
+  await waitAgent("return doc.querySelector('[data-testid=\"chat-streaming\"]')?.textContent.includes('Bonjour,')");
+  writeFileSync(join(root(), "fake-machine-calls.log.go"), "");
+  await expect.poll(() => calls("pause cancelled"), { timeout: 15_000 }).toBe(1);
+  expect(pauses()).toBe(0);
+  writeFileSync(join(root(), "fake-chat-go"), "");
+  await answered("Bonjour, Camille.", 1);
+  expect(launches()).toHaveLength(1); // the same engine answered
 });

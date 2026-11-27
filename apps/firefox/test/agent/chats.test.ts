@@ -816,3 +816,19 @@ test("warm resumes a paused discussion once and leaves a live one alone", async 
   expect(opens[1]!.o.resumeId).toBe(opens[0]!.conv.engineSessionId);
   chats.warm("unknown");
 });
+
+test("messages kept by a failed open (signed out, error) do not hold the machine", async () => {
+  const { chats, opens, state } = prepare(false);
+  const a = await chats.create("w1", opts);
+  opens[0]!.reject(new SignedOutError());
+  await tick();
+  chats.prompt(a.summary.id, "un", "un"); // signed out: kept, never sent on its own
+  expect(state(a.summary.id)).toBe("signed-out");
+  expect(chats.busy()).toBe(false);
+  const b = await chats.create("w1", opts);
+  opens[1]!.reject(new Error("machine stopped"));
+  await tick();
+  chats.prompt(b.summary.id, "deux", "deux");
+  expect(state(b.summary.id)).toBe("error");
+  expect(chats.busy()).toBe(false);
+});

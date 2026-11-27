@@ -239,10 +239,14 @@ const engineFolder = process.env.RESSAC_KERNEL_RESOURCES ? engineCopy(join(DEFAU
 // not one (it closes before a pause, beforePause). Every name is read at poll time, after the module set them up.
 const machineBusy = async () => chats.busy() || sessions.live() || logins.active() || (await workshop.busy(machine, { agentSessions: false }));
 // Inside the machine's serial chain: closing a chat engine stops its process (podman exec) and never wakes the machine.
-const beforePause = () => chats.pauseIdle();
+// A message sent since the poll's busy check (to a live discussion: no wake) keeps its turn: the pause is cancelled.
+const beforePause = async () => {
+  await chats.pauseIdle();
+  return !(chats.busy() || sessions.live() || logins.active());
+};
 const fakeIdleMs = Number(process.env.RESSAC_TEST_MACHINE_IDLE_MS) || 0;
 const machine: ReturnType<typeof createMachine> = testMachine
-  ? fakeMachine(testMachine, join(root, "fake-machine-calls.log"), Number(process.env.RESSAC_TEST_MACHINE_DELAY_MS) || 0, fakeIdleMs ? { busy: machineBusy, beforePause, idleMs: fakeIdleMs } : {})
+  ? fakeMachine(testMachine, join(root, "fake-machine-calls.log"), Number(process.env.RESSAC_TEST_MACHINE_DELAY_MS) || 0, fakeIdleMs ? { busy: machineBusy, beforePause, idleMs: fakeIdleMs, holdPause: process.env.RESSAC_TEST_MACHINE_HOLD_PAUSE === "1" } : {})
   : createMachine({
       ...vmTools,
       engine: engineFolder,
@@ -1797,8 +1801,8 @@ const rpc = createRpc({
     // Chips while typing: masked with the discussion's table (the labels it issues are the ones the send gives); never typed, never sent.
     "chat.preview": (p: { window?: unknown; text?: unknown }) => {
       const chat = activeChat(p?.window);
-      // Typing pre-warms a paused discussion: its engine (and the machine) resume ahead of the send.
-      if (chat) chats.warm(chat.id);
+      // Typing pre-warms a paused discussion where the machine pauses: its engine (and the machine) resume ahead of the send.
+      if (chat && machine.pausable()) chats.warm(chat.id);
       const session = chat && chats.sessionIdOf(chat.id);
       if (!session || !kernel || typeof p?.text !== "string" || p.text.length > DRAFT_MAX) return null;
       try {

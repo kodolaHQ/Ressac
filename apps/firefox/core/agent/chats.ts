@@ -192,9 +192,13 @@ export class Chats {
     await Promise.all([...this.entries.values()].filter(idle).map((e) => this.close(e)));
   }
 
-  /** The machine is in use: a turn runs, a message waits or a discussion opens (`starting` stays set after its open, `opening` does not). */
+  /**
+   * The machine is in use: a turn runs, a message waits to be sent or a discussion opens (`starting` stays set after its
+   * open, `opening` does not). Messages kept by a failed open (error, signed out) or a pause wait for the user: they hold nothing.
+   */
   busy(): boolean {
-    return [...this.entries.values()].some((e) => e.turn || e.pending.length > 0 || !!e.opening);
+    const waits = (e: Entry) => e.state !== "error" && e.state !== "signed-out" && e.state !== "paused";
+    return [...this.entries.values()].some((e) => e.turn || !!e.opening || (e.pending.length > 0 && waits(e)));
   }
 
   /** The user types in a paused discussion: it reopens ahead of the send (the machine resumes meanwhile). */

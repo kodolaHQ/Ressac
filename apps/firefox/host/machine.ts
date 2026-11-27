@@ -203,10 +203,11 @@ export function createMachine(o: {
   darwinMajor?: number;
   arch?: string;
   /**
-   * Runs before each pause (idle chat engines close): a wake meanwhile cancels the pause. It runs inside the serial chain:
-   * it must never await a machine operation (wake, stop, install, cancel, ensureStarted), or the chain deadlocks.
+   * Runs before each pause (idle chat engines close); false (still in use) or a wake meanwhile cancels the pause. It runs
+   * inside the serial chain: it must never await a machine operation (wake, stop, install, cancel, ensureStarted), or the
+   * chain deadlocks.
    */
-  beforePause?: () => Promise<void>;
+  beforePause?: () => Promise<boolean>;
 }) {
   const home = o.home ?? MACHINE_HOME;
   const run = o.run ?? createRunner(hostLocale);
@@ -514,8 +515,8 @@ export function createMachine(o: {
   /** Saves the machine (lima-driver-ressac-vz) instead of shutting it down; no fstrim. On failure the poll tries again. */
   async function pauseInner(): Promise<void> {
     const seen = wakes;
-    await o.beforePause?.();
-    if (wakes !== seen) return; // a wake during beforePause wins
+    const go = (await o.beforePause?.()) ?? true;
+    if (!go || wakes !== seen) return; // in use again, or a wake during beforePause: the poll tries later
     if ((await instance()) === "Running") {
       const request = join(dir, SAVE_REQUEST);
       await writeFile(request, "");
@@ -756,13 +757,15 @@ export function createMachine(o: {
  * `log`, and answer after `delayMs` (RESSAC_TEST_MACHINE_DELAY_MS). `absent:auto` installs at AI start (running after
  * `delayMs`); a retry on an error fails with its message, as the real one does. A removal leaves `<log>.removed`, as the real one
  * leaves its mark: absent and removed from then on (later launches included) until « Installer », which shows a download.
- * `o.idleMs`: a 200 ms poll pauses (logs `pause`) after that long with `busy()` false, as a pausable machine does.
+ * `o.idleMs`: a 200 ms poll pauses (logs `pause`) after that long with `busy()` false, as a pausable machine does; a
+ * cancelled one logs `pause cancelled`. `o.holdPause`: the first pause logs `pausing` and waits for `<log>.go` (the
+ * window between the busy check and beforePause that the real poll spends in workshop.busy and the serial chain).
  */
 export function fakeMachine(
   spec: string,
   log: string,
   delayMs = 0,
-  o: { busy?: () => Promise<boolean>; beforePause?: () => Promise<void>; idleMs?: number } = {},
+  o: { busy?: () => Promise<boolean>; beforePause?: () => Promise<boolean>; idleMs?: number; holdPause?: boolean } = {},
 ): ReturnType<typeof createMachine> {
   const [kind, extra] = spec.split(":") as [MachineStatus["kind"], string | undefined];
   const removedMark = `${log}.removed`;
@@ -791,8 +794,12 @@ export function fakeMachine(
           paused = false;
         } else if (!paused && Date.now() - since >= o.idleMs!) {
           const seen = wakes;
-          await o.beforePause?.();
-          if (wakes !== seen) return; // a wake during beforePause wins, as in the real pause
+          if (o.holdPause && !existsSync(`${log}.go`)) {
+            await appendFile(log, "pausing\n");
+            while (!existsSync(`${log}.go`)) await sleep(50);
+          }
+          const go = (await o.beforePause?.()) ?? true;
+          if (!go || wakes !== seen) return void (await appendFile(log, "pause cancelled\n")); // as in the real pause
           paused = true;
           await note("pause");
         }

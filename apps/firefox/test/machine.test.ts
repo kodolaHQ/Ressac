@@ -1001,6 +1001,7 @@ describe("pause (macOS 14+, driver present)", () => {
       beforePause: async () => {
         calls++;
         void m.wake("user");
+        return true;
       },
     });
     await m.wake("harvest");
@@ -1012,10 +1013,23 @@ describe("pause (macOS 14+, driver present)", () => {
     const v = world({ instance: { status: "Stopped" }, pausable: true });
     const order: string[] = [];
     const run: Runner = (cmd, args, x) => (args[0] === "stop" && order.push("stop"), v.run(cmd, args, x));
-    const n = machine(v, { run, beforePause: async () => void order.push("beforePause") });
+    const n = machine(v, { run, beforePause: async () => (order.push("beforePause"), true) });
     await n.wake("harvest");
     await vi.waitFor(() => expect(n.status().kind).toBe("stopped"));
     expect(order).toEqual(["beforePause", "stop"]);
+  });
+
+  it("beforePause answering in use (a message sent since the busy check) cancels the pause; the next quiet poll pauses", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    const seen: string[] = [];
+    const m: ReturnType<typeof machine> = machine(w, {
+      // The second call sees what the first refusal left: still running, never stopped.
+      beforePause: async () => (seen.push(`${m.status().kind} ${stops(w)}`), seen.length > 1),
+    });
+    await m.wake("harvest");
+    await vi.waitFor(() => expect(m.status().kind).toBe("stopped"));
+    expect(seen).toEqual(["running 0", "running 0"]);
+    expect(w.s.saveSeen).toEqual([true]);
   });
 
   it("relieve pauses; close, cancel and remove stop without a request", async () => {
