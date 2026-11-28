@@ -169,6 +169,25 @@ describe("Votre journée, with seven widgets", () => {
     await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE]);
   });
 
+  it("a widget display gets the kit: transparent body, Geist", async () => {
+    const folder = WIDGET_FOLDER(dataDir, "matchs");
+    await writeFile(path.join(folder, "display.html"), `<!doctype html><meta charset="utf-8"><h1 class="r-title" id="t">Titre</h1><p class="r-body" id="b">Texte</p>`);
+    try {
+      await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "France – Japon" });
+      const frame = '[data-testid="journee-detail"] browser';
+      const css = (expr: string) => inFrame<string>(m, frame, expr).catch(() => "");
+      await expect.poll(() => css(`document.getElementById("t") ? getComputedStyle(document.body).backgroundColor : ""`)).toBe("rgba(0, 0, 0, 0)");
+      expect(await css(`getComputedStyle(document.getElementById("t")).fontFamily`)).toMatch(/^"?Funnel Display/);
+      expect(await css(`getComputedStyle(document.getElementById("b")).fontFamily`)).toMatch(/Geist/);
+      // The frame follows the browser's colour scheme.
+      expect(await css(`String(matchMedia("(prefers-color-scheme: dark)").matches)`)).toBe(await inUi<string>(m, `return String(ui.matchMedia("(prefers-color-scheme: dark)").matches);`));
+    } finally {
+      // Back out of the detail so the next test starts on the tile.
+      await click(m, '[data-testid="journee-back"]').catch(() => {});
+      await writeFixture(dataDir, "matchs");
+    }
+  });
+
   it("Esc from the detail gives the focus back to the item that opened it", async () => {
     await inUi(m, `ui.focus();`);
     await waitUi(m, `return Services.focus.focusedWindow === ui;`);
