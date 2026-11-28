@@ -1,0 +1,63 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "vitest";
+import { dispatch, waitReady } from "./firefox";
+import { HOME_NOW, SEVEN, writeFixture, writeLayout, writeTile } from "./journee";
+import { launchRessac } from "./launch";
+import type { Marionette } from "./marionette";
+import { click, waitUi } from "./ui";
+
+/**
+ * « Votre journée » with the seven fixtures, to compare with the mockups: today, tomorrow, the week, a detail and the
+ * narrow list. Run by hand only: RESSAC_JOURNEE_SHOTS=1 (RESSAC_JOURNEE_SHOTS_DIR, default dist/journee-shots/).
+ */
+const OUT = process.env.RESSAC_JOURNEE_SHOTS_DIR ?? path.resolve(import.meta.dirname, "../dist/journee-shots");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function shoot(m: Marionette, name: string): Promise<void> {
+  // Pictures, not checks: the arriving view's spring has settled.
+  await sleep(900);
+  const png = (await m.command<{ value: string }>("WebDriver:TakeScreenshot", { full: false, hash: false })).value;
+  writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(png, "base64"));
+}
+
+describe.skipIf(!process.env.RESSAC_JOURNEE_SHOTS)("Votre journée shots", () => {
+  it("captures the periods, a detail and the narrow list", { timeout: 300_000 }, async () => {
+    mkdirSync(OUT, { recursive: true });
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-shots-"));
+    await writeTile(dataDir);
+    for (const id of SEVEN) await writeFixture(dataDir, id);
+    await writeLayout(dataDir, SEVEN, { w: 1000, h: 720 });
+    const w = await launchRessac({ dataDir, width: 1440, height: 1000, prefs: { "ui.prefersReducedMotion": 0 }, env: { RESSAC_TEST_HOME_NOW: HOME_NOW } });
+    try {
+      const m = w.marionette;
+      await m.setContext("chrome");
+      await waitReady(m);
+      // No hint card above the home.
+      await dispatch(m, { type: "setHintsEnabled", enabled: false });
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-timeline"]');`, [], 15_000);
+      await shoot(m, "aujourdhui");
+      await click(m, '[data-testid="journee-tab-tomorrow"]');
+      await waitUi(m, `return doc.querySelector('[data-testid="journee-tab-tomorrow"]').getAttribute("aria-selected") === "true";`, [], 15_000);
+      await shoot(m, "demain");
+      await click(m, '[data-testid="journee-tab-week"]');
+      await waitUi(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]').length === 7;`, [], 15_000);
+      await shoot(m, "semaine");
+      await click(m, '[data-testid="journee-tab-today"]');
+      // The week fades out over today: its title must be gone before today's is pressed.
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-timeline"]') && doc.querySelectorAll('[data-testid="journee-title"]').length === 1;`, [], 15_000);
+      await click(m, '[data-testid="journee-title"] button');
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"] browser');`, [], 15_000);
+      await shoot(m, "detail");
+      await click(m, '[data-testid="journee-back"]');
+      await writeLayout(dataDir, SEVEN, { w: 450, h: 720 });
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-list"]');`, [], 15_000);
+      await shoot(m, "etroite");
+    } finally {
+      await w.close();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});

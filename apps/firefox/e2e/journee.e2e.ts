@@ -1,0 +1,282 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { dispatch, state, waitReady } from "./firefox";
+import { FIXTURES, HOME_NOW, SEVEN, WIDGET_DATA, WIDGET_FOLDER, resetHome, texts, tileText, writeFixture, writeLayout, writeTile } from "./journee";
+import { launchRessac, type LaunchedRessac } from "./launch";
+import type { Marionette } from "./marionette";
+import { click, inFrame, inUi, pressKeys, waitUi } from "./ui";
+
+// « Votre journée », the built-in home tile, on a fixed clock (Saturday 28 November 2026, 07:40): empty, one source, the
+// seven fixtures (title, line of hours, reads, later), the data turning to « Non », an invalid summary, the detail and the
+// way back, the periods, the narrow list, the pin, its links and « Montrer les données à l'agent ».
+
+const TODAY_TITLE = "Ça mord à Andernos, entre 7h et 9h.";
+const OPTIONS = (id: string) => `[data-testid="widget-${id}"] button[aria-label="Options du widget"]`;
+
+async function launch(dataDir: string): Promise<LaunchedRessac> {
+  const w = await launchRessac({ dataDir, width: 1440, height: 1000, env: { RESSAC_TEST_HOME_NOW: HOME_NOW } });
+  await w.marionette.setContext("chrome");
+  await waitReady(w.marionette);
+  return w;
+}
+
+describe("Votre journée, on a home without sources", () => {
+  let dataDir: string;
+  let w: LaunchedRessac;
+  let m: Marionette;
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-vide-"));
+    await writeTile(dataDir);
+    await writeLayout(dataDir, []);
+    w = await launch(dataDir);
+    m = w.marionette;
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("empty tile shows the hint", async () => {
+    await rm(WIDGET_FOLDER(dataDir, "peche"), { recursive: true, force: true });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-empty"]') && !doc.querySelector('[data-testid="widget-peche"]');`, [], 15_000);
+    expect(await inUi(m, `return doc.querySelector('[data-testid="journee-empty"]').textContent;`)).toBe("Demandez à l'agent d'ajouter un widget à Votre journée.");
+    expect(await inUi(m, `return doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-title"]').textContent;`)).toBe("Votre journée");
+  });
+
+  it("one widget with a verdict fills the title", async () => {
+    await writeFixture(dataDir, "peche");
+    try {
+      await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent.includes(arguments[0]);`, [TODAY_TITLE], 15_000);
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="journee-empty"]');`)).toBe(false);
+      // The verdict's tone is on the clause after the first comma.
+      expect(await inUi(m, `return doc.querySelector('[data-testid="journee-title"] .tone-bon')?.textContent;`)).toBe(" entre 7h et 9h.");
+    } finally {
+      await rm(WIDGET_FOLDER(dataDir, "peche"), { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Votre journée, with seven widgets", () => {
+  let dataDir: string;
+  let w: LaunchedRessac;
+  let m: Marionette;
+
+  const tabSelected = (p: string) => waitUi(m, `return doc.querySelector('[data-testid="journee-tab-' + arguments[0] + '"]')?.getAttribute("aria-selected") === "true";`, [p], 15_000);
+  /** Tabs opened by a link (an essential keeps its own). */
+  const openedUrls = async () => Object.values((await state(m)).tabs).filter((o) => !o.link).map((o) => o.url);
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-"));
+    await writeTile(dataDir);
+    for (const id of SEVEN) await writeFixture(dataDir, id);
+    await writeLayout(dataDir, SEVEN);
+    w = await launch(dataDir);
+    m = w.marionette;
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  // Every test starts on the seeded home: today, unpinned, wide, the fishing data on its example, no detail open.
+  beforeEach(async () => {
+    await resetHome(dataDir, SEVEN);
+    await waitUi(
+      m,
+      `const t = doc.querySelector('[data-testid="journee"]');
+       return !!t && !t.querySelector('[data-testid="journee-detail"]') && !!t.querySelector('[data-testid="journee-timeline"]')
+         && t.querySelector('[data-testid="journee-tab-today"]')?.getAttribute("aria-selected") === "true"
+         && t.querySelectorAll('[data-testid="journee-title"]').length === 1 && t.querySelector('[data-testid="journee-title"]').textContent === arguments[0];`,
+      [TODAY_TITLE],
+      15_000,
+    );
+  });
+
+  it("seven widgets: title, timeline items, reads, later", async () => {
+    expect(await texts(m, '[data-testid="journee-title"]')).toEqual([TODAY_TITLE]);
+    // The other verdict of the day, and the day's figures in home order.
+    const summary = await inUi<string>(m, `return doc.querySelector('[data-testid="journee"] .summary').textContent;`);
+    expect(summary).toContain("France – Japon à 21h10.");
+    expect(summary).toContain("71/100 pêche · 6°C maintenant · 11° max · 4° min.");
+    // Today's moments on the line of hours, by start; tomorrow's are « Plus tard ».
+    const moments = await texts(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]');
+    expect(moments).toHaveLength(2);
+    expect(moments[0]).toContain("Coup du matin à Andernos");
+    expect(moments[0]).toContain("Pêche");
+    expect(moments[1]).toContain("France – Japon");
+    expect(moments[1]).toContain("TF1");
+    expect(await inUi(m, `return !!doc.querySelector('[data-testid="journee-timeline"] .curve');`), "the weather's curve").toBe(true);
+    // « Pour le café »: three tech news with their site's name, two dev posts with their host name.
+    const reads = await texts(m, '[data-testid="journee-read"]');
+    expect(reads).toHaveLength(5);
+    expect(reads[0]).toBe("Un navigateur qui range ses onglets tout seulLe Journal du Code");
+    expect(reads.join("|")).not.toContain("Quatrième article");
+    expect(reads[3]).toBe("Svelte 6 : ce qui change pour les runesdevfeed.exemple.invalid");
+    const later = await texts(m, '[data-testid="journee-later"]');
+    expect(later[0]).toBe("Demain · Coup du matin à Arcachon");
+    for (const l of ["Demain · France – Afrique du Sud", "Sortie de Firefox 161.0.2", "Toulouse – Leinster", "Sortie de Firefox 162", "Sortie de GTA VI"]) expect(later.join("|")).toContain(l);
+    // Each source keeps its own card below the tile.
+    expect(await inUi(m, `return [...doc.querySelectorAll('[data-testid="widget-title"]')].map((e) => e.textContent);`)).toEqual([
+      "Votre journée",
+      ...SEVEN.map((id) => FIXTURES[id]!.name),
+    ]);
+  });
+
+  it("verdict switches to sinon when the data says Non", async () => {
+    // « Mettre à jour maintenant »: the harvest writes data.json, whose today says « Non ».
+    await click(m, OPTIONS("peche"));
+    await click(m, '[role="menuitem"]', { text: "Mettre à jour maintenant" });
+    const data = path.join(WIDGET_DATA(dataDir, "peche"), "data.json");
+    await expect.poll(() => readFile(data, "utf8").then((t) => JSON.parse(t).jours[0].reponse, () => null), { timeout: 20_000 }).toBe("Non");
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === "Ça ne mord pas à Andernos, restez au chaud.";`, [], 15_000);
+    expect(await inUi(m, `return doc.querySelector('[data-testid="journee-title"] .tone-mauvais')?.textContent;`)).toBe(" restez au chaud.");
+    // Same layout: the line of hours, the reads, the later items are all still there; a « Non » day has no window.
+    expect(await texts(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]')).toHaveLength(1);
+    expect(await texts(m, '[data-testid="journee-read"]')).toHaveLength(5);
+  });
+
+  it("invalid resume: the tile still renders the others", async () => {
+    await writeFixture(dataDir, "casse", { name: "Cassé", example: { jours: [] }, resume: '{ "verdict": { "elements": "jours" } }' });
+    try {
+      const badge = await waitUi<string>(m, `return doc.querySelector('[data-testid="widget-casse"] [data-testid="resume-error"]')?.textContent ?? "";`, [], 15_000);
+      expect(badge).toContain("Ignoré par Votre journée");
+      expect(await texts(m, '[data-testid="journee-title"]')).toEqual([TODAY_TITLE]);
+      expect(await texts(m, '[data-testid="journee-read"]')).toHaveLength(5);
+      expect(await texts(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]')).toHaveLength(2);
+    } finally {
+      await rm(WIDGET_FOLDER(dataDir, "casse"), { recursive: true, force: true });
+    }
+  });
+
+  it("click an item opens the widget detail, back returns", async () => {
+    await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "France – Japon" });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"]') && !doc.querySelector('[data-testid="journee-title"]');`);
+    // The source's own display, at the tile's place, told the clicked day.
+    const frame = '[data-testid="journee-detail"] browser';
+    await expect.poll(() => inFrame<string>(m, frame, `document.getElementById("day")?.textContent ?? ""`).catch(() => "")).toBe("2026-11-28");
+    expect(await inFrame<string>(m, frame, `document.getElementById("data").textContent`)).toContain("France – Japon");
+    await click(m, '[data-testid="journee-back"]');
+    await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE]);
+  });
+
+  it("Esc from the detail gives the focus back to the item that opened it", async () => {
+    await inUi(m, `ui.focus();`);
+    await waitUi(m, `return Services.focus.focusedWindow === ui;`);
+    const key = await inUi<string>(m, `return [...doc.querySelectorAll('[data-testid="journee-later"]')].find((e) => e.textContent.includes("France – Afrique du Sud")).dataset.key;`);
+    await click(m, '[data-testid="journee-later"]', { text: "France – Afrique du Sud" });
+    // The way back takes the keyboard when the detail opens.
+    await waitUi(m, `return doc.activeElement?.dataset.testid === "journee-back";`);
+    await pressKeys(m, "Escape");
+    await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && doc.activeElement?.dataset.key === arguments[0];`, [key]);
+    expect(key).toMatch(/^matchs:later:/);
+  });
+
+  it("Demain and Semaine tabs show the next day and 7 columns", async () => {
+    await click(m, '[data-testid="journee-tab-tomorrow"]');
+    await tabSelected("tomorrow");
+    await waitUi(m, `const t = doc.querySelectorAll('[data-testid="journee-title"]'); return t.length === 1 && t[0].textContent === "Ça mord à Arcachon, entre 8h et 10h.";`, [], 15_000);
+    expect(await tileText(m, "dimanche 29 novembre")).toContain("76/100 pêche · 12° max · 5° min.");
+    const moments = await texts(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]');
+    expect(moments.join("|")).toContain("France – Afrique du Sud");
+    expect(moments.join("|")).toContain("Coup du matin à Arcachon");
+
+    await click(m, '[data-testid="journee-tab-week"]');
+    await tabSelected("week");
+    // The leaving period fades out over the arriving one: wait until it is gone.
+    await waitUi(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]').length === 7 && doc.querySelectorAll('[data-testid="journee-title"]').length === 1;`, [], 15_000);
+    const title = await inUi<string>(m, `return doc.querySelector('[data-testid="journee-title"]').textContent;`);
+    expect(title).toContain("Votre semaine.");
+    expect(title).toContain("Meilleur jour pour pêche : aujourd'hui.");
+    const days = await inUi<string[]>(m, `return [...doc.querySelectorAll('[data-testid="journee-week-day"]')].map((e) => e.getAttribute("aria-label"));`);
+    expect(days).toEqual(["Aujourd'hui", "Demain", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"]);
+    const tuesday = await inUi<string>(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]')[3].textContent;`);
+    expect(tuesday).toContain("Ça ne mord pas à Arcachon, restez au chaud.");
+    expect(tuesday).toContain("Sortie de Firefox 161.0.2");
+    // Thursday: the weather has nothing for it, and says so.
+    expect(await inUi<string>(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]')[5].textContent;`)).toContain("météo");
+    const later = (await texts(m, '[data-testid="journee-later"]')).join("|");
+    expect(later).toContain("Toulouse – Leinster");
+    expect(later).toContain("Sortie de Firefox 162");
+  });
+
+  it("ArrowRight moves Aujourd'hui → Demain → Semaine", async () => {
+    await inUi(m, `ui.focus();`);
+    await waitUi(m, `return Services.focus.focusedWindow === ui;`);
+    await inUi(m, `doc.querySelector('[data-testid="journee-tab-today"]').focus();`);
+    await waitUi(m, `return doc.activeElement?.dataset.testid === "journee-tab-today";`);
+    await pressKeys(m, "ArrowRight");
+    await tabSelected("tomorrow");
+    await waitUi(m, `return doc.activeElement?.dataset.testid === "journee-tab-tomorrow";`);
+    await pressKeys(m, "ArrowRight");
+    await tabSelected("week");
+    await waitUi(m, `return doc.activeElement?.dataset.testid === "journee-tab-week" && doc.querySelectorAll('[data-testid="journee-week-day"]').length === 7;`);
+  });
+
+  it("a narrow tile shows the vertical list", async () => {
+    await writeLayout(dataDir, SEVEN, { w: 450, h: 630 });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-list"]') && !doc.querySelector('[data-testid="journee-timeline"]');`, [], 15_000);
+    expect(await inUi<number>(m, `return doc.querySelector('[data-testid="journee"]').clientWidth;`)).toBeLessThan(720);
+    const items = await texts(m, '[data-testid="journee-list"] [data-testid="journee-moment"]');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContain("Coup du matin à Andernos");
+    expect(items[1]).toContain("France – Japon");
+  });
+
+  it("pin keeps the title on the pinned widget", async () => {
+    await click(m, OPTIONS("journee"));
+    await click(m, '[role="menuitemradio"]', { text: "Matchs" });
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === "France – Japon à 21h10.";`, [], 15_000);
+    // The fishing verdict, which would win on its tone, goes to the summary.
+    expect(await inUi<string>(m, `return doc.querySelector('[data-testid="journee"] .summary').textContent;`)).toContain(TODAY_TITLE);
+    await expect.poll(() => readFile(path.join(WIDGET_DATA(dataDir, "journee"), "state.json"), "utf8").then((t) => JSON.parse(t).pinned, () => null)).toBe("matchs");
+    // Tomorrow too.
+    await click(m, '[data-testid="journee-tab-tomorrow"]');
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === "France – Afrique du Sud à 16h10.";`, [], 15_000);
+  });
+
+  it("Toujours en titre lists every widget with a verdict in the next 7 days", async () => {
+    await click(m, OPTIONS("journee"));
+    await waitUi(m, `return doc.querySelectorAll('[data-testid="widget-journee"] [role="menuitemradio"]').length > 0;`);
+    const choices = await inUi<string[]>(m, `return [...doc.querySelectorAll('[data-testid="widget-journee"] [role="menuitemradio"]')].map((e) => e.textContent.replace("✓", "").trim());`);
+    // Firefox's verdict is on Tuesday only: offered all the same.
+    expect(choices).toEqual(["Pêche", "Matchs", "Versions de Firefox", "Aucun"]);
+    expect(await inUi(m, `return [...doc.querySelectorAll('[data-testid="widget-journee"] [role="menuitemradio"]')].map((e) => e.getAttribute("aria-checked"));`)).toEqual(["false", "false", "false", "true"]);
+    await click(m, OPTIONS("journee"));
+    await waitUi(m, `return !doc.querySelector('[data-testid="widget-journee"] [role="menu"]');`);
+  });
+
+  it("a read link opens a tab; a forged link is refused", async () => {
+    const forged = "https://forge.exemple.invalid/x";
+    // The UI's own call, gesture included, with a link the tile never rendered: refused in the chrome.
+    await inUi(m, `ui.ressac.home.gesture("journee"); ui.ressac.home.open(arguments[0], "journee");`, [forged]);
+    await click(m, '[data-testid="journee-read"]', { text: "Un navigateur qui range" });
+    await expect.poll(openedUrls).toContain("https://code.exemple.invalid/onglets");
+    // The forged call ran before the real click's tab was opened: it would be there by now.
+    expect(await openedUrls()).not.toContain(forged);
+    const tab = Object.entries((await state(m)).tabs).find(([, o]) => o.url === "https://code.exemple.invalid/onglets")![0];
+    await dispatch(m, { type: "closeTab", id: tab });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee"]');`, [], 15_000);
+  });
+
+  it("widget menu toggles Montrer les données à l'agent", async () => {
+    const stateFile = path.join(WIDGET_DATA(dataDir, "meteo"), "state.json");
+    const shown = () => readFile(stateFile, "utf8").then((t) => JSON.parse(t).showData === true, () => false);
+    const item = '[data-testid="widget-meteo"] [data-testid="widget-show-data"]';
+    const before = await shown();
+    for (const on of [!before, before]) {
+      await click(m, OPTIONS("meteo"));
+      await click(m, item);
+      await expect.poll(shown).toBe(on);
+      await click(m, OPTIONS("meteo"));
+      await waitUi(m, `return doc.querySelector(arguments[0])?.getAttribute("aria-checked") === String(arguments[1]);`, [item, on]);
+      await click(m, OPTIONS("meteo"));
+    }
+    // The tile's own menu has no such entry: it shows no data of its own.
+    await click(m, OPTIONS("journee"));
+    expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-show-data"]');`)).toBe(false);
+    await click(m, OPTIONS("journee"));
+  });
+});
