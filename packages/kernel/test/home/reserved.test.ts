@@ -68,3 +68,14 @@ test("a move cut by a crash is finished at the next start", async () => {
     expect(await freeReservedFolders(c, widgetsFolder), cut).toEqual([]);
   }
 });
+
+test("a stale journal whose space move never happened leaves the built-in that came since alone", async () => {
+  const { c, widgetsFolder } = await home029();
+  // A run that failed before its space rename left its journal; the folder is now the shipped Mails.
+  await writeFile(join(widgetsFolder, ".moving-mails"), "mails-2");
+  await writeFile(join(c.widgets, "mails", "widget.json"), JSON.stringify(declaration({ builtin: "mails", harvest: undefined, sources: { account: [], public: [] } })));
+  expect(await freeReservedFolders(c, widgetsFolder)).toEqual([]);
+  expect(existsSync(join(widgetsFolder, "mails"))).toBe(true);
+  expect(Object.keys(await readGrants(widgetsFolder))).toEqual(["mails"]);
+  expect(existsSync(join(widgetsFolder, ".moving-mails"))).toBe(false);
+});

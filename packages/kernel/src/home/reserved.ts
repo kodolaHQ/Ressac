@@ -45,6 +45,10 @@ export async function freeReservedFolders(c: SpacePaths, widgetsFolder: string):
       to = `${id}-${n}`;
       await mkdir(widgetsFolder, { recursive: true });
       await writeAtomic(journal, to);
+    } else if (!existsSync(join(c.widgets, to)) && !(await notBuiltin(folder, id))) {
+      // A stale journal: its space move never happened and the folder is the built-in now (or gone); its state stays.
+      await rm(journal, { force: true });
+      continue;
     }
     if (await notBuiltin(folder, id)) await rename(folder, join(c.widgets, to)).catch(ignoreGone);
     if (!existsSync(join(widgetsFolder, to))) await rename(join(widgetsFolder, id), join(widgetsFolder, to)).catch(ignoreGone);
