@@ -9,6 +9,7 @@ export * from "./home/read.js";
 export * from "./home/data.js";
 export * from "./pages/plan.js";
 export * from "./home/watch.js";
+export * from "./home/resume.js";
 export * from "./applications/manifest.js";
 export * from "./sites/schemas.js";
 export * from "./sites/read.js";

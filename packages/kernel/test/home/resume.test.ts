@@ -1,0 +1,190 @@
+process.env.TZ = "Europe/Paris";
+
+import { expect, test } from "vitest";
+import { RESUME_MAX_BYTES, Resume, parseResume, parseWhen, resolveResume, type ResumeItems } from "../../src/home/resume.js";
+
+const now = new Date("2026-11-28T07:40:00"); // local, Europe/Paris
+const o = { now: now, account: false };
+
+const jours = [
+  { date: "2026-11-28", reponse: "Oui", spot: "Arcachon", debut: "08:00", fin: "10:00", note: "Bonnes" },
+  { date: "2026-11-29", reponse: "Non", spot: "Lacanau", debut: "", fin: "", note: "À éviter" },
+  { date: "2026-11-30", reponse: "Oui", spot: "Cap Ferret", debut: "07:30", fin: "09:00", note: "Moyennes" },
+];
+const data = { jours: jours };
+
+const fishing = {
+  elements: "jours",
+  date: "date",
+  phrase: "Ça mord à {spot}, entre {debut} et {fin}.",
+  trous: { spot: "spot", debut: "debut", fin: "fin" },
+  si: { champ: "reponse", egal: "Oui" },
+  ton: { champ: "note", table: { Bonnes: "bon", "À éviter": "mauvais" } },
+};
+
+function items(resume: unknown, d: unknown = data): ResumeItems {
+  const r = resolveResume(Resume.parse(resume), d, o);
+  if ("errors" in r) throw new Error(r.errors.join("; "));
+  return r;
+}
+
+const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+test("verdict shows the sentence when si holds", () => {
+  const v = items({ verdict: fishing }).verdicts;
+  expect(v[0]).toEqual({ day: "2026-11-28", text: "Ça mord à Arcachon, entre 8h et 10h.", ton: "bon" });
+  expect(v.map((x) => x.day)).toEqual(["2026-11-28", "2026-11-30"]);
+  expect(v[1]!.text).toBe("Ça mord à Cap Ferret, entre 7h30 et 9h.");
+});
+
+test("verdict uses sinon when si is false and nothing when sinon is absent", () => {
+  expect(items({ verdict: fishing }).verdicts.some((v) => v.day === "2026-11-29")).toBe(false);
+  const v = items({ verdict: { ...fishing, sinon: "Ça ne mord pas à {spot}." } }).verdicts;
+  expect(v.find((x) => x.day === "2026-11-29")).toEqual({ day: "2026-11-29", text: "Ça ne mord pas à Lacanau.", ton: "mauvais" });
+  // `egal` as a list of values
+  const any = items({ verdict: { ...fishing, si: { champ: "reponse", egal: ["Oui", "Non"] } } }).verdicts;
+  expect(any.map((x) => x.day)).toEqual(["2026-11-28", "2026-11-30"]); // 29 has empty holes
+});
+
+test("verdict without date: a single object or the first element, for today", () => {
+  const one = items({ verdict: { ...fishing, elements: "jours.2", date: undefined } }).verdicts;
+  expect(one).toEqual([{ day: "2026-11-28", text: "Ça mord à Cap Ferret, entre 7h30 et 9h.", ton: "neutre" }]);
+  const first = items({ verdict: { ...fishing, date: undefined } }).verdicts;
+  expect(first.map((x) => x.text)).toEqual(["Ça mord à Arcachon, entre 8h et 10h."]);
+});
+
+test("verdict is dropped when a hole is empty or missing", () => {
+  const d = { jours: [{ ...jours[0]!, spot: "" }, { ...jours[2]!, fin: undefined }] };
+  const r = items({ verdict: fishing }, d);
+  expect(r.verdicts).toEqual([]);
+  expect(r.dropped.verdict).toBe(2);
+});
+
+test("ton comes from the table, unknown value is neutre", () => {
+  const v = items({ verdict: { ...fishing, sinon: "Non." } }).verdicts;
+  expect(v.map((x) => x.ton)).toEqual(["bon", "mauvais", "neutre"]);
+  expect(items({ verdict: { ...fishing, ton: "mauvais" } }).verdicts[0]!.ton).toBe("mauvais");
+});
+
+test("verdict without si on a closed-set field is refused", () => {
+  const r = resolveResume(Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "Pêche : {r}", trous: { r: "reponse" } } }), data, o);
+  expect(r).toEqual({ errors: ["verdict sans condition sur un champ à valeurs fermées"] });
+  // An open field (all values differ) and a time field are fine.
+  expect("errors" in resolveResume(Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "À {s} dès {d}", trous: { s: "spot", d: "debut" } } }), data, o)).toBe(false);
+});
+
+test("moments: HH:MM is today, ISO with offset lands on the local day, 23:30 stays on its day, fin makes a span", () => {
+  const d = {
+    agenda: [
+      { t: "08:00", f: "10:00", n: "Pêche", lieu: "Arcachon" },
+      { t: "2026-11-28T23:30:00Z", n: "Décalé" }, // 00:30 in Paris on the 29th
+      { t: "23:30", n: "Tard" },
+      { t: "2026-11-30", n: "Journée" },
+    ],
+  };
+  // Sorted by start.
+  const m = items({ moments: { elements: "agenda", debut: "t", fin: "f", titre: "n", sous_titre: "lieu" } }, d).moments;
+  expect(m.map((x) => [x.title, day(x.start), x.start.getHours(), x.allDay])).toEqual([
+    ["Pêche", "2026-11-28", 8, false],
+    ["Tard", "2026-11-28", 23, false],
+    ["Décalé", "2026-11-29", 0, false],
+    ["Journée", "2026-11-30", 0, true],
+  ]);
+  expect(m[0]!.end!.getHours()).toBe(10);
+  expect(m[0]!.subtitle).toBe("Arcachon");
+  expect(m[1]!.end).toBeUndefined();
+});
+
+test("parseWhen reads ISO, YYYY-MM-DD and HH:MM, nothing else", () => {
+  expect(parseWhen("09:15", now)!.at).toEqual(new Date("2026-11-28T09:15:00"));
+  expect(parseWhen("2026-12-05", now)).toEqual({ at: new Date("2026-12-05T00:00:00"), allDay: true });
+  expect(parseWhen("2026-12-05T18:00", now)!.at.getHours()).toBe(18);
+  for (const bad of ["25:00", "2026-02-30", "demain", "", 1764316800000, null]) expect(parseWhen(bad, now)).toBeNull();
+});
+
+test("items whose time cannot be read are dropped and counted", () => {
+  const d = { agenda: [{ t: "08:00", n: "A" }, { t: "bientôt", n: "B" }, { n: "C" }] };
+  const r = items({ moments: { elements: "agenda", debut: "t", titre: "n" } }, d);
+  expect(r.moments.map((x) => x.title)).toEqual(["A"]);
+  expect(r.dropped.moments).toBe(2);
+});
+
+test("links: only values that are strings in the data and http(s); javascript: dropped", () => {
+  const d = {
+    articles: [
+      { t: "Un", u: "https://exemple.fr/un", s: "Le Monde" },
+      { t: "Deux", u: "javascript:alert(1)" },
+      { t: "Trois", u: { href: "https://exemple.fr/trois" } },
+      { t: "Quatre", u: "http://localhost/x" },
+      { t: "Cinq", u: "http://exemple.fr/cinq" },
+    ],
+  };
+  const r = items({ a_lire: { elements: "articles", titre: "t", source: "s", lien: "u" } }, d);
+  expect(r.reads).toEqual([
+    { title: "Un", source: "Le Monde", link: "https://exemple.fr/un" },
+    { title: "Cinq", link: "http://exemple.fr/cinq" },
+  ]);
+  expect(r.dropped.a_lire).toBe(3);
+  const m = items({ moments: { elements: "agenda", debut: "t", titre: "n", lien: "u" } }, { agenda: [{ t: "08:00", n: "A", u: "javascript:x" }] });
+  expect(m.moments[0]!.link).toBeUndefined();
+});
+
+test("account: image fields are never emitted", () => {
+  const d = { ...data, articles: [{ t: "Un", u: "https://exemple.fr/un", image: "https://exemple.fr/i.png" }] };
+  const r = resolveResume(
+    Resume.parse({ verdict: fishing, a_lire: { elements: "articles", titre: "t", lien: "u" } }),
+    d,
+    { now: now, account: true },
+  );
+  expect(JSON.stringify(r)).not.toMatch(/image|i\.png/);
+  expect(Object.keys(r).sort()).toEqual(["curve", "dropped", "figures", "later", "moments", "reads", "verdicts"]);
+});
+
+test("chiffres, courbe and plus_tard", () => {
+  const d = {
+    meteo: { max: 14, min: 6 },
+    jours: [{ d: "2026-11-28", max: 14 }, { d: "2026-11-29", max: 12 }, { d: "?", max: 1 }],
+    heures: [{ h: "10:00", t: 9 }, { h: "08:00", t: "7.5" }, { h: "09:00", t: "froid" }],
+    sorties: [{ d: "2026-12-08", v: "162", u: "https://mozilla.org/162" }],
+  };
+  const r = items(
+    {
+      chiffres: [
+        { valeur: "meteo.max", unite: "°", libelle: "max" },
+        { valeur: "max", elements: "jours", date: "d", libelle: "max du jour" },
+      ],
+      courbe: { points: "heures", quand: "h", valeur: "t", unite: "°" },
+      plus_tard: { elements: "sorties", date: "d", texte: "Firefox {v} sort", lien: "u" },
+    },
+    d,
+  );
+  expect(r.figures).toEqual([
+    { day: null, value: "14", unit: "°", label: "max" },
+    { day: "2026-11-28", value: "14", label: "max du jour" },
+    { day: "2026-11-29", value: "12", label: "max du jour" },
+  ]);
+  expect(r.dropped.chiffres).toBe(1);
+  expect(r.curve.map((p) => [p.at.getHours(), p.value])).toEqual([[8, 7.5], [10, 9]]);
+  expect(r.unit).toBe("°");
+  expect(r.dropped.courbe).toBe(1);
+  expect(r.later).toEqual([{ day: "2026-12-08", text: "Firefox 162 sort", link: "https://mozilla.org/162" }]);
+});
+
+test("schema refuses: unknown case, phrase hole not declared in trous, more than 3 chiffres, file over RESUME_MAX_BYTES", () => {
+  expect(Resume.safeParse({ meteo: {} }).success).toBe(false);
+  expect(Resume.safeParse({ verdict: { ...fishing, phrase: "À {lieu}" } }).success).toBe(false);
+  expect(Resume.safeParse({ verdict: { ...fishing, sinon: "Pas à {lieu}" } }).success).toBe(false);
+  const c = { valeur: "meteo.max", libelle: "max" };
+  expect(Resume.safeParse({ chiffres: [c, c, c] }).success).toBe(true);
+  expect(Resume.safeParse({ chiffres: [c, c, c, c] }).success).toBe(false);
+  expect(Resume.safeParse({ moments: { elements: "agenda(", debut: "t", titre: "n" } }).success).toBe(false);
+  expect(parseResume(JSON.stringify({ verdict: fishing }))).toMatchObject({ verdict: { phrase: fishing.phrase } });
+  const big = parseResume(JSON.stringify({ verdict: { ...fishing, x: "a".repeat(RESUME_MAX_BYTES) } }));
+  expect(big).toEqual({ errors: [`resume.json trop grand (plus de ${RESUME_MAX_BYTES} octets)`] });
+  expect("errors" in parseResume("{")).toBe(true);
+});
+
+test("missing path reports chemin absent as an error", () => {
+  const r = resolveResume(Resume.parse({ verdict: { ...fishing, elements: "jour" } }), data, o);
+  expect(r).toEqual({ errors: ["verdict : chemin absent : jour"] });
+});
