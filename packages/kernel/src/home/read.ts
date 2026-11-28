@@ -1,6 +1,6 @@
 import { say } from "../i18n.js";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { SpacePaths } from "../paths.js";
 import { readData, readWidgetState } from "./data.js";
@@ -28,18 +28,26 @@ async function realIn(folder: string, name: string): Promise<string> {
 
 /** Reads a JSON of the workspace, refusing a symbolic link that would leave the widget's folder. */
 async function readJsonIn(folder: string, name: string): Promise<unknown> {
-  return JSON.parse(await readFile(await realIn(folder, name), "utf8"));
+  return JSON.parse(await readRegular(await realIn(folder, name), name));
+}
+
+/** Reads a regular file only: opened without blocking, so a FIFO the agent left there cannot hang the read, then checked on the open handle. */
+async function readRegular(path: string, name: string, maxBytes?: number): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const s = await handle.stat();
+    if (!s.isFile()) throw new Error(`${name} n'est pas un fichier`);
+    if (maxBytes !== undefined && s.size > maxBytes) throw new Error(`${name} trop grand (plus de ${maxBytes} octets)`);
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** resume.json, parsed and checked; null when there is none. Only a regular file is read, and its size is checked first. */
 async function readResume(folder: string): Promise<WidgetResume> {
   try {
-    const real = await realIn(folder, "resume.json");
-    // A directory, a FIFO (would hang) or a device is refused before reading.
-    const s = await stat(real);
-    if (!s.isFile()) return { errors: ["resume.json n'est pas un fichier"] };
-    if (s.size > RESUME_MAX_BYTES) return { errors: [`resume.json trop grand (plus de ${RESUME_MAX_BYTES} octets)`] };
-    return parseResume(await readFile(real, "utf8"));
+    return parseResume(await readRegular(await realIn(folder, "resume.json"), "resume.json", RESUME_MAX_BYTES));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     return { errors: [(e as NodeJS.ErrnoException).code ? "resume.json illisible" : (e as Error).message] };
@@ -117,7 +125,7 @@ function firstFreeSlot(busy: Rectangle[], w: number, h: number): { x: number; y:
  */
 export async function readFreeLayout(c: SpacePaths, strict = false): Promise<FreePlacement[]> {
   try {
-    const available = FreeLayout.safeParse(JSON.parse(await readFile(c.layout, "utf8")));
+    const available = FreeLayout.safeParse(JSON.parse(await readRegular(c.layout, "layout.json")));
     if (!available.success) return [];
     const { widgets } = available.data;
     if (widgets.some((a, i) => widgets.slice(i + 1).some((b) => overlaps(a, b)))) return [];

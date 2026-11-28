@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
-import { readHome, readOneWidget } from "../../src/home/read.js";
+import { readFreeLayout, readHome, readOneWidget } from "../../src/home/read.js";
 import { RESUME_MAX_BYTES } from "../../src/home/resume.js";
 import { tempFolder } from "../helpers/temp.js";
 import { declarationWidget, writeWidget } from "../helpers/home.js";
@@ -139,6 +140,25 @@ test("a resume.json that is not a file is an error for that widget only, the hom
   const w = widgets.find((x) => x.id === "dossier")!;
   expect("declaration" in w && w.resume).toEqual({ errors: [expect.stringContaining("resume.json")] });
 });
+
+test("a FIFO in place of widget.json or example.json never hangs the home read", async () => {
+  const { c, widgetsFolder } = await space();
+  await writeWidget(c, "tube");
+  await rm(join(c.widgets, "tube", "widget.json"));
+  spawnSync("mkfifo", [join(c.widgets, "tube", "widget.json")]);
+  await writeWidget(c, "exemple");
+  await rm(join(c.widgets, "exemple", "example.json"), { force: true });
+  spawnSync("mkfifo", [join(c.widgets, "exemple", "example.json")]);
+  await writeWidget(c, "autre");
+  const { widgets } = await readHome(c, widgetsFolder);
+  expect(widgets.map((w) => w.id)).toEqual(["autre", "exemple", "tube"]);
+  expect("error" in widgets.find((w) => w.id === "tube")!).toBe(true);
+  const ex = widgets.find((w) => w.id === "exemple")!;
+  expect("declaration" in ex && ex.example).toBeNull();
+  spawnSync("mkfifo", [c.layout]);
+  expect(await readFreeLayout(c)).toEqual([]);
+  await expect(readFreeLayout(c, true)).rejects.toThrow();
+}, 5000);
 
 test("only the journee folder may declare builtin, and it must", async () => {
   const { c, widgetsFolder } = await space();
