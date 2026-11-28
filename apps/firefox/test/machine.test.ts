@@ -974,7 +974,7 @@ describe("pause (macOS 14+, driver present)", () => {
     }
   });
 
-  it("a pausable machine pauses PAUSE_IDLE_MS after nothing is busy: the request exists during the stop, is gone after, no fstrim", async () => {
+  it("a pausable machine pauses PAUSE_IDLE_MS after nothing is busy: fstrim first, the request exists during the stop, is gone after", async () => {
     const w = world({ instance: { status: "Stopped" }, pausable: true });
     const m = machine(w, { idleMs: 10 }); // ignored when pausable
     await m.wake("user");
@@ -982,7 +982,10 @@ describe("pause (macOS 14+, driver present)", () => {
     expect(stops(w)).toBe(0);
     await later(() => vi.waitFor(() => expect(m.status().kind).toBe("stopped")));
     expect(w.s.saveSeen).toEqual([true]);
-    expect(limactl(w).some((l) => /fstrim/.test(l))).toBe(false);
+    const calls = limactl(w);
+    const trim = calls.findIndex((l) => /fstrim -a/.test(l));
+    expect(trim).toBeGreaterThan(-1);
+    expect(trim).toBeLessThan(calls.findIndex((l) => l.startsWith("stop")));
     expect(existsSync(join(w.dir, "ressac-vz.save"))).toBe(false);
   });
 
@@ -1105,13 +1108,14 @@ describe("pause (macOS 14+, driver present)", () => {
     expect(n.status().kind).toBe("error");
   });
 
-  it("the driver's socket counts in the path length check", async () => {
+  it("a home too long only for the driver's socket falls back to plain vz, no error", async () => {
     // home + "/ressac/sock/podman.sock" is 102 bytes, home + "/ressac/ressac-vz.drv.sock" 104.
     const home = "/tmp/" + "x".repeat(73);
-    expect(machine(world({ home })).status().kind).not.toBe("error");
-    const s = machine(world({ home, pausable: true })).status();
-    expect(s).toMatchObject({ kind: "error" });
-    expect((s as { message: string }).message).toContain("ressac-vz.drv.sock");
+    const m = machine(world({ home, pausable: true }));
+    expect(m.status().kind).not.toBe("error");
+    expect(m.pausable()).toBe(false);
+    // Podman's own socket too long is still the error.
+    expect(machine(world({ home: home + "xx" })).status()).toMatchObject({ kind: "error" });
   });
 
   it("a lasting Broken ressac-vz instance on a launch without a usable driver is switched back to vz, never damaged", async () => {

@@ -153,6 +153,9 @@ while read -r mod_path mod_version mod_dir; do
   (( ${#mod_files} )) || fail "no licence file for the Go module $mod_path $mod_version in $mod_dir"
   { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt
 done <<< $go_mods
+# The Go runtime and standard library are linked in too (BSD-3-Clause); go list gives them no module.
+[[ -f $node_cache/vm-tools/go-$go_version/LICENSE ]] || fail "no LICENSE in Go $go_version"
+{ print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $node_cache/vm-tools/go-$go_version/LICENSE; print } >> $host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt
 # Podman's release zip carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
 { print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
 # The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.

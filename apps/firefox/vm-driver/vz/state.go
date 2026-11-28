@@ -94,6 +94,10 @@ func CommitSave(instDir string, fp Fingerprint) (err error) {
 			AbortSave(instDir)
 		}
 	}()
+	// The disk is cached on the Mac: its writes reach storage before a meta that vouches for them.
+	if err = syncFile(filepath.Join(instDir, "disk")); err != nil {
+		return err
+	}
 	statePart := filepath.Join(instDir, stateName+partSuffix)
 	if err = syncFile(statePart); err != nil {
 		return err
