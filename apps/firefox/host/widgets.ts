@@ -177,7 +177,7 @@ export async function addConnectionWidget(c: SpacePaths, widgetsFolder: string, 
   if (kind !== "agenda" && kind !== "mails") throw new Error(`widget inconnu : ${String(kind)}`);
   const added = await copyConnectionWidget(c, kind, locale, models);
   // The user asked to see it on the home, even if it was already there hidden.
-  await changeWidgetState(widgetsFolder, kind, (s) => ({ ...s, onHome: true }));
+  await setOnHome(c, widgetsFolder, kind, true);
   return added;
 }
 

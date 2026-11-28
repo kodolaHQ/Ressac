@@ -13,6 +13,7 @@ import {
   readHome,
   resolveResume,
   readData,
+  readFreeLayout,
   readWidgetState,
   writeData,
   spacePaths,
@@ -172,6 +173,19 @@ describe("built-in widgets", () => {
     expect("hidden" in (await mails())).toBe(true);
     await addConnectionWidget(c, widgetsFolder, "mails", "fr");
     expect("hidden" in (await mails())).toBe(false);
+  });
+
+  it("« Afficher sur l'accueil » of a hidden Mails drops its old place: it lands at its default size", async () => {
+    await mkdir(c.root, { recursive: true });
+    await addJournee(c);
+    await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
+    await writeFile(c.layout, JSON.stringify({ version: 3, widgets: [{ id: "mails", x: 0, y: 0, w: 500, h: 90 }, { id: "journee", x: 0, y: 900, w: 667, h: 810 }] }));
+    await addConnectionWidget(c, widgetsFolder, "mails", "fr");
+    expect((await readFreeLayout(c)).map((p) => p.id)).toEqual(["journee"]);
+    const state = await homeOf();
+    const mails = toShownWidgets({ state, placements: await readFreeLayout(c), theme: null, mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
+    const d = (state.widgets.find((w) => w.id === "mails") as Extract<typeof state.widgets[number], { declaration: unknown }>).declaration.sizes.default;
+    expect(mails.placement).toMatchObject({ w: Math.round((d.w * 1000) / 12), h: d.h * 90 });
   });
 
   it("an agent widget in folder mails (or agenda, journee) without its builtin is a declaration error", async () => {
