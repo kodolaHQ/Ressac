@@ -43,7 +43,7 @@ const LABEL_MIN = 16;
 
 /**
  * The timeline's items: `left` and `width` (percent) of the bar or point, `row` so that neither bars nor labels of a
- * row overlap (the kernel's lanes only keep bars apart; a label needs room too), and `room`, the label's width before
+ * row overlap (bars and labels both need room), and `room`, the label's width before
  * the next item of its row, from `labelLeft`. All-day moments are left out: they sit above the line.
  */
 export function placeMoments(moments: JourneeMoment[], day: string): Array<{ m: JourneeMoment; left: number; width: number; row: number; room: number; labelLeft: number }> {
@@ -79,11 +79,9 @@ export function curveShape(points: Array<{ at: string; value: number }>, day: st
   return { line, area: `${xy[0]![0].toFixed(1)},100 ${line} ${xy.at(-1)![0].toFixed(1)},100`, top: { x: linePos(highest.at, day), value: highest.value } };
 }
 
-/** The widgets « Toujours en titre » offers: those with a verdict in this period, plus the pinned one. */
+/** The widgets « Toujours en titre » offers: every one with a verdict this week, plus the pinned one. */
 export function pinChoices(j: JourneeView, pinned: string | undefined): string[] {
-  // shortcut: only verdicts this period shows (the title, 2 summaries, the week's days); read all sources if users miss one.
-  const ids = [j.period === "week" ? undefined : j.title?.source, ...j.summary.map((s) => s.source), ...j.days.map((d) => d.verdict?.source), pinned];
-  return [...new Set(ids.filter((x): x is string => !!x))];
+  return [...new Set([...j.verdictWidgets, ...(pinned ? [pinned] : [])])];
 }
 
 /** The period's own date line: « samedi 28 novembre », or the week's first and last day. */

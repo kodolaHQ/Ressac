@@ -4,7 +4,7 @@ import { curveShape, hourLabel, linePos, momentTime, pinChoices, placeMoments, s
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
 const at = (hm: string, d = day) => new Date(`${d}T${hm}:00`).toISOString();
-const moment = (start: string, o: Partial<JourneeMoment> = {}): JourneeMoment => ({ start, allDay: false, title: "x", source: "a", lane: 0, ...o });
+const moment = (start: string, o: Partial<JourneeMoment> = {}): JourneeMoment => ({ start, allDay: false, title: "x", widget: "a", ...o });
 
 describe("the line from 06:00 to midnight", () => {
   it("places a time by its share of 06:00–24:00; before 06:00 or the day before pins at the start, after at the end", () => {
@@ -53,11 +53,10 @@ describe("labels", () => {
     expect(splitTitle("Pluie toute la journée.")).toEqual(["Pluie toute la journée.", ""]);
   });
 
-  it("offers as « Toujours en titre » the widgets with a verdict this period, and the pinned one", () => {
-    const j = { period: "today", title: { text: "t", ton: "bon", source: "a" }, summary: [{ text: "s", source: "b" }], days: [] } as unknown as JourneeView;
+  it("offers as « Toujours en titre » the widgets with a verdict this week, and the pinned one", () => {
+    const j = { verdictWidgets: ["a", "b"] } as unknown as JourneeView;
     expect(pinChoices(j, undefined)).toEqual(["a", "b"]);
+    expect(pinChoices(j, "b")).toEqual(["a", "b"]);
     expect(pinChoices(j, "c")).toEqual(["a", "b", "c"]);
-    const week = { period: "week", title: { text: "Votre semaine", ton: "neutre", source: "" }, summary: [], days: [{ verdict: { source: "d" } }, {}] } as unknown as JourneeView;
-    expect(pinChoices(week, undefined)).toEqual(["d"]);
   });
 });

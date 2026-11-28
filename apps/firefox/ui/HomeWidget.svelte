@@ -108,12 +108,14 @@
         <span class="badge failure">{t("home-widget-workshop-stopped")}</span>
       {:else if widget.state.status === "lab-required"}
         <span class="badge muted lab" data-testid="lab-required" out:fade={{ duration: 150 }}>{t("home-widget-lab-required")}</span>
-      {:else if widget.resumeError}
-        <span class="badge muted" title={widget.resumeError} data-testid="resume-error">{t("home-widget-resume-error", { error: widget.resumeError })}</span>
       {:else if widget.state.warning}
         <span class="badge failure" data-testid="widget-warning">{widget.state.warning}</span>
       {:else if next}
         <span class="badge muted" data-testid="next-run">{t("home-widget-next", { next })}</span>
+      {/if}
+      <!-- After the state, never instead of it. -->
+      {#if widget.resumeError}
+        <span class="badge muted" title={widget.resumeError} data-testid="resume-error">{t("home-widget-resume-error", { error: widget.resumeError })}</span>
       {/if}
     {/if}
     <div class="actions">

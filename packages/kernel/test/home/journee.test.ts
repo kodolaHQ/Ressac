@@ -23,8 +23,8 @@ test("title rule: bon or mauvais beats neutre, then earliest start, then order",
     ],
     { now, period: "today" },
   );
-  expect(j.title).toEqual({ text: "Plat.", ton: "mauvais", source: "surf" });
-  expect(j.summary.map((s) => s.source)).toEqual(["peche", "velo"]);
+  expect(j.title).toEqual({ text: "Plat.", ton: "mauvais", widget: "surf" });
+  expect(j.summary.map((s) => s.widget)).toEqual(["peche", "velo"]);
 
   const tie = composeJournee(
     [
@@ -33,7 +33,7 @@ test("title rule: bon or mauvais beats neutre, then earliest start, then order",
     ],
     { now, period: "today" },
   );
-  expect(tie.title?.source).toBe("b");
+  expect(tie.title?.widget).toBe("b");
 });
 
 test("title rule: an upcoming start beats a past one", () => {
@@ -45,7 +45,7 @@ test("title rule: an upcoming start beats a past one", () => {
     ],
     { now: nine, period: "today" },
   );
-  expect(j.title?.source).toBe("midi");
+  expect(j.title?.widget).toBe("midi");
 });
 
 test("a span from yesterday is today only if it reaches 06:00", () => {
@@ -74,16 +74,16 @@ test("pinned source wins the title when it has a verdict for the period", () => 
     src("meteo", { verdicts: [{ day: "2026-11-28", text: "Doux.", ton: "neutre" }, { day: "2026-11-29", text: "Pluie.", ton: "neutre" }] }),
     src("agenda", {}),
   ];
-  expect(composeJournee(s, { now, period: "today", pinned: "meteo" }).title?.source).toBe("meteo");
+  expect(composeJournee(s, { now, period: "today", pinned: "meteo" }).title?.widget).toBe("meteo");
   // A pinned source without a verdict for the period leaves the rule alone.
-  expect(composeJournee(s, { now, period: "today", pinned: "agenda" }).title?.source).toBe("peche");
+  expect(composeJournee(s, { now, period: "today", pinned: "agenda" }).title?.widget).toBe("peche");
 });
 
 test("losing verdicts go to summary, at most 2", () => {
   const s = ["a", "b", "c", "d"].map((id) => src(id, { verdicts: [{ day: "2026-11-28", text: id, ton: "neutre" }] }));
   const j = composeJournee(s, { now, period: "today" });
-  expect(j.title?.source).toBe("a");
-  expect(j.summary).toEqual([{ text: "b", source: "b" }, { text: "c", source: "c" }]);
+  expect(j.title?.widget).toBe("a");
+  expect(j.summary).toEqual([{ text: "b", widget: "b" }, { text: "c", widget: "c" }]);
 });
 
 test("tomorrow uses the next day's verdict, falls back to figures when none", () => {
@@ -99,12 +99,12 @@ test("tomorrow uses the next day's verdict, falls back to figures when none", ()
   });
   const j = composeJournee([peche, meteo], { now, period: "tomorrow" });
   expect(j.range).toEqual({ from: "2026-11-29", to: "2026-11-29" });
-  expect(j.title).toEqual({ text: "Demain.", ton: "bon", source: "peche" });
-  expect(j.figures).toEqual([{ value: "9", unit: "°", label: "max", source: "meteo" }]);
+  expect(j.title).toEqual({ text: "Demain.", ton: "bon", widget: "peche" });
+  expect(j.figures).toEqual([{ value: "9", unit: "°", label: "max", widget: "meteo" }]);
 
   const bare = composeJournee([meteo], { now, period: "tomorrow" });
   expect(bare.title).toBeNull();
-  expect(bare.figures).toEqual([{ value: "9", unit: "°", label: "max", source: "meteo" }]);
+  expect(bare.figures).toEqual([{ value: "9", unit: "°", label: "max", widget: "meteo" }]);
   // Undated figures hold for today only.
   expect(composeJournee([meteo], { now, period: "today" }).figures.map((f) => f.value)).toEqual(["12", "14"]);
 });
@@ -126,18 +126,18 @@ test("week: 7 days from today, one column each, verdict per day, missing lists s
   );
   expect(j.range).toEqual({ from: "2026-11-28", to: "2026-12-04" });
   expect(j.days.map((d) => d.day)).toEqual(["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
-  expect(j.days[1]!.verdict).toEqual({ text: "Non.", ton: "mauvais", source: "peche" });
+  expect(j.days[1]!.verdict).toEqual({ text: "Non.", ton: "mauvais", widget: "peche" });
   expect(j.days[3]!.verdict).toBeUndefined();
   // Reads do not depend on the day, so a reads-only source is never « missing ».
   expect(j.days[0]!.missing).toEqual(["Rugby"]);
   expect(j.days[3]!.missing).toEqual(["Peche", "Rugby"]);
   // The match on the 5th is after the week: « Plus tard ».
-  expect(j.later).toEqual([{ day: "2026-12-05", text: "France – Afrique du Sud", source: "rugby" }]);
+  expect(j.later).toEqual([{ day: "2026-12-05", text: "France – Afrique du Sud", widget: "rugby" }]);
   expect(j.moments).toEqual([]);
   expect(j.curve).toBeNull();
 
   const inWeek = composeJournee([src("rugby", { moments: [{ start: at("2026-12-02T21:10:00"), allDay: false, title: "Match" }] })], { now, period: "week" });
-  expect(inWeek.days[4]!.moments).toEqual([{ start: at("2026-12-02T21:10:00"), allDay: false, title: "Match", source: "rugby" }]);
+  expect(inWeek.days[4]!.moments).toEqual([{ start: at("2026-12-02T21:10:00"), allDay: false, title: "Match", widget: "rugby" }]);
   expect(inWeek.later).toEqual([]);
 });
 
@@ -150,7 +150,7 @@ test("week title is « Votre semaine » + best day when a dated verdict exists",
     { now, period: "week" },
   );
   expect(j.title?.text).toBe("Votre semaine");
-  expect(j.bestDay).toEqual({ day: "2026-11-30", source: "peche", name: "Peche" });
+  expect(j.bestDay).toEqual({ day: "2026-11-30", widget: "peche", name: "Peche" });
 
   // Tie on count: the earliest day.
   const tie = composeJournee([src("peche", { verdicts: [{ day: "2026-12-01", text: "Oui.", ton: "bon" }, { day: "2026-11-29", text: "Oui.", ton: "bon" }] })], { now, period: "week" });
@@ -182,18 +182,18 @@ test("later starts after the period end and stops at 30 days", () => {
 test("plus_tard items inside the shown period become that day's notes, with their links", () => {
   const s = [src("sorties", { later: [{ day: "2026-11-28", text: "Aujourd'hui", link: "https://example.com/t" }, { day: "2026-11-30", text: "Lundi" }] })];
   const today = composeJournee(s, { now, period: "today" });
-  expect(today.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", source: "sorties" }]);
+  expect(today.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", widget: "sorties" }]);
   expect(today.links).toEqual(["https://example.com/t"]);
   expect(today.later.map((l) => l.text)).toEqual(["Lundi"]);
   const week = composeJournee(s, { now, period: "week" });
   expect(week.notes).toEqual([]);
-  expect(week.days[0]!.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", source: "sorties" }]);
-  expect(week.days[2]!.notes).toEqual([{ text: "Lundi", source: "sorties" }]);
+  expect(week.days[0]!.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", widget: "sorties" }]);
+  expect(week.days[2]!.notes).toEqual([{ text: "Lundi", widget: "sorties" }]);
   expect(week.later).toEqual([]);
   expect(week.links).toEqual(["https://example.com/t"]);
 });
 
-test("overlapping moments get different lanes", () => {
+test("moments are by start; a span from the day before that reaches 06:00 belongs to the day", () => {
   const j = composeJournee(
     [
       src("agenda", {
@@ -209,15 +209,15 @@ test("overlapping moments get different lanes", () => {
     ],
     { now, period: "today" },
   );
-  expect(j.moments.map((m) => [m.title, m.lane])).toEqual([["Veille", 0], ["Tôt", 1], ["Réunion", 0], ["Marée", 1], ["Après", 0]]);
+  expect(j.moments.map((m) => m.title)).toEqual(["Veille", "Tôt", "Réunion", "Marée", "Après"]);
   expect(j.later.map((l) => l.text)).toEqual(["Demain"]);
 });
 
 test("one curve only (first source by order)", () => {
   const meteo = { ...src("meteo", { curve: [{ at: at("2026-11-28T09:00:00"), value: 8 }, { at: at("2026-11-29T09:00:00"), value: 3 }], unit: "°" }), order: 2 };
   const vent = { ...src("vent", { curve: [{ at: at("2026-11-28T09:00:00"), value: 20 }] }), order: 1 };
-  expect(composeJournee([meteo, vent], { now, period: "today" }).curve).toEqual({ points: [{ at: at("2026-11-28T09:00:00"), value: 20 }], source: "vent" });
-  expect(composeJournee([meteo, vent], { now, period: "tomorrow" }).curve).toEqual({ points: [{ at: at("2026-11-29T09:00:00"), value: 3 }], unit: "°", source: "meteo" });
+  expect(composeJournee([meteo, vent], { now, period: "today" }).curve).toEqual({ points: [{ at: at("2026-11-28T09:00:00"), value: 20 }], widget: "vent" });
+  expect(composeJournee([meteo, vent], { now, period: "tomorrow" }).curve).toEqual({ points: [{ at: at("2026-11-29T09:00:00"), value: 3 }], unit: "°", widget: "meteo" });
 });
 
 test("empty without sources, quiet when sources show nothing for the period", () => {
@@ -233,7 +233,7 @@ test("empty without sources, quiet when sources show nothing for the period", ()
   expect(composeJournee([src("a", { reads: [{ title: "x", link: "https://example.com/x" }] })], { now, period: "today" }).quiet).toBe(false);
 });
 
-test("links lists exactly the links rendered", () => {
+test("links lists exactly the links the tile opens: moments open their widget's detail", () => {
   const s = [
     src("agenda", {
       moments: [
@@ -248,6 +248,19 @@ test("links lists exactly the links rendered", () => {
       later: [{ day: "2026-11-27", text: "Passé", link: "https://example.com/past" }],
     }),
   ];
-  expect(composeJournee(s, { now, period: "today" }).links.sort()).toEqual(["https://example.com/read", "https://example.com/today", "https://example.com/tomorrow"]);
-  expect(composeJournee(s, { now, period: "tomorrow" }).links.sort()).toEqual(["https://example.com/read", "https://example.com/tomorrow"]);
+  expect(composeJournee(s, { now, period: "today" }).links.sort()).toEqual(["https://example.com/read", "https://example.com/tomorrow"]);
+  expect(composeJournee(s, { now, period: "tomorrow" }).links.sort()).toEqual(["https://example.com/read"]);
+});
+
+test("reads keep their site as source and name their widget; verdictWidgets lists every widget with a verdict this week", () => {
+  const s = [
+    src("tard", { verdicts: [{ day: "2026-12-04", text: "Vendredi.", ton: "bon" }] }),
+    src("loin", { verdicts: [{ day: "2026-12-05", text: "Hors semaine.", ton: "bon" }] }),
+    src("actus", { reads: [{ title: "A", source: "next.ink", link: "https://example.com/a" }] }),
+    src("auj", { verdicts: [{ day: "2026-11-28", text: "Oui.", ton: "neutre" }] }),
+  ];
+  const j = composeJournee(s, { now, period: "today" });
+  expect(j.reads).toEqual([{ title: "A", source: "next.ink", link: "https://example.com/a", widget: "actus" }]);
+  expect(j.verdictWidgets).toEqual(["tard", "auj"]);
+  expect(composeJournee(s, { now, period: "week" }).verdictWidgets).toEqual(["tard", "auj"]);
 });

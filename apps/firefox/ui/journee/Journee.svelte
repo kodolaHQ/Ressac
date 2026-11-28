@@ -33,18 +33,22 @@
   const nameOf = (source: string) => byId.get(source)?.name ?? source;
 
   /** The open detail: the source widget and the clicked item's day. Gone if the widget left the home. */
-  let opened = $state<{ source: string; day: string } | null>(null);
-  const detail = $derived(opened ? byId.get(opened.source) : undefined);
-  let opener: HTMLElement | null = null;
-  function open(source: string, day: string) {
-    if (!byId.has(source)) return;
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    opened = { source, day };
+  let opened = $state<{ widget: string; day: string } | null>(null);
+  const detail = $derived(opened ? byId.get(opened.widget) : undefined);
+  let tile = $state<HTMLElement>();
+  /** The clicked item's `data-key`: its element goes with its layer, the key finds the new one on the way back. */
+  // From the click itself: a mouse click does not focus a button on macOS. Keyboard activation clicks too.
+  let clickedKey: string | undefined;
+  let openerKey: string | undefined;
+  function open(widget: string, day: string) {
+    if (!byId.has(widget)) return;
+    openerKey = clickedKey;
+    opened = { widget, day };
   }
   async function back() {
     opened = null;
     await tick();
-    if (opener?.isConnected) opener.focus();
+    if (openerKey) tile?.querySelector<HTMLElement>(`[data-key="${CSS.escape(openerKey)}"]`)?.focus();
   }
   /** An article: through the home's real-click guard, and only a link this model rendered (checked in the chrome). */
   function link(url: string) {
@@ -84,9 +88,24 @@
   };
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && opened && (e.preventDefault(), void back())} />
+<!-- Esc goes back only when nothing else took it (a menu, a modal) and the keyboard is in the tile or on the page. -->
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key !== "Escape" || !opened || e.defaultPrevented) return;
+    if (document.activeElement !== document.body && !tile?.contains(document.activeElement)) return;
+    e.preventDefault();
+    void back();
+  }}
+/>
 
-<div class="tile" bind:clientWidth={width} class:narrow data-testid="journee">
+<div
+  class="tile"
+  bind:this={tile}
+  bind:clientWidth={width}
+  onclickcapture={(e) => (clickedKey = e.target instanceof Element ? (e.target.closest("[data-key]") as HTMLElement | null)?.dataset.key : undefined)}
+  class:narrow
+  data-testid="journee"
+>
   {#if j.empty}
     <p class="hint" data-testid="journee-empty">{t("home-journee-empty")}</p>
   {:else}
@@ -134,7 +153,7 @@
       {t("home-journee-week-title")}
       {#if j.bestDay}
         {@const b = j.bestDay}
-        <button class="go inline tone-bon" onclick={() => open(b.source, b.day)}
+        <button class="go inline tone-bon" data-key="{b.widget}:best" onclick={() => open(b.widget, b.day)}
           >{t("home-journee-best-day", { name: b.name.toLocaleLowerCase(locale), day: bestDayWord(b.day) })}</button
         >
       {/if}
@@ -145,7 +164,7 @@
         {@const title = j.title}
         {@const [first, second] = splitTitle(title.text)}
         <h2 class="title" data-testid="journee-title">
-          <button class="go inline" onclick={() => open(title.source, j.range.from)}>{first}<span class="tone-{title.ton}">{second}</span></button>
+          <button class="go inline" data-key="{title.widget}:title" onclick={() => open(title.widget, j.range.from)}>{first}<span class="tone-{title.ton}">{second}</span></button>
         </h2>
       {:else if figuresText}
         <h2 class="title" data-testid="journee-title">{figuresText}</h2>
@@ -154,7 +173,7 @@
         <p class="summary">
           {#if j.title && figuresText}<span class="figures">{figuresText}.</span>{/if}
           {#each j.summary as s, i (i)}
-            <button class="go inline" onclick={() => open(s.source, j.range.from)}>{s.text}</button>{" "}
+            <button class="go inline" data-key="{s.widget}:summary:{i}" onclick={() => open(s.widget, j.range.from)}>{s.text}</button>{" "}
           {/each}
         </p>
       {/if}
@@ -177,7 +196,7 @@
           <div class="reads">
             {#each j.reads as r, i (i)}
               <button class="go read" class:lead={i === 0} data-testid="journee-read" onclick={() => link(r.link)}>
-                <span class="what">{r.title}</span><span class="from">{host(r.link) || nameOf(r.source)}</span>
+                <span class="what">{r.title}</span><span class="from">{r.source ?? (host(r.link) || nameOf(r.widget))}</span>
               </button>
             {/each}
           </div>
@@ -187,10 +206,10 @@
         <section aria-label={t("home-journee-later")}>
           <h3>{t("home-journee-later")}</h3>
           {#each j.notes as n, i (i)}
-            <button class="go note" data-testid="journee-later" onclick={() => (n.link ? link(n.link) : open(n.source, j.range.from))}>{n.text}</button>
+            <button class="go note" data-key="{n.widget}:note:{i}" data-testid="journee-later" onclick={() => (n.link ? link(n.link) : open(n.widget, j.range.from))}>{n.text}</button>
           {/each}
           {#each j.later as l, i (i)}
-            <button class="go note" data-testid="journee-later" onclick={() => (l.link ? link(l.link) : open(l.source, l.day))}
+            <button class="go note" data-key="{l.widget}:later:{i}" data-testid="journee-later" onclick={() => (l.link ? link(l.link) : open(l.widget, l.day))}
               ><strong>{later(l.day)}</strong> · {l.text}</button
             >
           {/each}

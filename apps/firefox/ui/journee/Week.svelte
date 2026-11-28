@@ -45,21 +45,21 @@
       {/if}
       {#if d.verdict}
         {@const v = d.verdict}
-        <button class="go pill tone-{v.ton}" onclick={() => open(v.source, d.day)}>
-          <span class="kind">{nameOf(v.source)}</span><span>{v.text}</span>
+        <button class="go pill tone-{v.ton}" data-key="{v.widget}:verdict:{d.day}" onclick={() => open(v.widget, d.day)}>
+          <span class="kind">{nameOf(v.widget)}</span><span>{v.text}</span>
         </button>
       {/if}
       {#if d.missing.length}
         <span class="missing">{t("home-journee-missing", { names: d.missing.map((n) => n.toLocaleLowerCase(locale)).join(", ") })}</span>
       {/if}
       {#each d.moments as m, k (k)}
-        <button class="go moment tone-{m.ton ?? 'neutre'}" data-testid="journee-moment" onclick={() => open(m.source, d.day)}>
-          <span class="when"><span class="dot" aria-hidden="true"></span>{[momentTime(m, locale) ?? t("home-journee-all-day"), nameOf(m.source)].join(" · ")}</span>
+        <button class="go moment tone-{m.ton ?? 'neutre'}" data-key="{m.widget}:moment:{d.day}:{k}" data-testid="journee-moment" onclick={() => open(m.widget, d.day)}>
+          <span class="when"><span class="dot" aria-hidden="true"></span>{[momentTime(m, locale) ?? t("home-journee-all-day"), nameOf(m.widget)].join(" · ")}</span>
           <span class="what">{m.title}</span>
         </button>
       {/each}
       {#each d.notes as n, k (k)}
-        <button class="go moment" onclick={() => (n.link ? link(n.link) : open(n.source, d.day))}><span class="what">{n.text}</span></button>
+        <button class="go moment" data-key="{n.widget}:note:{d.day}:{k}" onclick={() => (n.link ? link(n.link) : open(n.widget, d.day))}><span class="what">{n.text}</span></button>
       {/each}
     </section>
   {/each}

@@ -308,6 +308,7 @@
     --home-radius: 16px;
     --home-spacing: 12px;
     --home-font: inherit;
+    position: relative;
     box-sizing: border-box;
     width: 100%;
     margin: 0;
@@ -328,10 +329,11 @@
   .empty button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .empty button:hover { background: var(--bg-active); }
   .empty button:active { transform: scale(0.97); }
-  .toolbar { position: relative; display: flex; justify-content: flex-end; padding: 0 calc(var(--home-spacing) / 2) 4px; }
+  /* In the home's top padding, above the cases' own: it takes no row, the grid does not move when it goes. */
+  .toolbar { position: absolute; top: 0; right: calc(16px + var(--home-spacing) / 2); z-index: 5; }
   .toolbar .menu { all: unset; width: 22px; height: 22px; display: grid; place-content: center; border-radius: 4px; color: var(--home-text-muted); cursor: pointer; }
   .toolbar .menu:hover { background: var(--bg-hover); }
-  .toolbar .list { position: absolute; right: calc(var(--home-spacing) / 2); top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
+  .toolbar .list { position: absolute; right: 0; top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
   .toolbar .list button { all: unset; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--home-text); cursor: pointer; }
   .toolbar .list button:hover { background: var(--bg-hover); }
   .veil { position: fixed; inset: 0; display: grid; place-content: center; background: var(--veil); backdrop-filter: blur(6px); z-index: 10; }

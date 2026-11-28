@@ -34,7 +34,7 @@
   const HOURS = ["6h", "9h", "12h", "15h", "18h", "21h"];
   const hours = $derived(locale.startsWith("fr") ? HOURS : ["6", "9", "12", "15", "18", "21"]);
   const tone = (m: JourneeMoment) => `tone-${m.ton ?? "neutre"}`;
-  const label = (m: JourneeMoment) => [momentTime(m, locale) ?? t("home-journee-all-day"), nameOf(m.source)].join(" · ");
+  const label = (m: JourneeMoment) => [momentTime(m, locale) ?? t("home-journee-all-day"), nameOf(m.widget)].join(" · ");
 </script>
 
 {#snippet item(m: JourneeMoment)}
@@ -61,7 +61,7 @@
     {#each moments as m, i (i)}
       {#if i === nowIndex}<li class="now-row" aria-hidden="true">{t("home-journee-now")}</li>{/if}
       <li>
-        <button class="go {tone(m)}" data-testid="journee-moment" onclick={() => open(m.source, day)}>{@render item(m)}</button>
+        <button class="go {tone(m)}" data-key="{m.widget}:moment:{i}" data-testid="journee-moment" onclick={() => open(m.widget, day)}>{@render item(m)}</button>
       </li>
     {/each}
   </ol>
@@ -69,7 +69,7 @@
   {#if allDay.length}
     <div class="all-day">
       {#each allDay as m, i (i)}
-        <button class="go {tone(m)}" data-testid="journee-moment" onclick={() => open(m.source, day)}>{@render item(m)}</button>
+        <button class="go {tone(m)}" data-key="{m.widget}:allday:{i}" data-testid="journee-moment" onclick={() => open(m.widget, day)}>{@render item(m)}</button>
       {/each}
     </div>
   {/if}
@@ -90,11 +90,12 @@
       ></span>
       <button
         class="go label {tone(p.m)}"
+        data-key="{p.m.widget}:moment:{i}"
         data-testid="journee-moment"
         style:left="{p.labelLeft}%"
         style:width="{p.room}%"
         style:top="calc(var(--axis) + {p.row} * var(--row) + 12px)"
-        onclick={() => open(p.m.source, day)}>{@render item(p.m)}</button
+        onclick={() => open(p.m.widget, day)}>{@render item(p.m)}</button
       >
     {/each}
     <div class="hours" aria-hidden="true">

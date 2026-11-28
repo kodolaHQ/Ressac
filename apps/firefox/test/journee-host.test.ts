@@ -54,8 +54,8 @@ describe("the « Votre journée » tile", () => {
     );
     const t = journeeOf(ws);
     expect(t.src).toBeNull();
-    expect(t.journee?.title).toEqual({ text: "Phrase de B.", ton: "bon", source: "b" });
-    expect(t.journee?.summary).toEqual([{ text: "Phrase de A.", source: "a" }]);
+    expect(t.journee?.title).toEqual({ text: "Phrase de B.", ton: "bon", widget: "b" });
+    expect(t.journee?.summary).toEqual([{ text: "Phrase de A.", widget: "a" }]);
     // The tile is never a source of itself, and an ordinary widget has no model.
     const a = ws.find((w) => w.id === "a")!;
     expect("journee" in a && a.journee).toBeFalsy();
@@ -69,7 +69,7 @@ describe("the « Votre journée » tile", () => {
 
   it("an invalid resume drops that widget only and sets a state line", () => {
     const ws = show([tile(), widget({ id: "a", resume: { errors: ["verdict : trou non déclaré"] }, data: { jour: {} } }), widget({ id: "b", resume: verdict("B."), data: { jour: {} } })]);
-    expect(journeeOf(ws).journee?.title?.source).toBe("b");
+    expect(journeeOf(ws).journee?.title?.widget).toBe("b");
     const a = ws.find((w) => w.id === "a")!;
     expect("resumeError" in a && a.resumeError).toBe("verdict : trou non déclaré");
     expect("resumeError" in ws.find((w) => w.id === "b")!).toBe(false);
