@@ -25,6 +25,8 @@
   const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
   /** The first read is done: the empty screen does not flash before it. */
   let onLoaded = $state(false);
+  /** The cards of the first read: they are the page, not a change, so they do not rise in. */
+  let firstIds = $state.raw<Set<string> | null>(null);
   // Overlapping reads (burst of changes): only the last one counts.
   let last = 0;
   function load() {
@@ -32,6 +34,7 @@
     api.home.read().then(
       ({ widgets: reads, theme: parsed }) => {
         if (n !== last) return;
+        firstIds ??= new Set(reads.map((w) => w.id));
         widgets = reads;
         theme = parsed;
         onLoaded = true;
@@ -203,6 +206,8 @@
         {@const p = placements.get(widget.id) ?? widget.placement}
         <div
           class="case"
+          class:enter={!firstIds?.has(widget.id)}
+          out:fade={{ duration: 150 }}
           style:left="{p.x / 10}%"
           style:top="{p.y}px"
           style:width="{p.w / 10}%"
@@ -341,6 +346,8 @@
   .grid { position: relative; }
   .case { position: absolute; padding: calc(var(--home-spacing) / 2); box-sizing: border-box; }
   .grid.gesture { user-select: none; }
+  /* Shown again (« Afficher sur l'accueil ») or added: enter on the spring; the exit fades (DESIGN.md). */
+  .case.enter { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .guide { position: absolute; z-index: 4; pointer-events: none; background: var(--home-accent); opacity: 0.6; }
   .guide-x { top: 0; bottom: 0; width: 1px; }
   .guide-y { left: 0; right: 0; height: 1px; }

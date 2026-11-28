@@ -324,7 +324,8 @@ describe("Votre journée, a source under the tile only", () => {
     expect(await inUi(m, `return doc.querySelector('[data-testid="journee-detail"] .crumb')?.textContent;`)).toMatch(/^Pêche · mis à jour à /);
     await click(m, '[data-testid="journee-show"]');
     await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee", "widget-peche"]);
-    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"]') && !doc.querySelector('[data-testid="journee-show"]');`);
+    // The keyboard stays on the bar once the button has gone.
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"]') && !doc.querySelector('[data-testid="journee-show"]') && doc.activeElement?.dataset.testid === "journee-back";`);
     expect(await onHome()).toBe(true);
     await click(m, '[data-testid="journee-back"]');
     await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);

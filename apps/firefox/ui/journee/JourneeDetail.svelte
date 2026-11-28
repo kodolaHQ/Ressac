@@ -23,6 +23,14 @@
 
   let button = $state<HTMLButtonElement>();
   $effect(() => button?.focus());
+  /** The source the show was sent for: one send per read (the next read brings a new object, the button again if refused). */
+  let sentFor = $state.raw<typeof source | null>(null);
+  function show() {
+    sentFor = source;
+    api.home.onHome(source.id, true);
+    // The button goes with the answer: the keyboard stays on the bar.
+    button?.focus();
+  }
 </script>
 
 <div class="detail" data-testid="journee-detail">
@@ -36,7 +44,7 @@
     {/if}
     <span class="spacer"></span>
     {#if source.hidden}
-      <button class="pin" data-testid="journee-show" transition:fade={{ duration: 150 }} onclick={() => api.home.onHome(source.id, true)}>{t("home-journee-show")}</button>
+      <button class="pin" data-testid="journee-show" disabled={sentFor === source} out:fade={{ duration: 150 }} onclick={show}>{t("home-journee-show")}</button>
     {/if}
   </nav>
   <WidgetFrame
@@ -50,15 +58,16 @@
 
 <style>
   .detail { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-  .bar { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; min-width: 0; }
+  .bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 0 8px; min-width: 0; }
   .back, .pin { all: unset; border-radius: 10px; color: var(--home-text-muted); cursor: pointer; transition: background var(--tap), color var(--tap), transform var(--tap); }
   .back { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; margin-left: -10px; font-size: 14px; }
-  .pin { padding: 6px 12px; border: 1px solid var(--home-border); font-size: 13px; white-space: nowrap; }
+  .pin { animation: ressac-rise var(--spring-d) var(--spring) backwards; padding: 6px 12px; border: 1px solid var(--home-border); font-size: 13px; white-space: nowrap; }
   .back:hover, .pin:hover { background: var(--bg-hover); color: var(--home-text); }
   .back:active, .pin:active { transform: scale(0.97); }
   .back:focus-visible, .pin:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
-  .crumb { color: var(--home-text-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .crumb { color: color-mix(in oklab, var(--home-text-muted) 70%, transparent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .spacer { flex: 1; }
+  .pin:disabled { cursor: default; opacity: 0.6; }
   /* In the detail the widget sits on the tile itself; on the grid its card keeps --home-card. */
   .detail :global(.content) { border-radius: 12px; overflow: hidden; background: transparent; }
 </style>
