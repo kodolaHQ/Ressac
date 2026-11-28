@@ -9,7 +9,7 @@ import { newWindow, state, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, inFrame, inUi } from "./ui";
-import { sortAnswer, writeWidget } from "./workflows";
+import { sortAnswer, widgetDir, writeWidget } from "./workflows";
 
 // The watch end to end: all local. An ad site, a fake DuckDuckGo (the kernel tests'
 // saved pages) and a fake Ollama behind the fake writer. No real notification: test mode writes them to a file in the data folder.
@@ -61,6 +61,8 @@ const settings = {
   ddg: "results.html",
   /** The fake Gemma's answer delay. */
   gemmaDelayMs: 0,
+  /** Reads of `/tenue`, held until the test answers them (a long harvest kept running). */
+  held: [] as ServerResponse[],
 };
 
 let site: Server;
@@ -83,6 +85,7 @@ beforeAll(async () => {
     }
     if (p === "/ddg/") return html(res, readFileSync(path.join(FIXTURES_DDG, settings.ddg), "utf8"));
     if (p === "/court") return html(res, "<title>Court</title>");
+    if (p === "/tenue") return void settings.held.push(res);
     res.writeHead(404).end();
   });
   // Fake Ollama: every ad matches the criteria in the sort; the writer gives a short opinion (after `gemmaDelayMs`) and
@@ -112,6 +115,7 @@ beforeEach(async () => {
   settings.failingPages.clear();
   settings.ddg = "results.html";
   settings.gemmaDelayMs = 0;
+  settings.held = [];
   dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-watch-"));
 });
 afterEach(async () => {
@@ -472,6 +476,45 @@ it("DuckDuckGo shows a check: a single request sent, notice without reliability,
   await sleep(1000);
   expect(notifications()).toEqual([NOTIFICATION]);
 }, 180_000);
+
+it("an approval queued behind another long harvest: « En attente » replaces the banner, no « Sans effet », then it runs", async () => {
+  const long = (id: string, name: string, page: string) => ({
+    name,
+    harvest: { minutes: 60, maxDurationMinutes: 10 },
+    declaration: { sources: { account: [], public: ["127.0.0.1"], web: false }, config: { url: `${site.url}${page}` } },
+    files: {
+      "harvest.mjs": "export default async (ressac) => ({ titre: (await ressac.readPage(ressac.config.url)).title });",
+      "example.json": JSON.stringify({ example: id }),
+    },
+  });
+  await writeWidget(dataDir, "tenue", long("tenue", "Tenue", "/tenue"));
+  await writeWidget(dataDir, "suivante", long("suivante", "Suivante", "/court"));
+  // The code changes after the approval: the next harvest asks again (« Le code a changé depuis votre accord »).
+  await writeFile(
+    path.join(widgetDir(dataDir, "suivante"), "harvest.mjs"),
+    "export default async (ressac) => ({ titre: (await ressac.readPage(ressac.config.url)).title, v: 2 });",
+  );
+  const m = await launchWatch();
+  const banner = '[data-testid="widget-suivante"] [data-testid="grant-banner"]';
+  await harvest(m, "suivante");
+  await until(() => inUi<boolean>(m, `return !!doc.querySelector(arguments[0]);`, [banner]), (v) => v, 20_000);
+  // The long lane taken: « Tenue » reads a page the test holds.
+  await harvest(m, "tenue");
+  await until(() => settings.held.length, (n) => n === 1, 20_000);
+  await click(m, `${banner} button`, { text: "Autoriser" });
+  const queued = '[data-testid="widget-suivante"] [data-testid="grant-waiting"]';
+  await until(() => inUi<boolean>(m, `return !!doc.querySelector(arguments[0]) && !doc.querySelector(arguments[1]);`, [queued, banner]), (v) => v, 15_000);
+  expect(await widgetText(m, "suivante")).toContain("En attente : une autre collecte passe avant.");
+  // « Sans effet » would show 6 s after the click (Home.svelte NO_EFFECT_DELAY_MS): the window starts once the line is shown and outlasts it.
+  await sleep(7000);
+  expect(await widgetText(m, "suivante")).not.toContain("Sans effet");
+  expect(await inUi<boolean>(m, `return !!doc.querySelector(arguments[0]);`, [queued])).toBe(true);
+  // « Tenue » ends: « Suivante » gets the lane and harvests.
+  for (const res of settings.held.splice(0)) html(res, "<title>Tenue</title>");
+  await untilEqual(() => shown(m, "suivante"), '{"titre":"Court","v":2}', 20_000);
+  expect(readJson(path.join(dataDir, "widgets", "suivante", "state.json")).status).toBe("ok");
+  expect(await inUi<boolean>(m, `return !doc.querySelector(arguments[0]) && !doc.querySelector(arguments[1]);`, [queued, banner])).toBe(true);
+}, 90_000);
 
 it('the Gmail widget (account, harvest.mjs) updates as before; with "web": true added, it shows in error with the exact message', async () => {
   const gmail = {

@@ -249,6 +249,7 @@ home-widget-reads-public = This widget will read: { $public }
 home-widget-reads-web = This widget searches and reads the web
 home-widget-reads-public-web = This widget will read: { $public }, and searches and reads the web
 home-widget-reads-allow = Allow
+home-widget-waiting-turn = Waiting: another harvest goes first.
 home-widget-resize = Resize
 home-widget-no-display = The agent has not written this widget's display yet.
 home-widget-show-data = Show the data to the agent

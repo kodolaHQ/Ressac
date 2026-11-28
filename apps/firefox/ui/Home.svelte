@@ -57,9 +57,18 @@
     return api.home.onChange(load);
   });
 
+  /** Widgets whose harvest request waits for its lane (a long harvest already running). */
+  let waiting = $state.raw<string[]>([]);
+  $effect(() => {
+    if (!aiOn()) return;
+    const follow = (e: { waiting: string[] }) => ((waiting = e.waiting), checkPending());
+    api.workflow.live().then(follow, () => {});
+    return api.workflow.onLive(follow);
+  });
+
   /**
    * Actions sent with no possible reply (grant, update): a warning if THIS widget's state does not move. Only a change
-   * of this widget (state, data, or its removal) lifts the wait and the warning.
+   * of this widget (state, data, or its removal) or its request still queued behind another harvest when the warning is due lifts the wait and the warning.
    */
   const waits = new Map<string, { signature: string; timer: ReturnType<typeof setTimeout> }>();
   let warnings = $state<Record<string, string>>({});
@@ -77,12 +86,13 @@
     withoutWarning(id);
     action();
     // The wait stays after the warning: it is the widget's change that lifts both.
-    const timer = setTimeout(() => (warnings = { ...warnings, [id]: t("home-no-effect") }), NO_EFFECT_DELAY_MS);
+    const timer = setTimeout(() => ((warnings = { ...warnings, [id]: t("home-no-effect") }), checkPending()), NO_EFFECT_DELAY_MS);
     waits.set(id, { signature: signature(id), timer: timer });
   }
   function checkPending() {
     for (const [id, a] of waits) {
-      if (signature(id) === a.signature) continue;
+      // Queued behind another harvest counts once the warning is due: every request goes through the queue for an instant.
+      if (signature(id) === a.signature && !(waiting.includes(id) && id in warnings)) continue;
       clearTimeout(a.timer);
       waits.delete(id);
       withoutWarning(id);
@@ -224,6 +234,7 @@
             gesture={inGesture}
             warning={warnings[widget.id] ?? null}
             denied={!!refuses[widget.id]}
+            queued={waiting.includes(widget.id)}
             start={(mode, e) => beginGesture(widget, mode, e)}
             remove={() => (toRemove = widget)}
             allow={() => {

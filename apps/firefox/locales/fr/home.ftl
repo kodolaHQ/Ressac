@@ -249,6 +249,7 @@ home-widget-reads-public = Ce widget lira : { $public }
 home-widget-reads-web = Ce widget cherche et lit le web
 home-widget-reads-public-web = Ce widget lira : { $public }, et cherche et lit le web
 home-widget-reads-allow = Autoriser
+home-widget-waiting-turn = En attente : une autre collecte passe avant.
 home-widget-resize = Redimensionner
 home-widget-no-display = L'agent n'a pas encore écrit l'affichage de ce widget.
 home-widget-show-data = Montrer les données à l'agent

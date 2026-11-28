@@ -19,6 +19,7 @@
     gesture,
     warning,
     denied,
+    queued,
     start: beginGesture,
     remove,
     allow,
@@ -37,6 +38,8 @@
     warning: string | null;
     /** The user refused the read with their account: the banner does not come back. */
     denied: boolean;
+    /** Its harvest request waits for its lane (another long harvest runs). */
+    queued: boolean;
     start: (mode: "move" | "resize", e: PointerEvent) => void;
     remove: () => void;
     allow: () => void;
@@ -177,8 +180,11 @@
   {#if journee}
     <Journee id={widget.id} {journee} {widgets} {size} />
   {:else if !("error" in widget)}
-    {#if widget.state.status === "grant-required" && !denied}
-      <div class="banner" data-testid="grant-banner">
+    <!-- Approved, its harvest queued: the banner gives way, the state stays grant-required until the harvest runs. -->
+    {#if widget.state.status === "grant-required" && !denied && queued}
+      <div class="banner queued" data-testid="grant-waiting" out:fade={{ duration: 150 }}>{t("home-widget-waiting-turn")}</div>
+    {:else if widget.state.status === "grant-required" && !denied}
+      <div class="banner" data-testid="grant-banner" out:fade={{ duration: 150 }}>
         <span
           >{#if widget.state.codeChanged}<strong data-testid="grant-code-changed">{t("home-widget-code-changed")}</strong> {/if}{widget.account.length === 0
             ? widget.web
@@ -254,6 +260,7 @@
   .list button { all: unset; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--home-text); cursor: pointer; }
   .list button:hover { background: var(--bg-hover); }
   .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; background: var(--bg-hover); }
+  .banner.queued { color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .banner button { padding: 3px 10px; border-radius: 8px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font-size: 12px; cursor: pointer; }
   .banner button:first-of-type { background: var(--home-accent); border-color: var(--home-accent); color: var(--accent-ink); }
   .warning { margin: 0; padding: 4px 12px; font-size: 12px; }
