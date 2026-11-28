@@ -5,6 +5,8 @@ describe("usesKit", () => {
   it("an r- class in a class list, or a --r- token, is the kit", () => {
     expect(usesKit(`<h1 class="r-title">x</h1>`)).toBe(true);
     expect(usesKit(`<div class='card r-row big'>x</div>`)).toBe(true);
+    // Unquoted, valid HTML for a single class.
+    expect(usesKit(`<h1 class=r-title>x</h1>`)).toBe(true);
     expect(usesKit(`el.innerHTML = "<p class=\\"r-note\\">x</p>"`)).toBe(true);
     expect(usesKit(`<style>p { color: var(--r-text); }</style>`)).toBe(true);
   });
