@@ -13,6 +13,8 @@
   import Icon from "./components/Icon.svelte";
   import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes } from "./free-grid";
   import { variablesTheme } from "./theme";
+  import { setContext } from "svelte";
+  import { HOME_THEME, type WidgetTheme } from "./widget-message";
 
   /** How long an action may leave the page unchanged before a warning shows (widget service missing…). */
   const NO_EFFECT_DELAY_MS = 6000;
@@ -29,6 +31,8 @@
   // Replaced as a whole on each read: no deep proxy (the data goes to the frames as is).
   let widgets = $state.raw<ShownWidget[]>([]);
   let theme = $state.raw<HomeTheme | null>(null);
+  // Every widget frame below (grid and « Votre journée » detail) passes these colours on to its display's style kit.
+  setContext(HOME_THEME, (): WidgetTheme | undefined => theme ? { text: theme.text, muted: theme.mutedText, accent: theme.accent, line: theme.border } : undefined);
   // Hidden widgets stay in the list (the tile's detail mounts them) but never on the grid: their placement is a dummy.
   const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
   /** The first read is done: the empty screen does not flash before it. */

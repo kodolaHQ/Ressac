@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShownWidget } from "../shared/api";
-import { displayDenied, CSP_WIDGET, displayServed, copyPath, forgetWidget, prepareWidget, displayUrl } from "../chrome/window/widget-frame";
+import { displayDenied, CSP_WIDGET, displayServed, copyKey, copyPath, forgetWidget, prepareWidget, displayUrl } from "../chrome/window/widget-frame";
+import { KIT_VERSION, kitStyle } from "../chrome/window/widget-kit";
 import { NETWORK_HINTS_PATTERN } from "../shared/network-hints";
 import { serveDisplays } from "../ui/api";
 import { widgetMessage } from "../ui/widget-message";
@@ -12,8 +13,8 @@ import { framesKindDir, framesOrigin } from "../chrome/window/frames-root";
 let root: string;
 let widgets: string;
 /** What the resource:// substitution received: name → folder (null: removed). */
-/** The copy's key, as prepareWidget computes it: rounded mtime and size. */
-const keyOf = (p: string) => `${Math.round(statSync(p).mtimeMs)}-${statSync(p).size}`;
+/** The copy's key, as prepareWidget computes it. */
+const keyOf = (p: string) => copyKey(statSync(p).mtimeMs, statSync(p).size);
 const substitutions = new Map<string, string | null>();
 
 // The module runs in chrome in Firefox (IOUtils/PathUtils/Services/Cc/Ci globals): here, the same ones, on node:fs.
@@ -25,6 +26,11 @@ beforeAll(() => {
   // A Mac file, outside the widgets folder.
   writeFileSync(join(root, "secret.html"), "<title>secret</title>");
   Object.assign(globalThis as any, {
+    // The kit's fonts, read from chrome:// in Firefox.
+    fetch: async (url: string) => {
+      if (!url.startsWith("chrome://browser/content/ressac/fonts/")) throw new TypeError(url);
+      return new Response(new Uint8Array([1, 2, 3]));
+    },
     PathUtils: { join: (...parts: string[]) => join(...parts), get profileDir() { return root; } },
     IOUtils: {
       stat: async (p: string) => ({ lastModified: statSync(p).mtimeMs, size: statSync(p).size }),
@@ -68,6 +74,10 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("served paths", () => {
+  it("the copy key changes with KIT_VERSION", () => {
+    expect(copyKey(1730000000123.4, 52)).toBe(`1730000000123-52-k${KIT_VERSION}`);
+  });
+
   it("names the copy and its resource:// URL by the source's mtime", () => {
     expect(displayUrl("demo", 1730000000123)).toBe(`${framesOrigin()}/widgets/demo/display-1730000000123.html`);
     expect(displayUrl("alpha", "1-2").startsWith(`${framesOrigin()}/widgets/alpha/`)).toBe(true);
@@ -84,6 +94,8 @@ describe("prepareWidget", () => {
     const copy = readFileSync(copyPath("demo", mtime), "utf8");
     expect(copy).toContain(`<meta http-equiv="Content-Security-Policy" content="${CSP_WIDGET}">`);
     expect(copy).toContain("<title>démo</title>");
+    expect(copy).toContain('<style data-ressac-kit>');
+    expect(copy).toContain('url("data:font/woff2;base64,AQID")');
     expect(substitutions.get(framesOrigin().slice("resource://".length))).toBe(`file://${join(root, "chrome", "ressac-frames")}`);
   });
 
@@ -229,6 +241,22 @@ describe("displayServed", () => {
     expect(displayServed(html('<script type="speculationrules">{"prefetch":[]}</script>'))).toBe(displayDenied());
   });
 
+  it("the kit comes after the guard and before the widget's HTML", () => {
+    const kit = kitStyle({ display: "AAAA", body: "BBBB" });
+    const served = displayServed(html("<p>nu</p>"), CSP_WIDGET, kit);
+    const csp = served.indexOf("Content-Security-Policy");
+    const guard = served.indexOf("<script>");
+    const at = served.indexOf("<style data-ressac-kit>");
+    expect(csp).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(csp);
+    expect(at).toBeGreaterThan(served.indexOf("</script>"));
+    expect(served.indexOf("<html>")).toBeGreaterThan(at + kit.length - 1);
+  });
+
+  it("a network hint still denies, kit or not", () => {
+    expect(displayServed(html('<link rel="preload" href="https://exemple.test/x">'), CSP_WIDGET, kitStyle({ display: "A", body: "B" }))).toBe(displayDenied());
+  });
+
   it("keeps intact an HTML that only talks about links and preloading", () => {
     const source = html("<p>A link can preload; speculation rules are a thing.</p>");
     expect(displayServed(source)).toContain("<p>A link can preload; speculation rules are a thing.</p>");
@@ -241,5 +269,12 @@ describe("the display's message", () => {
     const base = { data: { a: 1 }, size: { w: 4, h: 3 }, px: { width: 400, height: 270 }, state: { status: "ok", lastUpdate: null } };
     expect(widgetMessage(base)).toEqual({ type: "widget", ...base });
     expect(widgetMessage({ ...base, day: "2026-11-29" })).toEqual({ type: "widget", ...base, day: "2026-11-29" });
+  });
+
+  it("carries only the theme's #rrggbb colours, and no theme when none is valid", () => {
+    const base = { data: null, size: { w: 4, h: 3 }, px: { width: 400, height: 270 }, state: { status: "ok", lastUpdate: null } };
+    expect(widgetMessage({ ...base, theme: { text: "#112233", muted: "red", accent: "#abcdef", line: "#12345" } })).toEqual({ type: "widget", ...base, theme: { text: "#112233", accent: "#abcdef" } });
+    expect(widgetMessage({ ...base, theme: { text: "url(x)" } })).toEqual({ type: "widget", ...base });
+    expect(widgetMessage({ ...base, theme: undefined })).toEqual({ type: "widget", ...base });
   });
 });

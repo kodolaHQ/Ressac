@@ -2,7 +2,8 @@
   import RemoteFrame, { type RemoteFrameHandle } from "./RemoteFrame.svelte";
   import { api } from "./state.svelte";
   import { t } from "./i18n.svelte";
-  import { widgetMessage } from "./widget-message";
+  import { getContext } from "svelte";
+  import { HOME_THEME, widgetMessage, type WidgetTheme } from "./widget-message";
 
   /**
    * A widget shown in its isolated frame (RemoteFrame: out of the parent process, sandboxed, opaque origin), with no
@@ -23,6 +24,9 @@
     day?: string;
   } = $props();
 
+  const homeTheme = getContext<(() => WidgetTheme | undefined) | undefined>(HOME_THEME);
+  const theme = $derived(homeTheme?.());
+
   let frame = $state<RemoteFrameHandle>();
   let width = $state(0);
   let height = $state(0);
@@ -39,12 +43,13 @@
         px: { width: width, height: height },
         state: { status: appState.status, lastUpdate: appState.lastUpdate },
         day,
+        theme,
       }),
     );
   }
   // On each change of data, state or size (loading goes through onload).
   $effect(() => {
-    void [data, appState.status, appState.lastUpdate, size.w, size.h, width, height, day];
+    void [data, appState.status, appState.lastUpdate, size.w, size.h, width, height, day, theme];
     send();
   });
 

@@ -12,8 +12,8 @@ const SCANNED = [
   ["ui", /\.(svelte|css)$/],
   ["chrome", /\.ts$/],
 ] as const;
-/** Whole files: the tokens themselves. */
-const ALLOWED_FILES = new Set(["ui/theme.css"]);
+/** Whole files: the tokens themselves (the widgets' style kit: the tokens of isolated frames, which cannot read the UI's). */
+const ALLOWED_FILES = new Set(["ui/theme.css", "chrome/window/widget-kit.ts"]);
 /** Single lines, each with its reason: the line's text must still contain `match`. */
 const ALLOWED_LINES: { file: string; match: string; reason: string }[] = [
   {

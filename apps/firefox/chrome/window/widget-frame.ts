@@ -1,6 +1,7 @@
 import { format } from "../../shared/i18n";
 import { NETWORK_HINTS_PATTERN, containsNetworkHint } from "../../shared/network-hints";
 import { ensureFramesSubstitution, framesKindDir, framesOrigin } from "./frames-root";
+import { KIT_VERSION, kitFonts, kitStyle } from "./widget-kit";
 
 /**
  * The widgets' CSP: a resource:// file cannot carry a response header, so the CSP is
@@ -34,6 +35,11 @@ async function confinedCopiesFolder(id: string): Promise<string | null> {
   const root = realPath(framesKindDir("widgets"));
   const real = realPath(folder);
   return root && real && real.startsWith(root + "/") ? real : null;
+}
+
+/** The copy's key: the source's mtime and size (a rewrite that keeps the mtime still changes it), and the kit's version. */
+export function copyKey(mtime: number, size: number): string {
+  return `${Math.round(mtime)}-${size}-k${KIT_VERSION}`;
 }
 
 /** The sanitized copy of a display: `<copiesFolder>/display-<mtime>.html`. */
@@ -170,6 +176,17 @@ function widgetGuard(pattern: string): void {
   w.ressacOpen = (url: unknown) => w.dispatchEvent(new CustomEvent("ressac-open", { detail: String(url) }));
   // Widgets written before the rename to Ressac call it by its old name.
   w.webaiosOpen = w.ressacOpen;
+  // The home theme (widgetMessage's `theme`) becomes the kit's tokens on the root; a message without it clears them.
+  const themeTokens = { text: "--r-text", muted: "--r-muted", accent: "--r-accent", line: "--r-line" } as const;
+  w.addEventListener("message", (e: MessageEvent) => {
+    if (e.data?.type !== "widget") return;
+    const style = w.document.documentElement.style;
+    for (const [key, token] of Object.entries(themeTokens)) {
+      const value = e.data.theme?.[key];
+      if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)) style.setProperty(token, value);
+      else style.removeProperty(token);
+    }
+  });
   // Last: see the comment on widgetGuard.
   const absents = [
     "RTCPeerConnection",
@@ -222,7 +239,7 @@ const GUARD_SCRIPT = `<script>(${widgetGuard.toString()})(${JSON.stringify(NETWO
 const DOC_PREFIX = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?/i;
 
 /**
- * The served text: the CSP meta (`csp`) then the guard, then `extra` (an app home's bridge), after any
+ * The served text: the CSP meta (`csp`) then the guard, then `extra` (a widget's style kit, an app home's bridge), after any
  * doctype (the doctype stays the first token, no quirks mode) and before any other element; displayDenied() if the
  * HTML contains a network hint.
  */
@@ -241,11 +258,10 @@ export function displayServed(html: string, csp = CSP_WIDGET, extra = ""): strin
 export async function prepareWidget(dataDir: string, id: string): Promise<string | null> {
   const source = sourcePath(dataDir, id);
   if (!source) return null;
-  // The copy's key: mtime and size, so a rewrite that keeps the old mtime (cp -p, touch -r, a tar) still makes a new copy.
   let mtime: string;
   try {
     const info = await IOUtils.stat(source);
-    mtime = `${Math.round(info.lastModified)}-${info.size}`;
+    mtime = copyKey(info.lastModified, info.size);
   } catch {
     return null;
   }
@@ -263,7 +279,10 @@ export async function prepareWidget(dataDir: string, id: string): Promise<string
       // be written by an untrusted process.
       // Atomic write (pattern of site-permissions.ts): a frame never reads a half-written copy.
       const temp = `${copy}.${crypto.randomUUID()}.tmp`;
-      await IOUtils.writeUTF8(temp, displayServed(await IOUtils.readUTF8(source)), { flush: true });
+      // shortcut: fonts that cannot be read leave this copy on system fonts until the source changes; a packaged
+      // chrome:// file does not fail in practice. Put the fonts' presence in the key if it ever does.
+      const kit = kitStyle((await kitFonts()) ?? { display: "", body: "" });
+      await IOUtils.writeUTF8(temp, displayServed(await IOUtils.readUTF8(source), CSP_WIDGET, kit), { flush: true });
       await IOUtils.move(temp, copy);
       // A single copy per widget: the previous one is removed.
       for (const old of await IOUtils.getChildren(real)) {

@@ -264,10 +264,20 @@ describe("the home page", () => {
     );
     expect(titles).toEqual(["Alpha", "Beta", "Refus", "Lien", "Compte", "Sans accord", "Lent", "Échec", "Veille", "Retrait"]);
     const src = await wait(() => inWidget<string>(m, "alpha", "document.documentURI"), (u) => !!u?.startsWith("resource:"), "alpha's document", 15_000);
-    expect(src).toMatch(/^resource:\/\/ressac-frames-[0-9a-f]{16}\/widgets\/alpha\/display-\d+-\d+\.html$/);
+    expect(src).toMatch(/^resource:\/\/ressac-frames-[0-9a-f]{16}\/widgets\/alpha\/display-\d+-\d+-k\d+\.html$/);
     // Data sent on the first render after launch: the frame's messages are heard even when it mounts before the store
     // registered the frames' actor.
     expect(await wait(() => dataText(m, "retrait"), (t) => t !== "", "retrait's data at launch", 15_000)).toBe('{"old":"compte"}');
+  });
+
+  it("a served display carries the style kit, its fonts inlined from chrome:// and loaded under the CSP", async () => {
+    const kit = await wait(
+      () => inWidget<{ kit: boolean; fonts: string[] }>(m, "alpha", `({ kit: !!document.querySelector("style[data-ressac-kit]")?.textContent.includes("data:font/woff2;base64,"), fonts: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family) })`),
+      (r) => !!r?.kit && r.fonts.some((f) => f.includes("Geist")),
+      "alpha's kit and its Geist font",
+      15_000,
+    );
+    expect(kit.kit).toBe(true);
   });
 
   it("widgets run in one content process, not the parent", async () => {
