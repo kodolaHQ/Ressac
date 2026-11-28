@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_WIDGET_STATE, Resume, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
-import { addJournee, pinJournee, setJourneePeriod, setShowData, toShownWidgets } from "../host/widgets";
+import { DEFAULT_WIDGET_STATE, Resume, readFreeLayout, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
+import { addJournee, pinJournee, setJourneePeriod, setOnHome, setShowData, toShownWidgets } from "../host/widgets";
 import { GMAIL_SIGN_IN, LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
 import { createApi } from "../ui/api";
 import { gestureGuard } from "../shared/widget-gesture";
@@ -261,5 +261,25 @@ describe("the tile's state, outside the workspace", () => {
     expect((await readWidgetState(widgetsFolder, "meteo")).showData).toBe(false);
     await expect(setShowData(paths, widgetsFolder, "absent", true)).rejects.toThrow();
     await expect(setShowData(paths, widgetsFolder, "meteo", "oui")).rejects.toThrow();
+  });
+
+  it("shown again, a widget drops its old place and lands at its default size in the first free spot", async () => {
+    const { paths, widgetsFolder } = await space();
+    await addJournee(paths);
+    await mkdir(join(paths.widgets, "peche"));
+    await writeFile(join(paths.widgets, "peche", "widget.json"), JSON.stringify(declaration()));
+    await writeFile(join(paths.widgets, "peche", "resume.json"), JSON.stringify({ verdict: { elements: "jour", phrase: "Belle mer.", trous: {}, ton: "bon" } }));
+    await writeFile(join(paths.widgets, "peche", "example.json"), JSON.stringify({ jour: {} }));
+    await writeFile(paths.layout, JSON.stringify({ version: 3, widgets: [{ id: "peche", x: 0, y: 0, w: 500, h: 90 }, { id: "journee", x: 0, y: 900, w: 667, h: 810 }] }));
+    const read = async () => toShownWidgets({ state: await readHome(paths, widgetsFolder), placements: await readFreeLayout(paths), theme: null, mtimes: {}, now }).widgets.find((w) => w.id === "peche")!;
+    expect("hidden" in (await read())).toBe(true);
+    await setOnHome(paths, widgetsFolder, "peche", true);
+    expect((await readFreeLayout(paths)).map((p) => p.id)).toEqual(["journee"]);
+    const shown = await read();
+    expect("hidden" in shown).toBe(false);
+    // Default 4 × 2 → 333 ‰ by 180 px, not the old 500 wide.
+    expect(shown.placement).toMatchObject({ w: 333, h: 180 });
+    await expect(setOnHome(paths, widgetsFolder, "peche", "oui")).rejects.toThrow();
+    await expect(setOnHome(paths, widgetsFolder, "absent", true)).rejects.toThrow();
   });
 });

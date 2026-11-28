@@ -60,7 +60,8 @@ export function toShownWidgets(o: {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
   const { sources, resumeErrors, declared } = journeeSources(o.state, now);
-  const hidden = hiddenAmong(o.state, resumeErrors);
+  const feeding = feedingIds(o.state, sources);
+  const hidden = hiddenAmong(o.state, feeding);
   // A hidden widget gets no place, and its stale layout entry reserves none.
   const placements = placeMissingFree(
     o.state.widgets.map((w) => w.id).filter((id) => !hidden.has(id)),
@@ -83,7 +84,7 @@ export function toShownWidgets(o: {
         name: w.declaration.name,
         placement,
         ...(hidden.has(w.id) ? { hidden: true as const } : {}),
-        canHide: feedsTile(o.state, w),
+        canHide: feeding.has(w.id),
         sizes: w.declaration.sizes,
         // The tile is drawn by Ressac: a display.html the agent put in its folder is never served.
         src: w.hasDisplay && !builtin ? displayUrl(w.id, o.mtimes[w.id] ?? 0) : null,
@@ -106,27 +107,23 @@ export function toShownWidgets(o: {
   return { widgets, theme: o.theme };
 }
 
-/** The widget feeds « Votre journée »: a valid resume.json, not the tile, and the tile is on this home. */
-function feedsTile(state: HomeState, w: HomeState["widgets"][number]): boolean {
-  return (
-    !("error" in w) &&
-    !w.declaration.builtin &&
-    !!w.resume &&
-    !("errors" in w.resume) &&
-    state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")
-  );
-}
-
 /**
- * Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). A summary that fails
- * to resolve keeps its widget on the grid, where its error line shows.
+ * Widgets that could be hidden: not a builtin, the tile is on this home, and they really are one of its sources (a
+ * resolved summary on data or example). One without data or with a failing summary stays on the grid: never lost.
  */
-export function hiddenIds(state: HomeState, now: Date): Set<string> {
-  return hiddenAmong(state, journeeSources(state, now).resumeErrors);
+function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
+  if (!state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")) return new Set();
+  const inTile = new Set(sources.map((s) => s.id));
+  return new Set(state.widgets.filter((w) => !("error" in w) && !w.declaration.builtin && inTile.has(w.id)).map((w) => w.id));
 }
 
-function hiddenAmong(state: HomeState, resumeErrors: Map<string, string>): Set<string> {
-  return new Set(state.widgets.filter((w) => feedsTile(state, w) && !("error" in w) && w.state.onHome !== true && !resumeErrors.has(w.id)).map((w) => w.id));
+/** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
+export function hiddenIds(state: HomeState, now: Date): Set<string> {
+  return hiddenAmong(state, feedingIds(state, journeeSources(state, now).sources));
+}
+
+function hiddenAmong(state: HomeState, feeding: Set<string>): Set<string> {
+  return new Set(state.widgets.filter((w) => feeding.has(w.id) && !("error" in w) && w.state.onHome !== true).map((w) => w.id));
 }
 
 /**
@@ -237,6 +234,8 @@ export async function setOnHome(c: SpacePaths, widgetsFolder: string, id: unknow
   if (typeof on !== "boolean") throw new Error("onHome : booléen attendu");
   const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
   if (!w) throw new Error(`widget inconnu : ${String(id)}`);
+  // Its old place goes: shown again, it lands at its default size in the first free spot.
+  await queued(c.layout, async () => writeLayout(c, (await readFreeLayout(c, true)).filter((p) => p.id !== w.id)));
   await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, onHome: on }));
 }
 

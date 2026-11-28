@@ -129,7 +129,21 @@ describe("widgets that feed « Votre journée »", () => {
     const ws = show([tile, peche({ resume: broken, data: { l: [{ d: "2026-11-28" }] } })]);
     expect(named(ws, "peche").hidden).toBeUndefined();
     expect(named(ws, "peche").resumeError).toBeDefined();
+    expect(named(ws, "peche").canHide).toBe(false);
     expect(hiddenIds(state([tile, peche({ resume: broken, data: { l: [{ d: "2026-11-28" }] } })]), new Date()).size).toBe(0);
+  });
+
+  it("a valid resume without data or example is never hidden, nor offered to hide", () => {
+    const ws = show([tile, peche({ data: null, example: null })]);
+    expect(named(ws, "peche").hidden).toBeUndefined();
+    expect(named(ws, "peche").canHide).toBe(false);
+    expect(hiddenIds(state([tile, peche({ data: null, example: null })]), new Date()).size).toBe(0);
+  });
+
+  it("canHide follows the tile's sources, whatever onHome says", () => {
+    const ws = show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), peche({ id: "b", resume: { errors: ["x"] } })]);
+    expect(named(ws, "peche").canHide).toBe(true);
+    expect(named(ws, "b").canHide).toBe(false);
   });
 
   it("a stale layout entry of a hidden widget reserves no space", () => {
