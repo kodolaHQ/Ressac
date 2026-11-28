@@ -230,6 +230,8 @@
   .rise { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .slide { animation: journee-slide var(--spring-d) var(--spring) backwards; }
   .period { animation: journee-slide var(--spring-d) var(--spring) backwards; }
+  /* A period's parts keep their height (the line of hours' labels are absolute): the tile scrolls rather than overlap. */
+  .period > :global(*) { flex-shrink: 0; }
   @keyframes journee-slide { from { opacity: 0; transform: translateX(24px); } }
   @media (prefers-reduced-motion: reduce) { @keyframes journee-slide { from { opacity: 0; } } }
 
