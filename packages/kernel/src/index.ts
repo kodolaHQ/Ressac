@@ -10,6 +10,7 @@ export * from "./connections/visio.js";
 export * from "./home/schemas.js";
 export * from "./home/read.js";
 export * from "./home/data.js";
+export * from "./home/reserved.js";
 export * from "./pages/plan.js";
 export * from "./home/watch.js";
 export * from "./home/resume.js";

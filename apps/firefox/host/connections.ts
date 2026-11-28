@@ -201,7 +201,8 @@ export async function connectionsView(
   const connections: Record<string, { profile: string | null; empty: boolean }> = {};
   const widgets = await Promise.all(
     state.widgets.map(async (w): Promise<WidgetRead> => {
-      if ("error" in w || !CONNECTION_KINDS.includes(w.id as ConnectionKind)) return w;
+      // Only a widget that says it is the built-in is taken over; any other is the agent's, left whole.
+      if ("error" in w || !CONNECTION_KINDS.includes(w.id as ConnectionKind) || w.declaration.builtin !== w.id) return w;
       // Only the shipped widget shows the connections; a data.json in its folder is never anyone's to show.
       const kind = await builtinFor(w, models);
       // Never its example as if it were real (a stray .DS_Store, an edit): the empty state, until the folder is shipped again.
