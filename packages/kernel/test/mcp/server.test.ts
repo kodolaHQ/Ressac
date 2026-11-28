@@ -843,6 +843,33 @@ test("answer always whose setting write fails still answers for this conversatio
   expect(policy.widgetDataGranted("plage")).toBe(true);
 });
 
+test("harvest_widget of an account widget answered always shows its data on that first run", async () => {
+  const { tools, shown } = fakeWidgets();
+  await withWidgets(tools, { widgetData: "always" });
+  const t = text(await client.callTool({ name: "harvest_widget", arguments: { id: "daily" } }));
+  expect(shown.has("daily")).toBe(true);
+  expect(t).toContain("secret du compte");
+});
+
+test("two callers sharing one pending card both get the data after always", async () => {
+  const { tools } = fakeWidgets();
+  await withWidgets(tools);
+  const read = tools.read.bind(tools);
+  let reads = 0;
+  tools.read = async (id) => (reads++, read(id));
+  let reply!: (v: boolean | "always") => void;
+  bridge.askWidgetData = () => new Promise((ok) => (reply = ok));
+  const first = client.callTool({ name: "widget_data", arguments: { id: "plage" } });
+  await vi.waitFor(() => expect(reply).toBeDefined());
+  const second = client.callTool({ name: "widget_data", arguments: { id: "plage" } });
+  // The second caller has read the widget: it now waits on the same pending card.
+  await vi.waitFor(() => expect(reads).toBe(2));
+  reply("always");
+  expect(text(await first)).toContain("arcachon");
+  expect(text(await second)).toContain("arcachon");
+  expect(policy.widgetDataGranted("plage")).toBe(false);
+});
+
 test("harvest_widget returns its status and run but no data nor log without consent", async () => {
   const { tools, harvests } = fakeWidgets();
   await withWidgets(tools, { widgetData: false });

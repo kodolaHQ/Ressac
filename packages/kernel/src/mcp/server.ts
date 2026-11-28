@@ -454,7 +454,7 @@ async function askDataCard(
   rule: string,
   /** `always`: the user answered « Toujours pour ce widget » (widget cards only). */
   giveGrant: (always: boolean) => void | Promise<void>,
-  granted: () => boolean,
+  granted: () => boolean | Promise<boolean>,
   /** Key of the pending card in `demandes` (by default the target's id). */
   key = card.id,
   /** True when the card no longer has a subject (site app deleted since it was put up): it is removed, and counts as a denial. */
@@ -464,7 +464,7 @@ async function askDataCard(
   if (!ask) return false;
   const kind = card.kind === "action" ? "action-data" : card.kind === "site" ? "site-app" : card.kind === "history" ? "history" : "widget-data";
   const shown = (signal: AbortSignal) => noted(bridge.noteAsk, { kind, rule }, () => ask(card, signal), (v) => v !== false, signal);
-  return (await conversationCard(policy, requests, key, shown, giveGrant, stale)) && granted();
+  return (await conversationCard(policy, requests, key, shown, giveGrant, stale)) && (await granted());
 }
 
 /**
@@ -2501,7 +2501,8 @@ function registerWidgetsTools(
         }
         if (!saved) policy.grantWidgetData(id);
       },
-      () => saved || policy.widgetDataGranted(id),
+      // A caller sharing another's pending card has its own `saved`: the stored setting tells it about a « Toujours ».
+      async () => saved || policy.widgetDataGranted(id) || (await w.tools.read(id))?.showData === true,
     );
   }
 
@@ -2525,7 +2526,8 @@ function registerWidgetsTools(
       const state = await w.tools.harvest(id);
       const after = (await w.tools.read(id)) ?? before;
       // A declaration that loses its account during the harvest frees nothing: the strictest rule applies.
-      const widget = { ...after, account: before.account || after.account, showData: before.showData === true && after.showData === true };
+      // showData as read after the run: a « Toujours » answered before it was saved meanwhile.
+      const widget = { ...after, account: before.account || after.account };
       const show = allowed(id, widget);
       const r = {
         status: state.status,
