@@ -30,6 +30,8 @@ describe("parseOutlook", () => {
     expect(parseOutlook(null, "perso")).toBeNull();
     expect(parseOutlook({ ...perso, inboxUnread: undefined }, "perso")).toBeNull();
     expect(parseOutlook({ ...perso, inboxUnread: "5" }, "perso")).toBeNull();
+    expect(parseOutlook({ ...perso, inboxUnread: -3 }, "perso")).toBeNull();
+    expect(parseOutlook({ ...perso, inboxUnread: 2.5 }, "perso")).toBeNull();
     expect(parseOutlook({ ...perso, conversations: {} }, "perso")).toBeNull();
   });
   it("null when the shown view has rows and unread mail but none of its rows mapped (« Outlook a changé », never « 0 non lus »)", () => {

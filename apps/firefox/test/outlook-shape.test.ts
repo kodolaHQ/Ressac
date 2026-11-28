@@ -17,6 +17,8 @@ describe("shapeOutlook", () => {
 
   it("wrong types become undefined or false", () => {
     expect(shapeOutlook({ account: 1, inboxUnread: "7", rowCount: "3", focused: "yes", othersNew: 3, conversations: "x" })).toEqual({ account: undefined, inboxUnread: undefined, rowCount: undefined, focused: false, othersNew: undefined, conversations: undefined });
+    expect((shapeOutlook({ inboxUnread: -3 }) as any).inboxUnread).toBeUndefined();
+    expect((shapeOutlook({ inboxUnread: 2.5 }) as any).inboxUnread).toBeUndefined();
     expect(shapeOutlook({ conversations: [null, 3, { unread: "true", from: "x" }] })).toMatchObject({ conversations: [{ unread: false }, { unread: false }, { unread: false, from: { name: undefined, address: undefined } }] });
   });
 

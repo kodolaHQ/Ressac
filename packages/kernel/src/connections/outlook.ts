@@ -13,7 +13,7 @@ const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v
 
 export function parseOutlook(s: unknown, kind: OutlookKind): OutlookAccount | null {
   const snap = rec(s);
-  if (typeof snap.inboxUnread !== "number" || !Number.isFinite(snap.inboxUnread) || !Array.isArray(snap.conversations)) return null;
+  if (typeof snap.inboxUnread !== "number" || !Number.isInteger(snap.inboxUnread) || snap.inboxUnread < 0 || !Array.isArray(snap.conversations)) return null;
   // Unread mail and shown rows, yet no row read: Outlook's store changed, never « 0 non lus ».
   if (snap.inboxUnread > 0 && typeof snap.rowCount === "number" && snap.rowCount > 0 && snap.conversations.length === 0) return null;
   const mails: (GmailMail & { t: number })[] = [];
