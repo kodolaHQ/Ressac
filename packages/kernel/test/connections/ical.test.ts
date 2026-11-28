@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IcalError, parseIcal } from "../../src/connections/ical.js";
 
 // The expected offsets are Paris ones; the zone is read lazily at the first Date use.
@@ -103,6 +103,28 @@ describe("parseIcal", () => {
     const ics = cal("FREQ=SECONDLY", 200);
     expect(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))).toThrow(IcalError);
     expect(cpuSeconds(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z")))).toBeLessThan(20);
+  });
+
+  it("a YEARLY rule that never matches expands years at the iterator's start: 200 of them read as unreadable, bounded", { timeout: 30_000 }, () => {
+    // Unbudgeted on this branch before: 7.3 s for 200 (33 KB), linear, ~18 min for 5 MB; bounded 2.7x below the 7.3 s.
+    const ics = cal("FREQ=YEARLY;BYMONTH=4;BYDAY=1MO;BYMONTHDAY=15,16,17,18,19,20,21", 200);
+    expect(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))).toThrow(IcalError);
+    expect(cpuSeconds(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z")))).toBeLessThan(2.7);
+  });
+
+  it("an ical.js without one of the counted methods reads every recurring calendar as unreadable", async () => {
+    for (const missing of ["check_contracting_rules", "expand_year_days"]) {
+      vi.resetModules();
+      vi.doMock("ical.js", async (original) => {
+        const m = (await original()) as { default: { RecurIterator: new (...a: never[]) => object } };
+        const Bare = class extends m.default.RecurIterator {};
+        Object.defineProperty(Bare.prototype, missing, { value: undefined });
+        return { default: { ...m.default, RecurIterator: Bare } };
+      });
+      const fresh = await import("../../src/connections/ical.js");
+      expect(() => fresh.parseIcal(cal("FREQ=DAILY", 1), win("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z")), missing).toThrow(fresh.IcalError);
+      vi.doUnmock("ical.js");
+    }
   });
 
   it("the budget leaves a busy real calendar readable, and the next call starts afresh", { timeout: 30_000 }, () => {

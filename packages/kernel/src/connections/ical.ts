@@ -25,20 +25,25 @@ const MAX_EVENTS = 500;
 // and shows nothing; upgrade by starting the iterator near the window (ical.js fast-forward) if such rules show up.
 const MAX_ITERATIONS = 50_000;
 // Hard stop per calendar, across all its events and inside each next(): ical.js loops within one next() until a
-// candidate passes the BY* rules, so a rule that never matches (BYMONTH=2;BYMONTHDAY=30) never returns. Every candidate
-// goes through RecurIterator.check_contracting_rules, so it is counted there. About 4-6 µs per candidate on an M5 Pro:
-// a hostile feed blocks the host ~1-2 s, then reads as unreadable.
+// candidate passes the BY* rules, so a rule that never matches (BYMONTH=2;BYMONTHDAY=30) never returns, and a YEARLY
+// rule that never matches expands every year up to 20000 when the iterator is made. Every candidate goes through
+// RecurIterator.check_contracting_rules and every year through expand_year_days: both count. About 2-6 µs each on an
+// M5 Pro: a hostile feed blocks the host ~1-2 s, then reads as unreadable.
 // shortcut: blocks the host thread for that long; upgrade to a worker with a timeout if feeds this costly show up.
 const MAX_CANDIDATES = 300_000;
-const recurIterator = (ICAL as unknown as { RecurIterator?: { prototype: { check_contracting_rules?: () => boolean } } })
-  .RecurIterator?.prototype;
-const checkRules = recurIterator?.check_contracting_rules;
+const COUNTED = ["check_contracting_rules", "expand_year_days"] as const;
+const recurIterator = (ICAL as unknown as { RecurIterator?: { prototype: Record<string, unknown> } }).RecurIterator?.prototype;
 let candidates = Infinity; // finite only inside parseIcal
-if (recurIterator && checkRules)
-  recurIterator.check_contracting_rules = function (this: unknown) {
-    if (--candidates < 0) throw new IcalError("too many recurrence candidates");
-    return checkRules.call(this);
-  };
+// Every counted method must be there to hook, else parseIcal fails closed.
+const budgeted = !!recurIterator && COUNTED.every((m) => typeof recurIterator[m] === "function");
+if (budgeted)
+  for (const m of COUNTED) {
+    const original = recurIterator![m] as (...a: unknown[]) => unknown;
+    recurIterator![m] = function (this: unknown, ...a: unknown[]) {
+      if (--candidates < 0) throw new IcalError("too many recurrence candidates");
+      return original.apply(this, a);
+    };
+  }
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
@@ -58,7 +63,7 @@ function ms(t: ICAL.Time): number {
 
 export function parseIcal(text: string, o: { calendar: string; from: Date; to: Date }): CalendarEvent[] {
   // Fails closed if an ical.js update renamed the hook: no budget, no recurring read.
-  if (!checkRules) throw new IcalError("ical.js has no recurrence hook");
+  if (!budgeted) throw new IcalError("ical.js has no recurrence hook");
   candidates = MAX_CANDIDATES;
   try {
     return parseBudgeted(text, o);
