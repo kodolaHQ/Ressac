@@ -332,6 +332,100 @@ async function pdfText(doc: Document, win: Window, max: number): Promise<string 
   return pages.join("\n\n").slice(0, max);
 }
 
+/** Outlook: how long the page's own data may take to show up, and how often it is looked at meanwhile. */
+const OUTLOOK_WAIT_MS = 10_000;
+const OUTLOOK_POLL_MS = 100;
+
+/**
+ * Runs in a sandbox with the page's principal (never privileged), stringified: no outside name. Outlook web's own
+ * in-page store, reduced to the snapshot's fields (parseOutlook), as a JSON string; "null" while the inbox folder is
+ * not there. `ready`: the shown view is there too. The focused-inbox rollup store's `uniqueSenders` is never read.
+ */
+function outlookSnapshot(maxConversations: number, maxPreview: number): string {
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const root = (window as any).__satchelGlobalContext?.rootStore;
+  if (!root || typeof root.get !== "function") return "null";
+  const folders = root.get("folderStore")?.folderTable;
+  let inbox: any;
+  if (folders && typeof folders.values === "function") for (const f of folders.values()) if (f?.distinguishedFolderType === "inbox") { inbox = f; break; }
+  if (!inbox) return "null";
+  const config = root.get("owaSessionStore")?.userConfiguration;
+  const listview = root.get("listview");
+  const selected = listview?.listViewStateByModule?.get?.("Mail")?.selectedTableViewId;
+  const view = selected === undefined ? undefined : listview?.tableViews?.get?.(selected);
+  let rollupKey: string | undefined;
+  for (const k of root.keys()) if (typeof k === "string" && k.endsWith("_focusedInboxRollupStore")) { rollupKey = k; break; }
+  const othersNew = rollupKey === undefined ? undefined : root.get(rollupKey)?.unseenCountToDisplay;
+  let conversations: unknown[] | undefined;
+  const rowKeys = view?.rowKeys;
+  if (rowKeys && typeof rowKeys.length === "number") {
+    const relations = listview.tableViewConversationRelations;
+    const items = listview.conversationItems;
+    // A row's relation: by its key, else the one of this view whose instance key or conversation id it is.
+    const byRow = new Map<unknown, any>();
+    if (relations && typeof relations.entries === "function")
+      for (const [k, r] of relations.entries()) {
+        if (!r || typeof r !== "object") continue;
+        byRow.set(k, r);
+        if (r.tableViewId === undefined || r.tableViewId === view.id) {
+          if (!byRow.has(r.instanceKey)) byRow.set(r.instanceKey, r);
+          if (!byRow.has(r.id)) byRow.set(r.id, r);
+        }
+      }
+    conversations = [];
+    for (let i = 0; i < rowKeys.length && conversations.length < maxConversations; i++) {
+      const r = byRow.get(rowKeys[i]);
+      if (!r) continue;
+      const id = str(r.id);
+      const sender = r.lastSender?.Mailbox;
+      conversations.push({
+        id,
+        subject: str(id === undefined ? undefined : items?.get?.(id)?.subject),
+        from: { name: str(sender?.Name), address: str(sender?.EmailAddress) },
+        date: str(r.lastDeliveryTimeStamp),
+        preview: str(r.previewText)?.slice(0, maxPreview),
+        unread: typeof r.unreadCount === "number" && r.unreadCount > 0,
+      });
+    }
+  }
+  return JSON.stringify({
+    ready: conversations !== undefined,
+    snapshot: {
+      account: str(config?.SessionSettings?.UserEmailAddress),
+      inboxUnread: typeof inbox.UnreadCount === "number" ? inbox.UnreadCount : undefined,
+      focused: view?.tableQuery?.focusedViewFilter === 0 && config?.UserOptions?.IsFocusedInboxEnabled === true,
+      othersNew: typeof othersNew === "number" ? String(othersNew) : str(othersNew),
+      conversations,
+    },
+  });
+}
+
+/**
+ * Outlook's snapshot once the inbox and the shown view are there (OUTLOOK_WAIT_MS at most: then what is there, null
+ * without the inbox). Read in a throwaway sandbox with the page's principal: page code it calls runs unprivileged, and
+ * only a string comes out, parsed here into plain values.
+ */
+async function readOutlook(win: Window, doc: Document): Promise<unknown> {
+  const world = Cu.Sandbox((doc as any).nodePrincipal, { sandboxPrototype: win, wantXrays: false, wantComponents: false, sameZoneAs: win, sandboxName: "Ressac · outlook" });
+  const code = `(${outlookSnapshot.toString()})(40, 300)`;
+  let last: unknown = null;
+  try {
+    for (const until = Date.now() + OUTLOOK_WAIT_MS; ; ) {
+      let raw: unknown;
+      try {
+        raw = Cu.evalInSandbox(code, world, "latest", "ressac-outlook.js", 1);
+      } catch {}
+      const r = typeof raw === "string" ? (JSON.parse(raw) as { ready?: unknown; snapshot?: unknown } | null) : null;
+      if (r) last = r.snapshot ?? null;
+      if (r?.ready === true || Date.now() >= until) return last;
+      // Xray: the page's own timers cannot be swapped in.
+      await new Promise((ok) => win.setTimeout(ok, OUTLOOK_POLL_MS));
+    }
+  } finally {
+    Cu.nukeSandbox(world);
+  }
+}
+
 export class RessacPageChild extends JSWindowActorChild {
   receiveMessage(m: { name: string; data?: any }) {
     const doc = this.document;
@@ -411,6 +505,8 @@ export class RessacPageChild extends JSWindowActorChild {
         return { height: el.scrollHeight, bottom: el.scrollTop + (win.innerHeight || el.clientHeight) >= el.scrollHeight - 2 };
       case "html":
         return (doc.documentElement?.outerHTML ?? "").slice(0, m.data.max);
+      case "outlook":
+        return readOutlook(win, doc);
     }
     return undefined;
   }

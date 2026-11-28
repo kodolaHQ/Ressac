@@ -11,7 +11,7 @@ import type { WindowRegistry } from "../store/windows";
 import type { AgentHost } from "./host";
 import { createFill } from "./fill";
 import { expectAgentLoad } from "./load-guard";
-import { readHtml, readPage, readRaw } from "./invisible";
+import { readHtml, readOutlook, readPage, readRaw } from "./invisible";
 import { readConnections } from "../connections/read";
 import { readableProfiles } from "../../core/agent/invisible-read";
 import { calendars } from "../connections/store";
@@ -331,8 +331,16 @@ export function bridgeHandlers(
     readPageInvisible: ([url, o]: [string, PageReadOptions & { pacedId?: string }], signal) =>
       readPage(store, url, o, signal, (reading, hostName, s) => host().request("read.changeHost", { read: reading, host: hostName }, s)),
     readHtmlInvisible: ([url, o]: [string, { localAddresses?: boolean }], signal) => readHtml(store, url, o ?? {}, signal),
-    readConnections: ([profile, only]: [string, "calendars" | "gmail"], signal) =>
-      readConnections(store, String(profile), only === "gmail" ? "gmail" : "calendars", { readRaw: (url, o, s) => readRaw(store, url, o, s), calendars: calendars() }, signal),
+    readConnections: ([profile, only, kinds]: [string, "calendars" | "gmail" | "outlook", unknown], signal) =>
+      readConnections(
+        store,
+        String(profile),
+        only === "gmail" || only === "outlook" ? only : "calendars",
+        { readRaw: (url, o, s) => readRaw(store, url, o, s), readOutlook: (url, o, s) => readOutlook(store, url, o, s), calendars: calendars() },
+        signal,
+        // From the host process: only the known kinds, each once.
+        Array.isArray(kinds) ? (["perso", "pro"] as const).filter((k) => kinds.includes(k)) : undefined,
+      ),
     loginProfiles: () => {
       const readable = readableProfiles(store.state);
       return { readable, spaces: Object.fromEntries(store.state.spaces.map((s) => [s.id, readable.includes(s.profile) ? s.profile : null])) };

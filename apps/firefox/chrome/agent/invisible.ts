@@ -341,6 +341,47 @@ export async function readRaw(store: Store, url: string, o: { profile: string; d
   }
 }
 
+const OUTLOOK_CONVERSATIONS = 40;
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+
+/** The page actor's Outlook snapshot (a web process: untrusted), cut to its known fields, types and sizes. */
+function shapeOutlook(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return null;
+  const s = raw as Record<string, unknown>;
+  const conversations = Array.isArray(s.conversations)
+    ? s.conversations.slice(0, OUTLOOK_CONVERSATIONS).map((c) => {
+        const r = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
+        const from = (typeof r.from === "object" && r.from !== null ? r.from : {}) as Record<string, unknown>;
+        return { id: text(r.id, 500), subject: text(r.subject, 500), from: { name: text(from.name, 300), address: text(from.address, 300) }, date: text(r.date, 100), preview: text(r.preview, 300), unread: r.unread === true };
+      })
+    : undefined;
+  return {
+    account: text(s.account, 300),
+    inboxUnread: typeof s.inboxUnread === "number" ? s.inboxUnread : undefined,
+    focused: s.focused === true,
+    othersNew: text(s.othersNew, 20),
+    conversations,
+  };
+}
+
+/**
+ * Outlook web read with a login profile no private space uses: the page actor's snapshot of Outlook's own in-page data
+ * (null: loaded without it), same guards and limits as readRaw. Only `url` itself loads: a navigation off it (the sign-in
+ * page) is stopped before it goes out and its address returned with `snapshot: undefined`. The page closes right after
+ * the snapshot: Outlook left open prefetches messages.
+ */
+export async function readOutlook(store: Store, url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal): Promise<{ url: string; snapshot: unknown }> {
+  try {
+    return await load(store, url, { profile: o.profile, domains: o.domains, only: url }, signal, {
+      read: (actor) => actor.sendQuery("outlook"),
+      shape: (u, raw) => ({ url: u, snapshot: shapeOutlook(raw) }),
+    }, 0);
+  } catch (e) {
+    if (e instanceof NavigationBlocked) return { url: e.target, snapshot: undefined };
+    throw e;
+  }
+}
+
 /**
  * Loads `url`, waits for the load then 2 s of calm (until `deadline` at most), scrolls if asked,
  * reads. Every request is guarded (`watchReading`); a top-level navigation outside `allowed` stops the read.

@@ -48,7 +48,7 @@ function fakeBridge(reads: Record<string, Partial<ConnectionsRead>>, spaces: Rec
   const readConnections = vi.fn(async (profile: string, only: "calendars" | "gmail"): Promise<ConnectionsRead> => {
     const r = reads[profile];
     if (!r) throw new ProfileDenied(profile);
-    return { calendars: only === "calendars" ? (r.calendars ?? []) : [], gmail: only === "gmail" ? (r.gmail ?? []) : [] };
+    return { calendars: only === "calendars" ? (r.calendars ?? []) : [], gmail: only === "gmail" ? (r.gmail ?? []) : [], outlook: [] };
   });
   const loginProfiles = vi.fn(async () => ({ readable: Object.keys(reads), spaces }));
   const bridge = new Proxy({ readConnections, loginProfiles } as unknown as Required<Pick<BrowserBridge, "readConnections" | "loginProfiles">>, {
