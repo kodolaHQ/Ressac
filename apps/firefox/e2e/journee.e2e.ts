@@ -309,6 +309,8 @@ describe("Votre journée, with seven widgets", () => {
     }
     // The tile's own menu has no such entry: it shows no data of its own.
     await click(m, OPTIONS("journee"));
+    // The menu is open (its « Retirer » is there) before a missing entry means anything.
+    await waitUi(m, `return [...doc.querySelectorAll('[data-testid="widget-journee"] [role="menuitem"]')].some((b) => b.textContent.trim() === "Retirer");`, [], 15_000);
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-show-data"]');`)).toBe(false);
     await click(m, OPTIONS("journee"));
   });
@@ -362,6 +364,8 @@ describe("Votre journée, a source under the tile only", () => {
     await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee", "widget-peche"]);
     // The tile has no such entry: it cannot leave the home that way.
     await click(m, OPTIONS("journee"));
+    // The menu is open (its « Retirer » is there) before a missing entry means anything.
+    await waitUi(m, `return [...doc.querySelectorAll('[data-testid="widget-journee"] [role="menuitem"]')].some((b) => b.textContent.trim() === "Retirer");`, [], 15_000);
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-hide"]');`)).toBe(false);
     await click(m, OPTIONS("journee"));
     await click(m, OPTIONS("peche"));
