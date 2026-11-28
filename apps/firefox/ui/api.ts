@@ -311,7 +311,9 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         // swapped in the workspace after the host's check gets no other link out.
         if (!openableUrl(url) || (LINKED_BUILTINS.has(id) && !builtinLinks.get(id)?.has(url))) return console.warn("[ressac] widget link refused:", url);
         lastLink = now;
-        win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true });
+        // A built-in tile's link comes from Ressac's own read of the user's data: the user's tab. Another widget's link
+        // was written by the agent: reached by it (the default).
+        win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true, ...(LINKED_BUILTINS.has(id) ? { agentReached: false } : {}) });
       },
       profilesForGrant: async () => profilesForGrant(win.store.state, windowId, (id, args) => format(win.store.state.locale, id, args)),
       grant: async (a) => {

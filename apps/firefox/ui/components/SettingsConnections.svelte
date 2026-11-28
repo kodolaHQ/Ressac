@@ -106,7 +106,7 @@
   function signIn(profile: string) {
     const spaceId = spaceIdOf(profile);
     if (!spaceId) return;
-    api.dispatch({ type: "openTab", windowId: api.windowId, url: "https://mail.google.com/", spaceId, activate: true });
+    api.dispatch({ type: "openTab", windowId: api.windowId, url: "https://mail.google.com/", spaceId, activate: true, agentReached: false });
     // Shown: Réglages may be open in another space.
     api.dispatch({ type: "activateSpace", windowId: api.windowId, id: spaceId });
   }
