@@ -256,6 +256,9 @@ export function startConnections(o: {
         else failed = true;
       }
     }
+    // Gmail answers /u/N with the /u/0 account when N does not exist: keep the lowest index per address.
+    fresh.sort((a, b) => a.index - b.index);
+    fresh.splice(0, fresh.length, ...fresh.filter((a, i) => fresh.findIndex((b) => b.address === a.address) === i));
     const now = clock().toISOString();
     await change<MailsEntry>("mails", async (p) => {
       // Forgotten meanwhile: nothing comes back.

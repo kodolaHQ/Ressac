@@ -203,6 +203,17 @@ describe("home.read per space", () => {
 });
 
 describe("harvest", () => {
+  it("Gmail answering every /u/N with the first account gives one account, counted once", async () => {
+    const same = atom(0);
+    const { h } = harvest({ work: { gmail: [5, 3, 0, 1, 2, 4].map((index) => ({ index, xml: same })) } }, ["work"]);
+    const conn = await h;
+    await conn.started;
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts).toEqual([{ index: 0, address: "compte0@gmail.com", unread: 2 }]);
+    expect(e.unread).toBe(2);
+    expect(e.mails.map((x) => x.link)).toEqual(["https://mail.google.com/mail/u/0/#inbox/18c0ffee00000001"]);
+    conn.stop();
+  });
   it("signed-out keeps the last mails with stale true and signedOut true", async () => {
     const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, xml: atom(0) }] } };
     const { h } = harvest(reads, ["work"]);
