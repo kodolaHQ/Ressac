@@ -21,7 +21,8 @@ function setup(landing: Record<number, { url: string; text?: string } | Error> =
 
 describe("readConnections (chrome)", () => {
   it("gmail detection stops at the first index that redirects", async () => {
-    const { read, readRaw } = setup({ 2: { url: "https://mail.google.com/mail/u/0/" } });
+    // As readRaw answers a redirect it stopped before it went out (only the feed itself loads): its target, no text.
+    const { read, readRaw } = setup({ 2: { url: "https://mail.google.com/mail/u/0/", text: "" } });
     const r = await read("default");
     expect(r.gmail).toEqual([
       { index: 0, xml: atom(0) },

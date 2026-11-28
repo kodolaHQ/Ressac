@@ -51,6 +51,14 @@ describe("calendar connections (chrome)", () => {
     expect(calendarUrlAllowed("https://calendar.google.com/a.ics")).toBe(true);
   });
 
+  it("addCalendar takes a webcal:// address (iCloud) as https", async () => {
+    const { c, stored, fetch } = setup();
+    await c.addCalendar("default", "iCloud", "webcal://p01-caldav.icloud.com/published/2/abc");
+    expect(fetch).toHaveBeenCalledWith("https://p01-caldav.icloud.com/published/2/abc");
+    expect(stored.at(-1)!.password).toBe("https://p01-caldav.icloud.com/published/2/abc");
+    expect(await c.addCalendar("default", "X", "webcal://127.0.0.1/a.ics")).toEqual({ error: "address" });
+  });
+
   it("addCalendar refuses a body that is not a calendar, and stores nothing", async () => {
     const { c, stored } = setup(async () => "<html>Connexion</html>");
     expect(await c.addCalendar("default", "X", SECRET)).toEqual({ error: "not-calendar" });

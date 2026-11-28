@@ -201,7 +201,7 @@ async function createBrowser(userContextId: number, o: { private: boolean }): Pr
 async function load<T>(
   store: Store,
   url: string,
-  o: PageReadOptions & { pacedId?: string },
+  o: PageReadOptions & { pacedId?: string; only?: string },
   signal: AbortSignal | undefined,
   reading: Reading<T>,
   screens: number,
@@ -209,7 +209,8 @@ async function load<T>(
 ): Promise<T> {
   const { profile, domains } = o;
   const allowLocal = o.localAddresses === true;
-  const allowed = (u: string) => allowedUrl(u, domains, true) && (allowLocal || !localLiteral(hostOf(u)));
+  // `only`: no other top-level document at all, a redirect included, even on an allowed domain.
+  const allowed = (u: string) => (o.only === undefined || u === o.only) && allowedUrl(u, domains, true) && (allowLocal || !localLiteral(hostOf(u)));
   const checkProfile = () => {
     if (profile !== null && !readableProfiles(store.state).includes(profile)) throw new ProfileDenied(profile);
   };
@@ -322,15 +323,15 @@ export function readHtml(store: Store, url: string, o: { localAddresses?: boolea
 
 /**
  * The source of a document read with a login profile no private space uses (an XML feed): its serialization, 2 MB at
- * most, same guards and limits as readPage. `url` is the final address, or the one a navigation outside `domains` was
- * stopped at, before it went out (`text` then empty).
+ * most, same guards and limits as readPage. Only `url` itself loads: any other top-level document (a redirect, even on
+ * `domains`) is stopped before it goes out, and its address returned with an empty `text`.
  * shortcut: the page actor's `html` query (outerHTML, an XML serialization for an XML document; Firefox's XML viewer
  * lives in a shadow root, outside it), no build:ui; a text/plain document comes back wrapped in HTML, upgrade with an
  * actor query if a text source is read.
  */
 export async function readRaw(store: Store, url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal): Promise<{ url: string; text: string }> {
   try {
-    return await load(store, url, { profile: o.profile, domains: o.domains }, signal, {
+    return await load(store, url, { profile: o.profile, domains: o.domains, only: url }, signal, {
       read: (actor) => actor.sendQuery("html", { max: HTML_MAX }),
       shape: (u, raw) => ({ url: u, text: typeof raw === "string" ? raw.slice(0, HTML_MAX) : "" }),
     }, 0);

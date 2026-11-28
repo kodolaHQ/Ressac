@@ -58,7 +58,8 @@ export function createCalendars(o: {
     async addCalendar(profile: string, name: string, url: string): Promise<{ id: string; ics: string } | { error: CalendarError }> {
       if (o.logins.primaryPassword()) return { error: "primary" };
       if (typeof profile !== "string" || !profile || profile.includes("\n") || typeof url !== "string") return { error: "address" };
-      const address = url.trim();
+      // iCloud shares its calendars as webcal://, the same address over https.
+      const address = url.trim().replace(/^webcal:\/\//i, "https://");
       const r = await read(address);
       if ("error" in r) return r;
       const id = crypto.randomUUID();
