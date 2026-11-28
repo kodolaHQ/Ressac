@@ -361,6 +361,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
     // Before the home theme was removed: fr, en.
     "5e7543dc564c0df2b49d30d419a31b4379a055bce34e2d6028ef57ba758d073c",
     "3e7a4aa4f426b1b8dbb57d39f0b09990ce14d6fa383c08b1384928e1e7436f59",
+    // Before the curve asked for the whole day: fr, en.
+    "4f0a7054705cf3660e84040af59b2af7e108ffb8f579d1bf7ec400b693c89f29",
+    "c95548bb6fbe1ed78f5c6c42f7229a5e7773afe69848f7f354a5fab31f0a18be",
   ]),
   "guides/actions.md": new Set([
     // Before the caps of the harvest's copy: fr, en.

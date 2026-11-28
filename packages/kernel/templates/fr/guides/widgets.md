@@ -499,7 +499,9 @@ et garde ce qui tombe dans la période.
   aujourd'hui seulement (le premier élément d'une liste, ou l'objet).
 - `chiffres` avec `elements` et `date` donne une valeur par jour, et `valeur` est alors un champ de
   chaque élément. Sans eux, `valeur` est une référence et vaut pour aujourd'hui.
-- `courbe` : les points datés ; un `HH:MM` seul est d'aujourd'hui.
+- `courbe` : les points datés ; un `HH:MM` seul est d'aujourd'hui. Donne toute la journée, heures passées
+  comprises (la tuile place elle-même « maintenant ») : une courbe qui commence à l'heure de la collecte
+  n'est qu'un bout de courbe le soir.
 - `moments` : `debut` doit porter la date ; un `HH:MM` seul est d'aujourd'hui. Un moment hors de la
   période passe dans « Plus tard ».
 - `a_lire` s'affiche partout, sauf s'il a un `date`.

@@ -497,7 +497,8 @@ period.
   only (a list's first element, or the object).
 - `chiffres` with `elements` and `date` gives one value per day, and `valeur` is then a field of each
   element. Without them, `valeur` is a reference and holds for today.
-- `courbe`: dated points; a bare `HH:MM` is today.
+- `courbe`: dated points; a bare `HH:MM` is today. Give the whole day, past hours included (the tile
+  places « now » itself): a curve that starts at the harvest's hour is only a stub in the evening.
 - `moments`: `debut` must carry the date; a bare `HH:MM` is today. A moment outside the period goes to
   « Plus tard ».
 - `a_lire` shows everywhere, unless it has a `date`.

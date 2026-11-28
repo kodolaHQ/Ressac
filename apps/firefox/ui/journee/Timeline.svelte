@@ -133,7 +133,8 @@
   .line { --axis: 124px; --row: 92px; position: relative; height: calc(var(--axis) + var(--rows) * var(--row) + 8px); }
   .line .curve { position: absolute; left: 0; right: 0; top: 0; }
   .axis { position: absolute; left: 0; right: 0; top: var(--axis); height: 1px; background: var(--home-border); }
-  .now { position: absolute; top: calc(var(--axis) - 26px); bottom: 22px; width: 2px; border-radius: 2px; background: var(--home-text); }
+  /* It crosses the axis only: lower, it would run through the moments' labels. */
+  .now { position: absolute; top: calc(var(--axis) - 26px); height: 36px; width: 2px; border-radius: 2px; background: var(--home-text); }
   .now span { position: absolute; left: 8px; top: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
   .mark { position: absolute; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 3px solid var(--tone); box-sizing: border-box; }
   .mark.span { margin-left: 0; height: 12px; border: 0; border-radius: 6px; background: var(--tone); min-width: 12px; }
