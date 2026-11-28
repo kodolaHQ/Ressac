@@ -426,3 +426,59 @@ describe("Votre journée, « Toujours pour ce widget » on the data card", () =>
     expect((await second).text).toContain('"max": 11');
   });
 });
+
+describe("widgets written before the style kit", () => {
+  let dataDir: string;
+  let w: LaunchedRessac;
+  let m: Marionette;
+  const OLD_DISPLAY = `<!doctype html><meta charset="utf-8"><style>html, body { background: #e33; font: 14px "Courier New", monospace; }</style><p id="bare">Ancien</p><b id="own" style="font-family: serif">x</b>`;
+  const writeWidget = async (id: string, display: string) => {
+    const folder = WIDGET_FOLDER(dataDir, id);
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "widget.json"), JSON.stringify({ name: id, description: "", sizes: { min: { w: 2, h: 1 }, max: { w: 6, h: 4 }, default: { w: 3, h: 2 } }, sources: { account: [], public: [], web: false } }));
+    await writeFile(path.join(folder, "display.html"), display);
+  };
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-ancien-"));
+    await writeTile(dataDir);
+    await writeWidget("ancien", OLD_DISPLAY);
+    await writeWidget("neuf", `<!doctype html><meta charset="utf-8"><p class="r-note">Neuf</p>`);
+    await writeLayout(dataDir, ["ancien", "neuf"]);
+    w = await launch(dataDir);
+    m = w.marionette;
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("an old-style display is served on a transparent page, in the kit's font, its own font kept", async () => {
+    const frame = '[data-testid="widget-ancien"] browser';
+    const css = (expr: string) => inFrame<string>(m, frame, expr).catch(() => "");
+    // Waits for the served copy: the kit's token is set only once it is injected.
+    await expect.poll(() => css(`getComputedStyle(document.documentElement).getPropertyValue("--r-text").trim()`), { timeout: 20_000 }).not.toBe("");
+    expect(await css(`getComputedStyle(document.body).backgroundColor`)).toBe("rgba(0, 0, 0, 0)");
+    expect(await css(`getComputedStyle(document.documentElement).backgroundColor`)).toBe("rgba(0, 0, 0, 0)");
+    expect(await css(`getComputedStyle(document.getElementById("bare")).fontFamily`)).toMatch(/Geist/);
+    expect(await css(`getComputedStyle(document.getElementById("own")).fontFamily`)).toBe("serif");
+  });
+
+  it("the card asks the agent for exactly the old-style ids; « Plus tard » hides it for good", { timeout: 90_000 }, async () => {
+    await waitUi(m, `return !!doc.querySelector('[data-testid="home-migration"]');`, [], 20_000);
+    await click(m, '[data-testid="home-migration-ask"]');
+    // The terminal wraps the request: compared without whitespace.
+    const asked = await waitUi<string>(m, "const t = (doc.querySelector('.xterm-rows')?.textContent ?? '').replace(/\\s+/g, ''); return t.includes('aveclekit') ? t : '';", [], 20_000, "agent");
+    expect(asked).toContain("demeswidgetsancienaveclekit");
+    expect(asked).not.toContain("neuf");
+
+    await click(m, '[data-testid="home-migration-later"]');
+    await waitUi(m, `return !doc.querySelector('[data-testid="home-migration"]');`);
+    await expect.poll(() => readFile(path.join(dataDir, "home-migration-dismissed")).then(() => true, () => false), { timeout: 15_000 }).toBe(true);
+    // Another old-style widget makes the home read again: once it shows, the card would be back if « Plus tard » did not hold.
+    await writeWidget("ancien-2", OLD_DISPLAY);
+    await writeLayout(dataDir, ["ancien", "neuf", "ancien-2"]);
+    await waitUi(m, `return !!doc.querySelector('[data-testid="widget-ancien-2"]');`, [], 20_000);
+    expect(await inUi(m, `return !!doc.querySelector('[data-testid="home-migration"]');`)).toBe(false);
+  });
+});

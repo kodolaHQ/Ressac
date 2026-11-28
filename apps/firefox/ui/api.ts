@@ -23,6 +23,8 @@ import { createDesignApi, createExternalApi, createReviewApi } from "./design-ap
 /** What the Firefox page reads: the widgets. */
 export interface HomeRead {
   widgets: ShownWidget[];
+  /** « Plus tard » was chosen on the « nouveau style » card: it never shows again. */
+  migrationDismissed?: true;
 }
 
 /**
@@ -336,6 +338,12 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         add: () => host.notify("home.journee.add"),
       },
       showConnection: (kind) => host.notify("connections.showOnHome", { kind: kind === "mails" ? "mails" : "agenda" }),
+      migrate() {
+        // AI off: no prefill for the agent (it would show once AI is on), only the panel and its asleep card.
+        if (win.store.state.settings.aiEnabled) host.notify("home.migrate", { window: windowId });
+        win.openAgent();
+      },
+      dismissMigration: () => host.notify("home.migration.dismiss"),
       showData: (id, on) => host.notify("home.widget.showData", { id, on }),
       onHome: (id, on) => host.notify("home.widget.onHome", { id, on }),
       denyGrant: (id) => host.notify("home.denyGrant", { id }),

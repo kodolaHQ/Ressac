@@ -1,9 +1,19 @@
 // Ressac's style kit, injected into every served widget display (after the guard, before the widget's HTML, so the
 // widget's own sheet wins at equal specificity): the « Votre journée » tile's tokens, fonts and classes. It styles
-// nothing but `body`, the `--r-*` tokens on `:root` and the `r-*` classes: a widget written without it is unchanged.
+// nothing but `body`, the `--r-*` tokens on `:root` and the `r-*` classes. A widget written without it keeps its own look,
+// but for OLD_STYLE_SHEET (transparent page, the kit's font).
 
-/** Part of the served copies' key: a new kit (or guard) makes new copies. 3: the guard no longer applies a home theme. */
-export const KIT_VERSION = 3;
+/**
+ * Part of the served copies' key: a new kit (or guard) makes new copies. 3: the guard no longer applies a home theme.
+ * 4: a display without the kit gets OLD_STYLE_SHEET.
+ */
+export const KIT_VERSION = 4;
+
+/**
+ * Added after the kit to a display written without it: no opaque page behind the tile, the kit's font for its bare text.
+ * `!important` beats the widget's own sheet; an element that sets its own font keeps it, its colours stay.
+ */
+export const OLD_STYLE_SHEET = `<style data-ressac-old-style>html, body { background: transparent !important; } body { font-family: var(--r-body) !important; }</style>`;
 
 const SOFT = "color-mix(in srgb, var(--r-text) 7%, transparent)";
 const tint = (tone: string) => `color-mix(in srgb, var(--r-${tone}) 12%, transparent)`;

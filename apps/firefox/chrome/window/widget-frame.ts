@@ -1,7 +1,8 @@
 import { format } from "../../shared/i18n";
 import { NETWORK_HINTS_PATTERN, containsNetworkHint } from "../../shared/network-hints";
 import { ensureFramesSubstitution, framesKindDir, framesOrigin } from "./frames-root";
-import { KIT_VERSION, kitFonts, kitStyle } from "./widget-kit";
+import { usesKit } from "../../shared/kit-usage";
+import { KIT_VERSION, OLD_STYLE_SHEET, kitFonts, kitStyle } from "./widget-kit";
 
 /**
  * The widgets' CSP: a resource:// file cannot carry a response header, so the CSP is
@@ -271,7 +272,8 @@ export async function prepareWidget(dataDir: string, id: string): Promise<string
       // shortcut: fonts that cannot be read leave this copy on system fonts until the source changes; a packaged
       // chrome:// file does not fail in practice. Put the fonts' presence in the key if it ever does.
       const kit = kitStyle((await kitFonts()) ?? { display: "", body: "" });
-      await IOUtils.writeUTF8(temp, displayServed(await IOUtils.readUTF8(source), CSP_WIDGET, kit), { flush: true });
+      const html = await IOUtils.readUTF8(source);
+      await IOUtils.writeUTF8(temp, displayServed(html, CSP_WIDGET, usesKit(html) ? kit : kit + OLD_STYLE_SHEET), { flush: true });
       await IOUtils.move(temp, copy);
       // A single copy per widget: the previous one is removed.
       for (const old of await IOUtils.getChildren(real)) {

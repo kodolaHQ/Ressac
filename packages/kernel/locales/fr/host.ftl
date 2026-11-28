@@ -88,3 +88,6 @@ host-connections-calendar-unreachable = { $host } ne répond pas : agenda non lu
 host-connections-calendar-not-calendar = Adresse refusée par { $host } : l'adresse secrète est peut-être désactivée par votre administrateur.
 host-connections-calendar-primary = Agendas illisibles tant que le mot de passe principal de Firefox est actif.
 host-connections-calendar-unreadable = Agenda illisible ({ $host }).
+
+# « Demander à l'agent » on the home's « nouveau style » card: the user's request, prefilled, never sent by itself.
+host-widgets-migrate = Relis le guide des widgets (la partie « Le kit de style ») et refais l'affichage (display.html) de mes widgets { $ids } avec le kit : fond transparent, classes r-*, aucune couleur ni police à toi. Garde ce que chaque widget affiche aujourd'hui. Si un widget donne une courbe à « Votre journée », qu'elle couvre toute la journée, heures passées comprises.
