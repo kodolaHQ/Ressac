@@ -224,7 +224,7 @@
       {#if (notice?.profile === profile && notice.signIn) || (notice?.profile !== profile && g && gmail[profile]?.signedOut)}
         {#if spaceIdOf(profile)}
           <div class="row appear" out:fade={{ duration: 150 }}>
-            <button data-testid="connections-gmail-sign-in" onclick={() => signIn(profile, notice?.profile === profile && notice.signIn ? notice.signIn : GMAIL_SIGN_IN)}>{t("settings-connections-gmail-sign-in")}</button>
+            <button data-testid={notice?.profile === profile && notice.signIn === OUTLOOK_SIGN_IN.perso ? "connections-outlook-none-sign-in" : "connections-gmail-sign-in"} onclick={() => signIn(profile, notice?.profile === profile && notice.signIn ? notice.signIn : GMAIL_SIGN_IN)}>{t("settings-connections-gmail-sign-in")}</button>
           </div>
         {/if}
       {/if}

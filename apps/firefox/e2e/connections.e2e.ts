@@ -17,7 +17,8 @@ import { click, inFrame, inUi, missingApi, waitUi } from "./ui";
 // Agenda and Mails in « Votre journée »: calendars added in Réglages › Connexions, Gmail found in the space's session,
 // « Rejoindre », a home per space, a private space, a signed-out Gmail, and the iCal address kept out of every file.
 // Every https request goes through a local proxy to one TLS server (certificate checks off for the run), so
-// calendar.google.com, mail.google.com and meet.google.com are local fakes and nothing reaches the real web.
+// calendar.google.com, mail.google.com, meet.google.com, outlook.live.com and outlook.office.com are local fakes and nothing
+// reaches the real web.
 // The home runs on the real clock: « Rejoindre » follows the UI's own `new Date()`, so events are placed from now.
 
 const SHIPPED = path.resolve(import.meta.dirname, "../../../packages/kernel/templates/fr/widgets");
@@ -95,6 +96,50 @@ let gmailDown = false;
 /** Feed requests received (« Mettre à jour maintenant » reads again). */
 let feedReads = 0;
 
+/** Outlook web's conversation ids carry + / =: links must encode them. */
+const OUTLOOK_IDS = ["AQQkADAwATM0MDAAMS1+facture/EDF==", "AQQkADAwATM0MDAAMS1+parents/Ecole=", "AQQkADAwATM0MDAAMS1+lu/Newsletter="];
+const outlookMailLink = (id: string) => `https://outlook.live.com/mail/0/inbox/id/${encodeURIComponent(id)}`;
+/** The personal session lost: /mail/0/ is sent to Microsoft's sign-in. */
+let outlookSignedOut = false;
+/** Outlook's page changed: its inbox count is no longer a number. */
+let outlookUnknown = false;
+/** A work account in the session: outlook.office.com/mail/ serves its data (else it is sent to the work sign-in). */
+let outlookWork = false;
+
+/**
+ * Outlook web with the in-page store the page actor reads (chrome/agent/page-actor.ts outlookSnapshot): Maps as Outlook
+ * keeps them, an inbox with `unread`, a focused view of 3 conversations (2 unread), the « Autres » banner figure.
+ */
+function outlookPage(o: { account: string; unread: number | string; prefix: string }): string {
+  const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const conversations = [
+    { id: o.prefix + OUTLOOK_IDS[0], subject: "Facture EDF", name: "EDF", address: "facture@edf.fr", date: at(5), unread: 1 },
+    { id: o.prefix + OUTLOOK_IDS[1], subject: "Réunion parents", name: "École", address: "ecole@example.fr", date: at(30), unread: 2 },
+    { id: o.prefix + OUTLOOK_IDS[2], subject: "Newsletter lue", name: "Lettre", address: "news@example.fr", date: at(60), unread: 0 },
+  ];
+  const data = JSON.stringify({ ...o, conversations });
+  return `<!doctype html><meta charset="utf-8"><title>Outlook</title><script>
+  const d = ${data.replace(/</g, "\\u003c")};
+  const view = "mail-inbox-focused";
+  const relations = new Map(), items = new Map();
+  for (const c of d.conversations) {
+    relations.set(view + "row-" + c.id, { instanceKey: c.id, id: c.id, lastSender: { Mailbox: { Name: c.name, EmailAddress: c.address } }, lastDeliveryTimeStamp: c.date, previewText: "Extrait de " + c.subject, unreadCount: c.unread });
+    items.set(c.id, { subject: c.subject });
+  }
+  window.__satchelGlobalContext = { rootStore: new Map([
+    ["folderStore", { folderTable: new Map([["f-sent", { distinguishedFolderType: "sentitems", UnreadCount: 0 }], ["f-inbox", { distinguishedFolderType: "inbox", UnreadCount: d.unread }]]) }],
+    ["owaSessionStore", { userConfiguration: { SessionSettings: { UserEmailAddress: d.account }, UserOptions: { IsFocusedInboxEnabled: true } } }],
+    ["listview", {
+      listViewStateByModule: new Map([["Mail", { selectedTableViewId: view }]]),
+      tableViews: new Map([[view, { rowKeys: d.conversations.map((c) => "row-" + c.id), tableQuery: { focusedViewFilter: 0 } }]]),
+      tableViewConversationRelations: relations,
+      conversationItems: items,
+    }],
+    [d.account + "_focusedInboxRollupStore", { unseenCountToDisplay: 7, uniqueSenders: ["Ne jamais lire"] }],
+  ]) };
+</script>Outlook`;
+}
+
 function answer(req: IncomingMessage, res: ServerResponse): void {
   const host = (req.headers.host ?? "").replace(/:\d+$/, "");
   const { pathname } = new URL(req.url ?? "/", "https://x");
@@ -113,6 +158,16 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
     if (!make) return redirect("https://mail.google.com/mail/u/0/");
     // shortcut: the content type Gmail's feed is believed to have, check it against the real feed if a read fails there.
     return void res.writeHead(200, { "Content-Type": "text/xml; charset=UTF-8" }).end(make());
+  }
+  const html = (body: string) => void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(body);
+  // Only the read addresses: a mail or a sign-in opened in a tab gets the plain page below.
+  if (host === "outlook.live.com" && pathname === "/mail/0/") {
+    if (outlookSignedOut) return redirect("https://login.live.com/login.srf?wa=wsignin1.0");
+    return html(outlookPage({ account: "perso.ressac@outlook.fr", unread: outlookUnknown ? "14" : 14, prefix: "" }));
+  }
+  if (host === "outlook.office.com" && pathname === "/mail/") {
+    if (!outlookWork) return redirect("https://login.microsoftonline.com/common/oauth2/authorize");
+    return html(outlookPage({ account: "pro.ressac@contoso.com", unread: 3, prefix: "pro-" }));
   }
   // A meeting, a mail opened from the home, Firefox's own background requests.
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><meta charset="utf-8"><title>${host}</title>${host}`);
@@ -160,6 +215,9 @@ let dataDir: string | undefined;
 afterEach(async () => {
   signedOut = false;
   gmailDown = false;
+  outlookSignedOut = false;
+  outlookUnknown = false;
+  outlookWork = false;
   try {
     if (w) expect(await missingApi(m)).toEqual([]);
   } finally {
@@ -209,7 +267,7 @@ async function launch(o: { builtins?: boolean } = {}): Promise<void> {
   await m.execute(
     `const o = Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
      for (const h of arguments[0]) o.addIPOverride(h, "142.250.74.37");`,
-    [["mail.google.com", "calendar.google.com", "meet.google.com", "accounts.google.com"]],
+    [["mail.google.com", "calendar.google.com", "meet.google.com", "accounts.google.com", "outlook.live.com", "outlook.office.com", "login.live.com", "login.microsoftonline.com"]],
   );
   await waitUi(m, `return !!doc.querySelector('[data-testid="journee"]');`, [], 20_000);
 }
@@ -258,7 +316,12 @@ async function pressInWidget(id: string, sel: string): Promise<void> {
   const where = () =>
     Promise.all([inUi<number>(m, `return ui.mozInnerScreenY + doc.querySelector(arguments[0]).getBoundingClientRect().top;`, [frame]), inFrame<number>(m, frame, "window.mozInnerScreenY")]);
   await expect.poll(async () => { const [outer, inner] = await where(); return Math.abs(outer - inner) < 1; }, { timeout: 15_000 }).toBe(true);
-  const q = await inFrame<{ left: number; top: number; width: number; height: number }>(m, frame, `document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect().toJSON()`);
+  // The display scrolls inside its frame: a target below the frame's height is brought in first, else the press lands outside.
+  const q = await inFrame<{ left: number; top: number; width: number; height: number }>(
+    m,
+    frame,
+    `(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.scrollIntoView({ block: "center" }); return e.getBoundingClientRect().toJSON(); })()`,
+  );
   await inUi(
     m,
     `const r = doc.querySelector(arguments[0]).getBoundingClientRect(), q = arguments[1];
@@ -483,5 +546,122 @@ describe("Agenda and Mails in Votre journée", () => {
       if (bytes?.includes(TOKEN)) found.push(path.relative(dataDir!, file));
     }
     expect(found).toEqual([]);
+  });
+});
+
+const outlookRow = (kind: "perso" | "pro") => `${group("default")} ${tid("connections-outlook")}[data-kind="${kind}"]`;
+const mailsBody = () => inFrame<string>(m, `${tid("widget-mails")} browser`, "document.body.textContent").catch(() => "");
+/** « Ajouter mes comptes Gmail », until its two accounts are listed. */
+async function addGmail(): Promise<void> {
+  await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
+  await shows(`${group("default")} ${tid("connections-gmail")}`, "pro.ressac@gmail.com", 60_000);
+}
+/** « Ajouter mes comptes Outlook », until the personal account is listed (both kinds are read before the list shows). */
+async function addOutlook(): Promise<string> {
+  await click(m, `${group("default")} ${tid("connections-outlook-add")}`);
+  return shows(outlookRow("perso"), "perso.ressac@outlook.fr", 60_000);
+}
+
+describe("Outlook in Mails", () => {
+  it("Détecter Outlook finds the personal account, not the work one", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await addOutlook();
+    // The same render as the personal row: the work address was sent to its sign-in, so it is not connected.
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [outlookRow("pro")])).toBe(false);
+    expect((await readJson(path.join(dataDir!, "connections", "state.json")))?.outlook).toEqual({ default: ["perso"] });
+    // A personal-only user is never flagged signed out at work.
+    const accounts = (await connectionData("mails")).profiles.default.accounts;
+    expect(accounts.map((a: { kind?: string }) => a.kind)).toEqual(["perso"]);
+  });
+
+  it("the widget lists Outlook and Gmail mails merged, with « + N nouveaux dans Autres »", { timeout: 150_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await addGmail();
+    await addOutlook();
+    await closeSettings();
+    await tileText(m, "5 Gmail · 14 Outlook", 30_000);
+    await expect.poll(mailsBody, { timeout: 20_000 }).toContain("+ 7 nouveaux dans Autres");
+    const body = await mailsBody();
+    for (const s of ["perso.ressac@outlook.fr · 14 non lus", "Facture EDF", "Réunion parents", "Revue du budget", "Dîner samedi"]) expect(body).toContain(s);
+    // Only unread conversations are mails.
+    expect(body).not.toContain("Newsletter lue");
+    // Outlook's banner senders are never read.
+    expect(await readFile(path.join(dataDir!, "connections", "mails.json"), "utf8")).not.toContain("Ne jamais lire");
+  });
+
+  it("clicking an Outlook mail opens /mail/0/inbox/id/<id> in the profile's space as the user's tab", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await addOutlook();
+    await closeSettings();
+    const perso = (await state(m)).spaces.find((x) => x.profile === "default")!;
+    const link = outlookMailLink(OUTLOOK_IDS[0]!);
+    expect(link).toContain("%2B");
+    await expect
+      .poll(() => inUi(m, `return [...doc.querySelectorAll('[data-testid="journee-mails"] [data-testid="journee-mail"]')].map((b) => b.textContent).join("|");`), { timeout: 30_000 })
+      .toContain("Facture EDF");
+    await click(m, tid("journee-mail"), { text: "Facture EDF" });
+    await expect.poll(() => tabsAt(link), { timeout: 15_000 }).toEqual([perso.id]);
+    expect(await reachedAt(link)).toEqual([false]);
+  });
+
+  it("signed out shows « Se connecter » for Outlook only and keeps the last mails", { timeout: 150_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await addGmail();
+    await addOutlook();
+    await expect.poll(() => connectionData("mails").then((d) => d?.profiles?.default?.mails?.length ?? 0), { timeout: 20_000 }).toBe(4);
+    outlookSignedOut = true;
+    await click(m, `${group("default")} ${tid("connections-outlook-add")}`);
+    // Nothing found now: the notice offers the personal sign-in under its own id, and the row its own « Se connecter ».
+    await shows(`${group("default")} ${tid("connections-notice")}`, "Aucun compte Outlook trouvé", 60_000);
+    await has(`${group("default")} ${tid("connections-outlook-none-sign-in")}`);
+    await has(`${outlookRow("perso")} ${tid("connections-outlook-sign-in")}`);
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [`${group("default")} ${tid("connections-gmail-sign-in")}`])).toBe(false);
+    const perso = (await state(m)).spaces.find((x) => x.profile === "default")!;
+    await click(m, `${outlookRow("perso")} ${tid("connections-outlook-sign-in")}`);
+    await expect.poll(() => tabsAt("https://outlook.live.com/mail/"), { timeout: 15_000 }).toEqual([perso.id]);
+    await closeTabsAt("https://outlook.live.com/mail/");
+    const kept = (await connectionData("mails")).profiles.default;
+    expect(kept.accounts.find((a: { kind?: string }) => a.kind === "perso")).toMatchObject({ signedOut: true, stale: true });
+    expect(kept.mails.map((x: { subject: string }) => x.subject).sort()).toEqual(["Dîner samedi", "Facture EDF", "Revue du budget", "Réunion parents"]);
+    await closeSettings();
+    await expect.poll(mailsBody, { timeout: 20_000 }).toContain("Reconnectez-vous à Outlook dans cet espace");
+    expect(await mailsBody()).toContain("Facture EDF");
+    const inWidget = (sel: string) => inFrame<boolean>(m, `${tid("widget-mails")} browser`, `!!document.querySelector(${JSON.stringify(sel)})`).catch(() => false);
+    await expect.poll(() => inWidget('[data-testid="mails-sign-in-perso"]'), { timeout: 20_000 }).toBe(true);
+    // The same render: Gmail is still signed in, so no Gmail sign-in.
+    expect(await inWidget('[data-testid="mails-sign-in"]')).toBe(false);
+    await pressInWidget("mails", '[data-testid="mails-sign-in-perso"]');
+    await expect.poll(() => tabsAt("https://outlook.live.com/mail/"), { timeout: 15_000 }).toEqual([perso.id]);
+  });
+
+  it("an unknown shape shows « Outlook a changé »", { timeout: 150_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await addOutlook();
+    outlookUnknown = true;
+    await click(m, `${group("default")} ${tid("connections-outlook-add")}`);
+    await has(`${group("default")} ${tid("connections-outlook-changed")}`, 60_000);
+    // The last read's figures stay: never « 0 non lus ».
+    const kept = (await connectionData("mails")).profiles.default;
+    expect(kept.accounts[0]).toMatchObject({ kind: "perso", changed: true, unread: 14 });
+    await closeSettings();
+    await expect.poll(mailsBody, { timeout: 20_000 }).toContain("Outlook a changé : ces mails datent de la dernière lecture.");
+    const body = await mailsBody();
+    expect(body).toContain("Facture EDF");
+    expect(body).toContain("14 non lus");
+  });
+
+  it("a work account shows « Compte pro : pas encore essayé »", { timeout: 120_000 }, async () => {
+    outlookWork = true;
+    await launch({ builtins: true });
+    await openConnections();
+    await addOutlook();
+    const row = await shows(outlookRow("pro"), "Compte pro : pas encore essayé", 15_000);
+    expect(row).toContain("pro.ressac@contoso.com");
+    expect(await inUi(m, "return doc.querySelector(arguments[0]).textContent;", [outlookRow("perso")])).not.toContain("pas encore essayé");
   });
 });
