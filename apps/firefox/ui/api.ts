@@ -299,7 +299,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         return r;
       },
       onChange: (callback) => untilUnload(host.on("home.change", () => callback())),
-      place: (placements) => host.notify("home.place", { placements }),
+      place: (placements) => host.notify("home.place", { placements, space: activeSpace() }),
       gesture: (id) => win.store.widgetGestures.gesture(windowId, id),
       remove: (id) => host.notify("home.remove", { id }),
       open: (url, id) => {

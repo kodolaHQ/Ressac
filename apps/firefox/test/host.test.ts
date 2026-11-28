@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -175,6 +175,26 @@ describe("agent host", { timeout: 30_000 }, () => {
     // Tier 2 still answers, and the chrome's shutdown paths are not refused.
     expect(await h.rpc.request("home.read")).not.toBeNull();
     await h.rpc.request("sites.closed", { id: "x" });
+  });
+
+  it("home.place checks a layout on the home as home.read shows it: Agenda without the space's data is shown, so it can be placed", async () => {
+    const h = startHost({ RESSAC_TEST_HOME_NOW: "2026-11-28T08:00:00" });
+    await h.rpc.request("start", { agentProfile: "claude", aiEnabled: true, locale: "fr" });
+    await h.rpc.request("home.journee.add");
+    // The shipped Agenda, copied as is (no onHome): its example feeds the tile, but no space has its data.
+    cpSync(join(import.meta.dirname, "..", "..", "..", "packages", "kernel", "templates", "fr", "widgets", "agenda"), join(h.root, "home", "widgets", "agenda"), { recursive: true });
+    type Read = { widgets: Array<{ id: string; hidden?: true; placement: { id: string } }> };
+    const read = () => h.rpc.request<Read>("home.read", { space: "nowhere" });
+    // The tile's add lands after its request answers: wait for both, Agenda shown since this space has no data for it.
+    await expect.poll(async () => (await read()).widgets.filter((w) => w.id === "journee" || w.id === "agenda").map((w) => [w.id, w.hidden ?? false])).toEqual([["agenda", false], ["journee", false]]);
+    type Placement = { id: string; x: number; y: number; w: number; h: number };
+    const shown = (await read()).widgets.filter((w) => !w.hidden).map((w) => w.placement as Placement);
+    // A drag of Agenda below everything else: accepted only if home.place sees Agenda as home.read does.
+    const bottom = Math.max(...shown.map((p) => p.y + p.h));
+    const moved = shown.map((p) => (p.id === "agenda" ? { ...p, x: 0, y: bottom } : p));
+    h.rpc.notify("home.place", { placements: moved, space: "nowhere" });
+    const layout = join(h.root, "home", "layout.json");
+    await expect.poll(() => existsSync(layout) && (JSON.parse(readFileSync(layout, "utf8")) as { widgets: Placement[] }).widgets.find((p) => p.id === "agenda")?.y).toBe(bottom);
   });
 
   it("lab.enabled reaches the kernel: a running action stops when the lab goes off", async () => {

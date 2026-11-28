@@ -122,6 +122,10 @@ const homeNow = () => {
   const fixed = new Date(process.env.RESSAC_TEST_HOME_NOW ?? NaN);
   return Number.isNaN(fixed.getTime()) ? new Date() : fixed;
 };
+/** The home as the space shows it, for home.read and the layouts home.place checks: Agenda and Mails show the space's login profile, its harvested entry, never a read started here. */
+async function homeView(space: unknown) {
+  return connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder);
+}
 /** A home write from the UI: the home re-reads once it lands (or failed, to drop the gesture's preview). */
 function homeChange(what: string, write: Promise<unknown>): void {
   void write.catch((e) => console.error(`[ressac] home ${what} not written:`, e)).finally(() => rpc.notify("home.change"));
@@ -1367,8 +1371,7 @@ const rpc = createRpc({
       const n = await ready;
       if (!n) return { widgets: [] };
       try {
-        // Agenda and Mails show the open space's login profile: its harvested entry, never a read started here.
-        const view = await connectionsView(await n.readHome(), await profileOf(bridge, p?.space), connectionsFolder);
+        const view = await homeView(p?.space);
         const state = view.state;
         const mtimes: Record<string, number> = {};
         await Promise.all(
@@ -1388,11 +1391,11 @@ const rpc = createRpc({
         return { widgets: [] };
       }
     },
-    "home.place": async (p: { placements?: unknown }) => {
+    "home.place": async (p: { placements?: unknown; space?: unknown }) => {
       try {
         // A placement needs no kernel: the space's folders are enough.
-        // A hidden widget has no place: a layout that places one is refused.
-        const home = await readHome(paths, widgetsFolder);
+        // A hidden widget has no place: a layout that places one is refused, judged on what home.read showed.
+        const home = (await homeView(p?.space)).state;
         const hidden = hiddenIds(home, homeNow());
         const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
         await placeWidgets(paths, validatePlacements(p?.placements, ids));
