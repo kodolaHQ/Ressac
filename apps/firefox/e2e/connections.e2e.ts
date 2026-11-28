@@ -1,0 +1,394 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { connect, type AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { Action } from "../shared/api";
+import { dispatch, state, waitReady } from "./firefox";
+import { WIDGET_FOLDER, tileText, writeLayout, writeTile } from "./journee";
+import { launchRessac, type LaunchedRessac } from "./launch";
+import type { Marionette } from "./marionette";
+import { click, inFrame, inUi, missingApi, waitUi } from "./ui";
+
+// Agenda and Mails in « Votre journée »: calendars added in Réglages › Connexions, Gmail found in the space's session,
+// « Rejoindre », a home per space, a private space, a signed-out Gmail, and the iCal address kept out of every file.
+// Every https request goes through a local proxy to one TLS server (certificate checks off for the run), so
+// calendar.google.com, mail.google.com and meet.google.com are local fakes and nothing reaches the real web.
+// The home runs on the real clock: « Rejoindre » follows the UI's own `new Date()`, so events are placed from now.
+
+const SHIPPED = path.resolve(import.meta.dirname, "../../../packages/kernel/templates/fr/widgets");
+const MEET = "https://meet.google.com/abc-defg-hij";
+const YOUTUBE = "https://www.youtube.com/watch?v=e2eRessac01";
+// The secret part of an iCal address: what must never land in a file.
+const TOKEN = "e2esecret7f3a9c2e7b1d4f60aa5e";
+const TOKEN_WORK = "e2esecretwork51c0d8e6f2a49b17";
+const calendarUrl = (token: string) => `https://calendar.google.com/calendar/ical/${token}/basic.ics`;
+const MAIL_U1 = "18c2f0a1b2c3d4f6";
+
+/** UTC stamp of an iCal date-time. */
+const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+/**
+ * A start 5 min from now, kept on today (latest 23:50 local): « Rejoindre » shows from 10 min before until the end.
+ * shortcut: a test running across local midnight sees its events go to yesterday, upgrade if the suite runs at midnight.
+ */
+function soon(): Date {
+  const now = new Date();
+  const late = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 50);
+  return new Date(Math.min(now.getTime() + 5 * 60_000, late.getTime()));
+}
+type Ev = { uid: string; title: string; start: Date; minutes: number; extra?: string[] };
+const ics = (events: Ev[]) =>
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Ressac e2e//FR",
+    ...events.flatMap((e) => [
+      "BEGIN:VEVENT",
+      `UID:${e.uid}`,
+      `DTSTAMP:${stamp(new Date())}`,
+      `DTSTART:${stamp(e.start)}`,
+      `DTEND:${stamp(new Date(e.start.getTime() + e.minutes * 60_000))}`,
+      `SUMMARY:${e.title}`,
+      ...(e.extra ?? []),
+      "END:VEVENT",
+    ]),
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+/** Built on each read, from the time of the read. */
+const CALENDARS: Record<string, () => string> = {
+  // Three events in the agenda's window: a Meet meeting, a weekly one (started 3 weeks ago, its last time today), a live
+  // stream with a YouTube link only, at the same time as the meeting so « Rejoindre » would show if it were one.
+  [TOKEN]: () => {
+    const s = soon();
+    return ics([
+      { uid: "meet@e2e", title: "Point d'équipe", start: s, minutes: 60, extra: [`LOCATION:${MEET}`, `X-GOOGLE-CONFERENCE:${MEET}`] },
+      { uid: "weekly@e2e", title: "Hebdo produit", start: new Date(s.getTime() - 21 * 86_400_000), minutes: 30, extra: [`RRULE:FREQ=WEEKLY;UNTIL=${stamp(new Date(s.getTime() + 3_600_000))}`] },
+      { uid: "live@e2e", title: "Conférence en direct", start: s, minutes: 60, extra: [`DESCRIPTION:Le direct : ${YOUTUBE}`, `URL:${YOUTUBE}`] },
+    ]);
+  },
+  [TOKEN_WORK]: () => ics([{ uid: "work@e2e", title: "Comité Pro", start: soon(), minutes: 45 }]),
+};
+
+/** A Gmail unread feed (the Atom 0.3 shape Google serves). */
+function feed(index: number, address: string, unread: number, mails: { id: string; subject: string; from: string; minutesAgo: number }[]): string {
+  const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString().replace(/\.\d{3}/, "");
+  const entries = mails.map(
+    (x, i) =>
+      `<entry><title>${x.subject}</title><summary>Extrait de ${x.subject}</summary><link rel="alternate" href="https://mail.google.com/mail/u/${index}?account_id=${address}&amp;message_id=${x.id}&amp;view=conv&amp;extsrc=atom" type="text/html"/><modified>${at(x.minutesAgo)}</modified><issued>${at(x.minutesAgo)}</issued><id>tag:gmail.google.com,2004:${index}${i}</id><author><name>${x.from}</name><email>expediteur@example.com</email></author></entry>`,
+  );
+  return `<?xml version="1.0" encoding="UTF-8"?><feed version="0.3" xmlns="http://purl.org/atom/ns#"><title>Gmail - Inbox for ${address}</title><tagline>New messages in your Gmail Inbox</tagline><fullcount>${unread}</fullcount><link rel="alternate" href="https://mail.google.com/mail/u/${index}" type="text/html"/><modified>${at(0)}</modified>${entries.join("")}</feed>`;
+}
+/** Two accounts in the session: /u/0 and /u/1; /u/2 is sent elsewhere, as Google does for a missing account. 5 unread. */
+const FEEDS = [
+  () => feed(0, "perso.ressac@gmail.com", 3, [{ id: "18c2f0a1b2c3d4e5", subject: "Dîner samedi", from: "Camille", minutesAgo: 20 }]),
+  () => feed(1, "pro.ressac@gmail.com", 2, [{ id: MAIL_U1, subject: "Revue du budget", from: "Jeanne", minutesAgo: 10 }]),
+];
+/** The session lost: every feed is sent to Google's sign-in. */
+let signedOut = false;
+
+function answer(req: IncomingMessage, res: ServerResponse): void {
+  const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+  const { pathname } = new URL(req.url ?? "/", "https://x");
+  const redirect = (to: string) => void res.writeHead(302, { Location: to }).end();
+  if (host === "calendar.google.com") {
+    const make = CALENDARS[/^\/calendar\/ical\/([^/]+)\/basic\.ics$/.exec(pathname)?.[1] ?? ""];
+    if (!make) return void res.writeHead(404).end();
+    return void res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8" }).end(make());
+  }
+  const index = host === "mail.google.com" ? /^\/mail\/u\/(\d)\/feed\/atom$/.exec(pathname)?.[1] : undefined;
+  if (index !== undefined) {
+    if (signedOut) return redirect("https://accounts.google.com/ServiceLogin?service=mail");
+    const make = FEEDS[Number(index)];
+    if (!make) return redirect("https://mail.google.com/mail/u/0/");
+    // shortcut: the content type Gmail's feed is believed to have, check it against the real feed if a read fails there.
+    return void res.writeHead(200, { "Content-Type": "text/xml; charset=UTF-8" }).end(make());
+  }
+  // A meeting, a mail opened from the home, Firefox's own background requests.
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><meta charset="utf-8"><title>${host}</title>${host}`);
+}
+
+const listen = (s: Server) => new Promise<number>((ok) => s.listen(0, "127.0.0.1", () => ok((s.address() as AddressInfo).port)));
+let certs: string;
+let pages: Server;
+let proxy: Server;
+let proxyPort: number;
+beforeAll(async () => {
+  certs = await mkdtemp(path.join(os.tmpdir(), "ressac-cert-"));
+  const [key, cert] = [path.join(certs, "key.pem"), path.join(certs, "cert.pem")];
+  // Any name: Firefox's certificate checks are off for the run.
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=connexions.test"], { stdio: "ignore" });
+  pages = createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, answer);
+  const pagesPort = await listen(pages);
+  // Every https tunnel ends at the page server whatever its host; plain http is refused.
+  proxy = createHttpServer((_req, res) => res.writeHead(404).end());
+  proxy.on("connect", (_req, client, head) => {
+    const up = connect(pagesPort, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) up.write(head);
+      client.pipe(up).pipe(client);
+    });
+    up.on("error", () => client.destroy());
+    client.on("error", () => up.destroy());
+  });
+  proxyPort = await listen(proxy);
+});
+afterAll(async () => {
+  pages?.closeAllConnections();
+  proxy?.closeAllConnections();
+  await Promise.all([new Promise((r) => pages?.close(r)), new Promise((r) => proxy?.close(r))]);
+  await rm(certs, { recursive: true, force: true });
+});
+
+let w: LaunchedRessac | undefined;
+let m: Marionette;
+let dataDir: string | undefined;
+afterEach(async () => {
+  signedOut = false;
+  try {
+    if (w) expect(await missingApi(m)).toEqual([]);
+  } finally {
+    await w?.close();
+    w = undefined;
+    if (dataDir) await rm(dataDir, { recursive: true, force: true });
+    dataDir = undefined;
+  }
+});
+
+/**
+ * The home: « Votre journée » narrow (its vertical list, whatever the hour) and, with `builtins`, Agenda and Mails as
+ * « Afficher sur l'accueil » writes them (the shipped files, byte for byte). The browser's output goes to the data folder.
+ */
+async function launch(o: { builtins?: boolean } = {}): Promise<void> {
+  dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-connexions-"));
+  await writeTile(dataDir);
+  const ids = o.builtins ? ["agenda", "mails"] : [];
+  for (const id of ids) await cp(path.join(SHIPPED, id), WIDGET_FOLDER(dataDir, id), { recursive: true });
+  await writeLayout(dataDir, ids, { w: 450, h: 630 });
+  w = await launchRessac({
+    dataDir,
+    width: 1440,
+    height: 1000,
+    output: path.join(dataDir, "browser.log"),
+    prefs: {
+      "network.proxy.type": 1,
+      "network.proxy.ssl": "127.0.0.1",
+      "network.proxy.ssl_port": proxyPort,
+      "network.proxy.http": "127.0.0.1",
+      "network.proxy.http_port": proxyPort,
+      // Google's hosts are pinned and HSTS-preloaded: the fake certificate is let through for the run.
+      "security.cert_pinning.enforcement_level": 0,
+      // The read guard resolves hosts itself: never through DNS over HTTPS.
+      "network.trr.mode": 5,
+    },
+  });
+  m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await m.execute('Cc["@mozilla.org/security/certoverride;1"].getService(Ci.nsICertOverrideService).setDisableAllSecurityChecksAndLetAttackersInterceptMyData(true);');
+  // The session read's guard resolves the host before the request goes (a public answer, offline too); the proxy then
+  // connects by name.
+  await m.execute(
+    `const o = Cc["@mozilla.org/network/native-dns-override;1"].getService(Ci.nsINativeDNSResolverOverride);
+     for (const h of arguments[0]) o.addIPOverride(h, "142.250.74.37");`,
+    [["mail.google.com", "calendar.google.com", "meet.google.com", "accounts.google.com"]],
+  );
+  await waitUi(m, `return !!doc.querySelector('[data-testid="journee"]');`, [], 20_000);
+}
+
+const tid = (id: string) => `[data-testid="${id}"]`;
+const group = (profile: string) => `${tid("connections-profile")}[data-profile="${profile}"]`;
+const has = (sel: string, ms = 10_000) => waitUi(m, "return !!doc.querySelector(arguments[0])", [sel], ms);
+const gone = (sel: string, ms = 10_000) => waitUi(m, "return !doc.querySelector(arguments[0])", [sel], ms);
+const shows = (sel: string, wanted: string, ms = 10_000) =>
+  waitUi<string>(m, "const t = doc.querySelector(arguments[0])?.textContent.replace(/\\s+/g, ' ') ?? ''; return t.includes(arguments[1]) ? t : '';", [sel, wanted], ms);
+/** Sets a field as typing would (an input event). */
+const fill = (sel: string, value: string) =>
+  inUi(m, "const el = doc.querySelector(arguments[0]); el.focus(); el.value = arguments[1]; el.dispatchEvent(new ui.Event('input', { bubbles: true }));", [sel, value]);
+const windowId = async () => (await state(m)).windows[0]!.id;
+/** Tabs opened by a link (an essential keeps its own). */
+const openedUrls = async () => Object.values((await state(m)).tabs).filter((t) => !t.link).map((t) => t.url);
+const readJson = (file: string) => readFile(file, "utf8").then((t) => JSON.parse(t), () => null);
+const connectionData = (kind: "agenda" | "mails") => readJson(path.join(dataDir!, "connections", `${kind}.json`));
+
+async function openConnections(): Promise<void> {
+  await click(m, tid("settings-button"));
+  await has(tid("settings-page"));
+  await click(m, tid("settings-nav-connections"));
+  await has(tid("settings-connections"));
+}
+/** Back to the home: the settings tab closed. */
+async function closeSettings(): Promise<void> {
+  const id = Object.entries((await state(m)).tabs).find(([, t]) => t.url === "ressac://settings")?.[0];
+  if (id) await dispatch(m, { type: "closeTab", id });
+  await has(tid("journee"), 15_000);
+}
+/** « Ajouter un agenda » in `profile`'s group; returns the line that answers it. */
+async function addCalendar(profile: string, token: string, name: string): Promise<string> {
+  await click(m, `${group(profile)} ${tid("connections-calendar-add")}`);
+  await has(`${group(profile)} ${tid("connections-calendar-url")}`);
+  await fill(`${group(profile)} ${tid("connections-calendar-url")}`, calendarUrl(token));
+  await fill(`${group(profile)} ${tid("connections-calendar-name")}`, name);
+  await click(m, `${group(profile)} ${tid("connections-calendar-save")}`);
+  // The count line, or the refusal (the form stays): either ends the add.
+  return waitUi<string>(
+    m,
+    `return doc.querySelector(arguments[0])?.querySelector('[data-testid="connections-notice"], [data-testid="connections-calendar-error"]')?.textContent.trim() ?? "";`,
+    [group(profile)],
+    30_000,
+  );
+}
+/** The vertical list's row of a moment: whether it has « Rejoindre ». Null while it is not there. */
+const momentRow = (title: string) =>
+  inUi<{ join: boolean } | null>(
+    m,
+    `const li = [...doc.querySelectorAll('[data-testid="journee-list"] li')].find((l) => l.querySelector('[data-testid="journee-moment"]')?.textContent.includes(arguments[0]));
+     return li ? { join: !!li.querySelector('[data-testid="journee-join"]') } : null;`,
+    [title],
+  );
+const waitMoment = (title: string, ms = 30_000) => tileText(m, title, ms);
+
+describe("Agenda and Mails in Votre journée", () => {
+  it("add a calendar in Réglages shows « 3 événements trouvés » and the address is not in the page after", { timeout: 120_000 }, async () => {
+    await launch();
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    await shows(`${group("default")} ${tid("connections-calendar")}`, "Perso");
+    expect(await inUi(m, `return doc.querySelector(arguments[0]).textContent;`, [`${group("default")} ${tid("connections-calendar")}`])).toContain("calendar.google.com");
+    // Neither in the markup nor in a field's value.
+    expect(await inUi(m, "return doc.documentElement.outerHTML.includes(arguments[0]) || [...doc.querySelectorAll('input')].some((i) => i.value.includes(arguments[0]));", [TOKEN])).toBe(false);
+    // Agenda is not on the home yet: « Afficher sur l'accueil » writes the built-in widget.
+    await click(m, tid("connections-show-agenda"));
+    await gone(tid("connections-missing-agenda"), 15_000);
+    await expect.poll(() => readJson(path.join(WIDGET_FOLDER(dataDir!, "agenda"), "widget.json")).then((d) => d?.builtin ?? null)).toBe("agenda");
+    await closeSettings();
+    await waitMoment("Point d'équipe");
+  });
+
+  it("Votre journée shows the meeting with an accented Rejoindre, click opens the Meet URL in a tab", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    await closeSettings();
+    await waitMoment("Point d'équipe");
+    await expect.poll(() => momentRow("Point d'équipe"), { timeout: 15_000 }).toEqual({ join: true });
+    const [background, accent] = await inUi<[string, string]>(
+      m,
+      `const b = doc.querySelector('[data-testid="journee-join"]');
+       const probe = doc.createElement("span");
+       probe.style.background = "var(--home-accent)";
+       b.parentElement.append(probe);
+       const accent = ui.getComputedStyle(probe).backgroundColor;
+       probe.remove();
+       return [ui.getComputedStyle(b).backgroundColor, accent];`,
+    );
+    expect(accent).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background).toBe(accent);
+    expect(await inUi(m, `return doc.querySelector('[data-testid="journee-join"]').textContent.trim();`)).toBe("Rejoindre");
+    await click(m, tid("journee-join"));
+    await expect.poll(openedUrls, { timeout: 15_000 }).toContain(MEET);
+  });
+
+  it("the YouTube-only event has no Rejoindre", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    await closeSettings();
+    // Both are in the same render once the meeting has its button: then the live stream is read.
+    await expect.poll(() => momentRow("Point d'équipe"), { timeout: 30_000 }).toEqual({ join: true });
+    expect(await momentRow("Conférence en direct")).toEqual({ join: false });
+    expect(await inUi(m, `return doc.querySelectorAll('[data-testid="journee-join"]').length;`)).toBe(1);
+  });
+
+  it("Gmail detection lists two accounts, the tile shows the unread total and a click opens /mail/u/1/#inbox/<id>", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
+    const row = await shows(`${group("default")} ${tid("connections-gmail")}`, "pro.ressac@gmail.com", 60_000);
+    expect(row).toContain("perso.ressac@gmail.com");
+    await closeSettings();
+    await tileText(m, "5 mails non lus", 30_000);
+    const link = `https://mail.google.com/mail/u/1/#inbox/${MAIL_U1}`;
+    await click(m, tid("journee-read"), { text: "Revue du budget" });
+    await expect.poll(openedUrls, { timeout: 15_000 }).toContain(link);
+  });
+
+  it("switching to the Work space shows Work's calendar, switching back shows Personal's", { timeout: 150_000 }, async () => {
+    await launch({ builtins: true });
+    const perso = (await state(m)).spaces[0]!;
+    // A space with its own login profile, opened in the window.
+    await dispatch(m, { type: "createSpace", name: "Pro", icon: "💼", private: false, profile: "new", windowId: await windowId() } as Action);
+    const work = (await state(m)).spaces.find((s) => s.name === "Pro")!;
+    expect(work.profile).not.toBe(perso.profile);
+    await openConnections();
+    expect(await addCalendar(perso.profile, TOKEN, "Perso")).toContain("3 événements trouvés");
+    expect(await addCalendar(work.profile, TOKEN_WORK, "Pro")).toContain("1 événement trouvé");
+    await closeSettings();
+    // The settings tab was Pro's: Pro is the open space.
+    const work1 = await waitMoment("Comité Pro");
+    expect(work1).not.toContain("Point d'équipe");
+    await dispatch(m, { type: "activateSpace", windowId: await windowId(), id: perso.id });
+    const perso1 = await waitMoment("Point d'équipe");
+    expect(perso1).not.toContain("Comité Pro");
+    await dispatch(m, { type: "activateSpace", windowId: await windowId(), id: work.id });
+    expect(await waitMoment("Comité Pro")).not.toContain("Point d'équipe");
+  });
+
+  it("a private space shows the empty state", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    await closeSettings();
+    await waitMoment("Point d'équipe");
+    await dispatch(m, { type: "createSpace", name: "Secret", icon: "🔒", private: true, profile: "new", windowId: await windowId() } as Action);
+    for (const id of ["agenda", "mails"]) await shows(`${tid(`widget-${id}`)} ${tid("connections-empty")}`, "Un espace privé ne lit ni agenda ni mails.", 15_000);
+    // The same render: the tile has nothing of Perso's agenda.
+    expect(await inUi(m, `return doc.querySelector('[data-testid="journee"]').textContent;`)).not.toContain("Point d'équipe");
+  });
+
+  it("signed-out Gmail shows the reconnect line and keeps the last mails", { timeout: 150_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
+    await shows(`${group("default")} ${tid("connections-gmail")}`, "pro.ressac@gmail.com", 60_000);
+    await expect.poll(() => connectionData("mails").then((d) => d?.profiles?.default?.mails?.length ?? 0), { timeout: 20_000 }).toBe(2);
+    // The session is lost; « Ajouter mes comptes Gmail » again reads it now.
+    signedOut = true;
+    await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
+    await shows(`${group("default")} ${tid("connections-notice")}`, "Connectez-vous à Gmail dans l'espace Perso, puis réessayez", 60_000);
+    await expect.poll(() => connectionData("mails").then((d) => d?.profiles?.default?.signedOut ?? null), { timeout: 20_000 }).toBe(true);
+    const kept = (await connectionData("mails")).profiles.default;
+    expect(kept.stale).toBe(true);
+    expect(kept.mails.map((x: { subject: string }) => x.subject).sort()).toEqual(["Dîner samedi", "Revue du budget"]);
+    await closeSettings();
+    // The Mails widget's display: the reconnect line above the last mails.
+    const body = () => inFrame<string>(m, `${tid("widget-mails")} browser`, "document.body.textContent").catch(() => "");
+    await expect.poll(body, { timeout: 20_000 }).toContain("Reconnectez-vous à Gmail dans cet espace");
+    expect(await body()).toContain("Revue du budget");
+    await tileText(m, "Revue du budget");
+  });
+
+  it("the iCal address appears nowhere under the space folder nor in the run traces", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true });
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    await closeSettings();
+    // A harvest done: its data written and shown.
+    await expect.poll(() => connectionData("agenda").then((d) => d?.profiles?.default?.events?.length ?? 0), { timeout: 30_000 }).toBe(3);
+    await waitMoment("Point d'équipe");
+    // The whole data folder: the space (/workspace, the agent's traces), widgets, connections, logs, the browser's output.
+    const found: string[] = [];
+    for (const e of await readdir(dataDir!, { recursive: true, withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const file = path.join(e.parentPath, e.name);
+      // A file that went meanwhile (a journal) is not a leak.
+      const bytes = await readFile(file).catch(() => null);
+      if (bytes?.includes(TOKEN)) found.push(path.relative(dataDir!, file));
+    }
+    expect(found).toEqual([]);
+  });
+});
