@@ -3,7 +3,14 @@ import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../workflows/executions.js";
 import { clearRunsAndMemory } from "../workflows/memory.js";
-import { DEFAULT_WIDGET_STATE, WidgetState, DATA_MAX_SIZE } from "./schemas.js";
+import { DEFAULT_WIDGET_STATE, WidgetState, DATA_MAX_SIZE, type DeclaredSources, type WidgetRead } from "./schemas.js";
+
+/** The sources a « Toujours pour ce widget » is given for: an account (or any source) added later needs it again. */
+export const sourcesKey = (s: DeclaredSources): string => JSON.stringify([s.account, s.public, s.web]);
+
+/** showData as it counts: ticked, for the sources the widget declares now (an unreadable declaration never shows). */
+export const showsData = (w: WidgetRead): boolean =>
+  !("error" in w) && w.state.showData === true && w.state.showDataFor === sourcesKey(w.declaration.sources);
 
 /** Harvested data of a widget, or null if absent, damaged or too big (over 2 MB). */
 export async function readData(widgetsFolder: string, id: string): Promise<unknown | null> {
@@ -27,6 +34,11 @@ export async function deleteData(widgetsFolder: string, id: string): Promise<voi
   if (!/^[a-z0-9-]+$/.test(id)) throw new Error(`id de widget invalide : ${id}`);
   await rm(join(widgetsFolder, id, "data.json"), { force: true });
   await clearRunsAndMemory(join(widgetsFolder, id));
+}
+
+/** Unticks showData (a widget removed, its grant withdrawn): one recreated under the same id asks again. */
+export function dropShowData(widgetsFolder: string, id: string): Promise<unknown> {
+  return changeWidgetState(widgetsFolder, id, (s) => (s.showData === true ? { ...s, showData: false } : null));
 }
 
 export async function readWidgetState(widgetsFolder: string, id: string): Promise<WidgetState> {
@@ -58,7 +70,10 @@ async function writeStateWithoutLock(widgetsFolder: string, id: string, state: W
   if (!state.hours || state.showData === undefined || state.onHome === undefined) {
     const k = await kept(widgetsFolder, id);
     if (!final.hours && k.hours) final.hours = k.hours;
-    if (final.showData === undefined && k.showData !== undefined) final.showData = k.showData;
+    if (final.showData === undefined && k.showData !== undefined) {
+      final.showData = k.showData;
+      if (k.showDataFor !== undefined) final.showDataFor = k.showDataFor;
+    }
     if (final.onHome === undefined && k.onHome !== undefined) final.onHome = k.onHome;
   }
   await writeAtomic(join(widgetsFolder, id, "state.json"), JSON.stringify(final, null, 2));
@@ -67,7 +82,7 @@ async function writeStateWithoutLock(widgetsFolder: string, id: string, state: W
 /** Writes of a widget's state go one after the other: none loses another's hour tracking. */
 export function writeWidgetState(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
   // showData and onHome are the user's: only changeWidgetState (on the stored state) sets it, so an older state never puts it back.
-  const { showData: _, onHome: __, ...rest } = state;
+  const { showData: _, showDataFor: ___, onHome: __, ...rest } = state;
   return stateUnderLock(widgetsFolder, id, () => writeStateWithoutLock(widgetsFolder, id, rest));
 }
 
@@ -83,7 +98,12 @@ export function changeWidgetState(widgetsFolder: string, id: string, f: (state: 
   });
 }
 
-async function kept(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours" | "showData" | "onHome">> {
-  const { hours, showData, onHome } = await readWidgetState(widgetsFolder, id);
-  return { ...(hours ? { hours: hours } : {}), ...(showData !== undefined ? { showData: showData } : {}), ...(onHome !== undefined ? { onHome: onHome } : {}) };
+async function kept(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours" | "showData" | "showDataFor" | "onHome">> {
+  const { hours, showData, showDataFor, onHome } = await readWidgetState(widgetsFolder, id);
+  return {
+    ...(hours ? { hours: hours } : {}),
+    ...(showData !== undefined ? { showData: showData } : {}),
+    ...(showDataFor !== undefined ? { showDataFor } : {}),
+    ...(onHome !== undefined ? { onHome: onHome } : {}),
+  };
 }

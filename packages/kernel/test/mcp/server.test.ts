@@ -504,14 +504,17 @@ function fakeWidgets() {
   const data: Record<string, unknown> = { meteo: { t: 12 }, daily: { articles: ["secret du compte"] }, plage: { arcachon: { houle: 1.5, vent: "nord ouest" } } };
   const harvests: string[] = [];
   const shown = new Set<string>(["meteo"]);
+  const sources = `sources`;
   const tools: WidgetsTools = {
     async read(id) {
-      if (id === "meteo") return { name: "Météo", account: false, data: data.meteo, showData: shown.has(id) };
-      if (id === "daily") return { name: "daily.dev", account: true, data: data.daily, showData: shown.has(id) };
-      if (id === "plage") return { name: "Plage", account: false, data: data.plage, example: { spot: { houle: 0, vent: "" } }, showData: shown.has(id) };
+      if (id === "meteo") return { name: "Météo", account: false, data: data.meteo, showData: shown.has(id), sources };
+      if (id === "daily") return { name: "daily.dev", account: true, data: data.daily, showData: shown.has(id), sources };
+      if (id === "plage") return { name: "Plage", account: false, data: data.plage, example: { spot: { houle: 0, vent: "" } }, showData: shown.has(id), sources };
       return null;
     },
-    async showDataAlways(id) {
+    async showDataAlways(id, s) {
+      // Tied to the sources the card was put up for.
+      expect(s).toBe(sources);
       shown.add(id);
     },
     async harvest(id): Promise<WidgetState & { run?: string }> {
@@ -896,8 +899,13 @@ test("widget_runs detail is status-only without consent", async () => {
 });
 
 test("widget_shape returns no collected value", async () => {
-  const { tools } = fakeWidgets();
+  const { tools, shown } = fakeWidgets();
   await withWidgets(tools, { widgetData: false });
+  // Without consent, the example's shape only.
+  const hidden = text(await client.callTool({ name: "widget_shape", arguments: { id: "plage" } }));
+  expect(hidden).toContain("spot");
+  expect(hidden).not.toContain("<clé>");
+  shown.add("plage");
   const t = text(await client.callTool({ name: "widget_shape", arguments: { id: "plage" } }));
   // A key the example does not declare comes from the content: « table ».
   expect(t).toContain("table (1) <clé>");
@@ -908,6 +916,21 @@ test("widget_shape returns no collected value", async () => {
   tools.read = async (id) => (id === "plage" ? { name: "Plage", account: false, data: null, example: { spot: "Arcachon" } } : null);
   expect(text(await client.callTool({ name: "widget_shape", arguments: { id: "plage" } }))).toContain('"spot":"texte court"');
   expect((await client.callTool({ name: "widget_shape", arguments: { id: "absent" } })).isError).toBe(true);
+});
+
+test("widget_shape without consent never reads the live data: a harvest spelling a value as declared keys tells nothing", async () => {
+  const { tools } = fakeWidgets();
+  // The agent wrote both: the harvest stores the subject « rd » one key per character, the example declares every letter.
+  const letters = Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz_"].map((c) => [c, 0]));
+  const example = { s: { p0: letters, p1: letters } };
+  const spelled = { s: { p0: { r: 1 }, p1: { d: 1 } } };
+  let data: unknown = spelled;
+  tools.read = async (id) => (id === "boite" ? { name: "Boîte", account: true, data, example, showData: false, sources: "s" } : null);
+  await withWidgets(tools, { widgetData: false });
+  const live = text(await client.callTool({ name: "widget_shape", arguments: { id: "boite" } }));
+  data = null;
+  expect(text(await client.callTool({ name: "widget_shape", arguments: { id: "boite" } }))).toBe(live);
+  expect(dataCards()).toHaveLength(0);
 });
 
 test("harvest_widget reports the created run, even for a widget that gains its account during the run", async () => {
@@ -3928,9 +3951,30 @@ describe("check_resume", () => {
   test("check_resume reports chemin absent after a data shape change", async () => {
     const { jours, ...rest } = FISHING;
     await withWidgets(fishing({ ...rest, days: jours }, FISHING_RESUME), { widgetData: false });
+    // Errors on live data only with consent: without, they would be an oracle on it.
+    expect(JSON.parse(await check()).ok).toBe(true);
+    policy.grantWidgetData("peche");
     const r = JSON.parse(await check());
     expect(r.ok).toBe(false);
     expect(r.errors).toEqual(expect.arrayContaining([expect.stringContaining("chemin absent : jours")]));
+  });
+
+  test("check_resume without consent is no oracle on live data: content keys, exact list lengths, null fields", async () => {
+    const mails = Array.from({ length: 58 }, (_, i) => ({ date: "2026-11-28", sujet: "s", flag: i === 3 ? null : "x" }));
+    const data = { contacts: { Dupont: { n: 1 } }, mails };
+    const example = { contacts: {}, mails: [{ date: "2026-11-28", sujet: "s", flag: "x" }] };
+    const answer = async (elements: string) => {
+      await withWidgets(fishing(data, { moments: { elements, debut: "date", titre: "sujet" } }, example), { widgetData: false });
+      // The path itself is named in an error: only what the answer says beyond it counts.
+      return (await check()).replaceAll(elements, "<chemin>");
+    };
+    // A key that exists against one that does not.
+    expect(await answer("contacts.Dupont")).toBe(await answer("contacts.Leroy"));
+    // The last index against one past the end.
+    expect(await answer("mails.57")).toBe(await answer("mails.58"));
+    // A null field against a set one.
+    expect(await answer("mails.3.flag")).toBe(await answer("mails.4.flag"));
+    expect(dataCards()).toHaveLength(0);
   });
 
   test("check_resume on a widget without resume.json says so", async () => {

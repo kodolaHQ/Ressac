@@ -2,6 +2,8 @@ import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import {
   changeWidgetState,
+  showsData,
+  sourcesKey,
   composeJournee,
   inFolder,
   localDay,
@@ -102,7 +104,7 @@ export function toShownWidgets(o: {
         hasHarvest: w.hasHarvest,
         hours: w.declaration.harvest?.hours ?? [],
         minutes: w.declaration.harvest?.minutes ?? null,
-        showData: w.state.showData === true,
+        showData: showsData(w),
         ...(resumeError === undefined ? {} : { resumeError }),
         ...(builtin ? { journee: tileModel(sources, declared, w.state, now) } : {}),
         ...(o.connections?.[w.id] ? { connections: o.connections[w.id] } : {}),
@@ -283,7 +285,8 @@ export async function setShowData(c: SpacePaths, widgetsFolder: string, id: unkn
   if (typeof on !== "boolean") throw new Error("showData : booléen attendu");
   const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
   if (!w) throw new Error(`widget inconnu : ${String(id)}`);
-  await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, showData: on }));
+  // Tied to the sources declared now: the agent adding one (an account…) unticks it.
+  await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, showData: on, ...(on && !("error" in w) ? { showDataFor: sourcesKey(w.declaration.sources) } : {}) }));
 }
 
 /** « Afficher sur l'accueil » / « Masquer de l'accueil »: the browser's own setting, outside the agent's workspace. */
