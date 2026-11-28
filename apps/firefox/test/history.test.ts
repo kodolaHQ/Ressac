@@ -486,6 +486,59 @@ test("an index written before secure-delete is rebuilt once at open: its old tom
   expect(readFileSync(path).toString("latin1")).not.toContain("zorglubsecret");
 });
 
+describe("webmail pages: the visit is kept, never the text", () => {
+  const MAILS = [
+    "https://mail.google.com/mail/u/0/#inbox",
+    "https://outlook.live.com/mail/0/",
+    "https://outlook.office.com/mail/",
+    "https://outlook.office365.com/mail/",
+    "https://www.icloud.com/mail/",
+    "https://mail.proton.me/u/0/inbox",
+    "https://mail.yahoo.com/d/folders/1",
+    "https://app.fastmail.com/mail/Inbox",
+  ];
+  const keep = (url: string) => h.keep({ url, spaceId: "s", title: "Boîte de réception", text: "Objet zorglubmail", byAgent: false });
+
+  test("keep() refuses a webmail page's text; the visit stays findable by its title", () => {
+    for (const url of MAILS) {
+      h.note({ url, spaceId: "s", title: "Boîte de réception - Gmail", private: false, byAgent: false });
+      keep(url);
+    }
+    expect(h.searchForAgent({ query: "zorglubmail" })).toEqual([]);
+    expect(MAILS.map((u) => h.keptText(u))).toEqual(MAILS.map(() => null));
+    expect(h.search("Gmail")).toHaveLength(MAILS.length);
+  });
+
+  test("other iCloud and Google pages keep their text", () => {
+    for (const url of ["https://www.icloud.com/photos/", "https://www.icloud.com/mailbox", "https://docs.google.com/d/1"]) {
+      h.note({ url, spaceId: "s", title: "t", private: false, byAgent: false });
+      keep(url);
+      expect(h.keptText(url)?.text).toBe("Objet zorglubmail");
+    }
+  });
+
+  test("webmail texts kept by an older version are erased once at open, from the full-text index too", () => {
+    h.close();
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA user_version = 2");
+    for (const url of ["https://mail.google.com/mail/u/0/#inbox/abc", "https://a.fr/"]) {
+      db.prepare("INSERT INTO visits (url, space_id, title, last_visit) VALUES (?, 's', 't', '2026-11-01T00:00:00Z')").run(url);
+      db.prepare("INSERT INTO texts (url, space_id, title, date, text, bytes, by_user) VALUES (?, 's', 't', '2026-11-01', ?, 10, 1)").run(url, `zorglubmail ${url}`);
+    }
+    db.close();
+    h = new History(path);
+    expect(h.keptText("https://mail.google.com/mail/u/0/#inbox/abc")).toBeNull();
+    expect(h.keptText("https://a.fr/")?.text).toBe("zorglubmail https://a.fr/");
+    expect(h.searchForAgent({ query: "zorglubmail" }).map((r) => r.url)).toEqual(["https://a.fr/"]);
+    h.close();
+    const check = new DatabaseSync(path);
+    expect(check.prepare("SELECT rowid FROM texts_fts WHERE texts_fts MATCH 'inbox'").all()).toEqual([]);
+    expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+    check.close();
+    h = new History(path);
+  });
+});
+
 describe("site favicons", () => {
   const ICON = "data:image/png;base64,AAAA";
   const visit = (url: string, spaceId = "e", priv = false) => h.note({ byAgent: false, url, title: url, spaceId, private: priv });

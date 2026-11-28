@@ -1,3 +1,19 @@
+/** Webmail hosts: their pages are mail, never kept as text (the visit is). */
+const WEBMAIL_HOSTS = new Set([
+  "mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com",
+  "mail.proton.me", "mail.yahoo.com", "app.fastmail.com",
+]);
+
+/** A webmail page: its text (the user's mail) is never kept in the history. */
+export function isWebmail(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return WEBMAIL_HOSTS.has(u.hostname) || (u.hostname === "www.icloud.com" && /^\/mail(\/|$)/.test(u.pathname));
+  } catch {
+    return false;
+  }
+}
+
 export function isYoutubeVideo(url: string): boolean {
   try {
     const u = new URL(url);

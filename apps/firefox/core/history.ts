@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { HistoryResult, KeptPage } from "@ressac/kernel";
 import type { Visit } from "../shared/model";
+import { isWebmail } from "../shared/page-text";
 
 export type { HistoryResult, Visit };
 /** A ⌘T hit: the agent's result plus the site's favicon (the agent never needs it). */
@@ -80,6 +81,7 @@ export class History {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;");
     this.db.function("fold", { deterministic: true }, (s) => fold(String(s)));
     this.createTables(options.vectorModel);
+    this.checkpoint(); // texts a migration erased leave no copy in the WAL
     this.req = {
       note: this.db.prepare(`
         INSERT INTO visits (url, space_id, title, last_visit, private, url_fold, title_fold, user_visits) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -260,6 +262,12 @@ export class History {
         this.db.exec(`INSERT INTO texts_fts (texts_fts, rank) VALUES ('secure-delete', 1);
           INSERT INTO texts_fts (texts_fts) VALUES ('rebuild'); PRAGMA user_version = 2;`);
       }
+      // Webmail texts kept before keep() refused them, erased once (user_version 3); texts_delete clears texts_fts.
+      if (version < 3) {
+        const forget = this.db.prepare("DELETE FROM texts WHERE id = ?");
+        for (const r of this.db.prepare("SELECT id, url FROM texts").all() as { id: number; url: string }[]) if (isWebmail(r.url)) forget.run(r.id);
+        this.db.exec("PRAGMA user_version = 3");
+      }
       const model = this.db.prepare("SELECT name FROM vector_model").get() as { name: string } | undefined;
       if (vectorModel !== undefined && model?.name !== vectorModel) {
         this.db.exec("DELETE FROM vectors; DELETE FROM vector_model;");
@@ -347,6 +355,7 @@ export class History {
   keep(r: { url: string; spaceId: string; title: string; text: string; byAgent: boolean; date?: Date }): void {
     if (!this.db.isOpen) return;
     if (this.req.isPrivate.get(r.url, r.spaceId)) return; // defense: nothing is kept from a private visit
+    if (isWebmail(r.url)) return; // defense: a webmail page is the user's mail
     let text = noNul(r.text).slice(0, TEXT_MAX);
     if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1); // no half character
     const date = (r.date ?? new Date()).toISOString();
