@@ -1,13 +1,17 @@
-// Spike: the shape of harvested data with none of its content, for a remote writer. Keys, types, coarse list
-// sizes, text length buckets; no string, number, date or address value. Keys that look derived from content
-// (an object used as a map) are replaced by « <clé> ». Pure.
+// The shape of collected data with none of its content, for a remote writer. Keys, types, coarse list sizes,
+// text length buckets; no string, number, date or address value. Keys that look derived from content (an object
+// used as a map) are replaced by « <clé> ». With `known` (the widget's example), only keys the example declares are
+// shown as is. Pure.
 
 type Dict = Record<string, unknown>;
 const isObject = (v: unknown): v is Dict => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** The widget's example at the current path, wrapped so « no example given » (undefined) differs from « no value here ». */
 type Known = { v: unknown } | undefined;
-const under = (k: Known, key: string): Known => k && { v: isObject(k.v) ? k.v[key] : undefined };
+const under = (k: Known, key: string): Known => k && { v: isObject(k.v) && Object.hasOwn(k.v, key) ? k.v[key] : undefined };
+const declares = (k: Known, key: string) => !k || (isObject(k.v) && Object.hasOwn(k.v, key));
+/** The example's value for a table's entries: its first own value (the example has one sample entry). */
+const entry = (k: Known): Known => k && { v: isObject(k.v) ? Object.values(k.v)[0] : undefined };
 const first = (k: Known): Known => k && { v: Array.isArray(k.v) ? k.v[0] : undefined };
 
 const SAMPLE = 50;
@@ -38,7 +42,7 @@ function isMap(o: Dict, known?: Known): boolean {
   const keys = Object.keys(o);
   if (keys.some((k) => !PRODUCT_KEY.test(k))) return true;
   // With an example, a key it does not declare comes from the content.
-  if (known && keys.some((k) => !isObject(known.v) || !(k in known.v))) return true;
+  if (keys.some((k) => !declares(known, k))) return true;
   if (keys.length < MAP_KEYS) return false;
   // shortcut: a 12+ key product object whose values all share one shape reads as a map, refine if a widget hits it
   return new Set(keys.map((k) => describe(o[k], under(known, k)))).size === 1;
@@ -62,7 +66,7 @@ function fieldsOf(items: Dict[], known?: Known): string {
     s.n++;
     seen.set(k, s);
   }
-  return [...seen].map(([k, s]) => `${PRODUCT_KEY.test(k) && (!known || (isObject(known.v) && k in known.v)) ? k : "<clé>"}: ${merge(s.kinds, s.n, items.length)}`).join(", ");
+  return [...seen].map(([k, s]) => `${PRODUCT_KEY.test(k) && declares(known, k) ? k : "<clé>"}: ${merge(s.kinds, s.n, items.length)}`).join(", ");
 }
 
 /** The shape of a value in one line. */
@@ -76,7 +80,7 @@ export function describe(v: unknown, known?: Known): string {
   if (isObject(v)) {
     if (isMap(v, known)) {
       const values = Object.values(v).slice(0, SAMPLE);
-      return `table (${size(Object.keys(v).length)}) <clé> → ${values.every(isObject) ? `{ ${fieldsOf(values as Dict[])} }` : merge(values.map((x) => describe(x)), values.length, values.length)}`;
+      return `table (${size(Object.keys(v).length)}) <clé> → ${values.every(isObject) ? `{ ${fieldsOf(values as Dict[], entry(known))} }` : merge(values.map((x) => describe(x, entry(known))), values.length, values.length)}`;
     }
     return `objet { ${fieldsOf([v], known)} }`;
   }
