@@ -56,6 +56,9 @@ export const DeclarationWidget = z
   })
   .superRefine((d, ctx) => {
     checkSources(d.sources, ctx);
+    if (d.builtin && (d.harvest || d.sources.account.length || d.sources.public.length || d.sources.web)) {
+      ctx.addIssue({ code: "custom", path: ["builtin"], message: "builtin : ni harvest ni sources" });
+    }
     const { min, max, default: defaultValue } = d.sizes;
     for (const axe of ["w", "h"] as const) {
       if (!(min[axe] <= defaultValue[axe] && defaultValue[axe] <= max[axe])) {

@@ -20,6 +20,9 @@ import { createActionsApi, createRecapsApi, activeSpacePrivate, type ActionsFire
 import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
 
+/** The built-in « Votre journée » tile's id (the kernel reserves this folder for it). */
+const JOURNEE_ID = "journee";
+
 /** What the Firefox page reads: the widgets, plus the theme the ApiRessac type does not carry. */
 export interface HomeRead {
   widgets: ShownWidget[];
@@ -306,7 +309,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         if (!win.store.widgetGestures.accept(windowId, id)) return console.warn("[ressac] widget link ignored (no click in the widget):", url);
         const now = Date.now();
         if (now - lastLink < 1000) return console.warn("[ressac] widget link ignored (too soon):", url);
-        if (!openableUrl(url) || builtinLinks.get(id)?.has(url) === false) return console.warn("[ressac] widget link refused:", url);
+        // The built-in tile fails closed: only a link its last-read model rendered (none before a read).
+        if (!openableUrl(url) || (id === JOURNEE_ID && !builtinLinks.get(id)?.has(url))) return console.warn("[ressac] widget link refused:", url);
         lastLink = now;
         win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true });
       },

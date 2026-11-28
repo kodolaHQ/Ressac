@@ -115,7 +115,10 @@ const paths = spacePaths(root);
 // Widgets' data, states and grants: outside the space.
 const widgetsFolder = join(dataDir, "widgets");
 // The home's clock (« Votre journée »'s day and period); an e2e fixes it.
-const homeNow = () => new Date(process.env.RESSAC_TEST_HOME_NOW ?? Date.now());
+const homeNow = () => {
+  const fixed = new Date(process.env.RESSAC_TEST_HOME_NOW ?? NaN);
+  return Number.isNaN(fixed.getTime()) ? new Date() : fixed;
+};
 /** A home write from the UI: the home re-reads once it lands (or failed, to drop the gesture's preview). */
 function homeChange(what: string, write: Promise<unknown>): void {
   void write.catch((e) => console.error(`[ressac] home ${what} not written:`, e)).finally(() => rpc.notify("home.change"));

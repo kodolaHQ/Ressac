@@ -103,7 +103,7 @@ function journeeSources(state: HomeState, placements: FreePlacement[], now: Date
   for (const w of state.widgets) {
     if ("error" in w || w.declaration.builtin || !w.resume) continue;
     const data = w.data ?? w.example;
-    if (data === null) continue;
+    if (!("errors" in w.resume) && data === null) continue;
     const items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
     if ("errors" in items) resumeErrors.set(w.id, items.errors.join(" ; "));
     else sources.push({ id: w.id, name: w.declaration.name, order: order.indexOf(w.id), items });

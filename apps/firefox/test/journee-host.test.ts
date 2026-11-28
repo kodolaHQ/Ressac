@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { DEFAULT_WIDGET_STATE, Resume, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
 import { addJournee, pinJournee, setJourneePeriod, setShowData, toShownWidgets } from "../host/widgets";
 import { tileLinks } from "../ui/home-profiles";
+import { createApi } from "../ui/api";
+import { gestureGuard } from "../shared/widget-gesture";
+import type { WindowController } from "../chrome/window/controller";
 import type { ShownWidget } from "../shared/api";
 
 const now = new Date("2026-11-28T07:40:00");
@@ -72,6 +75,11 @@ describe("the « Votre journée » tile", () => {
     expect("resumeError" in ws.find((w) => w.id === "b")!).toBe(false);
   });
 
+  it("an invalid resume sets its state line even without data or example", () => {
+    const a = show([tile(), widget({ id: "a", resume: { errors: ["resume.json : JSON illisible"] } })]).find((w) => w.id === "a")!;
+    expect("resumeError" in a && a.resumeError).toBe("resume.json : JSON illisible");
+  });
+
   it("period resets to today when periodDay is not today", () => {
     expect(journeeOf(show([tile({ period: "week", periodDay: "2026-11-28" })])).journee?.period).toBe("week");
     expect(journeeOf(show([tile({ period: "week", periodDay: "2026-11-27" })])).journee?.period).toBe("today");
@@ -100,6 +108,34 @@ async function space() {
   await mkdir(paths.widgets, { recursive: true });
   return { paths, widgetsFolder };
 }
+
+describe("a link from the tile, in the chrome", () => {
+  it("opens only a url of the last read's links, after a real click; nothing before any read", async () => {
+    (globalThis as any).window ??= { addEventListener() {} };
+    const opened: string[] = [];
+    const t = journeeOf(show([tile(), widget({ id: "a", resume: reads, data: { articles: [{ t: "A", u: "https://example.com/a" }] } })]));
+    const store = {
+      agent: { request: async () => ({ widgets: [t], theme: null }), notify() {}, on: () => () => {} },
+      state: { locale: "fr" },
+      dataDir: "/nonexistent",
+      widgetGestures: gestureGuard<string>(),
+      dispatch: (a: { type: string; url?: string }) => a.type === "openTab" && opened.push(a.url!),
+    };
+    const api = createApi({ windowId: "w1", store } as unknown as WindowController);
+    const click = () => api.home.gesture("journee");
+    click();
+    api.home.open("https://example.com/a", "journee");
+    expect(opened).toEqual([]);
+    await api.home.read();
+    click();
+    api.home.open("https://evil.example/", "journee");
+    expect(opened).toEqual([]);
+    await new Promise((r) => setTimeout(r, 1050)); // the 1 link/s limit, started by the refused try above
+    click();
+    api.home.open("https://example.com/a", "journee");
+    expect(opened).toEqual(["https://example.com/a"]);
+  });
+});
 
 describe("the tile's state, outside the workspace", () => {
   it("home.journee.add writes the builtin's widget.json and nothing else; a second add changes nothing", async () => {

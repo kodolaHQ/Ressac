@@ -16,6 +16,7 @@ import {
 } from "./schemas.js";
 
 const ID_WIDGET = /^[a-z0-9-]+$/;
+const BUILTIN_ID = "journee";
 
 /** A file of the widget's folder, refusing a symbolic link that would leave it. */
 async function realIn(folder: string, name: string): Promise<string> {
@@ -49,6 +50,8 @@ async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, loca
   let declaration: DeclarationWidget;
   try {
     declaration = DeclarationWidget.parse(await readJsonIn(folder, "widget.json"));
+    // The « journee » folder is the built-in tile's, and only it: no other widget borrows its rights, nor it another's.
+    if ((declaration.builtin !== undefined) !== (id === BUILTIN_ID)) throw new Error(`builtin réservé au dossier ${BUILTIN_ID}`);
   } catch (e) {
     return { id, folder: folder, error: say(locale, "kernel-widget-invalid", { error: (e as Error).message }) };
   }

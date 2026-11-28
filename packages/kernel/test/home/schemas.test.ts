@@ -60,3 +60,11 @@ test("the Gmail widget.json (account, public ones, recolte.minutes, without web)
     sources: { account: ["mail.google.com"], public: ["fonts.gstatic.com"], web: false },
   });
 });
+
+test("a builtin declaration has no harvest and no sources", () => {
+  const tile = { ...base, builtin: "journee", sources: { account: [], public: [], web: false } };
+  expect(DeclarationWidget.safeParse(tile).success).toBe(true);
+  expect(DeclarationWidget.safeParse({ ...tile, harvest: { minutes: 30 } }).success).toBe(false);
+  expect(DeclarationWidget.safeParse({ ...tile, sources: { account: [], public: ["a.test"], web: false } }).success).toBe(false);
+  expect(DeclarationWidget.safeParse({ ...tile, sources: { account: [], public: [], web: true } }).success).toBe(false);
+});

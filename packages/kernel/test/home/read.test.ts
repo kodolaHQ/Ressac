@@ -139,3 +139,15 @@ test("a resume.json that is not a file is an error for that widget only, the hom
   const w = widgets.find((x) => x.id === "dossier")!;
   expect("declaration" in w && w.resume).toEqual({ errors: [expect.stringContaining("resume.json")] });
 });
+
+test("only the journee folder may declare builtin, and it must", async () => {
+  const { c, widgetsFolder } = await space();
+  const tile = { ...declarationWidget(), builtin: "journee", sources: { account: [], public: [], web: false } };
+  await writeWidget(c, "journee", tile);
+  await writeWidget(c, "autre", tile);
+  const { widgets } = await readHome(c, widgetsFolder);
+  expect("declaration" in widgets.find((w) => w.id === "journee")!).toBe(true);
+  expect("error" in widgets.find((w) => w.id === "autre")!).toBe(true);
+  await writeWidget(c, "journee", declarationWidget());
+  expect("error" in (await readOneWidget(c, widgetsFolder, "journee"))!).toBe(true);
+});
