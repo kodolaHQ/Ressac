@@ -106,6 +106,18 @@ describe("widgets that feed « Votre journée »", () => {
     expect(named(ws, "mails").canHide).toBe(true);
   });
 
+  it("an unconnected Agenda or Mails is hidden too: the home menu offers it back", () => {
+    for (const kind of ["agenda", "mails"] as const) {
+      const unconnected = [tile, peche({ id: kind, declaration: declaration({ name: kind, builtin: kind }), data: null, example: null })];
+      expect(named(show(unconnected), kind).hidden).toBe(true);
+      expect(named(show(unconnected), kind).canHide).toBe(true);
+      expect(hiddenIds(state(unconnected), new Date())).toEqual(new Set([kind]));
+      // Asked on the home: shown, with its « Brancher » state.
+      const asked = [tile, peche({ id: kind, declaration: declaration({ name: kind, builtin: kind }), data: null, example: null, state: { ...DEFAULT_WIDGET_STATE, onHome: true } })];
+      expect(named(show(asked), kind).hidden).toBeUndefined();
+    }
+  });
+
   it("onHome true shows it, at the first free spot", () => {
     const ws = show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), notes]);
     expect(named(ws, "peche").hidden).toBeUndefined();

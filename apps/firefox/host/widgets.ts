@@ -133,10 +133,13 @@ function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
   if (!state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")) return new Set();
   // A source that brings nothing to the tile could not be reached there: it stays on the grid.
   const inTile = new Set(sources.filter((s) => Object.values(s.items).some((v) => Array.isArray(v) && v.length > 0)).map((s) => s.id));
+  // An unconnected Agenda or Mails brings nothing either, but the home menu offers it back (« Ajouter … »).
+  for (const w of state.widgets) if (!("error" in w) && UNCONNECTED_HIDES.has(w.declaration.builtin ?? "") && w.data === null && w.example === null) inTile.add(w.id);
   // One that needs the user (a grant, an error, the lab) shows it on its grid card only, so it is never hidden.
   return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id) && !NEEDS_USER.has(w.state.status)).map((w) => w.id));
 }
 
+const UNCONNECTED_HIDES: ReadonlySet<string> = new Set(["agenda", "mails"]);
 const NEEDS_USER: ReadonlySet<WidgetState["status"]> = new Set(["grant-required", "error", "lab-required"]);
 
 /** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
