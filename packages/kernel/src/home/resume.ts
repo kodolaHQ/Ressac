@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { evaluate, readPath, readReference } from "../pages/plan.js";
+import { REFERENCE_MAX, evaluate, readPath, readReference } from "../pages/plan.js";
 import { localUrl } from "../workflows/access.js";
 
 // `resume.json`: what a home widget brings to the « Votre journée » tile, and its resolution on the widget's data into
@@ -41,7 +41,7 @@ const Verdict = z
   });
 
 const Figure = z
-  .strictObject({ valeur: z.string().min(1), unite: text(20).optional(), libelle: text(60), elements: ref.optional(), date: field.optional() })
+  .strictObject({ valeur: z.string().min(1).max(REFERENCE_MAX), unite: text(20).optional(), libelle: text(60), elements: ref.optional(), date: field.optional() })
   .superRefine((c, ctx) => {
     if ((c.date === undefined) !== (c.elements === undefined)) ctx.addIssue({ code: "custom", message: "date et elements vont ensemble" });
     // Without date, valeur is a reference on the data; with it, a field of each element.
@@ -123,13 +123,18 @@ export function parseWhen(v: unknown, now: Date): { at: Date; allDay: boolean } 
 
 class ResumeError extends Error {}
 
-/** A short text from the data; a time reads « 8h » / « 7h30 ». */
-function textOf(v: unknown, now: Date): string | null {
+/** A short text from the data, as is. */
+function textOf(v: unknown): string | null {
   if (typeof v === "number" && Number.isFinite(v)) return String(v);
   if (typeof v !== "string" || v.trim() === "") return null;
-  const w = parseWhen(v, now);
-  if (w && !w.allDay) return `${w.at.getHours()}h${w.at.getMinutes() ? pad(w.at.getMinutes()) : ""}`;
   return v.trim();
+}
+
+/** A verdict hole: a time reads « 8h » / « 7h30 » in the sentence. */
+function holeOf(v: unknown, now: Date): string | null {
+  const t = textOf(v);
+  const w = t === null ? null : parseWhen(t, now);
+  return w && !w.allDay ? `${w.at.getHours()}h${w.at.getMinutes() ? pad(w.at.getMinutes()) : ""}` : t;
 }
 
 function linkOf(v: unknown): string | null {
@@ -163,18 +168,34 @@ const tonOf = (t: z.infer<typeof TonTable>, e: unknown): Ton => {
 };
 
 /** Fills a phrase's holes from the element; null when a hole has no value. */
-function fill(phrase: string, fields: Record<string, string>, e: unknown, now: Date): string | null {
+function fill(phrase: string, fields: Record<string, string>, e: unknown, read: (v: unknown) => string | null): string | null {
   let missing = false;
-  const s = phrase.replace(HOLE, (_, h: string) => textOf(readPath(e, fields[h] ?? h), now) ?? ((missing = true), ""));
+  const s = phrase.replace(HOLE, (_, h: string) => read(readPath(e, fields[h] ?? h)) ?? ((missing = true), ""));
   return missing ? null : s;
 }
 
-/** A field whose values are a few strings that repeat (« Oui » / « Non »): a category, not something to show bare. */
-function closed(elements: unknown[], f: string, now: Date): boolean {
+/** A field whose values are a few strings (« Oui » / « Non »), not dates, times or addresses: a category. */
+function closed(elements: unknown[], f: string): boolean {
   const values = elements.map((e) => readPath(e, f)).filter((v) => v !== undefined && v !== null && v !== "");
-  if (values.length === 0 || !values.every((v) => typeof v === "string" && !parseWhen(v, now))) return false;
-  const distinct = new Set(values).size;
-  return distinct <= CLOSED_MAX && distinct < values.length;
+  // The clock does not matter here: only whether a value reads as a time.
+  if (values.length === 0 || !values.every((v) => typeof v === "string" && !parseWhen(v, new Date(0)) && linkOf(v) === null)) return false;
+  return new Set(values).size <= CLOSED_MAX;
+}
+
+export const CLOSED_SET_ERROR = "verdict sans condition sur un champ à valeurs fermées";
+
+/**
+ * Refuses a verdict without `si` whose hole is a closed-set field, judged on the widget's example (example.json), never
+ * at render time. A missing path is left to resolveResume to report.
+ */
+export function closedSetErrors(resume: Resume, example: unknown): string[] {
+  const v = resume.verdict;
+  if (!v || v.si) return [];
+  const r = readReference(v.elements);
+  const e = "error" in r ? r : evaluate(r, example);
+  if ("error" in e) return [];
+  const elements = Array.isArray(e.value) ? e.value.slice(0, ELEMENTS_MAX) : [e.value];
+  return Object.values(v.trous).some((f) => closed(elements, f)) ? [CLOSED_SET_ERROR] : [];
 }
 
 // ---- Resolution ----
@@ -193,7 +214,6 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
     const raw = value("verdict", v.elements, data);
     // Undated, the verdict holds for today: a single object, or a list's first element.
     let elements = Array.isArray(raw) ? raw.slice(0, ELEMENTS_MAX) : [raw];
-    if (!v.si && Object.values(v.trous).some((f) => closed(elements, f, now))) throw new ResumeError("verdict sans condition sur un champ à valeurs fermées");
     if (v.date === undefined) elements = elements.slice(0, 1);
     const seen = new Set<string>();
     for (const e of elements) {
@@ -202,8 +222,10 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
       const day = localDay(at.at);
       if (seen.has(day)) continue;
       const k = v.si && readPath(e, v.si.champ);
-      const holds = !v.si || ((typeof k === "string" || typeof k === "number") && [v.si.egal].flat().includes(String(k)));
-      const s = (holds ? fill(v.phrase, v.trous, e, now) : null) ?? (v.sinon !== undefined ? fill(v.sinon, v.trous, e, now) : null);
+      const holds = !v.si || ((typeof k === "string" || typeof k === "number" || typeof k === "boolean") && [v.si.egal].flat().includes(String(k)));
+      // `sinon` only when `si` is false; a held `si` with an empty hole drops the verdict.
+      const hole = (x: unknown) => holeOf(x, now);
+      const s = holds ? fill(v.phrase, v.trous, e, hole) : v.sinon !== undefined ? fill(v.sinon, v.trous, e, hole) : null;
       if (s === null) { if (holds) drop("verdict"); continue; }
       seen.add(day);
       const ton = v.ton === undefined ? "neutre" : typeof v.ton === "string" ? v.ton : tonOf(v.ton, e);
@@ -214,13 +236,13 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
   for (const c of resume.chiffres ?? []) cases.push(() => {
     const unit = c.unite === undefined ? {} : { unit: c.unite };
     if (c.elements === undefined || c.date === undefined) {
-      const t = textOf(value("chiffres", c.valeur, data), now);
-      if (t === null) throw new ResumeError(`chiffres : valeur attendue pour ${c.valeur}`);
+      const t = textOf(value("chiffres", c.valeur, data));
+      if (t === null) { drop("chiffres"); return; }
       out.figures.push({ day: null, value: t, ...unit, label: c.libelle });
       return;
     }
     for (const e of list("chiffres", c.elements, data)) {
-      const at = when(e, c.date), t = textOf(readPath(e, c.valeur), now);
+      const at = when(e, c.date), t = textOf(readPath(e, c.valeur));
       if (!at || t === null) { drop("chiffres"); continue; }
       out.figures.push({ day: localDay(at.at), value: t, ...unit, label: c.libelle });
     }
@@ -241,11 +263,11 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
   const m = resume.moments;
   if (m) cases.push(() => {
     for (const e of list("moments", m.elements, data)) {
-      const start = when(e, m.debut), title = textOf(readPath(e, m.titre), now);
+      const start = when(e, m.debut), title = textOf(readPath(e, m.titre));
       if (!start || title === null) { drop("moments"); continue; }
       // A `HH:MM` end lands on the start's day; an end before the start is ignored (a point, not a span).
       const end = m.fin === undefined ? null : parseWhen(readPath(e, m.fin), start.at);
-      const subtitle = m.sous_titre === undefined ? null : textOf(readPath(e, m.sous_titre), now);
+      const subtitle = m.sous_titre === undefined ? null : textOf(readPath(e, m.sous_titre));
       const link = m.lien === undefined ? null : linkOf(readPath(e, m.lien));
       out.moments.push({
         start: start.at, ...(end && end.at > start.at ? { end: end.at } : {}), allDay: start.allDay, title,
@@ -259,8 +281,8 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
   if (r) cases.push(() => {
     for (const e of list("a_lire", r.elements, data)) {
       if (out.reads.length >= (r.max ?? 6)) break;
-      const title = textOf(readPath(e, r.titre), now), link = linkOf(readPath(e, r.lien));
-      const source = r.source === undefined ? null : textOf(readPath(e, r.source), now);
+      const title = textOf(readPath(e, r.titre)), link = linkOf(readPath(e, r.lien));
+      const source = r.source === undefined ? null : textOf(readPath(e, r.source));
       const at = r.date === undefined ? undefined : when(e, r.date);
       if (title === null || link === null || at === null) { drop("a_lire"); continue; }
       out.reads.push({ title, ...(source === null ? {} : { source }), link, ...(at ? { day: localDay(at.at) } : {}) });
@@ -272,7 +294,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
     // texte: a phrase with {holes} (fields of the element), or a field.
     const phrase = holes(p.texte).length > 0;
     for (const e of list("plus_tard", p.elements, data)) {
-      const at = when(e, p.date), t = phrase ? fill(p.texte, {}, e, now) : textOf(readPath(e, p.texte), now);
+      const at = when(e, p.date), t = phrase ? fill(p.texte, {}, e, textOf) : textOf(readPath(e, p.texte));
       const link = p.lien === undefined ? null : linkOf(readPath(e, p.lien));
       if (!at || t === null) { drop("plus_tard"); continue; }
       out.later.push({ day: localDay(at.at), text: t, ...(link === null ? {} : { link }) });

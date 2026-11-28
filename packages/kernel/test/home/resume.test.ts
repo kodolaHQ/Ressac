@@ -1,7 +1,7 @@
 process.env.TZ = "Europe/Paris";
 
 import { expect, test } from "vitest";
-import { RESUME_MAX_BYTES, Resume, parseResume, parseWhen, resolveResume, type ResumeItems } from "../../src/home/resume.js";
+import { CLOSED_SET_ERROR, RESUME_MAX_BYTES, Resume, closedSetErrors, parseResume, parseWhen, resolveResume, type ResumeItems } from "../../src/home/resume.js";
 
 const now = new Date("2026-11-28T07:40:00"); // local, Europe/Paris
 const o = { now: now, account: false };
@@ -66,11 +66,51 @@ test("ton comes from the table, unknown value is neutre", () => {
   expect(items({ verdict: { ...fishing, ton: "mauvais" } }).verdicts[0]!.ton).toBe("mauvais");
 });
 
-test("verdict without si on a closed-set field is refused", () => {
-  const r = resolveResume(Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "Pêche : {r}", trous: { r: "reponse" } } }), data, o);
-  expect(r).toEqual({ errors: ["verdict sans condition sur un champ à valeurs fermées"] });
-  // An open field (all values differ) and a time field are fine.
-  expect("errors" in resolveResume(Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "À {s} dès {d}", trous: { s: "spot", d: "debut" } } }), data, o)).toBe(false);
+test("closedSetErrors: a verdict without si on a closed-set field of the example is refused, never at render time", () => {
+  const bare = Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "Pêche : {r}", trous: { r: "reponse" } } });
+  expect(closedSetErrors(bare, { jours: [{ date: "2026-11-28", reponse: "Oui" }, { date: "2026-11-29", reponse: "Non" }] })).toEqual([CLOSED_SET_ERROR]);
+  expect(closedSetErrors({ verdict: { ...bare.verdict!, elements: "jour", date: undefined } }, { jour: { reponse: "Oui" } })).toEqual([CLOSED_SET_ERROR]);
+  expect(CLOSED_SET_ERROR).toBe("verdict sans condition sur un champ à valeurs fermées");
+  // With si, or on a time field, or a missing path: nothing.
+  expect(closedSetErrors(Resume.parse({ verdict: fishing }), data)).toEqual([]);
+  expect(closedSetErrors(Resume.parse({ verdict: { elements: "jours", phrase: "Dès {d}", trous: { d: "debut" } } }), data)).toEqual([]);
+  expect(closedSetErrors(bare, {})).toEqual([]);
+  // Render with live data that repeats never drops the widget.
+  const live = resolveResume(bare, data, o);
+  expect("errors" in live).toBe(false);
+  if (!("errors" in live)) expect(live.verdicts.map((x) => x.text)).toEqual(["Pêche : Oui", "Pêche : Non", "Pêche : Oui"]);
+});
+
+test("a held si with an empty hole drops the verdict, sinon is only for a false si", () => {
+  const d = { jours: [{ ...jours[0]!, spot: "" }, jours[1]!] };
+  const r = items({ verdict: { ...fishing, sinon: "Ça ne mord pas à {spot}." } }, d);
+  expect(r.verdicts).toEqual([{ day: "2026-11-29", text: "Ça ne mord pas à Lacanau.", ton: "mauvais" }]);
+  expect(r.dropped.verdict).toBe(1);
+});
+
+test("si.egal matches booleans as true/false", () => {
+  const d = { jours: [{ date: "2026-11-28", ok: true, spot: "Arcachon" }, { date: "2026-11-29", ok: false, spot: "Lacanau" }] };
+  const v = items({ verdict: { elements: "jours", date: "date", phrase: "À {s}", trous: { s: "spot" }, si: { champ: "ok", egal: "true" } } }, d).verdicts;
+  expect(v.map((x) => x.text)).toEqual(["À Arcachon"]);
+});
+
+test("an empty undated figure is dropped, the rest of the widget stays", () => {
+  const r = items(
+    { chiffres: [{ valeur: "m.max", libelle: "max" }], moments: { elements: "agenda", debut: "t", titre: "n" } },
+    { m: { max: null }, agenda: [{ t: "08:00", n: "A" }] },
+  );
+  expect(r.figures).toEqual([]);
+  expect(r.dropped.chiffres).toBe(1);
+  expect(r.moments.map((x) => x.title)).toEqual(["A"]);
+});
+
+test("time formatting is for verdict holes only: a title « 2:30 » stays « 2:30 »", () => {
+  const r = items({ moments: { elements: "agenda", debut: "t", titre: "n" } }, { agenda: [{ t: "08:00", n: "2:30" }] });
+  expect(r.moments[0]!.title).toBe("2:30");
+});
+
+test("chiffres.valeur is capped in length", () => {
+  expect(Resume.safeParse({ chiffres: [{ valeur: "a".repeat(301), libelle: "x" }] }).success).toBe(false);
 });
 
 test("moments: HH:MM is today, ISO with offset lands on the local day, 23:30 stays on its day, fin makes a span", () => {
