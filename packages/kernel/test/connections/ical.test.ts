@@ -75,4 +75,39 @@ describe("parseIcal", () => {
     const ev = parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"));
     expect(ev.map((e) => e.title)).toContain("Real");
   });
+  // Unbudgeted, the first rule spent 90 s inside one next() then ran out of memory, and 200 SECONDLY events took 84 s
+  // (measured on main before the budget). Bounded at 20 s of CPU: over 4x below both, with room for a loaded Mac
+  // (the budget itself costs ~1-2 s). The test timeout catches a regression that never returns.
+  const cal = (rule: string, n: number) =>
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n" +
+    Array.from({ length: n }, (_, i) => `BEGIN:VEVENT\r\nUID:r${i}@t\r\nDTSTART:20200101T000000Z\r\nRRULE:${rule}\r\nSUMMARY:R\r\nEND:VEVENT\r\n`).join("") +
+    "END:VCALENDAR\r\n";
+  const cpuSeconds = (f: () => void) => {
+    const t = process.cpuUsage();
+    try {
+      f();
+    } catch (e) {
+      expect(e).toBeInstanceOf(IcalError);
+    }
+    const d = process.cpuUsage(t);
+    return (d.user + d.system) / 1e6;
+  };
+
+  it("a rule that never matches reads as unreadable, bounded", { timeout: 30_000 }, () => {
+    const ics = cal("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30", 1);
+    expect(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))).toThrow(IcalError);
+    expect(cpuSeconds(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z")))).toBeLessThan(20);
+  });
+
+  it("one budget across events: 200 SECONDLY events read as unreadable, bounded", { timeout: 30_000 }, () => {
+    const ics = cal("FREQ=SECONDLY", 200);
+    expect(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))).toThrow(IcalError);
+    expect(cpuSeconds(() => parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z")))).toBeLessThan(20);
+  });
+
+  it("the budget leaves a busy real calendar readable, and the next call starts afresh", { timeout: 30_000 }, () => {
+    expect(() => parseIcal(cal("FREQ=SECONDLY", 200), win("2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))).toThrow(IcalError);
+    // 50 open daily events since 2020: ~125k candidates.
+    expect(parseIcal(cal("FREQ=DAILY", 50), win("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))).toHaveLength(100);
+  });
 });

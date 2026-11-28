@@ -24,6 +24,21 @@ const MAX_EVENTS = 500;
 // shortcut: iterating from DTSTART, an HOURLY rule started ~6 years ago (MINUTELY ~35 days) runs out before the window
 // and shows nothing; upgrade by starting the iterator near the window (ical.js fast-forward) if such rules show up.
 const MAX_ITERATIONS = 50_000;
+// Hard stop per calendar, across all its events and inside each next(): ical.js loops within one next() until a
+// candidate passes the BY* rules, so a rule that never matches (BYMONTH=2;BYMONTHDAY=30) never returns. Every candidate
+// goes through RecurIterator.check_contracting_rules, so it is counted there. About 4-6 µs per candidate on an M5 Pro:
+// a hostile feed blocks the host ~1-2 s, then reads as unreadable.
+// shortcut: blocks the host thread for that long; upgrade to a worker with a timeout if feeds this costly show up.
+const MAX_CANDIDATES = 300_000;
+const recurIterator = (ICAL as unknown as { RecurIterator?: { prototype: { check_contracting_rules?: () => boolean } } })
+  .RecurIterator?.prototype;
+const checkRules = recurIterator?.check_contracting_rules;
+let candidates = Infinity; // finite only inside parseIcal
+if (recurIterator && checkRules)
+  recurIterator.check_contracting_rules = function (this: unknown) {
+    if (--candidates < 0) throw new IcalError("too many recurrence candidates");
+    return checkRules.call(this);
+  };
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
@@ -42,6 +57,17 @@ function ms(t: ICAL.Time): number {
 }
 
 export function parseIcal(text: string, o: { calendar: string; from: Date; to: Date }): CalendarEvent[] {
+  // Fails closed if an ical.js update renamed the hook: no budget, no recurring read.
+  if (!checkRules) throw new IcalError("ical.js has no recurrence hook");
+  candidates = MAX_CANDIDATES;
+  try {
+    return parseBudgeted(text, o);
+  } finally {
+    candidates = Infinity;
+  }
+}
+
+function parseBudgeted(text: string, o: { calendar: string; from: Date; to: Date }): CalendarEvent[] {
   let root: ICAL.Component;
   try {
     root = new ICAL.Component(ICAL.parse(text));
