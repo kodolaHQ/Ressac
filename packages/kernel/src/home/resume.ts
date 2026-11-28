@@ -172,7 +172,7 @@ const tonOf = (t: z.infer<typeof TonTable>, e: unknown): Ton => {
 /** Fills a phrase's holes from the element; null when a hole has no value. */
 function fill(phrase: string, fields: Record<string, string>, e: unknown, read: (v: unknown) => string | null): string | null {
   let missing = false;
-  const s = phrase.replace(HOLE, (_, h: string) => read(readPath(e, fields[h] ?? h)) ?? ((missing = true), ""));
+  const s = phrase.replace(HOLE, (_, h: string) => read(readPath(e, Object.hasOwn(fields, h) ? fields[h]! : h)) ?? ((missing = true), ""));
   return missing ? null : s;
 }
 

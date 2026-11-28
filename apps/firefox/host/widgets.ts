@@ -107,7 +107,14 @@ function journeeSources(state: HomeState, placements: FreePlacement[], now: Date
     declared++;
     const data = w.data ?? w.example;
     if (!("errors" in w.resume) && data === null) continue;
-    const items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
+    let items: ReturnType<typeof resolveResume>;
+    try {
+      items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
+    } catch (e) {
+      // A resolver bug drops this widget only; logged by name, its message may quote the data.
+      console.error(`[ressac] resume of widget ${w.id} unresolved:`, (e as Error).name);
+      items = { errors: ["resume.json : résumé illisible"] };
+    }
     if ("errors" in items) resumeErrors.set(w.id, items.errors.join(" ; "));
     else sources.push({ id: w.id, name: w.declaration.name, order: order.indexOf(w.id), items });
   }

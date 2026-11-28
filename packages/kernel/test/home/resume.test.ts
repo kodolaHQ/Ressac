@@ -251,3 +251,12 @@ test("missing path reports chemin absent as an error", () => {
   const r = resolveResume(Resume.parse({ verdict: { ...fishing, elements: "jour" } }), data, o);
   expect(r).toEqual({ errors: ["verdict : chemin absent : jour"] });
 });
+
+test("a hole named after an Object.prototype key reads the element's own field, never the prototype", () => {
+  const r = items(
+    { plus_tard: { elements: "l", date: "d", texte: "{constructor} {toString}" } },
+    { l: [{ d: "2026-11-29", constructor: "A", toString: "B" }, { d: "2026-11-29" }] },
+  );
+  expect(r.later.map((l) => l.text)).toEqual(["A B"]);
+  expect(r.dropped.plus_tard).toBe(1);
+});

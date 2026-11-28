@@ -83,6 +83,15 @@ describe("the « Votre journée » tile", () => {
     expect(journeeOf(show([tile(), widget({ id: "a", resume: verdict("A.") })])).journee).toMatchObject({ empty: false, quiet: true });
   });
 
+  it("a resolver that throws drops that widget only, with a generic state line", () => {
+    // Bypasses the schema: a texte that is not a string makes the resolver throw a TypeError.
+    const broken = { plus_tard: { elements: "l", date: "d", texte: 5 } } as unknown as Resume;
+    const ws = show([tile(), widget({ id: "a", resume: broken, data: { l: [{ d: "2026-11-28" }] } }), widget({ id: "b", resume: verdict("B."), data: { jour: {} } })]);
+    expect(journeeOf(ws).journee?.title?.widget).toBe("b");
+    const a = ws.find((w) => w.id === "a")!;
+    expect("resumeError" in a && a.resumeError).toBe("resume.json : résumé illisible");
+  });
+
   it("an invalid resume sets its state line even without data or example", () => {
     const a = show([tile(), widget({ id: "a", resume: { errors: ["resume.json : JSON illisible"] } })]).find((w) => w.id === "a")!;
     expect("resumeError" in a && a.resumeError).toBe("resume.json : JSON illisible");
