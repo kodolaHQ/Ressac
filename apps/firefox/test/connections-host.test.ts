@@ -16,6 +16,7 @@ import {
   readFreeLayout,
   readWidgetState,
   writeData,
+  freeReservedFolders,
   spacePaths,
   type BrowserBridge,
   type ConnectionsRead,
@@ -207,6 +208,30 @@ describe("built-in widgets", () => {
       await writeFile(join(c.widgets, id, "workflow.json"), "{}");
     }
     expect((await homeOf()).widgets.map((w) => "error" in w)).toEqual([true, true, true]);
+  });
+
+  it("a 0.1.29 agent widget in agenda/ moves to agenda-2 at start, keeps its data, and the built-in can be added", async () => {
+    await mkdir(join(c.widgets, "agenda"), { recursive: true });
+    await writeFile(join(c.widgets, "agenda", "widget.json"), JSON.stringify({ name: "Mon agenda", sizes: { min: { w: 2, h: 2 }, max: { w: 4, h: 4 }, default: { w: 2, h: 2 } }, harvest: { minutes: 30 }, sources: { account: [], public: ["x.example"] } }));
+    await writeFile(join(c.widgets, "agenda", "harvest.mjs"), "export default () => ({})");
+    await writeData(widgetsFolder, "agenda", { rdv: 2 });
+    expect(await freeReservedFolders(c, widgetsFolder)).toEqual(["agenda-2"]);
+    expect(await addConnectionWidget(c, widgetsFolder, "agenda", "fr")).toBe(true);
+    const { state, connections } = await connectionsView(await homeOf(), "perso", folder);
+    const byId = Object.fromEntries(state.widgets.map((w) => [w.id, w]));
+    expect(byId["agenda-2"]).toMatchObject({ data: { rdv: 2 } });
+    expect(await builtinFor(byId.agenda!)).toBe("agenda");
+    expect(Object.keys(connections)).toEqual(["agenda"]);
+  });
+
+  it("connectionsView takes over only a widget that declares the built-in: any other keeps its data and example", async () => {
+    await mkdir(join(c.widgets, "x"), { recursive: true });
+    await writeFile(join(c.widgets, "x", "widget.json"), JSON.stringify({ name: "Mes mails", sizes: { min: { w: 2, h: 2 }, max: { w: 4, h: 4 }, default: { w: 2, h: 2 } } }));
+    const [read] = (await homeOf()).widgets;
+    // As if read.ts let it through under the reserved id.
+    const { state, connections } = await connectionsView({ widgets: [{ ...read!, id: "mails", data: { n: 1 }, example: { n: 0 } }] }, "perso", folder);
+    expect(state.widgets[0]).toMatchObject({ data: { n: 1 }, example: { n: 0 } });
+    expect(connections).toEqual({});
   });
 
   it("the harvest writes no widget data.json: a harvest's previous never holds connection data", async () => {

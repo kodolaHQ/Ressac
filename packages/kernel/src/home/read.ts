@@ -17,7 +17,7 @@ import {
 
 const ID_WIDGET = /^[a-z0-9-]+$/;
 /** Ressac's own widgets: their folders hold them only, each declaring `builtin` equal to its id. */
-const BUILTIN_IDS: readonly string[] = ["journee", "agenda", "mails"];
+export const BUILTIN_IDS: readonly string[] = ["journee", "agenda", "mails"];
 
 /** A file of the widget's folder, refusing a symbolic link that would leave it. */
 async function realIn(folder: string, name: string): Promise<string> {

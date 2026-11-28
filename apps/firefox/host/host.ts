@@ -36,7 +36,7 @@ const { createInterface } = await import("node:readline");
 const { appendFileSync, readFileSync } = await import("node:fs");
 const { rm, stat } = await import("node:fs/promises");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
-const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
+const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, freeReservedFolders, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
 const { Chats, ResumeError, SignedOutError } = await import("../core/agent/chats.ts");
 const { ChatStore } = await import("../core/agent/chat-store.ts");
@@ -117,6 +117,8 @@ const paths = spacePaths(root);
 const widgetsFolder = join(dataDir, "widgets");
 // Agenda and Mails' data: outside the space and outside the widgets' folders (no harvest nor agent tool reads it).
 const connectionsFolder = join(dataDir, "connections");
+// A 0.1.29 agent widget in a folder now reserved for Ressac's moves aside, before anything reads the home.
+await freeReservedFolders(paths, widgetsFolder).catch((e) => console.error("[ressac] reserved widget folders not freed:", e));
 // The home's clock (« Votre journée »'s day and period); an e2e fixes it.
 const homeNow = () => {
   const fixed = new Date(process.env.RESSAC_TEST_HOME_NOW ?? NaN);
