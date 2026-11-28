@@ -1449,7 +1449,8 @@ const rpc = createRpc({
     "home.migrate": async (p: { window?: unknown }) => {
       if (typeof p?.window !== "string") return;
       const ids = [...(await oldStyleIds(await readHome(paths, widgetsFolder, hostLocale(), false)))].sort();
-      if (ids.length) prefillAgent(p.window, migrationPrompt(ids, hostLocale()));
+      // The chat sends it at once: its composer cannot send a waiting prefix alone. The terminal types it; Entrée sends it.
+      if (ids.length) prefillAgent(p.window, migrationPrompt(ids, hostLocale()), undefined, viewOf(p.window) === "chat");
     },
     "home.migration.dismiss": () => homeChange("migration", dismissMigration(dataDir)),
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
