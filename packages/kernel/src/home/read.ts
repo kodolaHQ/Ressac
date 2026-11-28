@@ -50,8 +50,8 @@ async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, loca
   let declaration: DeclarationWidget;
   try {
     declaration = DeclarationWidget.parse(await readJsonIn(folder, "widget.json"));
-    // The « journee » folder is the built-in tile's, and only it: no other widget borrows its rights, nor it another's.
-    if ((declaration.builtin !== undefined) !== (id === BUILTIN_ID)) throw new Error(`builtin réservé au dossier ${BUILTIN_ID}`);
+    // A builtin lives in the folder of its name, and « journee » holds only the tile: no widget borrows another's rights.
+    if (declaration.builtin !== undefined ? declaration.builtin !== id : id === BUILTIN_ID) throw new Error(`builtin réservé au dossier de son nom (${declaration.builtin ?? BUILTIN_ID})`);
   } catch (e) {
     return { id, folder: folder, error: say(locale, "kernel-widget-invalid", { error: (e as Error).message }) };
   }

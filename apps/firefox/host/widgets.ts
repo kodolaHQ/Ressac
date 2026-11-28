@@ -1,4 +1,4 @@
-import { lstat, mkdir, rename } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import {
   changeWidgetState,
@@ -26,6 +26,8 @@ import {
   type WidgetState,
   queued,
   writeAtomic,
+  DEFAULT_TEMPLATES,
+  languagesOf,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
@@ -52,6 +54,8 @@ export function toShownWidgets(o: {
   mtimes: Record<string, number>;
   /** The host's clock, for the « Votre journée » tile. */
   now?: Date;
+  /** Agenda and Mails as the open space shows them (connections.ts's connectionsView). */
+  connections?: Record<string, { profile: string | null; empty: boolean }>;
 }): { widgets: ShownWidget[]; theme: HomeTheme | null } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
@@ -87,6 +91,7 @@ export function toShownWidgets(o: {
         showData: w.state.showData === true,
         ...(resumeError === undefined ? {} : { resumeError }),
         ...(builtin ? { journee: tileModel(sources, declared, w.state, now) } : {}),
+        ...(o.connections?.[w.id] ? { connections: o.connections[w.id] } : {}),
       },
     ];
   });
@@ -104,7 +109,7 @@ function journeeSources(state: HomeState, placements: FreePlacement[], now: Date
   // Widgets with a resume.json, valid or not: the tile is « empty » only without any.
   let declared = 0;
   for (const w of state.widgets) {
-    if ("error" in w || w.declaration.builtin || !w.resume) continue;
+    if ("error" in w || w.declaration.builtin === "journee" || !w.resume) continue;
     declared++;
     const data = w.data ?? w.example;
     if (!("errors" in w.resume) && data === null) continue;
@@ -134,6 +139,22 @@ export async function addJournee(c: SpacePaths): Promise<boolean> {
   const names = [...relative(c.root, c.widgets).split(sep), JOURNEE_ID];
   const r = await inFolder(c.root, names, writeEntries, [[["widget.json", Buffer.from(JSON.stringify(JOURNEE_DECLARATION, null, 2)).toString("base64")]], []], { create: true });
   if (r !== "done") throw new Error("widget.json de Votre journée non écrit");
+  return true;
+}
+
+/**
+ * « Afficher sur l'accueil » for Agenda or Mails: the shipped template's files in the space's language, through the
+ * confined write. False when its folder already exists.
+ */
+export async function addConnectionWidget(c: SpacePaths, kind: unknown, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
+  if (kind !== "agenda" && kind !== "mails") throw new Error(`widget inconnu : ${String(kind)}`);
+  if (await lstat(join(c.widgets, kind)).then(() => true, () => false)) return false;
+  const lang = (await languagesOf(models)).includes(locale) ? locale : "en";
+  const source = join(models, lang, "widgets", kind);
+  const files = await Promise.all((await readdir(source)).map(async (n) => [n, (await readFile(join(source, n))).toString("base64")] as [string, string]));
+  const names = [...relative(c.root, c.widgets).split(sep), kind];
+  const r = await inFolder(c.root, names, writeEntries, [files, []], { create: true });
+  if (r !== "done") throw new Error(`${kind} non écrit`);
   return true;
 }
 

@@ -314,3 +314,12 @@ test("reads keep their site as source and name their widget; verdictWidgets list
   expect(j.verdictWidgets).toEqual(["tard", "auj"]);
   expect(composeJournee(s, { now, period: "week" }).verdictWidgets).toEqual(["tard", "auj"]);
 });
+
+test("a moment's visio is a link the tile opens, only for the shown period", () => {
+  const s = [src("agenda", { moments: [
+    { start: at("2026-11-28T09:00:00"), allDay: false, title: "Ici", visio: "https://meet.google.com/aaa-bbbb-ccc" },
+    { start: at("2026-11-29T09:00:00"), allDay: false, title: "Demain", visio: "https://meet.google.com/ddd-eeee-fff" },
+  ] })];
+  expect(composeJournee(s, { now, period: "today" }).links).toEqual(["https://meet.google.com/aaa-bbbb-ccc"]);
+  expect(composeJournee(s, { now, period: "tomorrow" }).links).toEqual(["https://meet.google.com/ddd-eeee-fff"]);
+});

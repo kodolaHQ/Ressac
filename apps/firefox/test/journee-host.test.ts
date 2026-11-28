@@ -133,7 +133,7 @@ describe("a link from the tile, in the chrome", () => {
     const t = journeeOf(show([tile(), widget({ id: "a", resume: reads, data: { articles: [{ t: "A", u: "https://example.com/a" }] } })]));
     const store = {
       agent: { request: async () => ({ widgets: [t], theme: null }), notify() {}, on: () => () => {} },
-      state: { locale: "fr" },
+      state: { locale: "fr", windows: [] },
       dataDir: "/nonexistent",
       widgetGestures: gestureGuard<string>(),
       dispatch: (a: { type: string; url?: string }) => a.type === "openTab" && opened.push(a.url!),

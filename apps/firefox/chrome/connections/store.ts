@@ -10,8 +10,8 @@ const CALENDAR_MAX = 5 * 1024 * 1024;
 const CALENDAR_MS = 20_000;
 const CALENDAR_START = /^﻿?\s*BEGIN:VCALENDAR/i;
 
-/** No path nor query: they hold the secret. */
-export type CalendarError = "address" | "unreachable" | "not-calendar" | "primary";
+import type { CalendarError } from "../shims/kernel";
+export type { CalendarError };
 export type CalendarRow = { id: string; profile: string; name: string; host: string };
 
 /** https, no credentials in the address, not the machine nor the local network: checked on every hop. */
@@ -25,6 +25,15 @@ export function calendarUrlAllowed(raw: string): boolean {
     return false;
   }
 }
+
+/** The host only: what errors and Réglages may name. */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
 
 export function createCalendars(o: {
   logins: { all(): Promise<LoginLike[]>; add(l: { origin: string; username: string; password: string }): Promise<string>; remove(guid: string): Promise<void>; primaryPassword(): boolean };
@@ -71,9 +80,9 @@ export function createCalendars(o: {
       for (const e of await entries()) if (e.id === id) await o.logins.remove(e.guid);
     },
     /** Each calendar of `profile`, read now. */
-    async readCalendars(profile: string): Promise<{ id: string; name: string; ics?: string; error?: CalendarError }[]> {
+    async readCalendars(profile: string): Promise<{ id: string; name: string; host: string; ics?: string; error?: CalendarError }[]> {
       const mine = (await entries()).filter((e) => e.profile === profile);
-      return Promise.all(mine.map(async (e) => ({ id: e.id, name: e.name, ...(await read(e.url)) })));
+      return Promise.all(mine.map(async (e) => ({ id: e.id, name: e.name, host: hostOf(e.url), ...(await read(e.url)) })));
     },
   };
 }

@@ -81,3 +81,10 @@ host-chat-command-tabs = Listez mes onglets ouverts avec list_tabs.
 host-chat-command-history = Cherchez dans mon historique avec search_history :
 host-chat-command-bookmarks = Cherchez dans mes favoris avec search_bookmarks :
 host-chat-reference-gone = Un onglet cité n'est plus ouvert, ou l'agent ne peut pas le lire (onglet d'un espace privé). Retirez-le du message.
+
+# Agenda: why a connected calendar was not read. Only its host, never its address (a secret).
+host-connections-calendar-address = Adresse d'agenda refusée ({ $host }) : elle doit commencer par https://.
+host-connections-calendar-unreachable = { $host } ne répond pas : agenda non lu.
+host-connections-calendar-not-calendar = Adresse refusée par { $host } : l'adresse secrète est peut-être désactivée par votre administrateur.
+host-connections-calendar-primary = Agendas illisibles tant que le mot de passe principal de Firefox est actif.
+host-connections-calendar-unreadable = Agenda illisible ({ $host }).

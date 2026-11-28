@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mails</title>
+<style>
+  :root { color-scheme: light dark; --background: #ffffff; --text: #1c1c1e; --muted: #6b6b70; --link: #0b57d0; --line: #e4e4e7; --warn: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --background: #1c1c1e; --text: #f2f2f4; --muted: #9a9aa2; --link: #8ab4f8; --line: #3a3a3e; --warn: #f2b8b5; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--background); color: var(--text); font: 13px/1.35 system-ui, -apple-system, sans-serif; }
+  body { padding: 8px 10px; overflow: auto; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  li:last-child { border-bottom: 0; }
+  .account { color: var(--muted); font-size: 11px; margin: 6px 0 2px; }
+  .account:first-child { margin-top: 0; }
+  button { font: inherit; cursor: pointer; }
+  button.subject { all: unset; cursor: pointer; font-weight: 600; color: var(--link); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  button.subject:hover, button.subject:focus-visible { text-decoration: underline; }
+  button.connect { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: transparent; color: var(--link); }
+  .from { color: var(--muted); font-size: 11px; }
+  .excerpt { margin: 2px 0 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--muted); }
+  .notice { color: var(--warn); font-size: 11px; padding: 2px 0 4px; }
+  .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+  body.narrow .excerpt { display: none; }
+</style>
+</head>
+<body class="narrow">
+<div id="root"></div>
+<script>
+  const T = {
+    connect: "Branchez Gmail pour cet espace.",
+    connectButton: "Brancher Gmail",
+    signedOut: "Reconnectez-vous à Gmail dans cet espace : ces mails datent de la dernière lecture.",
+    stale: "Gmail ne répond pas : ces mails datent de la dernière lecture.",
+    none: "Aucun mail non lu.",
+    unread: (n) => (n === 1 ? "1 non lu" : `${n} non lus`),
+  };
+  const post = (m) => parent.postMessage(m, "*");
+  const openLink = (url) => (window.ressacOpen ? window.ressacOpen(url) : post({ type: "open", url }));
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
+  const https = (u) => { try { return new URL(u).protocol === "https:"; } catch { return false; } };
+  function render(m) {
+    const root = document.getElementById("root");
+    root.replaceChildren();
+    const large = (m.px && m.px.width >= 360) || (m.size && m.size.w >= 5);
+    document.body.className = large ? "large" : "narrow";
+    const data = m.data;
+    if (!data || typeof data !== "object") {
+      const box = el("div", "center");
+      box.append(el("div", "empty", T.connect));
+      const b = el("button", "connect", T.connectButton);
+      b.type = "button";
+      b.addEventListener("click", () => post({ type: "connect" }));
+      box.append(b);
+      root.append(box);
+      return;
+    }
+    if (data.signedOut) root.append(el("div", "notice", T.signedOut));
+    else if (data.stale) root.append(el("div", "notice", T.stale));
+    const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+    const mails = Array.isArray(data.mails) ? data.mails : [];
+    if (!mails.length && !accounts.length) { root.append(el("div", "empty", T.none)); return; }
+    for (const a of accounts) {
+      root.append(el("div", "account", `${a.address || "Gmail"} · ${T.unread(Number(a.unread) || 0)}`));
+      const list = el("ul");
+      for (const x of mails.filter((x) => x.account === a.address)) {
+        const li = el("li");
+        const subject = el("button", "subject", x.subject || "—");
+        subject.type = "button";
+        if (https(x.link)) subject.addEventListener("click", () => openLink(x.link));
+        li.append(subject);
+        if (x.from) li.append(el("div", "from", x.from));
+        if (x.excerpt) li.append(el("p", "excerpt", x.excerpt));
+        list.append(li);
+      }
+      root.append(list);
+    }
+  }
+  // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.
+  addEventListener("message", (e) => { if (e.data && e.data.type === "widget") render(e.data); });
+</script>
+</body>
+</html>

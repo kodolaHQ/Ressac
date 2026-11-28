@@ -79,7 +79,7 @@ describe("calendar connections (chrome)", () => {
     await ok.c.addCalendar("default", "Travail", SECRET);
     ok.fetch.mockImplementation(fail);
     const read = await ok.c.readCalendars("default");
-    expect(read).toEqual([{ id: expect.any(String), name: "Travail", error: "unreachable" }]);
+    expect(read).toEqual([{ id: expect.any(String), name: "Travail", host: "calendar.google.com", error: "unreachable" }]);
     expect(JSON.stringify([added, read, await ok.c.listCalendars()])).not.toContain("private-abc");
   });
 
@@ -87,7 +87,7 @@ describe("calendar connections (chrome)", () => {
     const { c } = setup();
     await c.addCalendar("default", "Travail", SECRET);
     await c.addCalendar("perso", "Famille", "https://example.test/a.ics");
-    expect(await c.readCalendars("perso")).toEqual([{ id: expect.any(String), name: "Famille", ics: ICS }]);
+    expect(await c.readCalendars("perso")).toEqual([{ id: expect.any(String), name: "Famille", host: "example.test", ics: ICS }]);
   });
 
   it("a primary password: nothing is read nor added (reading would prompt for it)", async () => {

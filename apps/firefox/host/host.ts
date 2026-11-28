@@ -76,7 +76,8 @@ const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
-const { addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
+const { connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
+const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -595,6 +596,7 @@ const stop = () =>
       console.error("[ressac] the apps did not stop:", e),
     );
     indexer?.stop();
+    connections?.stop();
     settings.stopLogins();
     await Promise.all([sessions.stopAll(), chats.stopAll(), logins.stopAll()]);
     await relay.stop();
@@ -1359,11 +1361,13 @@ const rpc = createRpc({
     "access.state": accessState,
     // Home page: the widgets of workspace/home/widgets, their data and state, the validated theme,
     // with the free placement (version 3).
-    "home.read": async () => {
+    "home.read": async (p: { space?: unknown }) => {
       const n = await ready;
       if (!n) return { widgets: [], theme: null };
       try {
-        const state = await n.readHome();
+        // Agenda and Mails show the open space's login profile: its harvested entry, never a read started here.
+        const view = await connectionsView(await n.readHome(), await profileOf(bridge, p?.space));
+        const state = view.state;
         const mtimes: Record<string, number> = {};
         await Promise.all(
           state.widgets.map(async (w) => {
@@ -1378,7 +1382,7 @@ const rpc = createRpc({
         const [placements, theme] = await Promise.all([readFreeLayout(n.paths), readTheme(n.paths)]);
         // An invalid theme keeps the default: it is reported, never rewritten.
         if (theme.error) console.warn(`[ressac] ${theme.error}`);
-        return toShownWidgets({ state: state, placements, theme: theme.theme, mtimes, now: homeNow() });
+        return toShownWidgets({ state: state, placements, theme: theme.theme, mtimes, now: homeNow(), connections: view.connections });
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
         return { widgets: [], theme: null };
@@ -1407,6 +1411,20 @@ const rpc = createRpc({
     "home.journee.period": (p: { id?: unknown; period?: unknown }) => homeChange("period", setJourneePeriod(paths, widgetsFolder, p?.id, p?.period, homeNow())),
     "home.journee.pin": (p: { id?: unknown; source?: unknown }) => homeChange("pin", pinJournee(paths, widgetsFolder, p?.id, p?.source)),
     "home.journee.add": () => homeChange("add", addJournee(paths)),
+    // Agenda and Mails (Réglages › Connexions); adding, listing and removing a calendar is the UI's, straight to the chrome.
+    // Réglages counts a calendar's events here (ical.js is not in the UI bundle); its text is neither kept nor logged.
+    "connections.count": (p: { ics?: unknown }) => countEvents(p?.ics, homeNow()),
+    "connections.refresh": (p: { profile?: unknown }) => harvester().refresh(typeof p?.profile === "string" ? p.profile : undefined),
+    "connections.state": () => harvester().state(),
+    "connections.detectGmail": (p: { profile?: unknown }) => {
+      if (typeof p?.profile !== "string") throw new Error(hostSay("host-invalid-params"));
+      return harvester().detectGmail(p.profile);
+    },
+    "connections.forgetGmail": (p: { profile?: unknown }) => {
+      if (typeof p?.profile !== "string") throw new Error(hostSay("host-invalid-params"));
+      return harvester().forgetGmail(p.profile);
+    },
+    "connections.showOnHome": (p: { kind?: unknown }) => homeChange("connections", addConnectionWidget(paths, p?.kind, hostLocale())),
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {
       const n = await ready;
@@ -1571,6 +1589,8 @@ const rpc = createRpc({
     // The open apps are known again: the Applications page reads them (it read « fermée » while the host was down).
     // The chrome's handlers are up: its agent page guard learns the lock, its site windows are listed.
     "sites.ready": () => {
+      // The chrome answers now: Agenda and Mails' first harvest.
+      harvester();
       void pushPagesLock().catch((e) => console.error("[ressac] agent pages' lock not sent:", e));
       return sites.resync().then(() => rpc.notify("sites.change"));
     },
@@ -1974,6 +1994,18 @@ const callingChatNow = () =>
     terminalSession: (w) => kernel?.masker.sessionOf(w) ?? null,
     activeChat: (w) => activeChat(w)?.id,
   });
+// Agenda and Mails, harvested per login profile outside the VM; started once the chrome answers (sites.ready).
+let connections: ReturnType<typeof startConnections> | undefined;
+const harvester = () =>
+  (connections ??= startConnections({
+    bridge,
+    widgetsFolder,
+    stateFile: join(dataDir, "connections.json"),
+    profiles: () => bridge.loginProfiles().then((r) => r.readable),
+    say: hostSay,
+    clock: homeNow,
+    onChange: () => rpc.notify("home.change"),
+  }));
 const bridge = new RemoteBridge(rpc, hist, (site, url) => sites.urlAllowed(site, url), maskNotice, asksLog(join(dataDir, "logs", "asks.jsonl")), callingChatNow);
 // The titles the agent's list_tabs gives, for the chat's « Lit la page « … » » lines (read_tab's input has the id only).
 const listTabs = bridge.listTabs;

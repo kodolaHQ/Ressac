@@ -13,6 +13,7 @@ import { createFill } from "./fill";
 import { expectAgentLoad } from "./load-guard";
 import { readHtml, readPage, readRaw } from "./invisible";
 import { readConnections } from "../connections/read";
+import { readableProfiles } from "../../core/agent/invisible-read";
 import { calendars } from "../connections/store";
 import type { FillCard, Questions } from "./questions";
 import { testEnv } from "../test-env";
@@ -330,8 +331,12 @@ export function bridgeHandlers(
     readPageInvisible: ([url, o]: [string, PageReadOptions & { pacedId?: string }], signal) =>
       readPage(store, url, o, signal, (reading, hostName, s) => host().request("read.changeHost", { read: reading, host: hostName }, s)),
     readHtmlInvisible: ([url, o]: [string, { localAddresses?: boolean }], signal) => readHtml(store, url, o ?? {}, signal),
-    readConnections: ([profile]: [string], signal) =>
-      readConnections(store, String(profile), { readRaw: (url, o, s) => readRaw(store, url, o, s), calendars: calendars() }, signal),
+    readConnections: ([profile, only]: [string, "calendars" | "gmail"], signal) =>
+      readConnections(store, String(profile), only === "gmail" ? "gmail" : "calendars", { readRaw: (url, o, s) => readRaw(store, url, o, s), calendars: calendars() }, signal),
+    loginProfiles: () => {
+      const readable = readableProfiles(store.state);
+      return { readable, spaces: Object.fromEntries(store.state.spaces.map((s) => [s.id, readable.includes(s.profile) ? s.profile : null])) };
+    },
     // The kernel's dev tools (RemoteBridge.outilsDev): one owner per kernel start, its token on every call.
     "devtools.owner": () => devtools.owner(),
     "devtools.call": ([token, method, args]: Parameters<DevTools["call"]>, signal) => devtools.call(token, method, args, signal),

@@ -50,6 +50,7 @@ async function readGmail(profile: string, readRaw: ReadRaw, signal?: AbortSignal
 export async function readConnections(
   store: { state: Pick<BrowserState, "profiles" | "spaces"> },
   profile: string,
+  only: "calendars" | "gmail",
   d: { readRaw: ReadRaw; calendars: Pick<Calendars, "readCalendars"> },
   signal?: AbortSignal,
 ): Promise<ConnectionsRead> {
@@ -57,7 +58,9 @@ export async function readConnections(
     if (!readableProfiles(store.state).includes(profile)) throw new ProfileDenied(profile);
   };
   check();
-  const [calendars, gmail] = await Promise.all([d.calendars.readCalendars(profile), readGmail(profile, d.readRaw, signal)]);
+  // One kind at a time: Gmail is read with the session only for a profile whose Gmail is connected.
+  const calendars = only === "calendars" ? await d.calendars.readCalendars(profile) : [];
+  const gmail = only === "gmail" ? await readGmail(profile, d.readRaw, signal) : [];
   // The profile went to a private space during the read: nothing leaves.
   check();
   return { calendars, gmail };

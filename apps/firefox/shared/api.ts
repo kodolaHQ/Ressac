@@ -998,6 +998,11 @@ export type ShownWidget =
       resumeError?: string;
       /** The built-in « Votre journée » tile only: its model, built by the host from the other widgets' summaries. */
       journee?: Wire<Journee>;
+      /**
+       * The built-in Agenda and Mails only: the open space's login profile (null: a private space, or none) and whether it
+       * has nothing to show (the « Brancher » empty state). Their `data` is that profile's, their `example` always null.
+       */
+      connections?: { profile: string | null; empty: boolean };
     }
   | { id: string; error: string; placement: Placement };
 

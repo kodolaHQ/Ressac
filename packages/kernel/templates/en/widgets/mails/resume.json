@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "chiffres": [{ "valeur": "unread", "libelle": "unread emails" }],
+  "a_lire": { "elements": "mails", "titre": "subject", "source": "from", "lien": "link", "max": 4 }
+}

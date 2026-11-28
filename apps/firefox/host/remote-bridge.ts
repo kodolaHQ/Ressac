@@ -255,5 +255,6 @@ export class RemoteBridge implements BrowserBridge {
     return this.call<{ url: string; html: string }>("readHtmlInvisible", [url, options], signal);
   };
 
-  readConnections = (profile: string, signal?: AbortSignal) => this.call<ConnectionsRead>("readConnections", [profile], signal);
+  readConnections = (profile: string, only: "calendars" | "gmail", signal?: AbortSignal) => this.call<ConnectionsRead>("readConnections", [profile, only], signal);
+  loginProfiles = () => this.call<{ readable: string[]; spaces: Record<string, string | null> }>("loginProfiles", []);
 }

@@ -15,8 +15,11 @@ function setup(landing: Record<number, { url: string; text?: string } | Error> =
     if (l instanceof Error) throw l;
     return { url: l.url, text: l.text ?? "" };
   });
-  const calendars = { readCalendars: vi.fn(async (profile: string) => [{ id: "c1", name: `agenda ${profile}`, ics: "BEGIN:VCALENDAR" }]) };
-  return { readRaw, calendars, read: (profile: string) => readConnections({ state }, profile, { readRaw, calendars }) };
+  const calendars = { readCalendars: vi.fn(async (profile: string) => [{ id: "c1", name: `agenda ${profile}`, host: "example.test", ics: "BEGIN:VCALENDAR" }]) };
+  const only = (profile: string, kind: "calendars" | "gmail") => readConnections({ state }, profile, kind, { readRaw, calendars });
+  // Both kinds, one after the other, as the host's two harvests.
+  const read = async (profile: string) => ({ calendars: (await only(profile, "calendars")).calendars, gmail: (await only(profile, "gmail")).gmail });
+  return { readRaw, calendars, read, only };
 }
 
 describe("readConnections (chrome)", () => {
@@ -30,7 +33,7 @@ describe("readConnections (chrome)", () => {
     ]);
     expect(readRaw.mock.calls.map((c) => c[0])).toEqual([feed(0), feed(1), feed(2)]);
     for (const c of readRaw.mock.calls) expect(c[1]).toEqual({ profile: "default", domains: ["mail.google.com"] });
-    expect(r.calendars).toEqual([{ id: "c1", name: "agenda default", ics: "BEGIN:VCALENDAR" }]);
+    expect(r.calendars).toEqual([{ id: "c1", name: "agenda default", host: "example.test", ics: "BEGIN:VCALENDAR" }]);
   });
 
   it("reads at most /u/5", async () => {
@@ -65,6 +68,14 @@ describe("readConnections (chrome)", () => {
     await expect(read("inconnu")).rejects.toBeInstanceOf(ProfileDenied);
     expect(readRaw).not.toHaveBeenCalled();
     expect(calendars.readCalendars).not.toHaveBeenCalled();
+  });
+
+  it("reads one kind only: no Gmail read for the calendars, no calendar for Gmail", async () => {
+    const { only, readRaw, calendars } = setup();
+    expect((await only("default", "calendars")).gmail).toEqual([]);
+    expect(readRaw).not.toHaveBeenCalled();
+    expect((await only("default", "gmail")).calendars).toEqual([]);
+    expect(calendars.readCalendars).toHaveBeenCalledTimes(1);
   });
 
   it("a profile that turns private during a read: ProfileDenied, not a partial result", async () => {

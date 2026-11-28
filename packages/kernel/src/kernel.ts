@@ -485,7 +485,8 @@ export async function createKernel(o: {
     async read(id) {
       const w = await widget(id);
       if (!w) return null;
-      const grant = (await readGrants(widgetsFolder))[id] !== undefined;
+      // Agenda and Mails hold the user's calendars and mails (read by the host with the profile's session).
+      const grant = (await readGrants(widgetsFolder))[id] !== undefined || id === "agenda" || id === "mails";
       if ("error" in w) return { name: id, account: true, data: await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
       return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data, example: w.example, resume: w.resume, showData: w.state.showData === true };
     },

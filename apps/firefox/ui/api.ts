@@ -293,7 +293,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
     home: {
       read: async () => {
         // The host not answering rejects: an empty list is not evidence that the widgets are gone, the callers keep theirs.
-        const r = structuredClone((await host.request<HomeRead>("home.read")) ?? { widgets: [], theme: null });
+        const r = structuredClone((await host.request<HomeRead>("home.read", { space: activeSpace() })) ?? { widgets: [], theme: null });
         await serveDisplays(r.widgets, win.store.dataDir, prepares);
         builtinLinks = tileLinks(r.widgets);
         return r;

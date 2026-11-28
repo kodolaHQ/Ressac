@@ -164,6 +164,9 @@ async function currentHashes(models: string, langs: string[], rel: string): Prom
 const GUIDES = ["guides/widgets.md", "guides/actions.md", "guides/site-apps.md"];
 const LOCALIZED_TEXTS = ["AGENTS.md", "CLAUDE.md", ...GUIDES];
 
+/** Shipped widgets a new home does not get: the user adds them. */
+export const ON_REQUEST = ["agenda", "mails"] as const;
+
 /**
  * Template file → destination in the workspace, and the hashes of the shipped versions the destination may be replaced
  * from. Starter widgets are only placed if `home/widgets/` does not exist: a widget deleted by the user must not come back.
@@ -176,7 +179,9 @@ async function matches(c: SpacePaths, models: string, lang: string, langs: strin
     pairs.push([localized(models, lang, f), join(c.root, f), known]);
   }
   if (!existsSync(c.widgets)) {
-    const files = new Set([...(await filesOf(join(models, lang, "widgets"))), ...(await filesOf(join(models, FALLBACK, "widgets")))]);
+    // Agenda and Mails are added by the user (Réglages › Connexions or the home), never placed on a new home.
+    const placed = (f: string) => !ON_REQUEST.some((id) => f.startsWith(`${id}/`));
+    const files = new Set([...(await filesOf(join(models, lang, "widgets"))), ...(await filesOf(join(models, FALLBACK, "widgets")))].filter(placed));
     for (const f of files) pairs.push([localized(models, lang, join("widgets", f)), join(c.widgets, f), undefined]);
   }
   return pairs;
