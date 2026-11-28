@@ -348,14 +348,14 @@ describe("Agenda and Mails in Votre journée", () => {
     expect(await inUi(m, `return doc.querySelectorAll('[data-testid="journee-join"]').length;`)).toBe(1);
   });
 
-  it("Gmail detection lists two accounts, the tile shows the unread total and a click opens /mail/u/1/#inbox/<id>", { timeout: 120_000 }, async () => {
+  it("Gmail detection lists two accounts, the tile shows Gmail's unread and a click opens /mail/u/1/#inbox/<id>", { timeout: 120_000 }, async () => {
     await launch({ builtins: true });
     await openConnections();
     await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
     const row = await shows(`${group("default")} ${tid("connections-gmail")}`, "pro.ressac@gmail.com", 60_000);
     expect(row).toContain("perso.ressac@gmail.com");
     await closeSettings();
-    await tileText(m, "5 mails non lus", 30_000);
+    await tileText(m, "5 Gmail", 30_000);
     const link = `https://mail.google.com/mail/u/1/#inbox/${MAIL_U1}`;
     // Mails have their own « Mails » section, not the news one.
     await expect

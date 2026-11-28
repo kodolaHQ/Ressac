@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "chiffres": [{ "valeur": "unread", "libelle": "mails non lus" }],
+  "chiffres": [{ "valeur": "unreadGmail", "libelle": "Gmail" }, { "valeur": "unreadOutlook", "libelle": "Outlook" }],
   "a_lire": { "elements": "mails", "titre": "subject", "source": "from", "lien": "link", "max": 4 }
 }

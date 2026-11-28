@@ -1,7 +1,13 @@
 {
-  "accounts": [{ "index": 0, "address": "you@gmail.com", "unread": 3 }],
-  "unread": 3,
+  "accounts": [
+    { "provider": "gmail", "index": 0, "address": "you@gmail.com", "unread": 3, "signedOut": false, "stale": false },
+    { "provider": "outlook", "kind": "perso", "address": "you@outlook.fr", "unread": 1, "others": "12", "signedOut": false, "stale": false, "changed": false }
+  ],
+  "unread": 4,
+  "unreadGmail": 3,
+  "unreadOutlook": 1,
   "mails": [
+    { "account": "you@outlook.fr", "kind": "perso", "from": "Marc", "subject": "Your train ticket", "excerpt": "Leaving Saturday at 9:12.", "date": "2026-11-28T07:40:00Z", "link": "https://outlook.live.com/mail/0/inbox/id/AQQkADAwATM" },
     { "account": "you@gmail.com", "from": "Lea Martin", "subject": "Thursday's minutes", "excerpt": "Here are the meeting notes…", "date": "2026-11-28T07:12:00Z", "link": "https://mail.google.com/mail/u/0/#inbox" },
     { "account": "you@gmail.com", "from": "The bank", "subject": "Your November statement", "excerpt": "Your statement is ready.", "date": "2026-11-27T18:40:00Z", "link": "https://mail.google.com/mail/u/0/#inbox" }
   ],

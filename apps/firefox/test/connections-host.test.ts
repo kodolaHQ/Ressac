@@ -429,6 +429,23 @@ describe("Outlook", () => {
     conn.stop();
   });
 
+  it("the home's mails carry each provider's unread (« 16 Gmail · 13 502 Outlook »), null without such an account, and the tile drops that figure", async () => {
+    await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
+    const { h } = harvest({ work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", snapshot: snap("ana@corp.fr", { unread: 10 }) }] }, perso: { gmail: [{ index: 0, xml: atom(1) }] } }, ["work", "perso"], undefined, { work: ["perso", "pro"] });
+    const conn = await h;
+    await conn.started;
+    const shown = async (profile: string) => (await connectionsView(await homeOf(), profile, folder)).state.widgets[0] as { data: MailsEntry };
+    expect((await shown("work")).data).toMatchObject({ unread: 16, unreadGmail: 2, unreadOutlook: 14 });
+    const gmailOnly = (await shown("perso")).data;
+    expect([gmailOnly.unreadGmail, gmailOnly.unreadOutlook]).toEqual([2, null]);
+    const resume = parseResume(await readFile(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails", "resume.json"), "utf8"));
+    if ("errors" in resume) throw new Error(resume.errors.join("; "));
+    const figures = (d: unknown) => { const r = resolveResume(resume, d, { now: NOW }); if ("errors" in r) throw new Error(r.errors.join("; ")); return r.figures.map((f) => `${f.value} ${f.label}`); };
+    expect(figures((await shown("work")).data)).toEqual(["2 Gmail", "14 Outlook"]);
+    expect(figures(gmailOnly)).toEqual(["2 Gmail"]);
+    conn.stop();
+  });
+
   it("an Outlook snapshot of unknown shape marks that account changed and keeps its last mails", async () => {
     const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
     const { h } = harvest(reads, ["work"], undefined, { work: ["perso"] });

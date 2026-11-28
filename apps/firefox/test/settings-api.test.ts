@@ -320,6 +320,19 @@ describe("settings api", () => {
     expect(setup({}, false).api).not.toHaveProperty("connections");
   });
 
+  it("connections: detect and forget Outlook reach the host handlers; an unknown kind is « perso »; a silent host found nothing", async () => {
+    const { api, calls } = setup({ "connections.detectOutlook": () => ({ outlook: [{ kind: "perso", address: "a@outlook.fr" }] }), "connections.forgetOutlook": () => {} });
+    expect(await api.connections!.detectOutlook("work")).toEqual({ outlook: [{ kind: "perso", address: "a@outlook.fr" }] });
+    await api.connections!.forgetOutlook("work", "pro");
+    await api.connections!.forgetOutlook("work", "x" as never);
+    expect(calls).toEqual([
+      { method: "connections.detectOutlook", params: { profile: "work" } },
+      { method: "connections.forgetOutlook", params: { profile: "work", kind: "pro" } },
+      { method: "connections.forgetOutlook", params: { profile: "work", kind: "perso" } },
+    ]);
+    expect(await setup().api.connections!.detectOutlook("work")).toEqual({ outlook: null });
+  });
+
   it("the passport API exists only on the settings page's API", () => {
     expect(setup().api).toHaveProperty("passport");
     // The agent panel's document builds the same API without it (ui/install-api.ts).

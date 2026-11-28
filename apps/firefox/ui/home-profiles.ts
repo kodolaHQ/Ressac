@@ -1,6 +1,7 @@
 import type { ProfileForGrant, ShownWidget } from "../shared/api";
 import type { BrowserState, ProfileId, WindowId } from "../shared/model";
 import { JOURNEE_ID } from "../shared/journee";
+import { OUTLOOK_SIGN_IN, type OutlookKind } from "../../../packages/kernel/src/connections/outlook";
 
 // Pure rules of the reads and the home page: the sidebar bundle cannot import
 // node:net.
@@ -65,12 +66,19 @@ export const LINKED_BUILTINS = new Set([JOURNEE_ID, "agenda", "mails"]);
 /** Gmail's sign-in, the one fixed address the Mails widget opens when its data says signed out (spec § 5.1). */
 export const GMAIL_SIGN_IN = "https://mail.google.com/";
 
-/** Agenda's visio and event links, Mails' thread links: only what the host put in this profile's data. */
+/**
+ * Agenda's visio and event links, Mails' thread links: only what the host put in this profile's data. Plus each signed-out
+ * account's provider sign-in (the top-level `signedOut` is any account's, so never read alone).
+ */
 function connectionLinks(id: string, data: unknown): string[] {
-  const d = (data ?? {}) as { events?: unknown; mails?: unknown; signedOut?: unknown };
+  const d = (data ?? {}) as { events?: unknown; mails?: unknown; accounts?: unknown; gmailFailed?: { signedOut?: unknown } };
   const events = Array.isArray(d.events) ? (d.events as Array<{ visio?: { url?: unknown } | null; link?: unknown }>) : [];
   const mails = Array.isArray(d.mails) ? (d.mails as Array<{ link?: unknown }>) : [];
-  const signIn = id === "mails" && d.signedOut === true ? [GMAIL_SIGN_IN] : [];
+  const accounts = id === "mails" && Array.isArray(d.accounts) ? (d.accounts as Array<{ provider?: unknown; kind?: unknown; signedOut?: unknown }>) : [];
+  const signIn = accounts
+    .filter((a) => a?.signedOut === true)
+    .map((a) => (a.provider === "outlook" ? (a.kind === "perso" || a.kind === "pro" ? OUTLOOK_SIGN_IN[a.kind as OutlookKind] : undefined) : GMAIL_SIGN_IN));
+  if (id === "mails" && d.gmailFailed?.signedOut === true) signIn.push(GMAIL_SIGN_IN);
   return [...events.flatMap((e) => [e?.visio?.url, e?.link]), ...mails.map((m) => m?.link), ...signIn].filter((u): u is string => typeof u === "string");
 }
 

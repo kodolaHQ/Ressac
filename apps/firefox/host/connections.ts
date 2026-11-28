@@ -74,6 +74,9 @@ export type MailsEntry = {
   /** Gmail's last read failed with no Gmail account known yet (no account to carry it). */
   gmailFailed?: { signedOut: boolean };
   at: string;
+  /** Added for the home only (connectionsView): each provider's unread, null without such an account (the tile drops it). */
+  unreadGmail?: number | null;
+  unreadOutlook?: number | null;
 };
 const OUTLOOK_KINDS: readonly OutlookKind[] = ["perso", "pro"];
 /** An account's or a mail's part of the entry: Gmail, or one Outlook kind. */
@@ -88,6 +91,16 @@ function normalized(e: MailsEntry | undefined): MailsEntry | undefined {
   // The Gmail-only version kept a signed-out Gmail with no account as `signedOut` alone.
   const gmailFailed = e.gmailFailed ?? (!accounts.length && e.signedOut ? { signedOut: true } : undefined);
   return { ...e, accounts, mails: Array.isArray(e.mails) ? e.mails : [], ...(gmailFailed ? { gmailFailed } : {}) };
+}
+
+/** The entry as the home reads it: any version's, with « Votre journée »'s « 16 Gmail · 13 502 Outlook » sums. */
+function forHome(e: MailsEntry): MailsEntry {
+  const n = normalized(e)!;
+  const sum = (p: MailsAccount["provider"]) => {
+    const a = n.accounts.filter((x) => x.provider === p);
+    return a.length ? a.reduce((t, x) => t + x.unread, 0) : null;
+  };
+  return { ...n, unreadGmail: sum("gmail"), unreadOutlook: sum("outlook") };
 }
 
 /** `last` with `part`'s accounts and mails replaced; null when the profile has nothing left. */
@@ -199,7 +212,7 @@ export async function connectionsView(
       const profiles = ((await readConnectionData(folder, kind)) as ConnectionsData<unknown> | null)?.profiles;
       const data = profile !== null && profiles && typeof profiles === "object" && Object.hasOwn(profiles, profile) ? profiles[profile] : null;
       connections[w.id] = { profile, empty: data === null };
-      return { ...w, data, example: null };
+      return { ...w, data: kind === "mails" && data && typeof data === "object" ? forHome(data as MailsEntry) : data, example: null };
     }),
   );
   return { state: { widgets }, connections };
