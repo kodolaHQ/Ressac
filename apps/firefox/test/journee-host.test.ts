@@ -1,6 +1,6 @@
 process.env.TZ = "Europe/Paris";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +75,14 @@ describe("the « Votre journée » tile", () => {
     expect("resumeError" in ws.find((w) => w.id === "b")!).toBe(false);
   });
 
+  it("empty only without any resume.json: invalid ones alone make the tile quiet, not empty", () => {
+    expect(journeeOf(show([tile(), widget({ id: "a" })])).journee).toMatchObject({ empty: true, quiet: false });
+    const invalid = journeeOf(show([tile(), widget({ id: "a", resume: { errors: ["resume.json : JSON illisible"] } })]));
+    expect(invalid.journee).toMatchObject({ empty: false, quiet: true });
+    // A valid resume.json still waiting for its first data counts as well.
+    expect(journeeOf(show([tile(), widget({ id: "a", resume: verdict("A.") })])).journee).toMatchObject({ empty: false, quiet: true });
+  });
+
   it("an invalid resume sets its state line even without data or example", () => {
     const a = show([tile(), widget({ id: "a", resume: { errors: ["resume.json : JSON illisible"] } })]).find((w) => w.id === "a")!;
     expect("resumeError" in a && a.resumeError).toBe("resume.json : JSON illisible");
@@ -130,9 +138,15 @@ describe("a link from the tile, in the chrome", () => {
     click();
     api.home.open("https://evil.example/", "journee");
     expect(opened).toEqual([]);
-    await new Promise((r) => setTimeout(r, 1050)); // the 1 link/s limit, started by the refused try above
-    click();
-    api.home.open("https://example.com/a", "journee");
+    // The 1 link/s limit, started by the refused try above: move the clock past it.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 1001);
+      click();
+      api.home.open("https://example.com/a", "journee");
+    } finally {
+      vi.useRealTimers();
+    }
     expect(opened).toEqual(["https://example.com/a"]);
   });
 });
@@ -144,7 +158,7 @@ describe("the tile's state, outside the workspace", () => {
     expect(JSON.parse(await readFile(join(paths.widgets, "journee", "widget.json"), "utf8"))).toEqual({
       name: "Votre journée",
       builtin: "journee",
-      sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 7 } },
+      sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } },
       sources: { account: [], public: [], web: false },
     });
     expect(await addJournee(paths)).toBe(false);

@@ -128,9 +128,9 @@ test("week: 7 days from today, one column each, verdict per day, missing lists s
   expect(j.days.map((d) => d.day)).toEqual(["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
   expect(j.days[1]!.verdict).toEqual({ text: "Non.", ton: "mauvais", widget: "peche" });
   expect(j.days[3]!.verdict).toBeUndefined();
-  // Reads do not depend on the day, so a reads-only source is never « missing ».
-  expect(j.days[0]!.missing).toEqual(["Rugby"]);
-  expect(j.days[3]!.missing).toEqual(["Peche", "Rugby"]);
+  // Reads and moments never make a source day-bound: only peche (verdicts on 3 days) can be « missing ».
+  expect(j.days[0]!.missing).toEqual([]);
+  expect(j.days[3]!.missing).toEqual(["Peche"]);
   // The match on the 5th is after the week: « Plus tard ».
   expect(j.later).toEqual([{ day: "2026-12-05", text: "France – Afrique du Sud", widget: "rugby" }]);
   expect(j.moments).toEqual([]);
@@ -141,7 +141,52 @@ test("week: 7 days from today, one column each, verdict per day, missing lists s
   expect(inWeek.later).toEqual([]);
 });
 
-test("week title is « Votre semaine » + best day when a dated verdict exists", () => {
+test("week missing: a source is day-bound only when its dated items cover 2 days or more", () => {
+  const j = composeJournee(
+    [
+      src("matchs", { moments: [{ start: at("2026-11-28T21:00:00"), allDay: false, title: "A" }, { start: at("2026-11-30T21:00:00"), allDay: false, title: "B" }] }),
+      src("peche", { figures: [{ day: "2026-11-28", value: "76", label: "Score" }, { day: "2026-11-29", value: "31", label: "Score" }] }),
+      src("meteo", { figures: [{ day: null, value: "12", label: "maintenant" }], verdicts: [{ day: "2026-11-28", text: "Doux.", ton: "neutre" }] }),
+    ],
+    { now, period: "week" },
+  );
+  // Moments and undated items never count; one dated day is not enough either.
+  expect(j.days.map((d) => d.missing)).toEqual([[], [], ["Peche"], ["Peche"], ["Peche"], ["Peche"], ["Peche"]]);
+});
+
+test("week column head: at most two dated figures, from one source: a curve's source first, then home order", () => {
+  const j = composeJournee(
+    [
+      src("peche", { figures: [{ day: "2026-11-29", value: "76", label: "Score" }] }),
+      src("meteo", {
+        figures: [
+          { day: null, value: "12", unit: "°", label: "maintenant" },
+          { day: "2026-11-28", value: "14", unit: "°", label: "max" },
+          { day: "2026-11-28", value: "6", unit: "°", label: "min" },
+          { day: "2026-11-28", value: "30", unit: " km/h", label: "vent" },
+        ],
+      }),
+    ],
+    { now, period: "week" },
+  );
+  expect(j.days[0]!.figures).toEqual([
+    { value: "14", unit: "°", label: "max", widget: "meteo" },
+    { value: "6", unit: "°", label: "min", widget: "meteo" },
+  ]);
+  // Peche comes first in order and has a figure on the 29th: only its figure shows there.
+  expect(j.days[1]!.figures).toEqual([{ value: "76", label: "Score", widget: "peche" }]);
+  // A source with a curve (the weather, in practice) comes before home order, on every day it has dated figures.
+  const curved = composeJournee(
+    [
+      src("peche", { figures: [{ day: "2026-11-28", value: "76", label: "Score" }] }),
+      src("meteo", { figures: [{ day: "2026-11-28", value: "14", unit: "°", label: "max" }], curve: [{ at: at("2026-11-28T09:00:00"), value: 8 }] }),
+    ],
+    { now, period: "week" },
+  );
+  expect(curved.days[0]!.figures).toEqual([{ value: "14", unit: "°", label: "max", widget: "meteo" }]);
+});
+
+test("week title is null (the UI builds it), best day when a dated verdict exists", () => {
   const j = composeJournee(
     [
       src("peche", { verdicts: [{ day: "2026-11-29", text: "Oui.", ton: "bon" }, { day: "2026-11-30", text: "Oui.", ton: "bon" }] }),
@@ -149,7 +194,7 @@ test("week title is « Votre semaine » + best day when a dated verdict exists",
     ],
     { now, period: "week" },
   );
-  expect(j.title?.text).toBe("Votre semaine");
+  expect(j.title).toBeNull();
   expect(j.bestDay).toEqual({ day: "2026-11-30", widget: "peche", name: "Peche" });
 
   // Tie on count: the earliest day.
@@ -157,7 +202,7 @@ test("week title is « Votre semaine » + best day when a dated verdict exists",
   expect(tie.bestDay?.day).toBe("2026-11-29");
 
   const none = composeJournee([src("peche", { verdicts: [{ day: "2026-11-29", text: "Non.", ton: "mauvais" }] })], { now, period: "week" });
-  expect(none.title?.text).toBe("Votre semaine");
+  expect(none.title).toBeNull();
   expect(none.bestDay).toBeNull();
 });
 
@@ -231,6 +276,9 @@ test("empty without sources, quiet when sources show nothing for the period", ()
   expect(composeJournee(s, { now, period: "today" }).quiet).toBe(false);
   expect(composeJournee(s, { now, period: "week" }).quiet).toBe(false);
   expect(composeJournee([src("a", { reads: [{ title: "x", link: "https://example.com/x" }] })], { now, period: "today" }).quiet).toBe(false);
+  // Only invalid resume.json files: not empty (the agent has added something), quiet.
+  const invalid = composeJournee([], { now, period: "today", declared: 1 });
+  expect([invalid.empty, invalid.quiet]).toEqual([false, true]);
 });
 
 test("links lists exactly the links the tile opens: moments open their widget's detail", () => {

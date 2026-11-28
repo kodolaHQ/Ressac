@@ -12,7 +12,7 @@ type Note = Omit<ResumeItems["later"][number], "day"> & { widget: string };
 export type Journee = {
   period: JourneePeriod;
   range: { from: string; to: string };
-  /** `widget`, on every item: the id of the widget it comes from (reads keep `source`, their site's name). */
+  /** `widget`, on every item: the id of the widget it comes from (reads keep `source`, their site's name). Null for the week: the UI builds it. */
   title: { text: string; ton: Ton; widget: string } | null;
   /** Losing verdicts, one per source, at most 2. */
   summary: Array<{ text: string; widget: string }>;
@@ -22,7 +22,10 @@ export type Journee = {
   moments: Moment[];
   /** Today or tomorrow only: `plus_tard` items dated on the shown day. */
   notes: Note[];
-  /** Week only, one column per day from today. `missing`: names of sources with day-bound data but none that day. */
+  /**
+   * Week only, one column per day from today. `figures`: at most two dated figures from one source, the first with some
+   * that day (sources with a curve first, then home order). `missing`: names of day-bound sources (dated verdicts, figures or curve points on 2 days or more) with none that day.
+   */
   days: Array<{ day: string; verdict?: { text: string; ton: Ton; widget: string }; figures: Figure[]; moments: Moment[]; notes: Note[]; missing: string[] }>;
   /** Week only: the day with the most `bon` verdicts (earliest on a tie); the UI builds the sentence. */
   bestDay: { day: string; widget: string; name: string } | null;
@@ -32,7 +35,7 @@ export type Journee = {
   verdictWidgets: string[];
   /** Every link the tile opens (reads, notes, later); moments open their widget's detail instead. */
   links: string[];
-  /** No source at all. */
+  /** No widget with a resume.json (valid or not). */
   empty: boolean;
   /** Sources exist, but nothing shows for this period. */
   quiet: boolean;
@@ -64,7 +67,8 @@ function rank(c: Candidate[], pinned: string | undefined, now: Date): Candidate[
   });
 }
 
-export function composeJournee(sources: JourneeSource[], o: { now: Date; period: JourneePeriod; pinned?: string }): Journee {
+/** `declared`: widgets with a resume.json, valid or not (by default, the sources). */
+export function composeJournee(sources: JourneeSource[], o: { now: Date; period: JourneePeriod; pinned?: string; declared?: number }): Journee {
   const { now, period, pinned } = o;
   const ordered = [...sources].sort((a, b) => a.order - b.order);
   const today = localDay(now);
@@ -95,8 +99,19 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
   let bestDay: Journee["bestDay"] = null;
 
   if (period === "week") {
-    // Reads and later do not depend on the day, so they never make a source « missing ».
-    const dayBound = (s: JourneeSource) => s.items.verdicts.length + s.items.figures.length + s.items.moments.length + s.items.curve.length > 0;
+    // Only dated verdicts, figures and curve points make a source day-bound: moments, reads and later may skip days.
+    const datedDays = (s: JourneeSource) =>
+      new Set([...s.items.verdicts.map((v) => v.day), ...s.items.figures.flatMap((f) => (f.day === null ? [] : [f.day])), ...s.items.curve.map((p) => localDay(p.at))]);
+    const bound = ordered.filter((s) => datedDays(s).size >= 2);
+    // One source per column head: a curve's source first (the weather, in practice), then home order.
+    const headOrder = [...ordered].sort((a, b) => Number(b.items.curve.length > 0) - Number(a.items.curve.length > 0));
+    const headFigures = (day: string): Figure[] => {
+      for (const s of headOrder) {
+        const f = s.items.figures.filter((x) => x.day === day);
+        if (f.length > 0) return f.slice(0, 2).map(({ day: _, ...x }) => ({ ...x, widget: s.id }));
+      }
+      return [];
+    };
     let best = 0;
     days = shown.map((day) => {
       const ranked = verdictsOn(day);
@@ -107,15 +122,11 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
         bestDay = { day, widget: bon[0]!.widget, name: ordered.find((x) => x.id === bon[0]!.widget)!.name };
       }
       const dayMoments = momentsOn(day);
-      const dayFigures = figuresOn(day);
-      const has = (s: JourneeSource) =>
-        s.items.verdicts.some((x) => x.day === day) || [...dayMoments, ...dayFigures].some((x) => x.widget === s.id) || s.items.curve.some((p) => localDay(p.at) === day);
-      const missing = ordered.filter((s) => dayBound(s) && !has(s)).map((s) => s.name);
+      const dayFigures = headFigures(day);
+      const has = (s: JourneeSource) => datedDays(s).has(day) || dayMoments.some((x) => x.widget === s.id);
+      const missing = bound.filter((s) => !has(s)).map((s) => s.name);
       return { day, ...(v ? { verdict: { text: v.text, ton: v.ton, widget: v.widget } } : {}), figures: dayFigures, moments: dayMoments, notes: notesOn(day), missing };
     });
-    // Set inside the map callback, which TypeScript's narrowing does not see.
-    const b = bestDay as Journee["bestDay"];
-    title = { text: "Votre semaine", ton: b ? "bon" : "neutre", widget: b?.widget ?? "" };
   } else {
     const day = shown[0]!;
     const [win, ...rest] = verdictsOn(day);
@@ -148,10 +159,9 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
   const shownMoments = period === "week" ? days.flatMap((d) => d.moments) : moments;
   const shownNotes = period === "week" ? days.flatMap((d) => d.notes) : notes;
   const links = [...new Set([...shownNotes, ...reads, ...later].flatMap((x) => (x.link === undefined ? [] : [x.link])))];
-  const empty = sources.length === 0;
-  // The week title is always there, so it does not count.
+  const empty = (o.declared ?? sources.length) === 0;
   const shows =
-    (period !== "week" && title !== null) || curve !== null || days.some((d) => d.verdict) ||
+    title !== null || curve !== null || days.some((d) => d.verdict) ||
     [summary, figures, shownMoments, shownNotes, reads, later, days.flatMap((d) => d.figures)].some((a) => a.length > 0);
   const quiet = !empty && !shows;
 

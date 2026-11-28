@@ -182,6 +182,13 @@ test("the throttle and the search base are passed to each harvest and each trial
   expect(without.harvest.mock.calls[0]![0]).not.toHaveProperty("urlRecherche");
 });
 
+test("the builtin « Votre journée » tile is never harvested", async () => {
+  const { p, c, harvests } = await prepare();
+  await writeWidget(c, "journee", { name: "Votre journée", builtin: "journee", sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } }, sources: { account: [], public: [], web: false } });
+  await expect(p.harvestNow("journee", "agent")).rejects.toThrow("Votre journée");
+  expect(harvests).toEqual([]);
+});
+
 test("accord-requis is never retried on its own", async () => {
   const { p, harvests, widgetsFolder, forward: advance } = await prepare();
   await writeWidgetState(widgetsFolder, "actus", { status: "grant-required", lastUpdate: null, lastAttempt: null, error: "Accord requis" });

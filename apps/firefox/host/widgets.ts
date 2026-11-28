@@ -59,7 +59,7 @@ export function toShownWidgets(o: {
     o.placements,
     defaults,
   );
-  const { sources, resumeErrors } = journeeSources(o.state, placements, now);
+  const { sources, resumeErrors, declared } = journeeSources(o.state, placements, now);
   const widgets = placements.flatMap((placement): ShownWidget[] => {
     const w = o.state.widgets.find((x) => x.id === placement.id);
     if (!w) return [];
@@ -85,7 +85,7 @@ export function toShownWidgets(o: {
         minutes: w.declaration.harvest?.minutes ?? null,
         showData: w.state.showData === true,
         ...(resumeError === undefined ? {} : { resumeError }),
-        ...(builtin ? { journee: tileModel(sources, w.state, now) } : {}),
+        ...(builtin ? { journee: tileModel(sources, declared, w.state, now) } : {}),
       },
     ];
   });
@@ -96,25 +96,28 @@ export function toShownWidgets(o: {
  * Every visible widget's resolved summary, in home order (top to bottom, then left to right), on its data or else its
  * example. The tile is never a source; an unreadable or invalid summary drops its widget only, its errors kept apart.
  */
-function journeeSources(state: HomeState, placements: FreePlacement[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string> } {
+function journeeSources(state: HomeState, placements: FreePlacement[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
   const order = [...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id);
   const sources: JourneeSource[] = [];
   const resumeErrors = new Map<string, string>();
+  // Widgets with a resume.json, valid or not: the tile is « empty » only without any.
+  let declared = 0;
   for (const w of state.widgets) {
     if ("error" in w || w.declaration.builtin || !w.resume) continue;
+    declared++;
     const data = w.data ?? w.example;
     if (!("errors" in w.resume) && data === null) continue;
     const items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
     if ("errors" in items) resumeErrors.set(w.id, items.errors.join(" ; "));
     else sources.push({ id: w.id, name: w.declaration.name, order: order.indexOf(w.id), items });
   }
-  return { sources, resumeErrors };
+  return { sources, resumeErrors, declared };
 }
 
 /** The tile's model for its stored period (back to today on another day) and pin; as JSON goes to the UI (dates as strings). */
-function tileModel(sources: JourneeSource[], tile: WidgetState, now: Date): Wire<Journee> {
+function tileModel(sources: JourneeSource[], declared: number, tile: WidgetState, now: Date): Wire<Journee> {
   const period = tile.period && tile.periodDay === localDay(now) ? tile.period : "today";
-  return JSON.parse(JSON.stringify(composeJournee(sources, { now, period, ...(tile.pinned ? { pinned: tile.pinned } : {}) })));
+  return JSON.parse(JSON.stringify(composeJournee(sources, { now, period, declared, ...(tile.pinned ? { pinned: tile.pinned } : {}) })));
 }
 
 /** « Ajouter Votre journée »: the builtin's only file, through the confined write. False when its folder already exists. */
@@ -130,7 +133,7 @@ const JOURNEE_ID = "journee";
 const JOURNEE_DECLARATION = {
   name: "Votre journée",
   builtin: "journee",
-  sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 7 } },
+  sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } },
   sources: { account: [], public: [], web: false },
 };
 const PERIODS: readonly JourneePeriod[] = ["today", "tomorrow", "week"];

@@ -707,6 +707,8 @@ export class WidgetsScheduler {
       return await this.inItsLane(id, async (w) => {
         request.started();
         if (!w) throw new Error(`Widget inconnu : ${id}`);
+        // The tile is drawn by Ressac from the other widgets' resume.json: there is nothing of its own to harvest.
+        if ("declaration" in w && w.declaration.builtin) throw new Error(`Votre journée (${id}) n'a rien à récolter : elle résume les autres widgets à partir de leur resume.json.`);
         if (this.stopped) return readWidgetState(this.o.widgetsFolder, id);
         if (await this.labRequired(w)) return this.markLabRequired(w);
         if (!(await this.workshopStarted())) return this.markWorkshopStopped(w);

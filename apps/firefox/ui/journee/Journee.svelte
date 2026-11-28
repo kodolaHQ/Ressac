@@ -150,12 +150,13 @@
 {#snippet body()}
   {#if j.period === "week"}
     <h2 class="title" data-testid="journee-title">
-      {t("home-journee-week-title")}
       {#if j.bestDay}
         {@const b = j.bestDay}
         <button class="go inline tone-bon" data-key="{b.widget}:best" onclick={() => open(b.widget, b.day)}
-          >{t("home-journee-best-day", { name: b.name.toLocaleLowerCase(locale), day: bestDayWord(b.day) })}</button
+          >{t("home-journee-best-day", { name: b.name, day: bestDayWord(b.day) })}</button
         >
+      {:else}
+        {t("home-journee-week-title")}
       {/if}
     </h2>
   {:else}

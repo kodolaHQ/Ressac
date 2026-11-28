@@ -91,6 +91,17 @@ test("a held si with an empty hole drops the verdict, sinon is only for a false 
   expect(r.dropped.verdict).toBe(1);
 });
 
+test("a si whose field is missing, null or empty drops the verdict, never sinon", () => {
+  const withSinon = { ...fishing, sinon: "Pas de pêche à {spot}." };
+  const d = { jours: [{ date: "2026-11-28", spot: "Arcachon" }, { date: "2026-11-29", spot: "Lacanau", reponse: null }, { date: "2026-11-30", spot: "Cap Ferret", reponse: "" }] };
+  const r = items({ verdict: withSinon }, d);
+  expect(r.verdicts).toEqual([]);
+  expect(r.dropped.verdict).toBe(3);
+  // A null list (read as one null element) is dropped as well.
+  const n = items({ verdict: { ...withSinon, date: undefined } }, { jours: null });
+  expect([n.verdicts, n.dropped.verdict]).toEqual([[], 1]);
+});
+
 test("si.egal matches booleans as true/false", () => {
   const d = { jours: [{ date: "2026-11-28", ok: true, spot: "Arcachon" }, { date: "2026-11-29", ok: false, spot: "Lacanau" }] };
   const v = items({ verdict: { elements: "jours", date: "date", phrase: "À {s}", trous: { s: "spot" }, si: { champ: "ok", egal: "true" } } }, d).verdicts;

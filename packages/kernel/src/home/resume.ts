@@ -227,6 +227,8 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
       const day = localDay(at.at);
       if (seen.has(day)) continue;
       const k = v.si && readPath(e, v.si.champ);
+      // An unreadable condition is not a false one: no `sinon` on a missing answer.
+      if (v.si && (k === undefined || k === null || k === "")) { drop("verdict"); continue; }
       const holds = !v.si || ((typeof k === "string" || typeof k === "number" || typeof k === "boolean") && [v.si.egal].flat().includes(String(k)));
       // `sinon` only when `si` is false; a held `si` with an empty hole drops the verdict.
       const hole = (x: unknown) => holeOf(x, now);
