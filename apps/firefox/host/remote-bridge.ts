@@ -116,7 +116,7 @@ export class RemoteBridge implements BrowserBridge {
     });
   // The kernel keeps the grant for the conversation and takes the card down (signal) when a new one starts: refused then.
   askWidgetData = (o: { id: string; name: string; agent: string; kind?: "action" | "site" }, signal?: AbortSignal) =>
-    this.call<boolean>("askWidgetData", [o], signal).catch((e) => {
+    this.call<boolean | "always">("askWidgetData", [o], signal).catch((e) => {
       if (signal?.aborted) return false;
       throw e;
     });

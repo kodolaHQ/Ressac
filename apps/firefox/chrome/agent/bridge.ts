@@ -319,7 +319,7 @@ export function bridgeHandlers(
       const f = windows.active();
       return f ? questions.askDevUnlock(o, d, f, signal) : false;
     },
-    // The « donnees-widget » card in the active window; refused with none to show it. The kernel takes it down (signal)
+    // The « donnees-widget » card in the active window (true, false or "always"); refused with none to show it. The kernel takes it down (signal)
     // when a new conversation starts.
     askWidgetData: ([o]: [{ id: string; name: string; agent: string; kind?: "action" | "site" | "history" }], signal) => {
       const f = windows.active();

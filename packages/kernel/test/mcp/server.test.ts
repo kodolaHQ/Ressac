@@ -495,19 +495,27 @@ function fakeRuns(id: string): Execution[] {
   ];
 }
 
-/** Two widgets: « meteo » (public) and « daily » (reads with the user's account). */
+/**
+ * Three widgets: « meteo » (public, « Montrer les données à l'agent » ticked), « daily » (reads with the user's account)
+ * and « plage » (public, not ticked, data keyed by content).
+ */
 function fakeWidgets() {
-  const data: Record<string, unknown> = { meteo: { t: 12 }, daily: { articles: ["secret du compte"] } };
+  const data: Record<string, unknown> = { meteo: { t: 12 }, daily: { articles: ["secret du compte"] }, plage: { arcachon: { houle: 1.5, vent: "nord ouest" } } };
   const harvests: string[] = [];
+  const shown = new Set<string>(["meteo"]);
   const tools: WidgetsTools = {
     async read(id) {
-      if (id === "meteo") return { name: "Météo", account: false, data: data.meteo };
-      if (id === "daily") return { name: "daily.dev", account: true, data: data.daily };
+      if (id === "meteo") return { name: "Météo", account: false, data: data.meteo, showData: shown.has(id) };
+      if (id === "daily") return { name: "daily.dev", account: true, data: data.daily, showData: shown.has(id) };
+      if (id === "plage") return { name: "Plage", account: false, data: data.plage, example: { spot: { houle: 0, vent: "" } }, showData: shown.has(id) };
       return null;
+    },
+    async showDataAlways(id) {
+      shown.add(id);
     },
     async harvest(id): Promise<WidgetState & { run?: string }> {
       harvests.push(id);
-      if (id !== "meteo" && id !== "daily") throw new Error(`Widget inconnu : ${id}`);
+      if (!(id in data)) throw new Error(`Widget inconnu : ${id}`);
       return { status: "ok", lastUpdate: "2026-10-28T10:00:00.000Z", lastAttempt: "2026-10-28T10:00:00.000Z", log: `journal de ${id}`, run: "2026-10-28T10-00-00-000Z" };
     },
     async runs(id) {
@@ -517,10 +525,10 @@ function fakeWidgets() {
       return fakeRuns(id).find((e) => e.id === execution) ?? null;
     },
   };
-  return { tools: tools, harvests: harvests };
+  return { tools: tools, harvests: harvests, shown: shown };
 }
 
-async function withWidgets(widgets: WidgetsTools, o: { widgetData?: boolean } = {}) {
+async function withWidgets(widgets: WidgetsTools, o: { widgetData?: boolean | "always" } = {}) {
   await client.close();
   await server.stop();
   bridge = new FakeBridge([], { active: null, allow: false, ...o });
@@ -618,7 +626,7 @@ test("widget_data on a widget with an account asks for the card; refusal → no 
   expect(dataCards()).toHaveLength(2);
 });
 
-test("widget_data on a public widget: data without a card; unknown widget: error", async () => {
+test("widget_data on a widget with showData: data without a card; unknown widget: error", async () => {
   const { tools } = fakeWidgets();
   await withWidgets(tools);
   expect(text(await client.callTool({ name: "widget_data", arguments: { id: "meteo" } }))).toContain('"t": 12');
@@ -774,6 +782,75 @@ test("an invalid run id is refused by the schema", async () => {
   await withWidgets(tools);
   const r = await client.callTool({ name: "widget_runs", arguments: { id: "meteo", run: "../donnees" } });
   expect(r.isError).toBe(true);
+});
+
+test("widget_data on a public widget without showData shows the card and returns no data when refused", async () => {
+  const { tools } = fakeWidgets();
+  await withWidgets(tools, { widgetData: false });
+  const t = text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }));
+  expect(t).toContain("refusé");
+  expect(t).not.toContain("arcachon");
+  expect(dataCards()).toHaveLength(1);
+  expect(dataCards()[0]!.args[0]).toEqual({ id: "plage", name: "Plage", agent: "Claude" });
+});
+
+test("widget_data with showData true returns data without a card", async () => {
+  const { tools, shown } = fakeWidgets();
+  shown.add("plage");
+  await withWidgets(tools, { widgetData: false });
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }))).toContain("arcachon");
+  expect(dataCards()).toHaveLength(0);
+});
+
+test("answer always sets showData and skips the card next conversation", async () => {
+  const { tools, shown } = fakeWidgets();
+  await withWidgets(tools, { widgetData: "always" });
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }))).toContain("arcachon");
+  expect(shown.has("plage")).toBe(true);
+  policy.reset();
+  expect(policy.widgetDataGranted("plage")).toBe(false);
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }))).toContain("arcachon");
+  expect(dataCards()).toHaveLength(1);
+});
+
+test("harvest_widget returns status and counts but no data without consent", async () => {
+  const { tools, harvests } = fakeWidgets();
+  await withWidgets(tools, { widgetData: false });
+  const t = text(await client.callTool({ name: "harvest_widget", arguments: { id: "plage" } }));
+  // A public widget runs without a card: only what comes out of it waits for the consent.
+  expect(harvests).toEqual(["plage"]);
+  expect(t).toContain('"status": "ok"');
+  expect(t).toContain('"run": "2026-10-28T10-00-00-000Z"');
+  expect(t).not.toContain("arcachon");
+  expect(t).not.toContain("journal de plage");
+  expect(dataCards()).toHaveLength(0);
+});
+
+test("widget_runs detail is status-only without consent", async () => {
+  const { tools } = fakeWidgets();
+  await withWidgets(tools, { widgetData: false });
+  const list = text(await client.callTool({ name: "widget_runs", arguments: { id: "plage" } }));
+  expect(list).toContain(HIDDEN_RUNS_NOTICE);
+  expect(list).not.toContain("items");
+  const t = text(await client.callTool({ name: "widget_runs", arguments: { id: "plage", run: "2026-10-28T10-00-00-000Z" } }));
+  expect(JSON.parse(t.slice(0, t.lastIndexOf("\n")))).toEqual({ id: "2026-10-28T10-00-00-000Z", status: "succeeded" });
+  expect(t).not.toContain("secret");
+  expect(dataCards()).toHaveLength(1);
+});
+
+test("widget_shape returns no collected value", async () => {
+  const { tools } = fakeWidgets();
+  await withWidgets(tools, { widgetData: false });
+  const t = text(await client.callTool({ name: "widget_shape", arguments: { id: "plage" } }));
+  // A key the example does not declare comes from the content: « table ».
+  expect(t).toContain("table (1) <clé>");
+  expect(t).toContain("houle: nombre décimal");
+  for (const value of ["arcachon", "1.5", "nord"]) expect(t).not.toContain(value);
+  expect(dataCards()).toHaveLength(0);
+  // Without data, the example's shape; an unknown widget is an error.
+  tools.read = async (id) => (id === "plage" ? { name: "Plage", account: false, data: null, example: { spot: "Arcachon" } } : null);
+  expect(text(await client.callTool({ name: "widget_shape", arguments: { id: "plage" } }))).toContain('"spot":"texte court"');
+  expect((await client.callTool({ name: "widget_shape", arguments: { id: "absent" } })).isError).toBe(true);
 });
 
 test("harvest_widget reports the created run, even for a widget that gains its account during the run", async () => {
@@ -3162,7 +3239,7 @@ test("a sensitive page read by read_pages that moves off its host right after it
 
 test("any tool's text is a source (widget_runs); a status the agent caused (navigate) is not", async () => {
   const widgets = {
-    read: async () => ({ name: "Commandes", account: false, data: null }),
+    read: async () => ({ name: "Commandes", account: false, data: null, showData: true }),
     runs: async () => [{ id: "r1", trigger: "manual", start: "2026-10-28T10:00:00.000Z", end: "2026-10-28T10:00:07.000Z", status: "succeeded", blocks: [{ id: "commande 48213977", status: "succeeded", items: 1 }] }],
   } as unknown as WidgetsTools;
   await withSearch(async ({ call, fake, search, bands, policy }) => {

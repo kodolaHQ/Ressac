@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 export type AskScope = { window?: string | null; agent?: string; chat?: string | null; mode?: string; tool?: string };
 export const askScope = new AsyncLocalStorage<AskScope>();
 
-export type AskAnswer = "allow-once" | "allow-conversation" | "refuse" | "dismissed" | "timeout";
+export type AskAnswer = "allow-once" | "allow-conversation" | "allow-always" | "refuse" | "dismissed" | "timeout";
 export type AskOpened = {
   id: string;
   ts: string;
@@ -83,7 +83,7 @@ export async function noted<T>(
   try {
     const v = await card();
     const ms = Date.now() - start;
-    answer = yes(v) ? (CONVERSATION_KINDS.has(note.kind) ? "allow-conversation" : "allow-once") : signal?.aborted ? "dismissed" : ms >= ASK_TIMEOUT_MS ? "timeout" : "refuse";
+    answer = v === "always" ? "allow-always" : yes(v) ? (CONVERSATION_KINDS.has(note.kind) ? "allow-conversation" : "allow-once") : signal?.aborted ? "dismissed" : ms >= ASK_TIMEOUT_MS ? "timeout" : "refuse";
     return v;
   } finally {
     write({ id, ts: new Date().toISOString(), answer, ms: Date.now() - start });

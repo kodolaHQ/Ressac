@@ -19,6 +19,9 @@ const FALLBACK = "en";
  * the old version's hash (`shasum -a 256 templates/<language>/AGENTS.md`) before modifying it.
  */
 export const OLD_AGENTS = new Set([
+  // Before consent for every widget and widget_shape: fr, en.
+  "792f4579ecf6f8d6c3df7518f009bae208f2704944a62b93b9f50de007c8682a",
+  "f30b7297791e0e4c4574b121636b89a5ab99ad62ea3cc60ae91ddd1265adb6a0",
   "7b028830acee8f891d9258b5b3f5aab9a8934bd50537b70c0508fa27bee4c2eb",
   "f9807f7224851e6bc752fff45cd70a22512f9ad462a9a7564963583d5ebc3527",
   "c2af8a5d6880a5dc9e0e76544955b305203ebb453eb5fa7e0bcc86e5eef931f1",
@@ -317,6 +320,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
     // Before the three tiers (watches and code blocks in the lab): fr, en.
     "499ac89ddc5b67c4da335c206f88ae9b97122416f0f87e0197e7695d13d66d13",
     "a502baba514f31a4bba9711a17dd13941e6c634e8f7d9014a0cca59d43a11f60",
+    // Before consent for every widget and widget_shape: fr, en.
+    "5ccb33f4eee38cb06031234e8b20b67ba8b5b0392ae8c06e5578d17115034f0b",
+    "2b00649cfdcee8a25f7457c352bbbcd42409474f7d913b100a8624b15399c406",
   ]),
   "guides/actions.md": new Set([
     // Before the caps of the harvest's copy: fr, en.

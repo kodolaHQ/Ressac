@@ -381,12 +381,14 @@ enregistrée toute seule dans `workflow.json`. Donc :
    `harvest_widget(id)` après chaque changement. Il rend l'id du `run` écrit : lis-le avec
    `widget_runs(id, run)` (durée, statut, éléments, sortie et journal de chaque bloc)
    pour voir où ça coince. En cas d'erreur, lis aussi le `log` qu'il rend.
-3. **Vie privée** : ne demande les vraies données d'un widget qui lit un compte
-   (`widget_data`) que si tu ne peux pas avancer autrement ; travaille d'abord avec
-   `example.json`. Pour un tel widget, `harvest_widget` et `widget_data` affichent d'abord à
-   l'utilisateur une carte d'accord, valable pour la conversation ; refusée, rien n'est lancé
-   ni montré.
-   Pareil pour `widget_runs` : la liste ne donne que `{ id, status }` par exécution (une
+3. **Vie privée** : ne demande les vraies données d'un widget (`widget_data`) que si tu ne peux
+   pas avancer autrement ; travaille d'abord avec `example.json` et `widget_shape(id)` (la forme
+   des données récoltées, sans aucune valeur). Sauf si l'utilisateur a coché « Montrer les données
+   à l'agent » pour ce widget, `widget_data` lui affiche une carte d'accord, valable pour la
+   conversation (ou « Toujours pour ce widget ») ; refusée, rien n'est montré. Sans accord,
+   `harvest_widget` ne rend que le statut, sans `data` ni `log` ; pour un widget qui lit un compte,
+   la carte vient avant la récolte, et refusée, rien n'est lancé.
+   Pareil pour `widget_runs` : sans accord, la liste ne donne que `{ id, status }` par exécution (une
    récolte partielle y paraît réussie), et en demander le détail affiche à l'utilisateur la même carte
    d'accord que `widget_data` ; un seul accord couvre les deux.
 

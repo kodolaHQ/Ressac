@@ -95,6 +95,11 @@ export const WidgetState = z.object({
   /** A kernel-written writer message (no account, limit reached) that failed items of the last run; never widget text. */
   warning: z.string().optional(),
   log: z.string().optional(),
+  /**
+   * « Montrer les données à l'agent »: the collected data reaches the agent without a card. Set by the browser (the card's
+   * « Toujours pour ce widget »), never by the agent: this file is outside its workspace.
+   */
+  showData: z.boolean().optional(),
   /** Grant required because the widget's code changed since its reads were approved (shown on the banner). */
   codeChanged: z.literal(true).optional(),
   /** Run in progress: items done out of the total. */

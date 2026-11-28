@@ -213,7 +213,7 @@ export class FakeBridge implements BrowserBridge {
   readHtmlInvisible?: (url: string, o: { localAddresses?: boolean; signal?: AbortSignal }) => Promise<{ url: string; html: string }>;
   /** Suspended reads in progress, by URL: `relacher` lets them finish. */
   private readonly suspended = new Map<string, (() => void)[]>();
-  askWidgetData?: (o: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" }, signal?: AbortSignal) => Promise<boolean>;
+  askWidgetData?: (o: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" }, signal?: AbortSignal) => Promise<boolean | "always">;
   /** Domains of each site app (id → domains), for `siteUrlAllowed`. */
   private readonly sites: Record<string, string[]>;
   /** Site apps whose tweaks card is shown: navigating answers « pending ». */
@@ -253,7 +253,7 @@ export class FakeBridge implements BrowserBridge {
       bookmarks?: { url: string; title: string }[];
       history?: { results: HistoryResult[]; texts?: KeptPage[]; error?: string };
       read?: { pages: ReadPage[]; html?: Record<string, string>; deny?: string[]; redirects?: Record<string, string>; suspended?: string[] };
-      widgetData?: boolean;
+      widgetData?: boolean | "always";
       sites?: Record<string, string[]>;
       pendingSites?: string[];
       /** Provides the search tab; `privateWindows`: windows whose active space is private. */

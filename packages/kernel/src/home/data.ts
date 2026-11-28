@@ -53,8 +53,9 @@ function stateUnderLock<T>(widgetsFolder: string, id: string, f: () => Promise<T
 }
 
 async function writeStateWithoutLock(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
-  // Hour tracking survives all state writes (running, error, grant, workshop stopped).
-  const final = state.hours ? state : { ...state, ...(await currentHours(widgetsFolder, id)) };
+  // Hour tracking and the user's showData setting survive all state writes (running, error, grant, workshop stopped).
+  const k = state.hours && state.showData !== undefined ? {} : await kept(widgetsFolder, id);
+  const final = { ...state, ...(state.hours ? {} : k.hours && { hours: k.hours }), ...(state.showData !== undefined ? {} : k.showData !== undefined && { showData: k.showData }) };
   await writeAtomic(join(widgetsFolder, id, "state.json"), JSON.stringify(final, null, 2));
 }
 
@@ -75,7 +76,7 @@ export function changeWidgetState(widgetsFolder: string, id: string, f: (state: 
   });
 }
 
-async function currentHours(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours">> {
-  const { hours } = await readWidgetState(widgetsFolder, id);
-  return hours ? { hours: hours } : {};
+async function kept(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours" | "showData">> {
+  const { hours, showData } = await readWidgetState(widgetsFolder, id);
+  return { ...(hours ? { hours: hours } : {}), ...(showData !== undefined ? { showData: showData } : {}) };
 }

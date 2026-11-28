@@ -18,7 +18,7 @@ export const TOOL_KINDS: Readonly<Record<string, ToolKind>> = Object.freeze({
   ...kinds("store-write", ["note_lesson", "show_recap", "harvest_widget"]),
   ...kinds("read", [
     "reveal_value", "current_page", "list_tabs", "active_tab", "read_tab", "capture_screen", "stop_app", "app_log",
-    "widget_data", "widget_runs", "action_runs", "read_recap", "list_sites", "close_site", "site_memory", "tweak_errors",
+    "widget_data", "widget_shape", "widget_runs", "action_runs", "read_recap", "list_sites", "close_site", "site_memory", "tweak_errors",
     "search_history", "read_history", "search_bookmarks",
     "request_devtools", "read_console", "read_network", "read_request", "profile_performance", "memory_snapshot", "compare_memory",
   ]),

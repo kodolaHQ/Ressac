@@ -191,9 +191,16 @@
             <p>{t("home-request-widget", { title: request.title ?? request.widget })}</p>
           {/if}
           <div class="actions">
-            <!-- Enter refuses: showing the agent data read with the account takes a real click. -->
-            <button data-main onclick={deny}>{t("home-deny")}</button>
-            <button class="allow" onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-allow-conversation")}</button>
+            <!-- Enter refuses: showing the agent collected data takes a real click. -->
+            {#if request.widget !== undefined}
+              <button data-main onclick={deny}>{t("home-request-widget-no")}</button>
+              <!-- The lasting answer is not the highlighted one: consent for this conversation is the lighter step. -->
+              <button class="allow" onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-widget-conversation")}</button>
+              <button onclick={() => api.permissions.answer(request.id, "allow", undefined, { always: true })} data-testid="widget-data-always">{t("home-request-widget-always")}</button>
+            {:else}
+              <button data-main onclick={deny}>{t("home-deny")}</button>
+              <button class="allow" onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-allow-conversation")}</button>
+            {/if}
           </div>
         </div>
       {:else}
@@ -250,7 +257,7 @@
   @media (prefers-reduced-motion: reduce) {
     .why, .why.open { transition: opacity 150ms ease-out; }
   }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   button:hover:not(:disabled) { background: var(--bg-active); }
   button:active:not(:disabled) { transform: scale(0.97); }

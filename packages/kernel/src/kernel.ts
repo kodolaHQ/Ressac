@@ -9,7 +9,7 @@ import { BrowsingNotes } from "./search/notes.js";
 import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, type InstructionChange } from "./workspace/instructions.js";
 import { readHome, readOneWidget } from "./home/read.js";
 import type { HomeState, WidgetState, WidgetRead } from "./home/schemas.js";
-import { writeWidgetState, readData, readWidgetState, deleteData } from "./home/data.js";
+import { writeWidgetState, readData, readWidgetState, deleteData, changeWidgetState } from "./home/data.js";
 import { watchHome } from "./home/watch.js";
 import { loadProfiles, buildCommand, SHIPPED_PROFILES } from "./profiles/profile.js";
 import { writeMcpConfig, writeSessionConfig, mcpArgument, MCP_TOKEN_VARIABLE } from "./profiles/config-mcp.js";
@@ -486,8 +486,12 @@ export async function createKernel(o: {
       const w = await widget(id);
       if (!w) return null;
       const grant = (await readGrants(widgetsFolder))[id] !== undefined;
-      if ("error" in w) return { name: id, account: true, data: await readData(widgetsFolder, id) };
-      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data };
+      if ("error" in w) return { name: id, account: true, data: await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
+      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data, example: w.example, showData: w.state.showData === true };
+    },
+    showDataAlways: async (id) => {
+      await changeWidgetState(widgetsFolder, id, (s) => ({ ...s, showData: true }));
+      report();
     },
     harvest: (id) => scheduler.harvestNow(id, "agent"),
     runs: (id) => listRuns(join(widgetsFolder, id)),

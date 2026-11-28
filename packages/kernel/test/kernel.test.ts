@@ -356,6 +356,39 @@ test("kernel: refuserAccord erases the data; account removed afterwards → widg
   expect(t).toContain("Aucune donnée");
 });
 
+test("kernel: a public widget's data needs consent; « Toujours pour ce widget » ticks showData in its state, kept by the next harvest", async () => {
+  const root = await tempFolder();
+  const widgetsFolder = `${root}-widgets`;
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  const bridge = new FakeBridge([], { active: null, allow: false, widgetData: "always" });
+  kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: widgetsFolder, actionsFolder: `${root}-actions`, bridge: bridge, root: root, run: run });
+  await writeWidget(kernel.paths, "plage", declarationWidget(undefined, { harvest: { minutes: 60 } }), { "harvest.mjs": "export default () => 1", "example.json": JSON.stringify({ spot: "x" }) });
+  await writeData(widgetsFolder, "plage", { spot: "Arcachon" });
+  const mcp = await readMcp(kernel);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(mcp.url.replace("host.docker.internal", "127.0.0.1")), {
+      requestInit: { headers: { Authorization: mcp.headers.Authorization } },
+    }),
+  );
+  const call = async (name: string) => ((await client.callTool({ name, arguments: { id: "plage" } })).content as { text?: string }[]).map((c) => c.text ?? "").join("\n");
+  try {
+    const shape = await call("widget_shape");
+    expect(shape).toContain('"spot":"texte court"');
+    expect(shape).not.toContain("Arcachon");
+    expect(bridge.calls.filter((c) => c.method === "askWidgetData")).toHaveLength(0);
+    expect(await call("widget_data")).toContain("Arcachon");
+    expect(bridge.calls.filter((c) => c.method === "askWidgetData")).toHaveLength(1);
+    expect((await readWidgetState(widgetsFolder, "plage")).showData).toBe(true);
+    // A full state write (the scheduler's) keeps the setting.
+    await kernel.harvestNow("plage").catch(() => {});
+    await vi.waitFor(async () => expect((await readWidgetState(widgetsFolder, "plage")).status).toBe("workshop-stopped"));
+    expect((await readWidgetState(widgetsFolder, "plage")).showData).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
 test("kernel: rejouer goes through the scheduler queue; surDirect follows the queue and unsubscribes", async () => {
   const n = await createWithoutDocker();
   await writeWidget(n.paths, "meteo", declarationWidget(undefined, { harvest: { minutes: 60 } }), { "harvest.mjs": "export default () => 1" });

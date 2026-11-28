@@ -49,6 +49,10 @@ test("every tool of a server with every option is classified, and every classifi
   }
 });
 
+test("inventory lists widget_shape", () => {
+  expect(TOOL_KINDS.widget_shape).toBe("read");
+});
+
 test("the outflows the spec lists, run_js among them, are outflows; the shared stores' writers are store writes", () => {
   for (const n of ["navigate", "open_tab", "read_pages", "fill_field"]) expect(TOOL_KINDS[n]).toBe("outflow");
   for (const n of ["search_web", "open_site", "launch_app", "launch_action", "open_workflow", "hand_over", "run_js", "reload"]) expect(TOOL_KINDS[n]).toBe("outflow-no-destination");

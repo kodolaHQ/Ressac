@@ -117,6 +117,23 @@ it("the widget data card: the origin per kind; Autoriser answers true; a site ap
   expect(await rights).toEqual([]);
 });
 
+it("the widget data card: « Toujours pour ce widget » answers always for a widget only, a refusal stays false", async () => {
+  const store = createStore(initialState());
+  const questions = new Questions(store, () => []);
+  const win = store.state.windows[0]!.id;
+  const asks = [
+    questions.askWidgetData({ id: "meteo", name: "Météo", agent: "Claude" }, win),
+    questions.askWidgetData({ id: "envoi", name: "Envoi", agent: "Claude", kind: "action" }, win),
+    questions.askWidgetData({ id: "plage", name: "Plage", agent: "Claude" }, win),
+  ];
+  const [meteo, envoi, plage] = questions.pending();
+  questions.answer(meteo!.id, "allow", { always: true });
+  // An action's card has no lasting answer: it counts for the conversation.
+  questions.answer(envoi!.id, "allow", { always: true });
+  questions.answer(plage!.id, "deny", { always: true });
+  expect(await Promise.all(asks)).toEqual(["always", true, false]);
+});
+
 it("a card on an agent app window falls when the window closes or goes to another origin (a relaunch on another port)", async () => {
   const store = createStore(initialState());
   let open = [{ folder: "essai", url: "http://localhost:15280/" }];

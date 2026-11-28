@@ -116,6 +116,7 @@ const FIXED: Record<string, { title: string; kind: ToolKind }> = {
   open_workflow: { title: "Ouvre un workflow", kind: "other" },
   harvest_widget: { title: "Met à jour un widget", kind: "fetch" },
   widget_data: { title: "Lit les données d'un widget", kind: "read" },
+  widget_shape: { title: "Lit la forme des données d'un widget", kind: "read" },
   widget_runs: { title: "Lit les exécutions d'un widget", kind: "read" },
   launch_action: { title: "Lance une action", kind: "execute" },
   action_runs: { title: "Lit les exécutions d'une action", kind: "read" },

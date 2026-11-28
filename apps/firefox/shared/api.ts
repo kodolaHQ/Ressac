@@ -315,7 +315,7 @@ export interface ApiRessac {
     /**
      * `o.login`: the saved login chosen on a fill card; `o.remember`: its rows ticked « Retenir ce site » (this window's card only).
      */
-    answer(id: string, decision: Decision, rights?: DevRight[], o?: { login?: number; picks?: (string | null)[]; remember?: number[] }): void;
+    answer(id: string, decision: Decision, rights?: DevRight[], o?: { login?: number; picks?: (string | null)[]; remember?: number[]; always?: boolean }): void;
   };
   onPermissions(callback: (list: PendingRequest[]) => void): () => void;
   /**

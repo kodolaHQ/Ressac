@@ -380,11 +380,14 @@ saved on its own in `workflow.json`. So:
    `harvest_widget(id)` after each change. It returns the id of the `run` written: read it with
    `widget_runs(id, run)` (duration, status, items, output and log of each block)
    to see where it gets stuck. On an error, also read the `log` it returns.
-3. **Privacy**: only ask for the real data of a widget that reads an account
-   (`widget_data`) if you cannot move forward otherwise; work with
-   `example.json` first. For such a widget, `harvest_widget` and `widget_data` first show the user
-   a grant card, valid for the conversation; refused, nothing is run or shown.
-   Same for `widget_runs`: the list only gives `{ id, status }` per run (a
+3. **Privacy**: only ask for a widget's real data (`widget_data`) if you cannot move forward
+   otherwise; work with `example.json` and `widget_shape(id)` first (the shape of the harvested
+   data, with no value). Unless the user ticked « Montrer les données à l'agent » for that widget,
+   `widget_data` shows them a grant card, valid for the conversation (or « Toujours pour ce
+   widget »); refused, nothing is shown. Without a grant, `harvest_widget` returns only the
+   status, no `data` nor `log`; for a widget that reads an account, the card comes before the
+   harvest, and refused, nothing is run.
+   Same for `widget_runs`: without a grant, the list only gives `{ id, status }` per run (a
    partial harvest looks successful there), and asking for the detail shows the user the same grant
    card as `widget_data`; a single grant covers both.
 

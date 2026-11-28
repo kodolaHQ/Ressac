@@ -36,7 +36,7 @@ export type RememberedSite = Pick<FillRemember, "seal" | "profile" | "id">;
  * `rights`: those ticked on a dev tools card; `login`: the saved login chosen on a fill card; `picks`: its choice per row;
  * `remember`: the rows whose « Retenir ce site » is ticked.
  */
-type Reply = (d: Outcome, rights?: DevRight[], login?: number, picks?: (string | null)[], remember?: number[]) => void;
+type Reply = (d: Outcome, rights?: DevRight[], login?: number, picks?: (string | null)[], remember?: number[], always?: boolean) => void;
 /** The scheme of a widget page's address. */
 export const SCHEMA_WIDGET = "ressac-widget";
 
@@ -186,10 +186,10 @@ export class Questions {
   }
 
   /**
-   * The « donnees-widget » card: the agent wants a widget's, an
-   * action's or a site app's data, read with the user's account. False after QUESTION_DELAY_MS or on `signal`.
+   * The « donnees-widget » card: the agent wants a widget's collected data, or an action's or a site app's, read with the
+   * user's account. "always": « Toujours pour ce widget » (a widget's card only). False after QUESTION_DELAY_MS or on `signal`.
    */
-  askWidgetData(o: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" }, windowId: WindowId, signal?: AbortSignal): Promise<boolean> {
+  async askWidgetData(o: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" }, windowId: WindowId, signal?: AbortSignal): Promise<boolean | "always"> {
     const tabId = activeTabOf(this.store.state, windowId)?.id ?? null;
     const fields = { tabId: tabId, windowId: windowId, permissions: ["widget-data" as const], title: o.name, agent: o.agent };
     const target =
@@ -200,7 +200,10 @@ export class Questions {
           : o.kind === "history"
             ? { origin: "ressac://history", history: true }
             : { origin: `${SCHEMA_WIDGET}://${o.id}`, widget: o.id };
-    return waitForResponse((reply) => this.post({ ...fields, ...target }, reply), QUESTION_DELAY_MS, signal);
+    let always = false;
+    const outcome = await waitForOutcome((reply) => this.post({ ...fields, ...target }, (d, _r, _l, _p, _m, a) => ((always = a === true), reply(d))), QUESTION_DELAY_MS, signal);
+    if (outcome !== "allow") return false;
+    return always && o.kind === undefined ? "always" : true;
   }
 
   /**
@@ -250,7 +253,8 @@ export class Questions {
    * `rights`: those ticked on a dev tools card; `o.login`, `o.picks`: the saved login and passport entries chosen on a fill
    * card; `o.remember`: its rows ticked « Retenir ce site », kept only from the card's own window (`o.window`).
    */
-  answer(id: string, d: Decision, o?: { login?: number; picks?: (string | null)[]; remember?: number[]; window?: WindowId }, rights?: DevRight[]): void {
+  /** `o.always`: « Toujours pour ce widget » on a widget's data card. */
+  answer(id: string, d: Decision, o?: { login?: number; picks?: (string | null)[]; remember?: number[]; always?: boolean; window?: WindowId }, rights?: DevRight[]): void {
     const q = this.open.get(id);
     if (!q) return;
     this.open.delete(id);
@@ -261,6 +265,7 @@ export class Questions {
       o?.login === undefined ? undefined : Number(o.login),
       o?.picks && Array.from(o.picks, (p) => (typeof p === "string" ? p : null)),
       o?.remember && o.window === q.request.windowId ? Array.from(o.remember, Number) : undefined,
+      o?.always === true,
     );
     this.changed();
   }
