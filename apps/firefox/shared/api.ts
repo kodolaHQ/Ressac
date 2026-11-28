@@ -4,7 +4,7 @@ import { HINT_IDS } from "./hints";
 import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
 import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
-import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError } from "@ressac/kernel";
+import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError, type OutlookKind } from "@ressac/kernel";
 import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
 import type { AskReply, ChatDraft, ChatModel, ChatSummary, ChatView } from "./chat";
@@ -743,11 +743,14 @@ export interface ConnectionsSettingsApi {
   /** Read once, then kept; `events`: those found over the agenda's 30 days (null when the host did not answer). */
   addCalendar(profile: string, name: string, url: string): Promise<{ id: string; events: number | null } | { error: CalendarError }>;
   removeCalendar(id: string, profile: string): Promise<void>;
-  /** Per readable profile, its Gmail accounts (null: not connected). */
-  state(): Promise<Array<{ id: string; gmail: Array<{ address: string }> | null; signedOut: boolean }>>;
+  /** Per readable profile, its Gmail accounts and Outlook accounts (null: not connected); `signedOut`: Gmail's. */
+  state(): Promise<Array<{ id: string; gmail: Array<{ address: string }> | null; signedOut: boolean; outlook: Array<{ kind: OutlookKind; address: string; signedOut: boolean; changed: boolean }> | null }>>;
   /** « Ajouter mes comptes Gmail »: null when no account was found (signed out, or none). */
   detectGmail(profile: string): Promise<{ gmail: Array<{ address: string }> | null; signedOut: boolean }>;
   forgetGmail(profile: string): Promise<void>;
+  /** « Ajouter mes comptes Outlook »: reads the personal and work addresses; null when neither has an account. */
+  detectOutlook(profile: string): Promise<{ outlook: Array<{ kind: OutlookKind; address: string }> | null }>;
+  forgetOutlook(profile: string, kind: OutlookKind): Promise<void>;
   showOnHome(kind: "agenda" | "mails"): Promise<void>;
 }
 

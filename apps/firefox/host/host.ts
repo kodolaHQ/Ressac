@@ -1426,6 +1426,14 @@ const rpc = createRpc({
       if (typeof p?.profile !== "string") throw new Error(hostSay("host-invalid-params"));
       return harvester().forgetGmail(p.profile);
     },
+    "connections.detectOutlook": (p: { profile?: unknown }) => {
+      if (typeof p?.profile !== "string") throw new Error(hostSay("host-invalid-params"));
+      return harvester().detectOutlook(p.profile);
+    },
+    "connections.forgetOutlook": (p: { profile?: unknown; kind?: unknown }) => {
+      if (typeof p?.profile !== "string" || (p.kind !== "perso" && p.kind !== "pro")) throw new Error(hostSay("host-invalid-params"));
+      return harvester().forgetOutlook(p.profile, p.kind);
+    },
     "connections.showOnHome": (p: { kind?: unknown }) => {
       const added = addConnectionWidget(paths, p?.kind, hostLocale());
       homeChange("connections", added);

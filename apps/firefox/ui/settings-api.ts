@@ -102,6 +102,8 @@ export function createSettingsApi(o: {
         state: () => ask("connections.state", undefined, []),
         detectGmail: (profile) => ask("connections.detectGmail", { profile: String(profile) }, { gmail: null, signedOut: false }),
         forgetGmail: (profile) => ask("connections.forgetGmail", { profile: String(profile) }, undefined),
+        detectOutlook: (profile) => ask("connections.detectOutlook", { profile: String(profile) }, { outlook: null }),
+        forgetOutlook: (profile, kind) => ask("connections.forgetOutlook", { profile: String(profile), kind: kind === "pro" ? "pro" : "perso" }, undefined),
         showOnHome: (kind) => ask("connections.showOnHome", { kind: kind === "mails" ? "mails" : "agenda" }, undefined),
       },
     }),
