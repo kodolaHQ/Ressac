@@ -15,7 +15,7 @@ import type { WindowController } from "../chrome/window/controller";
 // Here, not in shared/api.ts: a value import from there pulls the Node kernel (@ressac/kernel) into the UI bundle.
 export const NO_MASKING: MaskingStatus = { locked: null, lockedAgreement: "one-m", uncovered: false, uncoveredPassport: [], notice: null, passportUnreadable: [] };
 import { forgetWidget, prepareWidget } from "../chrome/window/widget-frame";
-import { readableProfiles, profilesForGrant, openableUrl, tileLinks, LINKED_BUILTINS } from "./home-profiles";
+import { readableProfiles, profilesForGrant, openableUrl, tileLinks, userLinks, LINKED_BUILTINS } from "./home-profiles";
 import { createActionsApi, createRecapsApi, activeSpacePrivate, type ActionsFirefox, type RecapsFirefox } from "./actions-api";
 import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
@@ -102,6 +102,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
   let lastLink = 0;
   /** The links each built-in tile rendered at the last read: it opens those only. */
   let builtinLinks = new Map<string, Set<string>>();
+  /** The links of the user's own data at the last read (home-profiles' userLinks). */
+  let ownLinks = new Set<string>();
   /** States this document makes itself: the host did not start, or stopped. */
   const localStates = new Set<(e: AgentPanelState) => void>();
   /** The widgets whose display this document prepared: the others' substitutions and copies are cleared. */
@@ -295,6 +297,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         const r = structuredClone((await host.request<HomeRead>("home.read", { space: activeSpace() })) ?? { widgets: [], theme: null });
         await serveDisplays(r.widgets, win.store.dataDir, prepares);
         builtinLinks = tileLinks(r.widgets);
+        ownLinks = userLinks(r.widgets);
         return r;
       },
       onChange: (callback) => untilUnload(host.on("home.change", () => callback())),
@@ -311,9 +314,9 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         // swapped in the workspace after the host's check gets no other link out.
         if (!openableUrl(url) || (LINKED_BUILTINS.has(id) && !builtinLinks.get(id)?.has(url))) return console.warn("[ressac] widget link refused:", url);
         lastLink = now;
-        // A built-in tile's link comes from Ressac's own read of the user's data: the user's tab. Another widget's link
-        // was written by the agent: reached by it (the default).
-        win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true, ...(LINKED_BUILTINS.has(id) ? { agentReached: false } : {}) });
+        // A built-in tile's link of the user's own data (Agenda, Mails) is the user's tab; any other link may be the
+        // agent's (a widget it wrote): reached by it (the default).
+        win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true, ...(LINKED_BUILTINS.has(id) && ownLinks.has(url) ? { agentReached: false } : {}) });
       },
       profilesForGrant: async () => profilesForGrant(win.store.state, windowId, (id, args) => format(win.store.state.locale, id, args)),
       grant: async (a) => {

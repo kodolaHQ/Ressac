@@ -74,6 +74,15 @@ function connectionLinks(id: string, data: unknown): string[] {
   return [...events.flatMap((e) => [e?.visio?.url, e?.link]), ...mails.map((m) => m?.link), ...signIn].filter((u): u is string => typeof u === "string");
 }
 
+/**
+ * The links of the user's own data: the shipped Agenda and Mails as the host filled them (a widget in their folder that
+ * is not the shipped one gets no data). Opened from them or from Votre journée, they are the user's tab; every other
+ * link a tile shows came from a widget the agent may have written.
+ */
+export function userLinks(widgets: ShownWidget[]): Set<string> {
+  return new Set(widgets.flatMap((w) => ("error" in w || !w.connections ? [] : connectionLinks(w.id, w.data))));
+}
+
 /** The links each built-in tile rendered, by tile id: such a tile opens those only. Ordinary widgets are absent. */
 export function tileLinks(widgets: ShownWidget[]): Map<string, Set<string>> {
   return new Map(

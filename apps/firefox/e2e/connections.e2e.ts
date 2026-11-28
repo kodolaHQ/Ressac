@@ -242,6 +242,8 @@ async function closeSettings(): Promise<void> {
   await has(tid("journee"), 15_000);
 }
 /** Tabs at `url`, by space (an essential keeps its own). */
+/** The user's tab (agentReached false) for every tab at `url`: a link of the user's own data. */
+const reachedAt = async (url: string) => Object.values((await state(m)).tabs).filter((t) => !t.link && t.url === url).map((t) => t.agentReached);
 const tabsAt = async (url: string) => Object.values((await state(m)).tabs).filter((t) => !t.link && t.url === url).map((t) => t.spaceId);
 const closeTabsAt = async (url: string) => {
   for (const [id, t] of Object.entries((await state(m)).tabs)) if (!t.link && t.url === url) await dispatch(m, { type: "closeTab", id });
@@ -331,6 +333,8 @@ describe("Agenda and Mails in Votre journée", () => {
     expect(await inUi(m, `return doc.querySelector('[data-testid="journee-join"]').textContent.trim();`)).toBe("Rejoindre");
     await click(m, tid("journee-join"));
     await expect.poll(openedUrls, { timeout: 15_000 }).toContain(MEET);
+    // A link of the user's own calendar: the user's tab.
+    expect(await reachedAt(MEET)).toEqual([false]);
   });
 
   it("the YouTube-only event has no Rejoindre", { timeout: 120_000 }, async () => {
@@ -360,6 +364,7 @@ describe("Agenda and Mails in Votre journée", () => {
     expect(await inUi(m, `return [...doc.querySelectorAll('[data-testid="journee-read"]')].map((b) => b.textContent).join("|");`)).not.toContain("Revue du budget");
     await click(m, tid("journee-mail"), { text: "Revue du budget" });
     await expect.poll(openedUrls, { timeout: 15_000 }).toContain(link);
+    expect(await reachedAt(link)).toEqual([false]);
   });
 
   it("switching to the Work space shows Work's calendar, switching back shows Personal's", { timeout: 150_000 }, async () => {

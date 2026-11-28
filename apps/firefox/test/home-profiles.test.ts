@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import type { Space, WindowState, BrowserState, SpaceId, ProfileId } from "../shared/model";
 import { format } from "../shared/i18n";
-import { profileLabel, profilesForGrant, openableUrl } from "../ui/home-profiles";
+import { profileLabel, profilesForGrant, openableUrl, userLinks } from "../ui/home-profiles";
+import type { ShownWidget } from "../shared/api";
 
 const say = (id: string, args?: Record<string, string>) => format("fr", id, args);
 
@@ -76,4 +77,16 @@ test("profileLabel: a profile shared by two spaces lists both; one without a spa
   const s = state([space("e1", "Perso", "perso"), space("e2", "Travail", "perso")], ["perso", "autre"], []);
   expect(profileLabel(s, "perso", say)).toBe("Profil de « Perso, Travail »");
   expect(profileLabel(s, "autre", say)).toBe("Profil « autre »");
+});
+
+test("userLinks: only the links of the host-filled Agenda and Mails, never another widget's", () => {
+  const widgets = [
+    { id: "mails", data: { mails: [{ link: "https://mail.google.com/mail/u/0/#inbox/a" }] }, connections: { profile: "p", empty: false } },
+    { id: "agenda", data: { events: [{ link: "https://calendar.google.com/e", visio: { url: "https://meet.google.com/x" } }] }, connections: { profile: "p", empty: false } },
+    // An agent widget's data, even with a mail-like shape, and the tile's own links: not the user's.
+    { id: "actus-tech", data: { mails: [{ link: "https://code.exemple.invalid/onglets" }] } },
+    { id: "journee", data: null, journee: { links: ["https://code.exemple.invalid/onglets"] } },
+    { id: "x", error: "unreadable" },
+  ] as unknown as ShownWidget[];
+  expect([...userLinks(widgets)].sort()).toEqual(["https://calendar.google.com/e", "https://mail.google.com/mail/u/0/#inbox/a", "https://meet.google.com/x"]);
 });

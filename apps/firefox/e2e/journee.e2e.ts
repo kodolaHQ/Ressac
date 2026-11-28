@@ -264,8 +264,8 @@ describe("Votre journée, with seven widgets", () => {
     // The forged call ran before the real click's tab was opened: it would be there by now.
     expect(await openedUrls()).not.toContain(forged);
     const [tab, opened] = Object.entries((await state(m)).tabs).find(([, o]) => o.url === "https://code.exemple.invalid/onglets")!;
-    // The user clicked a link of Ressac's own read: the user's tab, its visit and text counted as theirs.
-    expect(opened.agentReached).toBe(false);
+    // « Actus tech » is a widget the agent may have written: its link stays the agent's (only Agenda and Mails links are the user's, connections.e2e).
+    expect(opened.agentReached).toBe(true);
     await dispatch(m, { type: "closeTab", id: tab });
     await waitUi(m, `return !!doc.querySelector('[data-testid="journee"]');`, [], 15_000);
   });
