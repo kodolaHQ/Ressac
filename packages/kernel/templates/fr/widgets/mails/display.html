@@ -9,22 +9,23 @@
   html, body { height: 100%; }
   body { padding: 10px 12px; overflow: auto; }
   #root { display: flex; flex-direction: column; gap: 20px; }
-  #root > .accounts { display: flex; flex-direction: column; gap: 20px; }
-  #root > .accounts.r-cols { display: grid; }
-  /* The kit's items are links; here they are buttons (ressacOpen), without a button's own look. */
-  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
-  .mail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .from { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .subject, .excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .excerpt { color: var(--r-muted); font-size: 13px; }
-  .account { text-transform: none; letter-spacing: 0; }
-  .others { color: var(--r-faint); font-size: 12px; }
+  .notices { display: flex; flex-direction: column; gap: 6px; }
   .notice { color: var(--r-warn); font-size: 13px; }
   .r-button { align-self: start; }
+  .mail { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; padding: 10px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--r-rain); align-self: center; }
+  .from { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail time { color: var(--r-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .subject, .excerpt { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .excerpt { color: var(--r-muted); font-size: 13px; }
+  .others { color: var(--r-faint); font-size: 12px; }
   .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
-  body.narrow #root, body.narrow #root > .accounts { gap: 8px; }
+  body.narrow #root { gap: 10px; }
+  /* A small card: the label already carries the count. */
+  body.narrow .r-figures { gap: 2px 12px; }
+  body.narrow .r-fig b { display: none; }
   body.narrow .excerpt, body.narrow #title { display: none; }
-  body.narrow .r-item { padding-block: 7px; }
+  body.narrow .mail { padding-block: 7px; }
 </style>
 </head>
 <body class="narrow">
@@ -41,11 +42,21 @@
     outlook: { perso: "Outlook (perso)", pro: "Outlook (pro)" },
     none: "Aucun mail non lu.",
     signIn: "Se connecter",
+    today: "Aujourd'hui",
+    yesterday: "Hier",
+    unreadDot: "non lu",
     unread: (n) => (n === 1 ? "1 non lu" : `${n} non lus`),
   };
   const post = (m) => parent.postMessage(m, "*");
   const openLink = (url) => (window.ressacOpen ? window.ressacOpen(url) : post({ type: "open", url }));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
+  const pad = (n) => String(n).padStart(2, "0");
+  const hour = (d) => `${d.getHours()}h${pad(d.getMinutes())}`;
+  function dayLabel(d) {
+    const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const ago = Math.round((start(new Date()) - start(d)) / 86400000);
+    return ago === 0 ? T.today : ago === 1 ? T.yesterday : d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  }
   const https = (u) => { try { return new URL(u).protocol === "https:"; } catch { return false; } };
   function render(m) {
     const top = document.getElementById("root");
@@ -84,32 +95,54 @@
     if (!mails.length && !accounts.length) { if (!data.gmailFailed) root.append(el("p", "r-sub", T.none)); return; }
     const unread = Number(data.unread) || 0;
     if (large && unread) { const title = el("h1", "r-title", T.title(unread)); title.id = "title"; top.prepend(title); }
-    const columns = el("div", large && accounts.length > 1 ? "accounts r-cols" : "accounts");
-    top.append(columns);
+    // One figure per account, then its notices (signed out, changed, not answering) with their sign-in button.
+    const figures = el("div", "r-figures");
+    const notices = el("div", "notices");
+    top.append(figures, notices);
+    root = notices;
+    const service = new Map();
     for (const a of accounts) {
-      root = el("div", "r-section");
-      columns.append(root);
       const outlook = a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro");
       const part = outlook ? a.kind : "gmail";
       const provider = outlook ? "Outlook" : "Gmail";
-      root.append(el("span", "r-label account", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(Number(a.unread) || 0)}`));
-      if (a.signedOut) { root.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
-      else if (a.changed) root.append(el("div", "notice", T.changed));
-      else if (a.stale) root.append(el("div", "notice", T.stale(provider)));
-      const list = el("div", "r-list");
+      const n = Number(a.unread) || 0;
+      const fig = el("div", "r-fig");
+      fig.append(el("b", "", n), el("span", "", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(n)}`));
+      figures.append(fig);
+      if (a.signedOut) { notices.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
+      else if (a.changed) notices.append(el("div", "notice", T.changed));
+      else if (a.stale) notices.append(el("div", "notice", T.stale(provider)));
       // A mail's account: an Outlook kind's, or a Gmail address (Gmail's mails carry no kind).
-      for (const x of mails.filter((x) => (outlook ? x.kind === a.kind : !x.kind && x.account === a.address))) {
-        const item = el(https(x.link) ? "button" : "div", "r-item mail");
-        if (https(x.link)) { item.type = "button"; item.addEventListener("click", () => openLink(x.link)); }
-        if (x.from) item.append(el("span", "from", x.from));
-        item.append(el("span", "subject", x.subject || "—"));
-        if (x.excerpt) item.append(el("span", "excerpt", x.excerpt));
-        list.append(item);
-      }
-      root.append(list);
-      // Outlook's own « Autres » banner figure, shown as Outlook shows it (« 99+ »).
-      if (outlook && a.others != null && a.others !== "") root.append(el("div", "others", T.others(a.others)));
+      for (const x of mails.filter((x) => (outlook ? x.kind === a.kind : !x.kind && x.account === a.address))) service.set(x, provider);
     }
+    if (!notices.childElementCount) notices.remove();
+    // The accounts' mails, newest first, one section per day.
+    const shown = [...service.keys()].sort((x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0));
+    const days = el("div", large ? "r-cols" : "r-section");
+    let list = null, current = null;
+    for (const x of shown) {
+      const d = new Date(x.date);
+      const day = isNaN(d) ? "" : dayLabel(d);
+      if (list === null || day !== current) {
+        current = day;
+        const section = el("div", "r-section");
+        if (day) section.append(el("span", "r-label", day));
+        list = el("div", "r-list");
+        section.append(list);
+        days.append(section);
+      }
+      const item = el(https(x.link) ? "button" : "div", "r-item mail");
+      if (https(x.link)) { item.type = "button"; item.addEventListener("click", () => openLink(x.link)); }
+      const dot = el("span", "dot");
+      dot.setAttribute("aria-label", T.unreadDot);
+      item.append(dot, el("span", "from", x.from || "—"), el("time", "", isNaN(d) ? "" : hour(d)));
+      item.append(el("span", "subject", x.subject || "—"), el("span", "excerpt", x.excerpt ? `${x.excerpt} · ${service.get(x)}` : service.get(x)));
+      list.append(item);
+    }
+    if (shown.length) top.append(days);
+    // Outlook's own « Autres » banner figure, shown as Outlook shows it (« 99+ »).
+    for (const a of accounts)
+      if (a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro") && a.others != null && a.others !== "") top.append(el("div", "others", T.others(a.others)));
   }
   // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.
   addEventListener("message", (e) => { if (e.data && e.data.type === "widget") render(e.data); });
