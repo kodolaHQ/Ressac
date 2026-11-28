@@ -2,11 +2,13 @@
   import type { ShownWidget } from "../shared/api";
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
+  import { fade } from "svelte/transition";
   import { aiOn, api } from "./state.svelte";
   import AiAsleep from "./components/AiAsleep.svelte";
   import { t } from "./i18n.svelte";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
   import HomeWidget from "./HomeWidget.svelte";
+  import Icon from "./components/Icon.svelte";
   import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes } from "./free-grid";
   import { variablesTheme } from "./theme";
 
@@ -90,6 +92,14 @@
   let grantFor = $state<Extract<ShownWidget, { account: string[] }> | null>(null);
   const name = (w: ShownWidget) => ("name" in w ? w.name : w.id);
 
+  /** « Ajouter Votre journée » is offered while the home has no tile (its folder, even unreadable, counts). */
+  const tileLess = $derived(!widgets.some((w) => w.id === "journee"));
+  let homeMenu = $state(false);
+  function addJournee() {
+    homeMenu = false;
+    api.home.journee.add();
+  }
+
   // Drag and resize: a live free preview, then the layout sent on release.
   let widthPx = $state(0);
   let gesture: { id: string; mode: "move" | "resize"; x0: number; y0: number; start: FreePlacement[]; p0: FreePlacement; sizes: { min: { w: number; h: number }; max: { w: number; h: number } } } | null =
@@ -159,6 +169,18 @@
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
   {:else if widgets.length}
+    {#if tileLess}
+      <div class="toolbar">
+        <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
+          <Icon name="options" size={14} />
+        </button>
+        {#if homeMenu}
+          <div class="list" role="menu" out:fade={{ duration: 150 }}>
+            <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+          </div>
+        {/if}
+      </div>
+    {/if}
     <div class="grid" class:gesture={inGesture} bind:clientWidth={widthPx} style:height="{height}px">
       {#each widgets as widget (widget.id)}
         {@const p = placements.get(widget.id) ?? widget.placement}
@@ -171,6 +193,7 @@
         >
           <HomeWidget
             {widget}
+            {widgets}
             placement={p}
             gesture={inGesture}
             warning={warnings[widget.id] ?? null}
@@ -212,7 +235,10 @@
       {/each}
     </div>
   {:else if onLoaded}
-    <p class="empty" data-testid="home-empty">{t("home-empty")}</p>
+    <div class="empty" data-testid="home-empty">
+      <p>{t("home-empty")}</p>
+      <button data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+    </div>
   {/if}
 </section>
 
@@ -297,7 +323,17 @@
   .guide { position: absolute; z-index: 4; pointer-events: none; background: var(--home-accent); opacity: 0.6; }
   .guide-x { top: 0; bottom: 0; width: 1px; }
   .guide-y { left: 0; right: 0; height: 1px; }
-  .empty { margin: 24px 0; text-align: center; font-size: 13px; color: var(--home-text-muted); }
+  .empty { margin: 24px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 13px; color: var(--home-text-muted); }
+  .empty p { margin: 0; }
+  .empty button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
+  .empty button:hover { background: var(--bg-active); }
+  .empty button:active { transform: scale(0.97); }
+  .toolbar { position: relative; display: flex; justify-content: flex-end; padding: 0 calc(var(--home-spacing) / 2) 4px; }
+  .toolbar .menu { all: unset; width: 22px; height: 22px; display: grid; place-content: center; border-radius: 4px; color: var(--home-text-muted); cursor: pointer; }
+  .toolbar .menu:hover { background: var(--bg-hover); }
+  .toolbar .list { position: absolute; right: calc(var(--home-spacing) / 2); top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
+  .toolbar .list button { all: unset; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--home-text); cursor: pointer; }
+  .toolbar .list button:hover { background: var(--bg-hover); }
   .veil { position: fixed; inset: 0; display: grid; place-content: center; background: var(--veil); backdrop-filter: blur(6px); z-index: 10; }
   .confirmation { max-width: 420px; padding: 18px 20px; border-radius: 16px; background: var(--glass-dense); border: 1px solid var(--glass-edge); box-shadow: var(--modal-shadow); color: var(--text); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
   .confirmation p { margin: 0 0 14px; }

@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { curveShape, hourLabel, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+
+// The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
+const day = "2026-11-28";
+const at = (hm: string, d = day) => new Date(`${d}T${hm}:00`).toISOString();
+const moment = (start: string, o: Partial<JourneeMoment> = {}): JourneeMoment => ({ start, allDay: false, title: "x", source: "a", lane: 0, ...o });
+
+describe("the line from 06:00 to midnight", () => {
+  it("places a time by its share of 06:00–24:00; before 06:00 or the day before pins at the start, after at the end", () => {
+    expect(linePos(at("06:00"), day)).toBe(0);
+    expect(linePos(at("15:00"), day)).toBe(50);
+    expect(linePos(at("04:30"), day)).toBe(0);
+    expect(linePos(at("22:00", "2026-11-27"), day)).toBe(0);
+    expect(linePos(at("01:00", "2026-11-29"), day)).toBe(100);
+  });
+
+  it("gives each item a row where neither its bar nor its label overlaps; a span blocks its row to its end", () => {
+    const p = placeMoments(
+      [moment(at("08:00"), { end: at("10:00") }), moment(at("09:00")), moment(at("14:30")), moment(at("15:00")), moment(at("21:00"))],
+      day,
+    );
+    expect(p.map((x) => x.row)).toEqual([0, 1, 0, 1, 0]);
+    expect(p[0]!.width).toBeCloseTo((2 / 18) * 100);
+    // The last label near the end slides left to stay inside.
+    for (const x of p) expect(x.labelLeft + x.room).toBeLessThanOrEqual(100.0001);
+  });
+
+  it("keeps a moment from before 06:00 at the start, and leaves all-day moments for the row above", () => {
+    const p = placeMoments([moment(at("05:00")), moment(day, { allDay: true })], day);
+    expect(p).toHaveLength(1);
+    expect(p[0]!.left).toBe(0);
+  });
+
+  it("draws the curve inside its box, with the highest value's place", () => {
+    const s = curveShape([{ at: at("06:00"), value: 8 }, { at: at("15:00"), value: 14 }, { at: at("23:00"), value: 9 }], day)!;
+    expect(s.line.split(" ")[1]).toBe("500.0,10.0");
+    expect(s.top).toEqual({ x: 50, value: 14 });
+    expect(curveShape([{ at: at("08:00"), value: 1 }], day)).toBeNull();
+  });
+});
+
+describe("labels", () => {
+  it("writes French hours as 8h and 14h30, spans with a dash, all-day as none", () => {
+    expect(hourLabel(at("08:00"), "fr")).toBe("8h");
+    expect(hourLabel(at("14:30"), "fr")).toBe("14h30");
+    expect(momentTime({ start: at("08:00"), end: at("10:00"), allDay: false }, "fr")).toBe("8h–10h");
+    expect(momentTime({ start: day, allDay: true }, "fr")).toBeNull();
+  });
+
+  it("splits the title at its first comma, the tone colours the second clause", () => {
+    expect(splitTitle("Ça mord à Arcachon, entre 8h et 10h.")).toEqual(["Ça mord à Arcachon,", " entre 8h et 10h."]);
+    expect(splitTitle("Pluie toute la journée.")).toEqual(["Pluie toute la journée.", ""]);
+  });
+
+  it("offers as « Toujours en titre » the widgets with a verdict this period, and the pinned one", () => {
+    const j = { period: "today", title: { text: "t", ton: "bon", source: "a" }, summary: [{ text: "s", source: "b" }], days: [] } as unknown as JourneeView;
+    expect(pinChoices(j, undefined)).toEqual(["a", "b"]);
+    expect(pinChoices(j, "c")).toEqual(["a", "b", "c"]);
+    const week = { period: "week", title: { text: "Votre semaine", ton: "neutre", source: "" }, summary: [], days: [{ verdict: { source: "d" } }, {}] } as unknown as JourneeView;
+    expect(pinChoices(week, undefined)).toEqual(["d"]);
+  });
+});

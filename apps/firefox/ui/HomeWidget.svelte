@@ -3,14 +3,17 @@
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import { fade } from "svelte/transition";
   import WidgetFrame from "./WidgetFrame.svelte";
+  import Journee from "./journee/Journee.svelte";
   import Icon from "./components/Icon.svelte";
   import { nextRun } from "./components/next";
-  import { appState, labOn } from "./state.svelte";
+  import { api, appState, labOn } from "./state.svelte";
   import { t } from "./i18n.svelte";
   import { freeUnits } from "./free-grid";
+  import { pinChoices } from "./journee/view";
 
   let {
     widget,
+    widgets,
     placement,
     gesture,
     warning,
@@ -23,6 +26,8 @@
     viewWorkflow: seeWorkflow,
   }: {
     widget: ShownWidget;
+    /** Every widget of the home: « Votre journée » opens its sources' details and names them. */
+    widgets: ShownWidget[];
     /** The place shown (the preview's during a drag). */
     placement: FreePlacement;
     /** A drag or resize is under way on the grid: the frame does not capture the mouse. */
@@ -43,6 +48,14 @@
     iso ? new Date(iso).toLocaleString(appState.value?.locale ?? "fr", { dateStyle: "short", timeStyle: "short" }) : t("home-widget-unknown-date");
 
   let menuOpen = $state(false);
+
+  /** The built-in « Votre journée » tile's model; null for any other widget. */
+  const journee = $derived("journee" in widget && widget.journee ? widget.journee : null);
+  const pinned = $derived("error" in widget ? undefined : widget.state.pinned);
+  const nameOf = (id: string) => {
+    const w = widgets.find((x) => x.id === id);
+    return w && "name" in w ? w.name : id;
+  };
 
   /** Re-read every minute: « prochaine : … » goes from today to tomorrow without waiting for a widget change. */
   let now = $state(new Date());
@@ -73,14 +86,14 @@
   }
 </script>
 
-<article class="widget" class:gesture={gesture} data-testid="widget-{widget.id}">
+<article class="widget" class:gesture={gesture} class:tile={!!journee} data-testid="widget-{widget.id}">
   <!-- The header is the drag handle: the widget's frame swallows the mouse events. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header onpointerdown={handle}>
     {#if "error" in widget}
       <p class="unreadable">{t("home-widget-unreadable", { id: widget.id, error: widget.error })}</p>
     {:else}
-      <h2 data-testid="widget-title">{widget.name}</h2>
+      <h2 data-testid="widget-title">{journee ? t("home-journee-back") : widget.name}</h2>
       {#if widget.state.status === "running"}
         {#if widget.state.progress}
           <span class="badge" data-testid="progress">{t("home-widget-progress", { done: String(widget.state.progress.done), total: String(widget.state.progress.total) })}</span>
@@ -95,6 +108,8 @@
         <span class="badge failure">{t("home-widget-workshop-stopped")}</span>
       {:else if widget.state.status === "lab-required"}
         <span class="badge muted lab" data-testid="lab-required" out:fade={{ duration: 150 }}>{t("home-widget-lab-required")}</span>
+      {:else if widget.resumeError}
+        <span class="badge muted" title={widget.resumeError} data-testid="resume-error">{t("home-widget-resume-error", { error: widget.resumeError })}</span>
       {:else if widget.state.warning}
         <span class="badge failure" data-testid="widget-warning">{widget.state.warning}</span>
       {:else if next}
@@ -107,8 +122,23 @@
       </button>
       {#if menuOpen}
         <div class="list" role="menu">
-          {#if !("error" in widget)}
+          {#if journee}
+            <span class="group" id="journee-pin-label">{t("home-journee-pin")}</span>
+            <div role="group" aria-labelledby="journee-pin-label">
+              {#each pinChoices(journee, pinned) as source (source)}
+                <button role="menuitemradio" aria-checked={pinned === source} onclick={() => ((menuOpen = false), api.home.journee.pin(widget.id, source))}
+                  ><span class="check" aria-hidden="true">{pinned === source ? "✓" : ""}</span>{nameOf(source)}</button
+                >
+              {/each}
+              <button role="menuitemradio" aria-checked={!pinned} onclick={() => ((menuOpen = false), api.home.journee.pin(widget.id, null))}
+                ><span class="check" aria-hidden="true">{pinned ? "" : "✓"}</span>{t("home-journee-pin-none")}</button
+              >
+            </div>
+          {:else if !("error" in widget)}
             <button role="menuitem" onclick={() => ((menuOpen = false), harvest())}>{t("home-widget-update-now")}</button>
+            <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
+              ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
+            >
             <!-- The workflow builder is the lab's. -->
             {#if widget.hasHarvest && labOn()}
               <button role="menuitem" onclick={() => ((menuOpen = false), seeWorkflow())}>{t("home-widget-workflow")}</button>
@@ -119,7 +149,9 @@
       {/if}
     </div>
   </header>
-  {#if !("error" in widget)}
+  {#if journee}
+    <Journee id={widget.id} {journee} {widgets} {size} />
+  {:else if !("error" in widget)}
     {#if widget.state.status === "grant-required" && !denied}
       <div class="banner" data-testid="grant-banner">
         <span
@@ -165,6 +197,11 @@
     overflow: hidden;
     color: var(--home-text);
   }
+  /* « Votre journée » is glass on the aura, drawn by Ressac: no sheet, no card inside it. */
+  .widget.tile { background: var(--glass); backdrop-filter: blur(24px); }
+  .list .group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--home-text-muted); }
+  .list [role="group"] { display: flex; flex-direction: column; }
+  .check { display: inline-block; width: 16px; }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: grab; user-select: none; min-height: 20px; }
   h2 { margin: 0; font: 650 14px/1.2 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .badge { font-size: 11px; color: var(--home-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

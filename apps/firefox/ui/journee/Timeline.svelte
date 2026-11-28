@@ -1,0 +1,138 @@
+<script lang="ts">
+  import { t } from "../i18n.svelte";
+  import { curveShape, linePos, momentTime, placeMoments, type JourneeMoment, type JourneeView } from "./view";
+
+  /** The day's line from 06:00 to midnight: the curve, « Maintenant », spans and points; a list when the tile is narrow. */
+  let {
+    moments,
+    curve,
+    day,
+    now,
+    narrow,
+    locale,
+    nameOf,
+    open,
+  }: {
+    moments: JourneeMoment[];
+    curve: JourneeView["curve"];
+    day: string;
+    /** Today only: where « Maintenant » goes. */
+    now: Date | null;
+    narrow: boolean;
+    locale: string;
+    nameOf: (source: string) => string;
+    open: (source: string, day: string) => void;
+  } = $props();
+
+  const placed = $derived(placeMoments(moments, day));
+  const allDay = $derived(moments.filter((m) => m.allDay));
+  const rows = $derived(Math.max(1, ...placed.map((p) => p.row + 1)));
+  const shape = $derived(curve ? curveShape(curve.points, day) : null);
+  const nowPos = $derived(now ? linePos(now, day) : null);
+  // The list's « Maintenant » goes before the first moment still to start.
+  const nowIndex = $derived(now ? moments.findIndex((m) => !m.allDay && new Date(m.start) >= now) : -1);
+  const HOURS = ["6h", "9h", "12h", "15h", "18h", "21h"];
+  const hours = $derived(locale.startsWith("fr") ? HOURS : ["6", "9", "12", "15", "18", "21"]);
+  const tone = (m: JourneeMoment) => `tone-${m.ton ?? "neutre"}`;
+  const label = (m: JourneeMoment) => [momentTime(m, locale) ?? t("home-journee-all-day"), nameOf(m.source)].join(" · ");
+</script>
+
+{#snippet item(m: JourneeMoment)}
+  <span class="when">{label(m)}</span>
+  <span class="what">{m.title}</span>
+  {#if m.subtitle}<span class="sub">{m.subtitle}</span>{/if}
+{/snippet}
+
+{#snippet sparkline(height: number)}
+  {#if shape && curve}
+    <div class="curve" style:height="{height}px">
+      <svg aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">
+        <polygon class="area" points={shape.area} />
+        <polyline class="stroke" points={shape.line} />
+      </svg>
+      <span class="top" style:left="{Math.min(shape.top.x, 94)}%">{shape.top.value}{curve.unit ?? ""}</span>
+    </div>
+  {/if}
+{/snippet}
+
+{#if narrow}
+  {@render sparkline(48)}
+  <ol class="list" data-testid="journee-list">
+    {#each moments as m, i (i)}
+      {#if i === nowIndex}<li class="now-row" aria-hidden="true">{t("home-journee-now")}</li>{/if}
+      <li>
+        <button class="go {tone(m)}" data-testid="journee-moment" onclick={() => open(m.source, day)}>{@render item(m)}</button>
+      </li>
+    {/each}
+  </ol>
+{:else}
+  {#if allDay.length}
+    <div class="all-day">
+      {#each allDay as m, i (i)}
+        <button class="go {tone(m)}" data-testid="journee-moment" onclick={() => open(m.source, day)}>{@render item(m)}</button>
+      {/each}
+    </div>
+  {/if}
+  <div class="line" style:--rows={rows} data-testid="journee-timeline">
+    {@render sparkline(100)}
+    <div class="axis" aria-hidden="true"></div>
+    {#if nowPos !== null}
+      <div class="now" style:left="{nowPos}%" aria-hidden="true"><span>{t("home-journee-now")}</span></div>
+    {/if}
+    {#each placed as p, i (i)}
+      <span
+        class="mark {tone(p.m)}"
+        class:span={p.width > 0}
+        aria-hidden="true"
+        style:left="{p.left}%"
+        style:width={p.width > 0 ? `${p.width}%` : null}
+        style:top="calc(var(--axis) + {p.row} * var(--row) - 6px)"
+      ></span>
+      <button
+        class="go label {tone(p.m)}"
+        data-testid="journee-moment"
+        style:left="{p.labelLeft}%"
+        style:width="{p.room}%"
+        style:top="calc(var(--axis) + {p.row} * var(--row) + 12px)"
+        onclick={() => open(p.m.source, day)}>{@render item(p.m)}</button
+      >
+    {/each}
+    <div class="hours" aria-hidden="true">
+      {#each hours as h (h)}<span>{h}</span>{/each}<span>{t("home-journee-midnight")}</span>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .tone-bon { --tone: var(--running); }
+  .tone-mauvais { --tone: var(--in-error); }
+  .tone-neutre { --tone: var(--home-text-muted); }
+  .go { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 10px; cursor: pointer; min-width: 0; transition: background var(--tap); }
+  .go:hover { background: var(--bg-hover); }
+  .go:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
+  .when { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tone); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tone-neutre .when { color: var(--home-text-muted); }
+  .what { font: 500 17px/1.15 var(--font-display); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .sub { color: var(--home-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .curve { position: relative; }
+  .curve svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .area { fill: color-mix(in srgb, var(--home-accent) 18%, transparent); }
+  .stroke { fill: none; stroke: var(--home-accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .top { position: absolute; top: -4px; font: 400 15px/1 var(--font-display); }
+
+  .all-day { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .line { --axis: 124px; --row: 92px; position: relative; height: calc(var(--axis) + var(--rows) * var(--row) + 8px); }
+  .line .curve { position: absolute; left: 0; right: 0; top: 0; }
+  .axis { position: absolute; left: 0; right: 0; top: var(--axis); height: 1px; background: var(--home-border); }
+  .now { position: absolute; top: calc(var(--axis) - 26px); bottom: 22px; width: 2px; border-radius: 2px; background: var(--home-text); }
+  .now span { position: absolute; left: 8px; top: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  .mark { position: absolute; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 3px solid var(--tone); box-sizing: border-box; }
+  .mark.span { margin-left: 0; height: 12px; border: 0; border-radius: 6px; background: var(--tone); min-width: 12px; }
+  .label { position: absolute; margin-left: -8px; }
+  .hours { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--home-text-muted); font-size: 11px; }
+
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .list .go { border-left: 3px solid var(--tone); border-radius: 0 10px 10px 0; padding-left: 10px; }
+  .now-row { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; padding: 4px 0; border-top: 2px solid var(--home-text); }
+</style>

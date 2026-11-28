@@ -353,6 +353,7 @@ saved on its own in `workflow.json`. So:
 ### Display
 
 - The widget receives through `message`: `{ type: "widget", data, size: { w, h }, px: { width, height }, state: { status, lastUpdate } }`.
+  Opened from « Votre journée », it also receives `day` (`YYYY-MM-DD`), the clicked item's day: show that day if you can, otherwise ignore it.
   It redraws at each message; adapt it to `size` and `px` (the same widget can be
   small or large). Without data, show a readable empty state. Do not compare `e.source` to `parent`:
   under Firefox, a sandboxed `resource://` frame does not see its parent and would ignore every message.

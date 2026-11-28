@@ -1,0 +1,247 @@
+<script lang="ts">
+  import type { ShownWidget } from "../../shared/api";
+  import { fade } from "svelte/transition";
+  import { tick } from "svelte";
+  import { api, appState } from "../state.svelte";
+  import { t } from "../i18n.svelte";
+  import Timeline from "./Timeline.svelte";
+  import Week from "./Week.svelte";
+  import JourneeDetail from "./JourneeDetail.svelte";
+  import { localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
+
+  /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
+  let { id, journee: j, widgets, size }: { id: string; journee: JourneeView; widgets: ShownWidget[]; size: { w: number; h: number } } = $props();
+
+  /** Below it, the line of hours becomes a list and the columns stack. */
+  const NARROW_PX = 720;
+  const PERIODS = ["today", "tomorrow", "week"] as const;
+  const PERIOD_LABEL = { today: "home-journee-today", tomorrow: "home-journee-tomorrow", week: "home-journee-week" } as const;
+
+  const locale = $derived(appState.value?.locale ?? "fr");
+  let width = $state(0);
+  const narrow = $derived(width > 0 && width < NARROW_PX);
+
+  let now = $state(new Date());
+  $effect(() => {
+    const timer = setInterval(() => (now = new Date()), 60_000);
+    return () => clearInterval(timer);
+  });
+  // « Maintenant » only on today's line, and only when the host's day is this clock's.
+  const nowOnLine = $derived(j.period === "today" && localDay(now) === j.range.from ? now : null);
+
+  const byId = $derived(new Map(widgets.flatMap((w) => ("name" in w ? [[w.id, w] as const] : []))));
+  const nameOf = (source: string) => byId.get(source)?.name ?? source;
+
+  /** The open detail: the source widget and the clicked item's day. Gone if the widget left the home. */
+  let opened = $state<{ source: string; day: string } | null>(null);
+  const detail = $derived(opened ? byId.get(opened.source) : undefined);
+  let opener: HTMLElement | null = null;
+  function open(source: string, day: string) {
+    if (!byId.has(source)) return;
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    opened = { source, day };
+  }
+  async function back() {
+    opened = null;
+    await tick();
+    if (opener?.isConnected) opener.focus();
+  }
+  /** An article: through the home's real-click guard, and only a link this model rendered (checked in the chrome). */
+  function link(url: string) {
+    api.home.gesture(id);
+    api.home.open(url, id);
+  }
+
+  let tabs = $state<HTMLButtonElement[]>([]);
+  function choose(p: (typeof PERIODS)[number]) {
+    if (p !== j.period) api.home.journee.period(id, p);
+  }
+  function onTabKey(e: KeyboardEvent, i: number) {
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: PERIODS.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const k = (to + PERIODS.length) % PERIODS.length;
+    tabs[k]?.focus();
+    choose(PERIODS[k]!);
+  }
+
+  const figuresText = $derived(j.figures.map((f) => `${f.value}${f.unit ?? ""} ${f.label}`.trim()).join(" · "));
+  const range = $derived(rangeLabel(j, locale));
+  const noon = (day: string) => new Date(`${day}T12:00:00`);
+  const shift = (day: string, n: number) => localDay(new Date(noon(day).getTime() + n * 86_400_000));
+  // The host's today (its clock decides the period): « Aujourd'hui » and « Semaine » start on it.
+  const today = $derived(j.period === "tomorrow" ? shift(j.range.from, -1) : j.range.from);
+  const tomorrow = $derived(shift(today, 1));
+  const later = (day: string) => (day === tomorrow ? t("home-journee-tomorrow") : noon(day).toLocaleDateString(locale, { day: "numeric", month: "short" }));
+  const bestDayWord = (day: string) =>
+    day === today ? t("home-journee-today-lower") : day === tomorrow ? t("home-journee-tomorrow-lower") : noon(day).toLocaleDateString(locale, { weekday: "long" });
+  const host = (url: string) => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  };
+</script>
+
+<svelte:window onkeydown={(e) => e.key === "Escape" && opened && (e.preventDefault(), void back())} />
+
+<div class="tile" bind:clientWidth={width} class:narrow data-testid="journee">
+  {#if j.empty}
+    <p class="hint" data-testid="journee-empty">{t("home-journee-empty")}</p>
+  {:else}
+    <div class="stage">
+      {#if detail && opened}
+        <div class="layer slide" out:fade={{ duration: 150 }}>
+          <JourneeDetail source={detail} day={opened.day} {size} {locale} {back} />
+        </div>
+      {:else}
+        <div class="layer rise" out:fade={{ duration: 150 }}>
+          <div class="bar">
+            <div class="tabs" role="tablist" aria-label={t("home-journee-periods")}>
+              {#each PERIODS as p, i (p)}
+                <button
+                  role="tab"
+                  id="journee-tab-{p}"
+                  aria-selected={j.period === p}
+                  aria-controls="journee-panel"
+                  tabindex={j.period === p ? 0 : -1}
+                  data-testid="journee-tab-{p}"
+                  bind:this={tabs[i]}
+                  onclick={() => choose(p)}
+                  onkeydown={(e) => onTabKey(e, i)}>{t(PERIOD_LABEL[p])}</button
+                >
+              {/each}
+            </div>
+            <span class="range">{j.period === "week" ? t("home-journee-range", { from: range[0], to: range[1] }) : range[0]}</span>
+          </div>
+          <div class="stage">
+            {#key j.period}
+              <div class="layer period" id="journee-panel" role="tabpanel" aria-labelledby="journee-tab-{j.period}" out:fade={{ duration: 150 }}>
+                {@render body()}
+              </div>
+            {/key}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+{#snippet body()}
+  {#if j.period === "week"}
+    <h2 class="title" data-testid="journee-title">
+      {t("home-journee-week-title")}
+      {#if j.bestDay}
+        {@const b = j.bestDay}
+        <button class="go inline tone-bon" onclick={() => open(b.source, b.day)}
+          >{t("home-journee-best-day", { name: b.name.toLocaleLowerCase(locale), day: bestDayWord(b.day) })}</button
+        >
+      {/if}
+    </h2>
+  {:else}
+    <div class="head">
+      {#if j.title}
+        {@const title = j.title}
+        {@const [first, second] = splitTitle(title.text)}
+        <h2 class="title" data-testid="journee-title">
+          <button class="go inline" onclick={() => open(title.source, j.range.from)}>{first}<span class="tone-{title.ton}">{second}</span></button>
+        </h2>
+      {:else if figuresText}
+        <h2 class="title" data-testid="journee-title">{figuresText}</h2>
+      {/if}
+      {#if (j.title && figuresText) || j.summary.length}
+        <p class="summary">
+          {#if j.title && figuresText}<span class="figures">{figuresText}.</span>{/if}
+          {#each j.summary as s, i (i)}
+            <button class="go inline" onclick={() => open(s.source, j.range.from)}>{s.text}</button>{" "}
+          {/each}
+        </p>
+      {/if}
+    </div>
+  {/if}
+
+  {#if j.quiet}
+    <p class="hint" data-testid="journee-quiet">{t("home-journee-quiet")}</p>
+  {:else if j.period === "week"}
+    <Week days={j.days} {narrow} {locale} {nameOf} {open} {link} />
+  {:else if j.moments.length || j.curve}
+    <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} />
+  {/if}
+
+  {#if j.reads.length || j.later.length || j.notes.length}
+    <div class="bottom">
+      {#if j.reads.length}
+        <section aria-label={t("home-journee-reads")}>
+          <h3>{t("home-journee-reads")}</h3>
+          <div class="reads">
+            {#each j.reads as r, i (i)}
+              <button class="go read" class:lead={i === 0} data-testid="journee-read" onclick={() => link(r.link)}>
+                <span class="what">{r.title}</span><span class="from">{host(r.link) || nameOf(r.source)}</span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+      {#if j.later.length || j.notes.length}
+        <section aria-label={t("home-journee-later")}>
+          <h3>{t("home-journee-later")}</h3>
+          {#each j.notes as n, i (i)}
+            <button class="go note" data-testid="journee-later" onclick={() => (n.link ? link(n.link) : open(n.source, j.range.from))}>{n.text}</button>
+          {/each}
+          {#each j.later as l, i (i)}
+            <button class="go note" data-testid="journee-later" onclick={() => (l.link ? link(l.link) : open(l.source, l.day))}
+              ><strong>{later(l.day)}</strong> · {l.text}</button
+            >
+          {/each}
+        </section>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+<style>
+  .tile { container-type: inline-size; flex: 1; min-height: 0; overflow: auto; padding: 4px 20px 20px; }
+  .tone-bon { color: var(--running); }
+  .tone-mauvais { color: var(--in-error); }
+  .hint { margin: 24px 0; text-align: center; color: var(--home-text-muted); }
+  /* Views stacked in one cell: the leaving one fades over the arriving one. */
+  .stage { display: grid; min-height: 0; height: 100%; }
+  .layer { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
+  .rise { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  .slide { animation: journee-slide var(--spring-d) var(--spring) backwards; }
+  .period { animation: journee-slide var(--spring-d) var(--spring) backwards; }
+  @keyframes journee-slide { from { opacity: 0; transform: translateX(24px); } }
+  @media (prefers-reduced-motion: reduce) { @keyframes journee-slide { from { opacity: 0; } } }
+
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg-hover); }
+  .tabs button { all: unset; padding: 5px 12px; border-radius: 8px; color: var(--home-text-muted); cursor: pointer; transition: background var(--tap), transform var(--tap); }
+  .tabs button:active { transform: scale(0.97); }
+  .tabs button[aria-selected="true"] { background: var(--bg-active); color: var(--home-text); font-weight: 600; }
+  .tabs button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
+  .range { color: var(--home-text-muted); font-size: 12px; }
+  .range:first-letter { text-transform: uppercase; }
+
+  .head { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 40px; align-items: end; }
+  .narrow .head { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .title { margin: 0; font: 400 clamp(26px, 4.4cqi, 56px)/1.04 var(--font-display); letter-spacing: -0.01em; }
+  .summary { margin: 0; font: 300 clamp(15px, 1.6cqi, 20px)/1.4 var(--font-display); color: var(--home-text-muted); }
+  .figures { color: var(--home-text); font-weight: 500; }
+  .go { all: unset; box-sizing: border-box; border-radius: 10px; cursor: pointer; transition: background var(--tap); }
+  .go:hover { background: var(--bg-hover); }
+  .go:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
+  .go.inline { display: inline; padding: 0 4px; margin: 0 -4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+  .bottom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 40px; margin-top: auto; }
+  .narrow .bottom { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .bottom section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--home-text-muted); }
+  .reads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 24px; }
+  .narrow .reads { grid-template-columns: minmax(0, 1fr); }
+  .read { display: flex; flex-direction: column; padding: 6px 10px; margin: 0 -10px; min-width: 0; }
+  .read .what { font-weight: 500; font-size: 15px; overflow-wrap: anywhere; }
+  .read.lead .what { font: 500 18px/1.2 var(--font-display); }
+  .from { color: var(--home-text-muted); font-size: 12px; }
+  .note { padding: 5px 10px; margin: 0 -10px; font-size: 14px; overflow-wrap: anywhere; }
+</style>

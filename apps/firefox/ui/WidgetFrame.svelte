@@ -2,6 +2,7 @@
   import RemoteFrame, { type RemoteFrameHandle } from "./RemoteFrame.svelte";
   import { api } from "./state.svelte";
   import { t } from "./i18n.svelte";
+  import { widgetMessage } from "./widget-message";
 
   /**
    * A widget shown in its isolated frame (RemoteFrame: out of the parent process, sandboxed, opaque origin), with no
@@ -12,11 +13,14 @@
     data,
     size,
     state: appState,
+    day,
   }: {
     widget: { id: string; name: string; src: string | null };
     data: unknown;
     size: { w: number; h: number };
     state: { status: string; lastUpdate: string | null };
+    /** Opened from « Votre journée »: the clicked item's day, passed on to the display. */
+    day?: string;
   } = $props();
 
   let frame = $state<RemoteFrameHandle>();
@@ -28,17 +32,19 @@
   const accept = (uri: string) => uri.split("#")[0] === widget.src;
 
   function send() {
-    void frame?.send({
-      type: "widget",
-      data: $state.snapshot(data),
-      size: { w: size.w, h: size.h },
-      px: { width: width, height: height },
-      state: { status: appState.status, lastUpdate: appState.lastUpdate },
-    });
+    void frame?.send(
+      widgetMessage({
+        data: $state.snapshot(data),
+        size: { w: size.w, h: size.h },
+        px: { width: width, height: height },
+        state: { status: appState.status, lastUpdate: appState.lastUpdate },
+        day,
+      }),
+    );
   }
   // On each change of data, state or size (loading goes through onload).
   $effect(() => {
-    void [data, appState.status, appState.lastUpdate, size.w, size.h, width, height];
+    void [data, appState.status, appState.lastUpdate, size.w, size.h, width, height, day];
     send();
   });
 

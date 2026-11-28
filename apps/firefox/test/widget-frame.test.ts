@@ -6,6 +6,7 @@ import type { ShownWidget } from "../shared/api";
 import { displayDenied, CSP_WIDGET, displayServed, copyPath, forgetWidget, prepareWidget, displayUrl } from "../chrome/window/widget-frame";
 import { NETWORK_HINTS_PATTERN } from "../shared/network-hints";
 import { serveDisplays } from "../ui/api";
+import { widgetMessage } from "../ui/widget-message";
 import { framesKindDir, framesOrigin } from "../chrome/window/frames-root";
 
 let root: string;
@@ -232,5 +233,13 @@ describe("displayServed", () => {
     const source = html("<p>A link can preload; speculation rules are a thing.</p>");
     expect(displayServed(source)).toContain("<p>A link can preload; speculation rules are a thing.</p>");
     expect(displayServed(source)).not.toBe(displayDenied());
+  });
+});
+
+describe("the display's message", () => {
+  it("carries the clicked day only when there is one: a widget that ignores it gets the same message as before", () => {
+    const base = { data: { a: 1 }, size: { w: 4, h: 3 }, px: { width: 400, height: 270 }, state: { status: "ok", lastUpdate: null } };
+    expect(widgetMessage(base)).toEqual({ type: "widget", ...base });
+    expect(widgetMessage({ ...base, day: "2026-11-29" })).toEqual({ type: "widget", ...base, day: "2026-11-29" });
   });
 });

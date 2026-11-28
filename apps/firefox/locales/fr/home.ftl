@@ -250,6 +250,34 @@ home-widget-reads-public-web = Ce widget lira : { $public }, et cherche et lit l
 home-widget-reads-allow = Autoriser
 home-widget-resize = Redimensionner
 home-widget-no-display = L'agent n'a pas encore écrit l'affichage de ce widget.
+home-widget-show-data = Montrer les données à l'agent
+home-widget-resume-error = Ignoré par Votre journée : { $error }
+home-options = Options de l'accueil
+
+## « Votre journée » tile
+
+home-journee-add = Ajouter Votre journée
+home-journee-periods = Période
+home-journee-today = Aujourd'hui
+home-journee-tomorrow = Demain
+home-journee-week = Semaine
+home-journee-today-lower = aujourd'hui
+home-journee-tomorrow-lower = demain
+home-journee-range = du { $from } au { $to }
+home-journee-week-title = Votre semaine.
+home-journee-best-day = Meilleur jour pour { $name } : { $day }.
+home-journee-now = Maintenant
+home-journee-all-day = Toute la journée
+home-journee-midnight = minuit
+home-journee-reads = Pour le café
+home-journee-later = Plus tard
+home-journee-missing = { $names } : pas encore de données
+home-journee-empty = Demandez à l'agent d'ajouter un widget à Votre journée.
+home-journee-quiet = Rien de prévu pour cette période.
+home-journee-back = Votre journée
+home-journee-detail-meta = widget { $name } · maj { $time }
+home-journee-pin = Toujours en titre
+home-journee-pin-none = Aucun
 
 ## Profile labels (grant cards, Réglages › Confidentialité)
 
