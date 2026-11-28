@@ -16,7 +16,8 @@ import {
 } from "./schemas.js";
 
 const ID_WIDGET = /^[a-z0-9-]+$/;
-const BUILTIN_ID = "journee";
+/** Ressac's own widgets: their folders hold them only, each declaring `builtin` equal to its id. */
+const BUILTIN_IDS: readonly string[] = ["journee", "agenda", "mails"];
 
 /** A file of the widget's folder, refusing a symbolic link that would leave it. */
 async function realIn(folder: string, name: string): Promise<string> {
@@ -50,8 +51,9 @@ async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, loca
   let declaration: DeclarationWidget;
   try {
     declaration = DeclarationWidget.parse(await readJsonIn(folder, "widget.json"));
-    // A builtin lives in the folder of its name, and « journee » holds only the tile: no widget borrows another's rights.
-    if (declaration.builtin !== undefined ? declaration.builtin !== id : id === BUILTIN_ID) throw new Error(`builtin réservé au dossier de son nom (${declaration.builtin ?? BUILTIN_ID})`);
+    // A builtin lives in the folder of its name, and those folders hold only it: no widget borrows another's rights.
+    // An agent widget in agenda/ or mails/ would otherwise be harvested next to the connections' data.
+    if (BUILTIN_IDS.includes(id) ? declaration.builtin !== id : declaration.builtin !== undefined) throw new Error(`dossier réservé aux widgets de Ressac : builtin « ${id} » attendu ici, et nulle part ailleurs`);
   } catch (e) {
     return { id, folder: folder, error: say(locale, "kernel-widget-invalid", { error: (e as Error).message }) };
   }

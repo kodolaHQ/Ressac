@@ -419,7 +419,7 @@ chaque élément) :
 | `verdict` | `{ elements: ref, date?: champ, phrase, trous: { nom: champ }, si?: { champ, egal: texte ou liste }, sinon?, ton? }` | la phrase-titre |
 | `chiffres` | jusqu'à 3 `{ valeur, unite?, libelle, elements?: ref, date?: champ }` | la ligne de chiffres |
 | `courbe` | `{ points: ref, quand: champ, valeur: champ, unite? }` | la courbe au-dessus de la ligne des heures |
-| `moments` | `{ elements: ref, debut: champ, fin?, titre: champ, sous_titre?, ton?: table, lien? }` | la ligne des heures : un point, ou une barre avec `fin` |
+| `moments` | `{ elements: ref, debut: champ, fin?, titre: champ, sous_titre?, ton?: table, lien?, visio? }` | la ligne des heures : un point, ou une barre avec `fin` |
 | `a_lire` | `{ elements: ref, titre: champ, lien: champ, source?, date?, max?: 1-6 }` | « Pour le café » |
 | `plus_tard` | `{ elements: ref, date: champ, texte, lien? }` | « Plus tard » |
 
@@ -441,6 +441,8 @@ chaque élément) :
 - **Les heures** : un champ `debut`, `fin`, `date` ou `quand` lit une date-heure ISO, une date
   `AAAA-MM-JJ` (toute la journée) ou `HH:MM` (lu comme aujourd'hui). Un élément illisible est écarté
   sans bruit et compté dans `dropped`. Un lien n'est gardé que s'il est en http(s).
+- **`moments.visio`** (facultatif) : le lien d'une réunion en ligne, montré en bouton « Rejoindre » à côté du
+  moment. Seul un lien https est gardé ; un autre est écarté (le moment reste) et compté dans `dropped`.
 - **`plus_tard.texte`** est une phrase à trous (`"Sortie de {nom}"`, trous = champs de l'élément) ou,
   sans `{…}`, le nom d'un champ. Une phrase fixe sans trou serait lue comme un nom de champ : écris-la
   avec des trous, ou pas du tout.

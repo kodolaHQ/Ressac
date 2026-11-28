@@ -389,6 +389,34 @@ test("kernel: a public widget's data needs consent; « Toujours pour ce widget �
   }
 });
 
+test("kernel: Agenda and Mails give the agent no connection content, whatever their folder holds", async () => {
+  const root = await tempFolder();
+  const widgetsFolder = `${root}-widgets`;
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  const bridge = new FakeBridge([], { active: null, allow: false, widgetData: "always" });
+  kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: widgetsFolder, actionsFolder: `${root}-actions`, bridge: bridge, root: root, run: run });
+  await cp(join(import.meta.dirname, "..", "templates", "fr", "widgets", "mails"), join(kernel.paths.widgets, "mails"), { recursive: true });
+  // Even a data.json planted in the widget's folder, with « Montrer les données à l'agent » on.
+  await writeData(widgetsFolder, "mails", { profiles: { perso: { mails: [{ subject: "secret-subject" }] } } });
+  await mkdir(join(widgetsFolder, "mails"), { recursive: true });
+  await writeFile(join(widgetsFolder, "mails", "state.json"), JSON.stringify({ status: "ok", lastUpdate: null, lastAttempt: null, showData: true }));
+  const mcp = await readMcp(kernel);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(mcp.url.replace("host.docker.internal", "127.0.0.1")), {
+      requestInit: { headers: { Authorization: mcp.headers.Authorization } },
+    }),
+  );
+  const call = async (name: string) => ((await client.callTool({ name, arguments: { id: "mails" } })).content as { text?: string }[]).map((c) => c.text ?? "").join("\n");
+  try {
+    for (const tool of ["widget_data", "widget_shape", "harvest_widget", "widget_runs", "check_resume"]) expect(await call(tool), tool).not.toContain("secret-subject");
+    expect(await call("widget_data")).toContain("Aucune donnée");
+    expect(await call("widget_shape")).not.toContain("profiles");
+  } finally {
+    await client.close();
+  }
+});
+
 test("kernel: rejouer goes through the scheduler queue; surDirect follows the queue and unsubscribes", async () => {
   const n = await createWithoutDocker();
   await writeWidget(n.paths, "meteo", declarationWidget(undefined, { harvest: { minutes: 60 } }), { "harvest.mjs": "export default () => 1" });

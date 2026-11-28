@@ -334,6 +334,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
     // Before consent for every widget and widget_shape: fr, en.
     "5ccb33f4eee38cb06031234e8b20b67ba8b5b0392ae8c06e5578d17115034f0b",
     "2b00649cfdcee8a25f7457c352bbbcd42409474f7d913b100a8624b15399c406",
+    // Before moments.visio (« Rejoindre »): fr, en.
+    "f2d47b65ac0243b13d43e2764e6704a06cf20e4a5dbc0e814ace51ff9a2fbbeb",
+    "3ab5301e31cfbb620a3b0fb406f758b1314e014431fd3ef91b3e66d02769666a",
   ]),
   "guides/actions.md": new Set([
     // Before the caps of the harvest's copy: fr, en.

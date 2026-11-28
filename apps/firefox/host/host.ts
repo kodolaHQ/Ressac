@@ -115,6 +115,8 @@ const root = join(dataDir, "workspace");
 const paths = spacePaths(root);
 // Widgets' data, states and grants: outside the space.
 const widgetsFolder = join(dataDir, "widgets");
+// Agenda and Mails' data: outside the space and outside the widgets' folders (no harvest nor agent tool reads it).
+const connectionsFolder = join(dataDir, "connections");
 // The home's clock (« Votre journée »'s day and period); an e2e fixes it.
 const homeNow = () => {
   const fixed = new Date(process.env.RESSAC_TEST_HOME_NOW ?? NaN);
@@ -1366,7 +1368,7 @@ const rpc = createRpc({
       if (!n) return { widgets: [], theme: null };
       try {
         // Agenda and Mails show the open space's login profile: its harvested entry, never a read started here.
-        const view = await connectionsView(await n.readHome(), await profileOf(bridge, p?.space));
+        const view = await connectionsView(await n.readHome(), await profileOf(bridge, p?.space), connectionsFolder);
         const state = view.state;
         const mtimes: Record<string, number> = {};
         await Promise.all(
@@ -1999,8 +2001,7 @@ let connections: ReturnType<typeof startConnections> | undefined;
 const harvester = () =>
   (connections ??= startConnections({
     bridge,
-    widgetsFolder,
-    stateFile: join(dataDir, "connections.json"),
+    folder: connectionsFolder,
     profiles: () => bridge.loginProfiles().then((r) => r.readable),
     say: hostSay,
     clock: homeNow,

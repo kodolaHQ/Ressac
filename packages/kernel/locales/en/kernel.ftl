@@ -63,6 +63,7 @@ kernel-grant-widget-unreadable = Unreadable widget: { $error }
 kernel-grant-widget-no-account = Widget { $id } does not read with an account
 kernel-grant-widget-changed = The declaration of widget { $id } changed since the request was shown: nothing is granted, read the new request.
 kernel-widget-invalid = widget.json invalid: { $error }
+kernel-widget-builtin-no-harvest = The widget { $id } is provided by Ressac: it has no harvest to run.
 
 # Texts of the command runner (shown in install and workshop errors).
 kernel-run-not-found = { $command } not found

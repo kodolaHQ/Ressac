@@ -485,10 +485,12 @@ export async function createKernel(o: {
     async read(id) {
       const w = await widget(id);
       if (!w) return null;
-      // Agenda and Mails hold the user's calendars and mails (read by the host with the profile's session).
-      const grant = (await readGrants(widgetsFolder))[id] !== undefined || id === "agenda" || id === "mails";
-      if ("error" in w) return { name: id, account: true, data: await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
-      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data, example: w.example, resume: w.resume, showData: w.state.showData === true };
+      // Agenda and Mails: the user's calendars and mails, harvested by the host outside the widgets' folders, never reach
+      // the agent (v1); a data.json found in their folder is not shown either.
+      const connection = id === "agenda" || id === "mails";
+      const grant = (await readGrants(widgetsFolder))[id] !== undefined || connection;
+      if ("error" in w) return { name: id, account: true, data: connection ? null : await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
+      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: connection ? null : w.data, example: w.example, resume: w.resume, showData: w.state.showData === true };
     },
     showDataAlways: async (id) => {
       await changeWidgetState(widgetsFolder, id, (s) => ({ ...s, showData: true }));

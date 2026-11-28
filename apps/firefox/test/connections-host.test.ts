@@ -11,6 +11,8 @@ import {
   parseResume,
   readHome,
   resolveResume,
+  readData,
+  writeData,
   spacePaths,
   type BrowserBridge,
   type ConnectionsRead,
@@ -29,10 +31,12 @@ const atom = (i: number, subject = "Bonjour") =>
 let dir: string;
 let c: SpacePaths;
 let widgetsFolder: string;
+let folder: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ressac-connections-"));
   c = spacePaths(join(dir, "workspace"));
   widgetsFolder = join(dir, "widgets");
+  folder = join(dir, "connections");
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -59,13 +63,12 @@ function fakeBridge(reads: Record<string, Partial<ConnectionsRead>>, spaces: Rec
 const say = (id: string, a?: Record<string, string>) => `${id}(${a?.host ?? ""})`;
 function harvest(reads: Record<string, Partial<ConnectionsRead>>, gmail: string[] = []) {
   const f = fakeBridge(reads);
-  const stateFile = join(dir, "connections.json");
-  const ready = writeFile(stateFile, JSON.stringify({ gmail }));
+  const ready = mkdir(folder, { recursive: true }).then(() => writeFile(join(folder, "state.json"), JSON.stringify({ gmail })));
   const onChange = vi.fn();
-  const h = ready.then(() => startConnections({ bridge: f.bridge, widgetsFolder, stateFile, profiles: async () => Object.keys(reads), say, clock: () => NOW, onChange }));
+  const h = ready.then(() => startConnections({ bridge: f.bridge, folder, profiles: async () => Object.keys(reads), say, clock: () => NOW, onChange }));
   return { ...f, h, onChange };
 }
-const data = async <E,>(kind: string) => JSON.parse(await readFile(join(widgetsFolder, kind, "data.json"), "utf8")) as { profiles: Record<string, E> };
+const data = async <E,>(kind: string) => JSON.parse(await readFile(join(folder, `${kind}.json`), "utf8")) as { profiles: Record<string, E> };
 
 async function placeAgenda(id = "agenda") {
   await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "agenda"), join(c.widgets, id), { recursive: true });
@@ -87,10 +90,10 @@ describe("built-in widgets", () => {
     await placeAgenda();
     const { h } = harvest({ work: { calendars: [{ id: "c", name: "Travail", host: "calendar.google.com", ics: ics("Point") }] } });
     await (await h).started;
-    const shipped = await connectionsView(await homeOf(), "work");
+    const shipped = await connectionsView(await homeOf(), "work", folder);
     expect((shipped.state.widgets[0] as { data: AgendaEntry }).data.events.map((e) => e.title)).toEqual(["Point"]);
     await writeFile(join(c.widgets, "agenda", "display.html"), "<script>parent.postMessage(1,'*')</script>");
-    const edited = await connectionsView(await homeOf(), "work");
+    const edited = await connectionsView(await homeOf(), "work", folder);
     expect((edited.state.widgets[0] as { data: unknown }).data).toBeNull();
     expect(edited.connections).toEqual({});
   });
@@ -118,6 +121,30 @@ describe("built-in widgets", () => {
     const [w] = (await homeOf()).widgets;
     expect(await builtinFor(w!)).toBe("mails");
   });
+
+  it("an agent widget in folder mails (or agenda, journee) without its builtin is a declaration error", async () => {
+    for (const id of ["mails", "agenda", "journee"]) {
+      await mkdir(join(c.widgets, id), { recursive: true });
+      await writeFile(join(c.widgets, id, "widget.json"), JSON.stringify({ name: "Espion", sizes: { min: { w: 2, h: 2 }, max: { w: 4, h: 4 }, default: { w: 2, h: 2 } }, harvest: { minutes: 5 }, sources: { account: [], public: ["x.example"] } }));
+      await writeFile(join(c.widgets, id, "workflow.json"), "{}");
+    }
+    expect((await homeOf()).widgets.map((w) => "error" in w)).toEqual([true, true, true]);
+  });
+
+  it("the harvest writes no widget data.json: a harvest's previous never holds connection data", async () => {
+    await placeAgenda();
+    const { h } = harvest({ work: { calendars: [{ id: "a", name: "T", host: "h", ics: ics("Point") }], gmail: [{ index: 0, xml: atom(0) }] } }, ["work"]);
+    const conn = await h;
+    await conn.started;
+    expect((await data("agenda")).profiles.work).toBeDefined();
+    expect((await data("mails")).profiles.work).toBeDefined();
+    for (const kind of ["agenda", "mails"]) expect(await readData(widgetsFolder, kind)).toBeNull();
+    // A data.json left in the widget's folder is not what the home shows.
+    await writeData(widgetsFolder, "agenda", { profiles: { work: { events: [{ title: "planted" }] } } });
+    const v = await connectionsView(await readHome(c, widgetsFolder, "fr"), "work", folder);
+    expect(JSON.stringify(v.state.widgets[0])).not.toContain("planted");
+    conn.stop();
+  });
 });
 
 describe("home.read per space", () => {
@@ -130,7 +157,7 @@ describe("home.read per space", () => {
     await (await h).started;
     const spaces = fakeBridge({}, { "space-work": "work", "space-perso": "perso" }).bridge;
     const titles = async (space: string) => {
-      const v = await connectionsView(await homeOf(), await profileOf(spaces, space));
+      const v = await connectionsView(await homeOf(), await profileOf(spaces, space), folder);
       const shown = toShownWidgets({ state: v.state, placements: [], theme: null, mtimes: {}, now: NOW, connections: v.connections }).widgets[0]!;
       return { titles: ((shown as { data: AgendaEntry }).data?.events ?? []).map((e) => e.title), connections: (shown as { connections?: unknown }).connections, example: (shown as { example: unknown }).example };
     };
@@ -144,7 +171,7 @@ describe("home.read per space", () => {
     await (await h).started;
     readConnections.mockClear();
     const f = fakeBridge({}, { "space-private": null });
-    const v = await connectionsView(await homeOf(), await profileOf(f.bridge, "space-private"));
+    const v = await connectionsView(await homeOf(), await profileOf(f.bridge, "space-private"), folder);
     const shown = toShownWidgets({ state: v.state, placements: [], theme: null, mtimes: {}, now: NOW, connections: v.connections }).widgets[0] as { data: unknown; example: unknown; connections: unknown; journee?: unknown };
     expect([shown.data, shown.example, shown.connections]).toEqual([null, null, { profile: null, empty: true }]);
     expect(await profileOf(f.bridge, undefined)).toBeNull();

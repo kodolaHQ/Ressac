@@ -9,10 +9,9 @@ import {
   parseGmailAtom,
   parseIcal,
   queued,
-  readData,
   shippedWidgetFile,
   writeAtomic,
-  writeData,
+  DATA_MAX_SIZE,
   type BrowserBridge,
   type CalendarError,
   type CalendarEvent,
@@ -24,6 +23,18 @@ import {
 
 // Agenda and Mails: harvested here, per login profile, from what the chrome reads (calendar texts, Gmail feeds). No VM,
 // no workshop, no agent tool: only this harvester calls readConnections, and nothing it writes names a calendar address.
+// Their data lives in `<dataDir>/connections/<kind>.json`, never in a widget's data.json: a harvest's `previous`, the
+// agent's widget tools and an agent widget in those folders never read it.
+
+/** A kind's data, or null if absent, damaged or too big. */
+export async function readConnectionData(folder: string, kind: ConnectionKind): Promise<unknown | null> {
+  try {
+    const text = await readFile(join(folder, `${kind}.json`), "utf8");
+    return Buffer.byteLength(text) > DATA_MAX_SIZE ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 export type ConnectionKind = "agenda" | "mails";
 export const CONNECTION_KINDS: readonly ConnectionKind[] = ["agenda", "mails"];
@@ -107,15 +118,17 @@ export async function profileOf(bridge: Pick<Bridge, "loginProfiles">, space: un
 export async function connectionsView(
   state: HomeState,
   profile: string | null,
+  folder: string,
   models = DEFAULT_TEMPLATES,
 ): Promise<{ state: HomeState; connections: Record<string, { profile: string | null; empty: boolean }> }> {
   const connections: Record<string, { profile: string | null; empty: boolean }> = {};
   const widgets = await Promise.all(
     state.widgets.map(async (w): Promise<WidgetRead> => {
       if ("error" in w || !CONNECTION_KINDS.includes(w.id as ConnectionKind)) return w;
-      // The folder's data.json is the harvester's: only the shipped widget shows it.
-      if (!(await builtinFor(w, models))) return { ...w, data: null };
-      const profiles = (w.data as ConnectionsData<unknown> | null)?.profiles;
+      // Only the shipped widget shows the connections; a data.json in its folder is never anyone's to show.
+      const kind = await builtinFor(w, models);
+      if (!kind) return { ...w, data: null };
+      const profiles = ((await readConnectionData(folder, kind)) as ConnectionsData<unknown> | null)?.profiles;
       const data = profile !== null && profiles && typeof profiles === "object" && Object.hasOwn(profiles, profile) ? profiles[profile] : null;
       connections[w.id] = { profile, empty: data === null };
       return { ...w, data, example: null };
@@ -128,9 +141,8 @@ export type ConnectionsState = Array<{ id: string; gmail: Array<{ address: strin
 
 export function startConnections(o: {
   bridge: Bridge;
-  widgetsFolder: string;
-  /** The « Gmail connected » profiles, outside /workspace. */
-  stateFile: string;
+  /** `<dataDir>/connections`: each kind's data and the « Gmail connected » profiles (`state.json`), outside /workspace. */
+  folder: string;
   /** The readable login profiles (none a private space uses). */
   profiles: () => Promise<string[]>;
   say: (id: string, args?: Record<string, string>) => string;
@@ -141,11 +153,13 @@ export function startConnections(o: {
 
   /** Read, change and write one kind's data in series; `f` returns null: nothing written. */
   const change = <E>(kind: ConnectionKind, f: (profiles: Record<string, E>) => Promise<Record<string, E> | null> | Record<string, E> | null) =>
-    queued(join(o.widgetsFolder, kind, "data.json"), async () => {
-      const d = (await readData(o.widgetsFolder, kind)) as ConnectionsData<E> | null;
+    queued(join(o.folder, `${kind}.json`), async () => {
+      const d = (await readConnectionData(o.folder, kind)) as ConnectionsData<E> | null;
       const next = await f(d?.profiles && typeof d.profiles === "object" ? { ...d.profiles } : {});
       if (!next) return;
-      await writeData(o.widgetsFolder, kind, { profiles: next });
+      const text = JSON.stringify({ profiles: next });
+      if (Buffer.byteLength(text) > DATA_MAX_SIZE) throw new Error(`${kind}: data too big`);
+      await writeAtomic(join(o.folder, `${kind}.json`), text);
       o.onChange();
     });
   const drop = (profile: string) => (p: Record<string, unknown>) => {
@@ -154,20 +168,21 @@ export function startConnections(o: {
     return p;
   };
 
+  const stateFile = join(o.folder, "state.json");
   const gmailProfiles = async (): Promise<Set<string>> => {
     try {
-      const j = JSON.parse(await readFile(o.stateFile, "utf8")) as { gmail?: unknown };
+      const j = JSON.parse(await readFile(stateFile, "utf8")) as { gmail?: unknown };
       return new Set(Array.isArray(j.gmail) ? j.gmail.filter((x): x is string => typeof x === "string") : []);
     } catch {
       return new Set();
     }
   };
   const setGmail = (profile: string, on: boolean) =>
-    queued(o.stateFile, async () => {
+    queued(stateFile, async () => {
       const s = await gmailProfiles();
       if (on) s.add(profile);
       else s.delete(profile);
-      await writeAtomic(o.stateFile, JSON.stringify({ gmail: [...s] }));
+      await writeAtomic(stateFile, JSON.stringify({ gmail: [...s] }));
     });
 
   async function agenda(profile: string): Promise<void> {
@@ -291,7 +306,7 @@ export function startConnections(o: {
     },
     /** Per readable profile, its Gmail accounts (null: not connected) from the mails data: addresses only. */
     async state(): Promise<ConnectionsState> {
-      const [profiles, connected, data] = await Promise.all([o.profiles(), gmailProfiles(), readData(o.widgetsFolder, "mails")]);
+      const [profiles, connected, data] = await Promise.all([o.profiles(), gmailProfiles(), readConnectionData(o.folder, "mails")]);
       const entries = (data as ConnectionsData<MailsEntry> | null)?.profiles ?? {};
       return profiles.map((id) => {
         const e = Object.hasOwn(entries, id) ? entries[id] : undefined;
