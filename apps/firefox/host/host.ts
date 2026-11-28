@@ -77,7 +77,7 @@ const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
-const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds } = await import("./widgets.ts");
+const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -1384,8 +1384,9 @@ const rpc = createRpc({
             }
           }),
         );
-        const placements = await readFreeLayout(n.paths);
-        return toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections });
+        const [placements, oldStyle, dismissed] = await Promise.all([readFreeLayout(n.paths), oldStyleIds(state), migrationDismissed(dataDir)]);
+        const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, oldStyle });
+        return dismissed ? { ...shown, migrationDismissed: true } : shown;
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
         return { widgets: [] };
@@ -1444,6 +1445,14 @@ const rpc = createRpc({
       // Without its tile the kind was not read: its data starts now.
       void added.then(() => harvester().refresh(), () => {});
     },
+    // The « nouveau style » card: the request names the widgets still without the kit at the click; AI off, the UI only opens the panel.
+    "home.migrate": async (p: { window?: unknown }) => {
+      if (typeof p?.window !== "string") return;
+      const ids = [...(await oldStyleIds(await readHome(paths, widgetsFolder, hostLocale(), false)))].sort();
+      // The chat sends it at once: its composer cannot send a waiting prefix alone. The terminal types it; Entrée sends it.
+      if (ids.length) prefillAgent(p.window, migrationPrompt(ids, hostLocale()), undefined, viewOf(p.window) === "chat");
+    },
+    "home.migration.dismiss": () => homeChange("migration", dismissMigration(dataDir)),
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
     "home.widget.onHome": (p: { id?: unknown; on?: unknown }) => homeChange("onHome", setOnHome(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {

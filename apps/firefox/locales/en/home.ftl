@@ -254,6 +254,9 @@ home-widget-no-display = The agent has not written this widget's display yet.
 home-widget-show-data = Show the data to the agent
 home-widget-resume-error = Left out of Your day: { $error }
 home-options = Home options
+home-migration-text = Your widgets can move to the new style
+home-migration-ask = Ask the agent
+home-migration-later = Later
 
 ## « Votre journée » tile
 

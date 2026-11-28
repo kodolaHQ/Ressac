@@ -27,9 +27,12 @@ import {
   writeAtomic,
   DEFAULT_TEMPLATES,
   languagesOf,
+  readWidgetText,
+  say,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
+import { usesKit } from "../shared/kit-usage.ts";
 
 // The home page's widgets: free placement (version 3).
 
@@ -54,6 +57,8 @@ export function toShownWidgets(o: {
   now?: Date;
   /** Agenda and Mails as the open space shows them (connections.ts's connectionsView). */
   connections?: Record<string, { profile: string | null; empty: boolean }>;
+  /** Widgets written before the style kit (oldStyleIds). */
+  oldStyle?: ReadonlySet<string>;
 }): { widgets: ShownWidget[] } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
@@ -101,11 +106,38 @@ export function toShownWidgets(o: {
         ...(resumeError === undefined ? {} : { resumeError }),
         ...(builtin ? { journee: tileModel(sources, declared, w.state, now) } : {}),
         ...(o.connections?.[w.id] ? { connections: o.connections[w.id] } : {}),
+        ...(o.oldStyle?.has(w.id) ? { oldStyle: true as const } : {}),
       },
     ];
   });
   return { widgets };
 }
+
+/** A display larger than this is not judged (never offered for the new style). */
+const DISPLAY_CHECK_MAX_BYTES = 1_048_576;
+
+/**
+ * Widgets written before the style kit: valid, not the tile, with a display.html that uses no `r-*` class nor `--r-*`
+ * token. The display is the agent's file: read confined to its folder, regular, bounded; an unreadable one is not counted.
+ */
+export async function oldStyleIds(state: HomeState): Promise<Set<string>> {
+  const ids = await Promise.all(
+    state.widgets.map(async (w) => {
+      if ("error" in w || !w.hasDisplay || w.declaration.builtin === "journee") return null;
+      const html = await readWidgetText(w.folder, "display.html", DISPLAY_CHECK_MAX_BYTES).catch(() => null);
+      return html !== null && !usesKit(html) ? w.id : null;
+    }),
+  );
+  return new Set(ids.filter((id) => id !== null));
+}
+
+/** « Demander à l'agent »: the user's request to redo these widgets' displays with the kit. */
+export const migrationPrompt = (ids: readonly string[], locale: string): string => say(locale, "host-widgets-migrate", { ids: ids.join(", ") });
+
+/** « Plus tard » on the « nouveau style » offer: the browser's own state, in its data folder, outside the agent's workspace. */
+const migrationFile = (dataDir: string) => join(dataDir, "home-migration-dismissed");
+export const migrationDismissed = (dataDir: string): Promise<boolean> => lstat(migrationFile(dataDir)).then(() => true, () => false);
+export const dismissMigration = (dataDir: string): Promise<void> => writeAtomic(migrationFile(dataDir), "");
 
 /**
  * Display only: the horizontal bands where no widget sits are removed (the top one included), each widget moving up

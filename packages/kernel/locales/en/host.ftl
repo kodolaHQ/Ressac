@@ -88,3 +88,6 @@ host-connections-calendar-unreachable = { $host } is not answering: calendar not
 host-connections-calendar-not-calendar = Address refused by { $host }: the secret address may have been turned off by your administrator.
 host-connections-calendar-primary = Calendars cannot be read while Firefox's primary password is on.
 host-connections-calendar-unreadable = Unreadable calendar ({ $host }).
+
+# « Ask the agent » on the home's « new style » card: the user's request, prefilled, never sent by itself.
+host-widgets-migrate = Reread the widgets guide (the « The style kit » part) and redo the display (display.html) of my widgets { $ids } with the kit: transparent background, r-* classes, no colour or font of your own. Keep what each widget shows today. If a widget gives « Your day » a curve, make it cover the whole day, past hours included.

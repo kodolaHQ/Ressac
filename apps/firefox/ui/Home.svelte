@@ -28,6 +28,8 @@
   let widgets = $state.raw<ShownWidget[]>([]);
   // Hidden widgets stay in the list (the tile's detail mounts them) but never on the grid: their placement is a dummy.
   const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
+  /** Some widget was written before the style kit and « Plus tard » was never chosen: the « nouveau style » card shows. */
+  let migrationOffer = $state(false);
   /** The first read is done: the empty screen does not flash before it. */
   let onLoaded = $state(false);
   // Overlapping reads (burst of changes): only the last one counts.
@@ -35,9 +37,10 @@
   function load() {
     const n = ++last;
     api.home.read().then(
-      ({ widgets: reads }) => {
+      ({ widgets: reads, migrationDismissed }) => {
         if (n !== last) return;
         widgets = reads;
+        migrationOffer = !migrationDismissed && reads.some((w) => "oldStyle" in w && w.oldStyle);
         onLoaded = true;
         checkPending();
       },
@@ -178,6 +181,13 @@
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
   {:else if shown.length}
+    {#if migrationOffer}
+      <div class="migration" data-testid="home-migration" in:rise out:fade={{ duration: 150 }}>
+        <p>{t("home-migration-text")}</p>
+        <button class="main" data-testid="home-migration-ask" onclick={() => api.home.migrate()}>{t("home-migration-ask")}</button>
+        <button data-testid="home-migration-later" onclick={() => ((migrationOffer = false), api.home.dismissMigration())}>{t("home-migration-later")}</button>
+      </div>
+    {/if}
     {#if tileLess || connectionsLess.length}
       <div class="toolbar">
         <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
@@ -347,6 +357,13 @@
   .empty button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .empty button:hover { background: var(--bg-active); }
   .empty button:active { transform: scale(0.97); }
+  /* Below the toolbar's 22 px (it sits in the home's top padding), at the cases' inset. */
+  .migration { display: flex; align-items: center; gap: 8px; margin: 8px calc(var(--home-spacing) / 2) var(--home-spacing); padding: 10px 12px 10px 16px; border-radius: var(--home-radius); border: 1px solid var(--home-border); background: var(--home-card); font-size: 13px; color: var(--home-text-muted); }
+  .migration p { margin: 0 auto 0 0; }
+  .migration button { padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
+  .migration button:not(.main):hover { background: var(--bg-active); }
+  .migration button:active { transform: scale(0.97); }
+  .migration .main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   /* In the home's top padding, above the cases' own: it takes no row, the grid does not move when it goes. */
   .toolbar { position: absolute; top: 0; right: calc(16px + var(--home-spacing) / 2); z-index: 5; }
   .toolbar .menu { all: unset; width: 22px; height: 22px; display: grid; place-content: center; border-radius: 4px; color: var(--home-text-muted); cursor: pointer; }

@@ -1,7 +1,10 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_WIDGET_STATE, Resume, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
-import { hiddenIds, validatePlacements, toShownWidgets } from "../host/widgets";
+import { dismissMigration, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -265,5 +268,55 @@ describe("validatePlacements", () => {
 
   it("refuses anything other than a list", () => {
     expect(() => validatePlacements("nope", ids)).toThrow();
+  });
+});
+
+describe("widgets written before the style kit", () => {
+  it("toShownWidgets flags only the ids it is given", () => {
+    const parsed = toShownWidgets({ state: state([widget(), widget({ id: "neuf" })]), placements: [], mtimes: {}, oldStyle: new Set(["demo"]) });
+    expect(parsed.widgets.find((w) => w.id === "demo")).toMatchObject({ oldStyle: true });
+    expect(parsed.widgets.find((w) => w.id === "neuf")).not.toHaveProperty("oldStyle");
+  });
+
+  it("oldStyleIds: a display without the kit, never the tile, a kit display, a missing one or a link out of the folder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ressac-old-style-"));
+    try {
+      const write = async (id: string, html: string | null) => {
+        await mkdir(join(root, id), { recursive: true });
+        if (html !== null) await writeFile(join(root, id, "display.html"), html);
+        return widget({ id, folder: join(root, id), hasDisplay: html !== null });
+      };
+      await writeFile(join(root, "outside.html"), "<p>plain</p>");
+      const linked = await write("lien", null);
+      await symlink(join(root, "outside.html"), join(root, "lien", "display.html"));
+      const home = state([
+        await write("meteo", `<body style="background:#123"><p>12°</p></body>`),
+        await write("bourse", `<p class="r-note">ok</p>`),
+        { ...(await write("journee", "<p>plain</p>")), declaration: declaration({ builtin: "journee" }) } as WidgetRead,
+        await write("vide", null),
+        { ...linked, hasDisplay: true } as WidgetRead,
+        await write("actus", `<style>body { font: 14px Arial }</style><ul></ul>`),
+        { id: "casse", folder: join(root, "casse"), error: "widget.json invalide" },
+      ]);
+      const ids = [...(await oldStyleIds(home))].sort();
+      expect(ids).toEqual(["actus", "meteo"]);
+      const fr = migrationPrompt(ids, "fr");
+      expect(fr).toContain("de mes widgets actus, meteo avec le kit");
+      for (const other of ["bourse", "journee", "vide", "lien", "casse"]) expect(fr).not.toContain(other);
+      expect(migrationPrompt(ids, "en")).toContain("of my widgets actus, meteo with the kit");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("« Plus tard » is kept in the data folder", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "ressac-migration-"));
+    try {
+      expect(await migrationDismissed(dataDir)).toBe(false);
+      await dismissMigration(dataDir);
+      expect(await migrationDismissed(dataDir)).toBe(true);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

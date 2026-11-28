@@ -465,6 +465,10 @@ export interface ApiRessac {
     };
     /** « Ajouter Agenda / Mails » from the home's menu: the shipped builtin, as Réglages › Connexions places it. */
     showConnection(kind: "agenda" | "mails"): void;
+    /** « Demander à l'agent » on the « nouveau style » card: prefills the window's agent with the request (never sent), opens its panel. */
+    migrate(): void;
+    /** « Plus tard » on that card: it never shows again. */
+    dismissMigration(): void;
     /** « Montrer les données à l'agent », from the widget's menu. */
     showData(id: string, on: boolean): void;
     /** « Afficher sur l'accueil » (true) / « Masquer de l'accueil » (false) for a widget that feeds « Votre journée ». */
@@ -1036,6 +1040,8 @@ export type ShownWidget =
        * has nothing to show (the « Brancher » empty state). Their `data` is that profile's, their `example` always null.
        */
       connections?: { profile: string | null; empty: boolean };
+      /** Its display.html was written before the style kit: the home offers to have the agent redo it. */
+      oldStyle?: true;
     }
   | { id: string; error: string; placement: Placement };
 

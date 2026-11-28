@@ -44,6 +44,11 @@ async function readRegular(path: string, name: string, maxBytes?: number): Promi
   }
 }
 
+/** A file of a widget's folder as text: no symbolic link out of the folder, a regular file only, at most `maxBytes`; throws otherwise. */
+export async function readWidgetText(folder: string, name: string, maxBytes: number): Promise<string> {
+  return readRegular(await realIn(folder, name), name, maxBytes);
+}
+
 /** resume.json, parsed and checked; null when there is none. Only a regular file is read, and its size is checked first. */
 async function readResume(folder: string): Promise<WidgetResume> {
   try {

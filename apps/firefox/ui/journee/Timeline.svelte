@@ -89,7 +89,7 @@
     {@render sparkline(100)}
     <div class="axis" aria-hidden="true"></div>
     {#if nowPos !== null}
-      <div class="now" style:left="{nowPos}%" aria-hidden="true"><span>{t("home-journee-now")}</span></div>
+      <div class="now" class:late={nowPos > 80} style:left="{nowPos}%" aria-hidden="true"><span>{t("home-journee-now")}</span></div>
     {/if}
     {#each placed as p, i (i)}
       <span
@@ -136,6 +136,8 @@
   /* It crosses the axis only: lower, it would run through the moments' labels. */
   .now { position: absolute; top: calc(var(--axis) - 26px); height: 36px; width: 2px; border-radius: 2px; background: var(--home-text); }
   .now span { position: absolute; left: 8px; top: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+  /* Late in the day the label goes left of the line: on its right it would leave the tile. */
+  .now.late span { left: auto; right: 8px; }
   .mark { position: absolute; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 3px solid var(--tone); box-sizing: border-box; }
   .mark.span { margin-left: 0; height: 12px; border: 0; border-radius: 6px; background: var(--tone); min-width: 12px; }
   .slot { position: absolute; margin-left: -8px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
