@@ -176,8 +176,9 @@ describe("Votre journée, with seven widgets", () => {
       await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "France – Japon" });
       const frame = '[data-testid="journee-detail"] browser';
       const css = (expr: string) => inFrame<string>(m, frame, expr).catch(() => "");
-      await expect.poll(() => css(`document.getElementById("t") ? getComputedStyle(document.body).backgroundColor : ""`)).toBe("rgba(0, 0, 0, 0)");
-      expect(await css(`getComputedStyle(document.getElementById("t")).fontFamily`)).toMatch(/^"?Funnel Display/);
+      // The kit's own signal: the title font and the --r-text token, both set only once the kit is injected.
+      await expect.poll(() => css(`getComputedStyle(document.getElementById("t")).fontFamily + "|" + getComputedStyle(document.documentElement).getPropertyValue("--r-text").trim()`)).toMatch(/^"?Funnel Display[^|]*\|.+/);
+      expect(await css(`getComputedStyle(document.body).backgroundColor`)).toBe("rgba(0, 0, 0, 0)");
       expect(await css(`getComputedStyle(document.getElementById("b")).fontFamily`)).toMatch(/Geist/);
       // The frame follows the browser's colour scheme.
       expect(await css(`String(matchMedia("(prefers-color-scheme: dark)").matches)`)).toBe(await inUi<string>(m, `return String(ui.matchMedia("(prefers-color-scheme: dark)").matches);`));

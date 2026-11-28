@@ -66,7 +66,6 @@ describe.skipIf(!process.env.RESSAC_JOURNEE_SHOTS)("Votre journée shots", () =>
     mkdirSync(OUT, { recursive: true });
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-shots-tpl-"));
     await writeTile(dataDir);
-    // The shipped files (display, example) with a « later » line each, the tile's way to the detail of a source with no verdict.
     // The shipped files (display, example) with one dated line each in the days after today: the tile's way to the detail
     // of a source with no verdict. The example gets the string fields that line reads.
     const later = (elements: string) => ({ plus_tard: { elements, date: "day", texte: "{label}" } });
