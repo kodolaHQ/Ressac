@@ -402,8 +402,9 @@ ordinary widget. The file holds only **references** to the data (`jours`, `actue
 display from the fresh data (otherwise `example.json`).
 
 **Write it from `widget_shape` and `example.json`, check it with `check_resume`, ask for the data only
-as a last resort.** `check_resume(id)` resolves the summary on the real data and returns only
-`{ ok, errors, placed, dropped }`: the items placed per case for today, tomorrow and the week, the items
+as a last resort.** `check_resume(id)` resolves the summary and returns only
+`{ ok, errors, basis, placed, dropped }`. Counts come from `example.json` (`basis: "exemple"`), or from the
+real data when the user shows it to you (`basis: "données"`): so keep `example.json` faithful. You get the items placed per case for today, tomorrow and the week, the items
 left out per case (unreadable time, empty hole, refused link) and the errors (« chemin absent : jours »
 when a field is gone). Never a value, no card. When you change the harvest, change the summary in the
 same move and run `check_resume` again.
@@ -421,7 +422,7 @@ The five cases, all optional (a `ref` is a reference, a `field` the name of a fi
 
 - **The sentence with holes.** Each `{name}` in `phrase` or `sinon` is declared in `trous`, which gives
   the field to read. The sentence shows only if all its holes have a value and `si` holds; if `si` is
-  false, `sinon` shows, or nothing. A time read in a hole is written « 8h ».
+  false, `sinon` shows, or nothing; if its field is missing or empty, nothing. A time read in a hole is written « 8h ».
 - **`si` / `sinon`: one sentence per outcome.** `phrase` is for the value of `si.egal` (« Oui »),
   `sinon` for the others (« Non »): write both when both matter. A verdict on a yes / no field (or one
   with a few values) always needs a `si`, even on a single object: `check_resume` refuses the case on a

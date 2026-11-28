@@ -404,8 +404,9 @@ code ; 32 Ko au plus. Les valeurs sont relues à chaque affichage sur les donné
 `example.json`).
 
 **Écris-le d'après `widget_shape` et `example.json`, vérifie-le avec `check_resume`, ne demande les
-données qu'en dernier recours.** `check_resume(id)` résout le résumé sur les vraies données et ne
-rend que `{ ok, errors, placed, dropped }` : les éléments placés par case pour aujourd'hui, demain et
+données qu'en dernier recours.** `check_resume(id)` résout le résumé et ne rend que
+`{ ok, errors, basis, placed, dropped }`. Les comptes viennent d'`example.json` (`basis: "exemple"`), ou des
+vraies données si l'utilisateur te les montre (`basis: "données"`) : soigne donc `example.json`. Tu y lis les éléments placés par case pour aujourd'hui, demain et
 la semaine, les éléments écartés par case (heure illisible, trou vide, lien refusé) et les erreurs
 (« chemin absent : jours » quand un champ a disparu). Jamais une valeur, sans carte. Quand tu changes
 la récolte, change le résumé dans le même geste et relance `check_resume`.
@@ -424,7 +425,7 @@ chaque élément) :
 
 - **La phrase à trous.** Chaque `{nom}` de `phrase` ou de `sinon` est déclaré dans `trous`, qui donne
   le champ à lire. La phrase ne s'affiche que si tous ses trous ont une valeur et que `si` est vrai ;
-  si `si` est faux, c'est `sinon`, ou rien. Une heure lue dans un trou s'écrit « 8h ».
+  si `si` est faux, c'est `sinon`, ou rien ; si son champ manque ou est vide, rien. Une heure lue dans un trou s'écrit « 8h ».
 - **`si` / `sinon` : une phrase par issue.** `phrase` est pour la valeur de `si.egal` (« Oui »),
   `sinon` pour les autres (« Non ») : écris les deux quand les deux comptent. Un verdict sur un champ
   oui / non (ou à quelques valeurs) demande toujours un `si`, même sur un objet unique :

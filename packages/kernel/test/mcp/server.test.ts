@@ -814,6 +814,25 @@ test("answer always sets showData and skips the card next conversation", async (
   expect(dataCards()).toHaveLength(1);
 });
 
+test("answer always grants through the setting only: unticking it brings the card back in the same conversation", async () => {
+  const { tools, shown } = fakeWidgets();
+  await withWidgets(tools, { widgetData: "always" });
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }))).toContain("arcachon");
+  expect(policy.widgetDataGranted("plage")).toBe(false);
+  shown.delete("plage");
+  await client.callTool({ name: "widget_data", arguments: { id: "plage" } });
+  expect(dataCards()).toHaveLength(2);
+});
+
+test("a public widget's own error is held back without consent", async () => {
+  const { tools } = fakeWidgets();
+  tools.harvest = async () => ({ status: "error", lastUpdate: null, lastAttempt: null, error: "SECRET public" });
+  await withWidgets(tools, { widgetData: false });
+  const t = text(await client.callTool({ name: "harvest_widget", arguments: { id: "plage" } }));
+  expect(t).not.toContain("SECRET public");
+  expect(t).toContain(RESERVED_ERROR);
+});
+
 test("answer always whose setting write fails still answers for this conversation", async () => {
   const { tools } = fakeWidgets();
   tools.showDataAlways = async () => {
@@ -824,7 +843,7 @@ test("answer always whose setting write fails still answers for this conversatio
   expect(policy.widgetDataGranted("plage")).toBe(true);
 });
 
-test("harvest_widget returns status and counts but no data without consent", async () => {
+test("harvest_widget returns its status and run but no data nor log without consent", async () => {
   const { tools, harvests } = fakeWidgets();
   await withWidgets(tools, { widgetData: false });
   const t = text(await client.callTool({ name: "harvest_widget", arguments: { id: "plage" } }));
@@ -3847,6 +3866,7 @@ describe("check_resume", () => {
     expect(JSON.parse(t)).toEqual({
       ok: true,
       errors: [],
+      basis: "exemple",
       placed: {
         today: { verdict: 1, figures: 1, curve: 0, moments: 1, notes: 0, reads: 0, later: 0 },
         tomorrow: { verdict: 1, figures: 1, curve: 0, moments: 0, notes: 0, reads: 0, later: 0 },
@@ -3855,6 +3875,19 @@ describe("check_resume", () => {
       dropped: {},
     });
     // Counts only: no card, even for a widget that reads with the account.
+    expect(dataCards()).toHaveLength(0);
+  });
+
+  test("check_resume counts on example.json without consent, on the live data with it", async () => {
+    const yesOnly = { verdict: { elements: "jours", date: "date", phrase: "Ça mord à {spot}.", trous: { spot: "spot" }, si: { champ: "reponse", egal: "Oui" } } };
+    // The live data has one « Oui » today, the example none: a filter must not tell the agent what the data holds.
+    const example = { jours: FISHING.jours.map((j) => ({ ...j, reponse: "Non" })) };
+    await withWidgets(fishing(FISHING, yesOnly, example), { widgetData: false });
+    let r = JSON.parse(await check());
+    expect([r.basis, r.placed.today.verdict, r.placed.week.verdict]).toEqual(["exemple", 0, 0]);
+    policy.grantWidgetData("peche");
+    r = JSON.parse(await check());
+    expect([r.basis, r.placed.today.verdict, r.placed.week.verdict]).toEqual(["données", 1, 1]);
     expect(dataCards()).toHaveLength(0);
   });
 

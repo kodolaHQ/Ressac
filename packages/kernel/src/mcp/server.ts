@@ -2487,14 +2487,21 @@ function registerWidgetsTools(
   /** Is the data showable? Without the setting nor a grant, the card is put up (one at a time). */
   async function askIfNeeded(id: string, widget: AgentWidget): Promise<boolean> {
     if (allowed(id, widget)) return true;
+    let saved = false;
     return askDataCard(
       bridge, policy, w.requests, { id, name: widget.name, agent: w.agent }, widget.account ? "account-widget-not-granted" : "widget-not-granted",
       async (always) => {
-        // The setting first; a failed write still lets this conversation see the data (logged without its text).
-        if (always) await w.tools.showDataAlways?.(id).catch((e) => console.error(`[ressac] showData of widget ${id} not saved:`, (e as NodeJS.ErrnoException).code ?? (e as Error).name));
-        policy.grantWidgetData(id);
+        // « Toujours » grants through the setting only, so unticking it stops this conversation too; a failed write
+        // (or no setting) still lets this conversation see the data (logged without its text).
+        if (always && w.tools.showDataAlways) {
+          saved = await w.tools.showDataAlways(id).then(
+            () => true,
+            (e) => (console.error(`[ressac] showData of widget ${id} not saved:`, (e as NodeJS.ErrnoException).code ?? (e as Error).name), false),
+          );
+        }
+        if (!saved) policy.grantWidgetData(id);
       },
-      () => policy.widgetDataGranted(id),
+      () => saved || policy.widgetDataGranted(id),
     );
   }
 
@@ -2575,9 +2582,10 @@ function registerWidgetsTools(
     "check_resume",
     {
       description:
-        "Vérifie le resume.json d'un widget (ce qu'il apporte à « Votre journée ») sur ses dernières données (sinon example.json) : " +
-        "{ ok, errors, placed: { today, tomorrow, week } (éléments placés par case), dropped (éléments écartés par case) }. " +
-        "Des comptes et des erreurs seulement, jamais une valeur, sans carte.",
+        "Vérifie le resume.json d'un widget (ce qu'il apporte à « Votre journée ») : " +
+        "{ ok, errors, basis, placed: { today, tomorrow, week } (éléments placés par case), dropped (éléments écartés par case) }. " +
+        "Des comptes et des erreurs seulement, jamais une valeur, sans carte. " +
+        "Comptes sur example.json (basis « exemple ») sauf si l'utilisateur montre les données du widget (basis « données »).",
       inputSchema: { id: ID_WIDGET },
     },
     protect(async ({ id }) => {
@@ -2587,13 +2595,17 @@ function registerWidgetsTools(
       const resume = widget.resume;
       if (resume === null) return text(`Pas de resume.json pour le widget ${id} : il n'apparaît pas dans « Votre journée ».`);
       if ("errors" in resume) return text(json({ ok: false, errors: resume.errors }));
-      const data = widget.data ?? widget.example ?? null;
-      // A hole on a closed-set field without `si`, judged on the example and on the live data.
-      const closed = [...new Set([widget.example, widget.data].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
-      // Errors name the resume's paths and operations, never a value of the data.
+      // Without consent, counts come from example.json only: on live data, filters (si, =, >) would let the agent bisect
+      // any value. Structural errors (missing path, list expected) name the resume's paths, never a value: live data is fine.
+      const live = allowed(id, widget) && widget.data !== null;
+      const basis = live ? "données" : "exemple";
+      const example = widget.example ?? null;
+      // A hole on a closed-set field without `si`, judged on the counted sample.
+      const closed = [...new Set([example, live ? widget.data : null].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
       const now = new Date();
-      const items = resolveResume(resume, data, { now, account: widget.account });
-      if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed] }));
+      const structure = resolveResume(resume, widget.data ?? example, { now, account: widget.account });
+      const items = live || "errors" in structure ? structure : resolveResume(resume, example, { now, account: widget.account });
+      if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed], basis }));
       const source = [{ id, name: widget.name, order: 0, items }];
       const count = (period: JourneePeriod) => {
         const j = composeJournee(source, { now, period });
@@ -2608,7 +2620,7 @@ function registerWidgetsTools(
           later: j.later.length,
         };
       };
-      return text(json({ ok: closed.length === 0, errors: closed, placed: { today: count("today"), tomorrow: count("tomorrow"), week: count("week") }, dropped: items.dropped }));
+      return text(json({ ok: closed.length === 0, errors: closed, basis, placed: { today: count("today"), tomorrow: count("tomorrow"), week: count("week") }, dropped: items.dropped }));
     }),
   );
 
