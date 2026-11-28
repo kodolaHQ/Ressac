@@ -2,8 +2,8 @@
 // widget's own sheet wins at equal specificity): the « Votre journée » tile's tokens, fonts and classes. It styles
 // nothing but `body`, the `--r-*` tokens on `:root` and the `r-*` classes: a widget written without it is unchanged.
 
-/** Part of the served copies' key: a new kit makes new copies. */
-export const KIT_VERSION = 2;
+/** Part of the served copies' key: a new kit (or guard) makes new copies. 3: the guard no longer applies a home theme. */
+export const KIT_VERSION = 3;
 
 const SOFT = "color-mix(in srgb, var(--r-text) 7%, transparent)";
 const tint = (tone: string) => `color-mix(in srgb, var(--r-${tone}) 12%, transparent)`;

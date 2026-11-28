@@ -2,7 +2,6 @@
   import type { ShownWidget } from "../shared/api";
   import { JOURNEE_ID } from "../shared/journee";
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
-  import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
   import { fade, fly } from "svelte/transition";
   import { backOut } from "svelte/easing";
   import { aiOn, api, currentWindow } from "./state.svelte";
@@ -12,9 +11,6 @@
   import HomeWidget from "./HomeWidget.svelte";
   import Icon from "./components/Icon.svelte";
   import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes } from "./free-grid";
-  import { variablesTheme } from "./theme";
-  import { setContext } from "svelte";
-  import { HOME_THEME, type WidgetTheme } from "./widget-message";
 
   /** How long an action may leave the page unchanged before a warning shows (widget service missing…). */
   const NO_EFFECT_DELAY_MS = 6000;
@@ -30,9 +26,6 @@
 
   // Replaced as a whole on each read: no deep proxy (the data goes to the frames as is).
   let widgets = $state.raw<ShownWidget[]>([]);
-  let theme = $state.raw<HomeTheme | null>(null);
-  // Every widget frame below (grid and « Votre journée » detail) passes these colours on to its display's style kit.
-  setContext(HOME_THEME, (): WidgetTheme | undefined => theme ? { text: theme.text, muted: theme.mutedText, accent: theme.accent, line: theme.border } : undefined);
   // Hidden widgets stay in the list (the tile's detail mounts them) but never on the grid: their placement is a dummy.
   const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
   /** The first read is done: the empty screen does not flash before it. */
@@ -42,10 +35,9 @@
   function load() {
     const n = ++last;
     api.home.read().then(
-      ({ widgets: reads, theme: parsed }) => {
+      ({ widgets: reads }) => {
         if (n !== last) return;
         widgets = reads;
-        theme = parsed;
         onLoaded = true;
         checkPending();
       },
@@ -61,13 +53,6 @@
     load();
     return api.home.onChange(load);
   });
-
-  // The theme validated by the kernel only touches the home root, not the sidebar or the agent.
-  const styleTheme = $derived(
-    Object.entries(variablesTheme(theme))
-      .map(([key, value]) => `${key}: ${value}`)
-      .join("; "),
-  );
 
   /**
    * Actions sent with no possible reply (grant, update): a warning if THIS widget's state does not move. Only a change
@@ -189,7 +174,7 @@
 
 <svelte:window onpointermove={move} onpointerup={() => finish(false)} onpointercancel={() => finish(true)} />
 
-<section class="home" style={styleTheme} data-testid="home" data-theme={theme ? "agent" : "default"}>
+<section class="home" data-testid="home">
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
   {:else if shown.length}
@@ -330,8 +315,7 @@
 {/if}
 
 <style>
-  /* The agent theme variables, set on this root only; without a theme, Aura's: the home sits on the aura, its widgets
-     on sheets the aura shows through. */
+  /* The home's variables, Aura's: the home sits on the aura, its widgets on sheets the aura shows through. */
   .home {
     --home-bg: transparent;
     --home-card: color-mix(in oklab, var(--sheet) 72%, transparent);

@@ -42,7 +42,7 @@ const tile = (state: Partial<WidgetState> = {}) =>
   widget({ id: "journee", hasDisplay: true, declaration: declaration({ name: "Votre journée", builtin: "journee" }), state: { ...DEFAULT_WIDGET_STATE, ...state } });
 
 const show = (widgets: WidgetRead[], placements: Array<{ id: string; x: number; y: number }> = []) =>
-  toShownWidgets({ state: { widgets }, placements: placements.map((p) => ({ ...p, w: 100, h: 90 })), theme: null, mtimes: {}, now }).widgets;
+  toShownWidgets({ state: { widgets }, placements: placements.map((p) => ({ ...p, w: 100, h: 90 })), mtimes: {}, now }).widgets;
 const journeeOf = (ws: ShownWidget[]) => ws.find((w) => w.id === "journee" && "journee" in w)! as Extract<ShownWidget, { name: string }>;
 
 describe("the « Votre journée » tile", () => {
@@ -158,7 +158,7 @@ describe("a link from the tile, in the chrome", () => {
     const opened: string[] = [];
     const t = journeeOf(show([tile(), widget({ id: "a", resume: reads, data: { articles: [{ t: "A", u: "https://example.com/a" }] } })]));
     const store = {
-      agent: { request: async () => ({ widgets: [t], theme: null }), notify() {}, on: () => () => {} },
+      agent: { request: async () => ({ widgets: [t] }), notify() {}, on: () => () => {} },
       state: { locale: "fr", windows: [] },
       dataDir: "/nonexistent",
       widgetGestures: gestureGuard<string>(),
@@ -193,7 +193,7 @@ describe("a link from the tile, in the chrome", () => {
     const [m] = show([widget({ id: "mails" })]);
     const mails = { ...m!, src: null, data: { mails: [{ link: thread }] }, connections: { profile: "work", empty: false } } as ShownWidget;
     const store = {
-      agent: { request: async () => ({ widgets: [mails], theme: null }), notify: (...a: unknown[]) => notified.push(a), on: () => () => {} },
+      agent: { request: async () => ({ widgets: [mails] }), notify: (...a: unknown[]) => notified.push(a), on: () => () => {} },
       state: { locale: "fr", windows: [{ id: "w1", activeSpace: "s-work" }] },
       dataDir: "/nonexistent",
       widgetGestures: gestureGuard<string>(),
@@ -271,7 +271,7 @@ describe("the tile's state, outside the workspace", () => {
     await writeFile(join(paths.widgets, "peche", "resume.json"), JSON.stringify({ verdict: { elements: "jour", phrase: "Belle mer.", trous: {}, ton: "bon" } }));
     await writeFile(join(paths.widgets, "peche", "example.json"), JSON.stringify({ jour: {} }));
     await writeFile(paths.layout, JSON.stringify({ version: 3, widgets: [{ id: "peche", x: 0, y: 0, w: 500, h: 90 }, { id: "journee", x: 0, y: 900, w: 667, h: 810 }] }));
-    const read = async () => toShownWidgets({ state: await readHome(paths, widgetsFolder), placements: await readFreeLayout(paths), theme: null, mtimes: {}, now }).widgets.find((w) => w.id === "peche")!;
+    const read = async () => toShownWidgets({ state: await readHome(paths, widgetsFolder), placements: await readFreeLayout(paths), mtimes: {}, now }).widgets.find((w) => w.id === "peche")!;
     expect("hidden" in (await read())).toBe(true);
     await setOnHome(paths, widgetsFolder, "peche", true);
     expect((await readFreeLayout(paths)).map((p) => p.id)).toEqual(["journee"]);

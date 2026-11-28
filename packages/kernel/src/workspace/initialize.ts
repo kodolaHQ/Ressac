@@ -112,6 +112,9 @@ export const OLD_AGENTS = new Set([
   // Before the three tiers (no lab, the notebook in every mode): fr, en.
   "3c746be1d8f398077a604ce4113ab33e4c62b5723aea9d03fbd090b80f597e1b",
   "ec25157a83303e77861b9a4c349314fd2db357018b7492c906ffe9b41a28b268",
+  // Before the home theme was removed: fr, en.
+  "23247542a05adb260ce94bbbaeb4660f1cd9709891d07b9c47c2322896b5b4d9",
+  "ed0105fb88cc1b3ada49b3a036cbb71be9e74ad2010ca8487e0de0fcc191bf6a",
 ]);
 
 const hash = (content: Buffer) => createHash("sha256").update(content).digest("hex");
@@ -355,6 +358,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
     // Before moments.visio (« Rejoindre »): fr, en.
     "f2d47b65ac0243b13d43e2764e6704a06cf20e4a5dbc0e814ace51ff9a2fbbeb",
     "3ab5301e31cfbb620a3b0fb406f758b1314e014431fd3ef91b3e66d02769666a",
+    // Before the home theme was removed: fr, en.
+    "5e7543dc564c0df2b49d30d419a31b4379a055bce34e2d6028ef57ba758d073c",
+    "3e7a4aa4f426b1b8dbb57d39f0b09990ce14d6fa383c08b1384928e1e7436f59",
   ]),
   "guides/actions.md": new Set([
     // Before the caps of the harvest's copy: fr, en.

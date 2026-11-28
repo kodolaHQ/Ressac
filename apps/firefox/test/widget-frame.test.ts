@@ -276,11 +276,4 @@ describe("the display's message", () => {
     expect(widgetMessage(base)).toEqual({ type: "widget", ...base });
     expect(widgetMessage({ ...base, day: "2026-11-29" })).toEqual({ type: "widget", ...base, day: "2026-11-29" });
   });
-
-  it("carries only the theme's #rrggbb colours, and no theme when none is valid", () => {
-    const base = { data: null, size: { w: 4, h: 3 }, px: { width: 400, height: 270 }, state: { status: "ok", lastUpdate: null } };
-    expect(widgetMessage({ ...base, theme: { text: "#112233", muted: "red", accent: "#abcdef", line: "#12345" } })).toEqual({ type: "widget", ...base, theme: { text: "#112233", accent: "#abcdef" } });
-    expect(widgetMessage({ ...base, theme: { text: "url(x)" } })).toEqual({ type: "widget", ...base });
-    expect(widgetMessage({ ...base, theme: undefined })).toEqual({ type: "widget", ...base });
-  });
 });

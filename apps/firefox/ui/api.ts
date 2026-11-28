@@ -2,7 +2,6 @@ import type { ShownSite } from "../shared/sites";
 import type { ChatModel, ChatView } from "../shared/chat";
 import type { OwnEngine } from "../shared/settings";
 import type { ChangedFile, DiffFile, QuarantinedFile, Action, ApiRessac, LocalAiStateShown, AgentPanelState, ApplicationList, MaskingStatus, ShownWidget } from "../shared/api";
-import type { HomeTheme } from "../../../packages/kernel/src/home/theme.ts";
 import type { FreePlacement } from "../../../packages/kernel/src/home/schemas.ts";
 import type { Execution, ResumeExecution } from "../../../packages/kernel/src/workflows/executions.ts";
 import { format } from "../shared/i18n";
@@ -21,14 +20,13 @@ import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
 
 
-/** What the Firefox page reads: the widgets, plus the theme the ApiRessac type does not carry. */
+/** What the Firefox page reads: the widgets. */
 export interface HomeRead {
   widgets: ShownWidget[];
-  theme: HomeTheme | null;
 }
 
 /**
- * The UI's API, with the home page's read widened to carry the theme and free placements (Task 7), and
+ * The UI's API, with the home page's read widened to carry free placements (Task 7), and
  * the actions' result images and components asked of the chrome.
  */
 export interface ApiFirefox extends Omit<ApiRessac, "home" | "actions" | "recaps"> {
@@ -290,11 +288,11 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         if (tab) win.store.dispatch({ type: "activateTab", id: tab });
       },
     },
-    // The home page: widgets, their data and state, and the agent's theme, all kept by the kernel host.
+    // The home page: widgets, their data and state, all kept by the kernel host.
     home: {
       read: async () => {
         // The host not answering rejects: an empty list is not evidence that the widgets are gone, the callers keep theirs.
-        const r = structuredClone((await host.request<HomeRead>("home.read", { space: activeSpace() })) ?? { widgets: [], theme: null });
+        const r = structuredClone((await host.request<HomeRead>("home.read", { space: activeSpace() })) ?? { widgets: [] });
         await serveDisplays(r.widgets, win.store.dataDir, prepares);
         builtinLinks = tileLinks(r.widgets);
         ownLinks = userLinks(r.widgets);

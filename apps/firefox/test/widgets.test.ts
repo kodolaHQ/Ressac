@@ -29,14 +29,11 @@ const state = (widgets: WidgetRead[]): HomeState => ({ widgets });
 
 describe("toShownWidgets", () => {
   it("returns the data, the example, the state and the display versioned by date", () => {
-    const theme = { version: 1 as const, background: "#101014" };
     const parsed = toShownWidgets({
       state: state([widget({ data: { n: 1 }, example: { n: 0 }, state: { ...DEFAULT_WIDGET_STATE, status: "running" } })]),
       placements: [],
-      theme,
       mtimes: { demo: 1730000000123 },
     });
-    expect(parsed.theme).toBe(theme);
     expect(parsed.widgets).toEqual([
       {
         id: "demo",
@@ -61,13 +58,12 @@ describe("toShownWidgets", () => {
   });
 
   it("without a display, src is null and the date is not read", () => {
-    const parsed = toShownWidgets({ state: state([widget({ hasDisplay: false })]), placements: [], theme: null, mtimes: {} });
-    expect(parsed.theme).toBeNull();
+    const parsed = toShownWidgets({ state: state([widget({ hasDisplay: false })]), placements: [], mtimes: {} });
     expect(parsed.widgets[0]).toMatchObject({ src: null });
   });
 
   it("keeps the wanted place when it comes from layout.json", () => {
-    const parsed = toShownWidgets({ state: state([widget()]), placements: [{ id: "demo", x: 250, y: 360, w: 100, h: 90 }], theme: null, mtimes: {} });
+    const parsed = toShownWidgets({ state: state([widget()]), placements: [{ id: "demo", x: 250, y: 360, w: 100, h: 90 }], mtimes: {} });
     expect(parsed.widgets[0]?.placement).toEqual({ id: "demo", x: 250, y: 360, w: 100, h: 90 });
   });
 
@@ -75,7 +71,6 @@ describe("toShownWidgets", () => {
     const parsed = toShownWidgets({
       state: state([{ id: "casse", folder: "/espace/home/widgets/casse", error: "widget.json invalide" }]),
       placements: [],
-      theme: null,
       mtimes: {},
     });
     expect(parsed.widgets).toEqual([
@@ -92,7 +87,7 @@ describe("widgets that feed « Votre journée »", () => {
   const named = (ws: ShownWidget[], id: string) => ws.find((w) => w.id === id) as Extract<ShownWidget, { name: string }>;
   const overlap = (a: ShownWidget["placement"], b: ShownWidget["placement"]) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const show = (widgets: WidgetRead[], placements: ShownWidget["placement"][] = []) =>
-    toShownWidgets({ state: state(widgets), placements, theme: null, mtimes: {} }).widgets;
+    toShownWidgets({ state: state(widgets), placements, mtimes: {} }).widgets;
 
   it("a widget with a resume is hidden while the tile exists", () => {
     const ws = show([tile, peche(), notes]);

@@ -26,8 +26,8 @@ ton espace de travail est `/workspace`. **Tu n'écris jamais en dehors de `/work
 ## La page d'accueil : les widgets
 
 La page d'accueil est le dossier `/workspace/home/`, une grille de widgets (`home/widgets/<id>/`) que tu construis
-pour l'utilisateur, avec leurs workflows de récolte, et son thème (`home/theme.json`). **Avant de créer, modifier ou
-réparer un widget, son workflow ou le thème, lis `/workspace/guides/widgets.md`** : formats, limites et usage des
+pour l'utilisateur, avec leurs workflows de récolte. **Avant de créer, modifier ou
+réparer un widget ou son workflow, lis `/workspace/guides/widgets.md`** : formats, limites et usage des
 outils `harvest_widget`, `widget_data` et `widget_runs`.
 
 ## Ce que regarde l'utilisateur

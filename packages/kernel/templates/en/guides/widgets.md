@@ -382,8 +382,6 @@ page: do not copy it, do not load it.
 
 - Use the `r-*` classes and the `var(--r-*)` colours; your own sheet keeps only the widget's layout.
 - No background of your own: `body` is transparent, the tile's glass shows through. No `font-family` of your own.
-- The home theme (`home/theme.json`) overrides `--r-text`, `--r-muted`, `--r-accent` and `--r-line`: do not
-  redefine those four.
 - Colours: `--r-text`, `--r-muted`, `--r-faint`, `--r-line`, `--r-soft-line`, `--r-surface`, and the tones
   `--r-good`, `--r-fair`, `--r-warn`, `--r-bad`, `--r-rain`, `--r-accent`. Fonts: `--r-display`, `--r-body`.
 - Classes:
@@ -535,20 +533,3 @@ Fishing → `verdict` + `moments`:
   "moments": { "elements": "marees", "debut": "heure", "titre": "type" }
 }
 ```
-
-## Home page theme (Ressac)
-
-In Ressac, you can change the look of the home page with `home/theme.json`:
-
-```json theme.json
-{ "version": 1, "background": "#101014", "card": "#1b1b21", "text": "#f2f2f2", "mutedText": "#9a9aa5", "accent": "#7aa2f7", "border": "#2c2c34", "radius": 6, "spacing": 12, "font": "serif" }
-```
-
-- `version` is `1`.
-- The colors `background`, `card`, `text`, `mutedText`, `accent` and `border` are in `#rrggbb`, nothing else.
-- `radius` and `spacing` are integers from 0 to 24 (pixels).
-- `font` is `system` (default), `serif` or `mono`.
-
-Everything is optional except `version`: what you leave out keeps the default value. An absent or
-invalid file leaves the default theme, and the browser never rewrites it. No CSS, no URL,
-no remote font: only these keys. Deleting the file restores the default theme.

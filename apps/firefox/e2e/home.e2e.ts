@@ -8,7 +8,7 @@ import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, framesPid, inFrame, inUi, killFrames, waitUi } from "./ui";
 
-// The home page in the sidebar: folder widgets, free placement, the agent's theme, isolated frame and links,
+// The home page in the sidebar: folder widgets, free placement, isolated frame and links,
 // then grants, harvests (manual, failed, workshop stopped), notifications, removal and host stopped.
 // Not run in this worktree (no build or engine): to run after `pnpm build:ui` by the user.
 
@@ -277,7 +277,7 @@ describe("the home page", () => {
       "alpha's kit and its Geist font",
       15_000,
     );
-    expect(kit.kit).toBe(true);
+    expect(kit?.kit).toBe(true);
   });
 
   it("widgets run in one content process, not the parent", async () => {
@@ -388,15 +388,6 @@ describe("the home page", () => {
     const text = await wait(() => frameText(m, "refus"), (t) => t.includes("Affichage refusé"), "le refus de l'affichage");
     expect(text).toContain("Affichage refusé");
     expect(text).not.toContain("jamais");
-  });
-
-  it("the agent's theme changes the home's colors; an invalid theme goes back to the default", async () => {
-    const background = () => inUi<string>(m, `return ui.getComputedStyle(doc.querySelector('[data-testid="home"]')).backgroundColor;`);
-    const defaultValue = await background();
-    await writeFile(path.join(HOME(dataDir), "theme.json"), JSON.stringify({ version: 1, background: "#101014", accent: "#8b7cf6", radius: 4 }));
-    await wait(background, (c) => c === "rgb(16, 16, 20)", "le fond du thème");
-    await writeFile(path.join(HOME(dataDir), "theme.json"), "{ pas du json");
-    await wait(background, (c) => c === defaultValue, "le retour au thème par défaut");
   });
 
   it("a widget link only opens after a real press, never at load nor by a simulated click", async () => {

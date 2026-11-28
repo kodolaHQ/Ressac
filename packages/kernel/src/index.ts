@@ -8,7 +8,6 @@ export * from "./connections/outlook.js";
 export * from "./connections/ical.js";
 export * from "./connections/visio.js";
 export * from "./home/schemas.js";
-export * from "./home/theme.js";
 export * from "./home/read.js";
 export * from "./home/data.js";
 export * from "./pages/plan.js";

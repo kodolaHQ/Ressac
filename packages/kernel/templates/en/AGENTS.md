@@ -24,8 +24,8 @@ your workspace is `/workspace`. **You never write outside `/workspace`.** Answer
 ## The home page: widgets
 
 The home page is the `/workspace/home/` folder, a grid of widgets (`home/widgets/<id>/`) you build for the user, with
-their harvest workflows, and its theme (`home/theme.json`). **Before creating, changing or fixing a widget, its
-workflow or the theme, read `/workspace/guides/widgets.md`**: formats, limits and how to use the `harvest_widget`,
+their harvest workflows. **Before creating, changing or fixing a widget or its
+workflow, read `/workspace/guides/widgets.md`**: formats, limits and how to use the `harvest_widget`,
 `widget_data` and `widget_runs` tools.
 
 ## What the user is looking at

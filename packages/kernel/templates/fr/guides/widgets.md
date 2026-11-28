@@ -383,8 +383,6 @@ classes prêtes. Elle est déjà dans la page : ne la recopie pas, ne la charge 
 
 - Utilise les classes `r-*` et les couleurs `var(--r-*)` ; ta propre feuille ne garde que la mise en page du widget.
 - Pas de fond à toi : `body` est transparent, le verre de la tuile se voit à travers. Pas de `font-family` à toi.
-- Le thème de l'accueil (`home/theme.json`) remplace `--r-text`, `--r-muted`, `--r-accent` et `--r-line` : ne
-  redéfinis pas ces quatre-là.
 - Couleurs : `--r-text`, `--r-muted`, `--r-faint`, `--r-line`, `--r-soft-line`, `--r-surface`, et les tons
   `--r-good`, `--r-fair`, `--r-warn`, `--r-bad`, `--r-rain`, `--r-accent`. Polices : `--r-display`, `--r-body`.
 - Classes :
@@ -537,20 +535,3 @@ Pêche → `verdict` + `moments` :
   "moments": { "elements": "marees", "debut": "heure", "titre": "type" }
 }
 ```
-
-## Thème de l'accueil (Ressac)
-
-Dans Ressac, tu peux changer l'allure de la page d'accueil avec `home/theme.json` :
-
-```json theme.json
-{ "version": 1, "background": "#101014", "card": "#1b1b21", "text": "#f2f2f2", "mutedText": "#9a9aa5", "accent": "#7aa2f7", "border": "#2c2c34", "radius": 6, "spacing": 12, "font": "serif" }
-```
-
-- `version` vaut `1`.
-- Les couleurs `background`, `card`, `text`, `mutedText`, `accent` et `border` sont en `#rrggbb`, rien d'autre.
-- `radius` et `spacing` sont des entiers de 0 à 24 (pixels).
-- `font` vaut `system` (défaut), `serif` ou `mono`.
-
-Tout est facultatif sauf `version` : ce que tu omets garde la valeur par défaut. Un fichier absent ou
-invalide laisse le thème par défaut, et le navigateur ne le réécrit jamais. Pas de CSS, pas d'URL,
-pas de police distante : uniquement ces clés. Supprimer le fichier remet le thème par défaut.

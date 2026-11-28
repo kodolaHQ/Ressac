@@ -36,7 +36,7 @@ const { createInterface } = await import("node:readline");
 const { appendFileSync, readFileSync } = await import("node:fs");
 const { rm, stat } = await import("node:fs/promises");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
-const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, readTheme, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, watchActions, createRecaps, ID_RECAP, removeReads, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
+const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, watchActions, createRecaps, ID_RECAP, removeReads, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
 const { Chats, ResumeError, SignedOutError } = await import("../core/agent/chats.ts");
 const { ChatStore } = await import("../core/agent/chat-store.ts");
@@ -520,7 +520,7 @@ const launchKernel = (profileId: string): Promise<Kernel | null> => {
       });
       unsubscribe = () => (offPolicy(), offDirect(), offActions(), offMasker(), offLock());
       maskingChanged();
-      // A widget added or rewritten, a placement made in another window, a theme: the page reads again.
+      // A widget added or rewritten, a placement made in another window: the page reads again.
       // Unguarded, a watch failure would reject `ready` and every host method with it.
       try {
         homeStop = n.watchHome(() => rpc.notify("home.change"));
@@ -1361,11 +1361,11 @@ const rpc = createRpc({
       }
     },
     "access.state": accessState,
-    // Home page: the widgets of workspace/home/widgets, their data and state, the validated theme,
+    // Home page: the widgets of workspace/home/widgets, their data and state,
     // with the free placement (version 3).
     "home.read": async (p: { space?: unknown }) => {
       const n = await ready;
-      if (!n) return { widgets: [], theme: null };
+      if (!n) return { widgets: [] };
       try {
         // Agenda and Mails show the open space's login profile: its harvested entry, never a read started here.
         const view = await connectionsView(await n.readHome(), await profileOf(bridge, p?.space), connectionsFolder);
@@ -1381,13 +1381,11 @@ const rpc = createRpc({
             }
           }),
         );
-        const [placements, theme] = await Promise.all([readFreeLayout(n.paths), readTheme(n.paths)]);
-        // An invalid theme keeps the default: it is reported, never rewritten.
-        if (theme.error) console.warn(`[ressac] ${theme.error}`);
-        return toShownWidgets({ state: state, placements, theme: theme.theme, mtimes, now: homeNow(), connections: view.connections });
+        const placements = await readFreeLayout(n.paths);
+        return toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections });
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
-        return { widgets: [], theme: null };
+        return { widgets: [] };
       }
     },
     "home.place": async (p: { placements?: unknown }) => {

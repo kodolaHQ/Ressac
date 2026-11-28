@@ -176,17 +176,6 @@ function widgetGuard(pattern: string): void {
   w.ressacOpen = (url: unknown) => w.dispatchEvent(new CustomEvent("ressac-open", { detail: String(url) }));
   // Widgets written before the rename to Ressac call it by its old name.
   w.webaiosOpen = w.ressacOpen;
-  // The home theme (widgetMessage's `theme`) becomes the kit's tokens on the root; a message without it clears them.
-  const themeTokens = { text: "--r-text", muted: "--r-muted", accent: "--r-accent", line: "--r-line" } as const;
-  w.addEventListener("message", (e: MessageEvent) => {
-    if (e.data?.type !== "widget") return;
-    const style = w.document.documentElement.style;
-    for (const [key, token] of Object.entries(themeTokens)) {
-      const value = e.data.theme?.[key];
-      if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)) style.setProperty(token, value);
-      else style.removeProperty(token);
-    }
-  });
   // Last: see the comment on widgetGuard.
   const absents = [
     "RTCPeerConnection",

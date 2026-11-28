@@ -236,8 +236,8 @@ test("the CLAUDE.md and AGENTS.md shipped before the English formats are known o
 });
 
 test("the AGENTS.md templates are pinned: before editing one, add its hash to OLD_AGENTS, then update the pin", async () => {
-  expect(sha256(await readFile(join(FR, "AGENTS.md")))).toBe("23247542a05adb260ce94bbbaeb4660f1cd9709891d07b9c47c2322896b5b4d9");
-  expect(sha256(await readFile(join(EN, "AGENTS.md")))).toBe("ed0105fb88cc1b3ada49b3a036cbb71be9e74ad2010ca8487e0de0fcc191bf6a");
+  expect(sha256(await readFile(join(FR, "AGENTS.md")))).toBe("d0244c5ae34e137f4e1228d685730ab6ad42821dfecb8f0a78abeb2a7b0fa6cd");
+  expect(sha256(await readFile(join(EN, "AGENTS.md")))).toBe("73e897ab4b07aada17ca4030679ff7b2160c70c580bcd95a1d3b769108ad1d94");
   expect(OLD_AGENTS.has("db5bfd093244cfc14097afa5bc69ec85cd3076f922c118da1b362da5c85ada11")).toBe(true);
   expect(OLD_AGENTS.has("e078a5edca645e49e1f1021a3114feaff533ed9669124cedf1dd1bc232d41f58")).toBe(true);
   expect(OLD_AGENTS.has("7b028830acee8f891d9258b5b3f5aab9a8934bd50537b70c0508fa27bee4c2eb")).toBe(true);

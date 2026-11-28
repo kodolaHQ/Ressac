@@ -165,11 +165,23 @@ describe("built-in widgets", () => {
     expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
   });
 
+  it("a theme.json in the space changes nothing: the read carries no theme and the space reads normally", async () => {
+    await mkdir(c.root, { recursive: true });
+    await addJournee(c);
+    const before = toShownWidgets({ state: await homeOf(), placements: await readFreeLayout(c), mtimes: {}, now: NOW });
+    await writeFile(join(c.home, "theme.json"), JSON.stringify({ version: 1, background: "#101014", text: "#ffffff", radius: 4 }));
+    const after = toShownWidgets({ state: await homeOf(), placements: await readFreeLayout(c), mtimes: {}, now: NOW });
+    expect(Object.keys(after)).toEqual(["widgets"]);
+    expect(after).toEqual(before);
+    // Ignored, never deleted.
+    expect(JSON.parse(await readFile(join(c.home, "theme.json"), "utf8")).radius).toBe(4);
+  });
+
   it("Mails is hidden under the tile until « Afficher sur l'accueil »", async () => {
     await mkdir(c.root, { recursive: true });
     await addJournee(c);
     await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
-    const mails = async () => toShownWidgets({ state: await homeOf(), placements: [], theme: null, mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
+    const mails = async () => toShownWidgets({ state: await homeOf(), placements: [], mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
     expect("hidden" in (await mails())).toBe(true);
     await addConnectionWidget(c, widgetsFolder, "mails", "fr");
     expect("hidden" in (await mails())).toBe(false);
@@ -183,7 +195,7 @@ describe("built-in widgets", () => {
     await addConnectionWidget(c, widgetsFolder, "mails", "fr");
     expect((await readFreeLayout(c)).map((p) => p.id)).toEqual(["journee"]);
     const state = await homeOf();
-    const mails = toShownWidgets({ state, placements: await readFreeLayout(c), theme: null, mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
+    const mails = toShownWidgets({ state, placements: await readFreeLayout(c), mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
     const d = (state.widgets.find((w) => w.id === "mails") as Extract<typeof state.widgets[number], { declaration: unknown }>).declaration.sizes.default;
     expect(mails.placement).toMatchObject({ w: Math.round((d.w * 1000) / 12), h: d.h * 90 });
   });
@@ -224,7 +236,7 @@ describe("home.read per space", () => {
     const spaces = fakeBridge({}, { "space-work": "work", "space-perso": "perso" }).bridge;
     const titles = async (space: string) => {
       const v = await connectionsView(await homeOf(), await profileOf(spaces, space), folder);
-      const shown = toShownWidgets({ state: v.state, placements: [], theme: null, mtimes: {}, now: NOW, connections: v.connections }).widgets[0]!;
+      const shown = toShownWidgets({ state: v.state, placements: [], mtimes: {}, now: NOW, connections: v.connections }).widgets[0]!;
       return { titles: ((shown as { data: AgendaEntry }).data?.events ?? []).map((e) => e.title), connections: (shown as { connections?: unknown }).connections, example: (shown as { example: unknown }).example };
     };
     expect(await titles("space-work")).toEqual({ titles: ["Point d'équipe"], connections: { profile: "work", empty: false }, example: null });
@@ -238,7 +250,7 @@ describe("home.read per space", () => {
     readConnections.mockClear();
     const f = fakeBridge({}, { "space-private": null });
     const v = await connectionsView(await homeOf(), await profileOf(f.bridge, "space-private"), folder);
-    const shown = toShownWidgets({ state: v.state, placements: [], theme: null, mtimes: {}, now: NOW, connections: v.connections }).widgets[0] as { data: unknown; example: unknown; connections: unknown; journee?: unknown };
+    const shown = toShownWidgets({ state: v.state, placements: [], mtimes: {}, now: NOW, connections: v.connections }).widgets[0] as { data: unknown; example: unknown; connections: unknown; journee?: unknown };
     expect([shown.data, shown.example, shown.connections]).toEqual([null, null, { profile: null, empty: true }]);
     expect(await profileOf(f.bridge, undefined)).toBeNull();
     expect(await profileOf(f.bridge, "unknown")).toBeNull();

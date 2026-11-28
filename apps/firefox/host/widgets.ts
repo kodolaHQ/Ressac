@@ -21,7 +21,6 @@ import {
   type HomeState,
   type Execution,
   type ResumeExecution,
-  type HomeTheme,
   type Journee,
   type WidgetState,
   queued,
@@ -32,7 +31,7 @@ import {
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
 
-// The home page's widgets: free placement (version 3) and the theme.
+// The home page's widgets: free placement (version 3).
 
 const ID_WIDGET = /^[a-z0-9-]+$/;
 /** The frame's URL: the sanitized copy that the sidebar writes, dated with the source's mtime (a new mtime reloads). */
@@ -50,13 +49,12 @@ const UNREADABLE_WIDGET_SIZE = { w: 4, h: 2 };
 export function toShownWidgets(o: {
   state: HomeState;
   placements: FreePlacement[];
-  theme: HomeTheme | null;
   mtimes: Record<string, number>;
   /** The host's clock, for the « Votre journée » tile. */
   now?: Date;
   /** Agenda and Mails as the open space shows them (connections.ts's connectionsView). */
   connections?: Record<string, { profile: string | null; empty: boolean }>;
-}): { widgets: ShownWidget[]; theme: HomeTheme | null } {
+}): { widgets: ShownWidget[] } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
   const { sources, resumeErrors, declared } = journeeSources(o.state, now);
@@ -104,7 +102,7 @@ export function toShownWidgets(o: {
       },
     ];
   });
-  return { widgets, theme: o.theme };
+  return { widgets };
 }
 
 /**

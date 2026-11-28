@@ -23,11 +23,11 @@ describe("the style kit", () => {
   });
 
   it("no element selector but body", () => {
-    const css = kit.replace(/^<style[^>]*>|<\/style>$/g, "").replace(/@font-face\s*{[^}]*}/g, "");
-    // Every rule's selector, @media wrappers unwrapped.
+    const css = kit.replace(/^<style[^>]*>|<\/style>$/g, "").replace(/@font-face\s*{[^}]*}/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    // Every rule's selector, @media wrappers and comments unwrapped; a button reset is scoped by its r- class.
     const selectors = [...css.matchAll(/([^{}]+){[^{}]*}/g)].flatMap((m) => m[1]!.replace(/@media[^{]*{/g, "").split(",")).map((s) => s.trim());
     expect(selectors.length).toBeGreaterThan(20);
-    for (const s of selectors) expect(s, s).toMatch(/^(\.r-[a-z-]+|:root|body)(?=$|[\s.:])/);
+    for (const s of selectors) expect(s, s).toMatch(/^((button)?\.r-[a-z-]+|:root|body)(?=$|[\s.:])/);
     for (const s of selectors) expect(s, s).not.toMatch(/^(div|p|a|h1|ul|li|span)\b/);
   });
 });
