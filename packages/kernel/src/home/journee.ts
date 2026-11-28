@@ -33,7 +33,7 @@ export type Journee = {
   later: Array<ResumeItems["later"][number] & { widget: string }>;
   /** Every widget with a verdict on any of the 7 days from today, in home order: « Toujours en titre » offers these. */
   verdictWidgets: string[];
-  /** Every link the tile opens (reads, notes, later); moments open their widget's detail instead. */
+  /** Every link the tile opens (reads, notes, later, the moments' « Rejoindre »); moments open their widget's detail otherwise. */
   links: string[];
   /** No widget with a resume.json (valid or not). */
   empty: boolean;
@@ -162,7 +162,9 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
 
   const shownMoments = period === "week" ? days.flatMap((d) => d.moments) : moments;
   const shownNotes = period === "week" ? days.flatMap((d) => d.notes) : notes;
-  const links = [...new Set([...shownNotes, ...reads, ...later].flatMap((x) => (x.link === undefined ? [] : [x.link])))];
+  const links = [
+    ...new Set([...[...shownNotes, ...reads, ...later].flatMap((x) => (x.link === undefined ? [] : [x.link])), ...shownMoments.flatMap((m) => (m.visio === undefined ? [] : [m.visio]))]),
+  ];
   const empty = (o.declared ?? sources.length) === 0;
   const shows =
     title !== null || curve !== null || days.some((d) => d.verdict) ||

@@ -81,3 +81,10 @@ host-chat-command-tabs = List my open tabs with list_tabs.
 host-chat-command-history = Search my history with search_history:
 host-chat-command-bookmarks = Search my bookmarks with search_bookmarks:
 host-chat-reference-gone = A tab you pointed to is no longer open, or the agent cannot read it (a tab of a private space). Remove it from the message.
+
+# Agenda: why a connected calendar was not read. Only its host, never its address (a secret).
+host-connections-calendar-address = Calendar address refused ({ $host }): it must start with https://.
+host-connections-calendar-unreachable = { $host } is not answering: calendar not read.
+host-connections-calendar-not-calendar = Address refused by { $host }: the secret address may have been turned off by your administrator.
+host-connections-calendar-primary = Calendars cannot be read while Firefox's primary password is on.
+host-connections-calendar-unreadable = Unreadable calendar ({ $host }).

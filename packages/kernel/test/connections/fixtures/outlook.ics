@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:o1@test
+DTSTART:20261202T090000Z
+DTEND:20261202T100000Z
+SUMMARY:Review
+X-MICROSOFT-ONLINEMEETINGURL:https://teams.microsoft.com/l/meetup-join/19%3ameeting/0
+LOCATION:Salle 4
+DESCRIPTION:Join <a href="https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2Fxyz&amp;data=05">here</a>
+END:VEVENT
+END:VCALENDAR

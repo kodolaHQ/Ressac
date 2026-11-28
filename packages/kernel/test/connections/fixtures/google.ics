@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:g1@test
+DTSTART:20261201T100000Z
+DTEND:20261201T110000Z
+SUMMARY:Stand-up
+X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+DESCRIPTION:Backup https://us02web.zoom.us/j/123456789
+URL:https://calendar.example.com/e/1
+END:VEVENT
+END:VCALENDAR

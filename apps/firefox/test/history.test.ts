@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { History, ICON_MAX, IMPORTED_SPACE, REFUSED_VECTOR, TITLE_MAX } from "../core/history";
+import { webmailName } from "../shared/page-text";
 
 let h: History;
 let path: string;
@@ -484,6 +485,98 @@ test("an index written before secure-delete is rebuilt once at open: its old tom
   h = new History(path);
   h.erase(); // a checkpoint: the rebuilt index reaches the main file
   expect(readFileSync(path).toString("latin1")).not.toContain("zorglubsecret");
+});
+
+describe("webmail pages: the visit is kept, never the text", () => {
+  const MAILS = [
+    "https://mail.google.com/mail/u/0/#inbox",
+    "https://outlook.live.com/mail/0/",
+    "https://outlook.office.com/mail/",
+    "https://outlook.office365.com/mail/",
+    "https://outlook.cloud.microsoft/mail/",
+    "https://www.icloud.com/mail/",
+    "https://icloud.com/mail",
+    "https://mail.proton.me/u/0/inbox",
+    "https://mail.protonmail.com/inbox",
+    "https://mail.yahoo.com/d/folders/1",
+    "https://fr.mail.yahoo.com/d/folders/1",
+    "https://mail.aol.com/webmail-std/en-us/suite",
+    "https://app.fastmail.com/mail/Inbox",
+    "https://messagerie.orange.fr/",
+    "https://mail.orange.fr/",
+    "https://webmail.free.fr/",
+    "https://zimbra.free.fr/",
+    "https://webmail.sfr.fr/",
+    "https://messagerie.sfr.fr/",
+    "https://webmail.laposte.net/",
+    "https://navigator.gmx.fr/mail",
+    "https://mail.google.com./mail/u/0/",
+    "https://u@mail.google.com:443/mail/",
+  ];
+
+  test("webmailName: lookalikes, other paths and schemes are not webmail", () => {
+    for (const url of ["https://mail.google.com.evil.example/", "https://xmail.google.com/", "https://mail.google.com@evil.example/", "https://www.icloud.com/mail2", "https://www.icloud.com/photos/", "https://gmx.fr.evil.example/", "ftp://mail.google.com/", "pas une url"])
+      expect(webmailName(url), url).toBeNull();
+    expect(webmailName("https://mail.google.com/mail/u/0/#inbox/abc")).toBe("Gmail");
+    expect(webmailName("https://icloud.com/mail/")).toBe("iCloud Mail");
+  });
+
+  test("a webmail visit is titled with its service name: the mail's subject and address are never stored", () => {
+    const url = "https://mail.google.com/mail/u/0/#inbox/abc";
+    h.note({ url, spaceId: "s", title: "Facture zorglub - moi@gmail.com - Gmail", private: false, byAgent: false });
+    expect(h.recents()[0]!.title).toBe("Gmail");
+    h.updateTitle(url, "s", "Autre sujet - moi@gmail.com - Gmail");
+    expect(h.recents()[0]!.title).toBe("Gmail");
+    expect(h.search("zorglub")).toEqual([]);
+    expect(h.searchForAgent({ query: "moi@gmail.com" })).toEqual([]);
+    h.importVisits([{ url: "https://outlook.live.com/mail/0/id/1", title: "Sujet - Outlook", date: new Date() }]);
+    expect(h.search("Sujet")).toEqual([]);
+  });
+  const keep = (url: string) => h.keep({ url, spaceId: "s", title: "Boîte de réception", text: "Objet zorglubmail", byAgent: false });
+
+  test("keep() refuses a webmail page's text; the visit stays", () => {
+    for (const url of MAILS) {
+      h.note({ url, spaceId: "s", title: "Boîte de réception - Gmail", private: false, byAgent: false });
+      keep(url);
+    }
+    expect(h.searchForAgent({ query: "zorglubmail" })).toEqual([]);
+    expect(MAILS.map((u) => h.keptText(u))).toEqual(MAILS.map(() => null));
+    // Every visit stays, under its service's name.
+    expect(h.recents()).toHaveLength(MAILS.length);
+    expect(h.recents().every((v) => v.title === webmailName(v.url))).toBe(true);
+  });
+
+  test("other iCloud and Google pages keep their text", () => {
+    for (const url of ["https://www.icloud.com/photos/", "https://www.icloud.com/mailbox", "https://docs.google.com/d/1"]) {
+      h.note({ url, spaceId: "s", title: "t", private: false, byAgent: false });
+      keep(url);
+      expect(h.keptText(url)?.text).toBe("Objet zorglubmail");
+    }
+  });
+
+  test("webmail texts kept by an older version are erased once at open, from the full-text index too", () => {
+    h.close();
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA user_version = 2");
+    for (const url of ["https://mail.google.com/mail/u/0/#inbox/abc", "https://a.fr/"]) {
+      db.prepare("INSERT INTO visits (url, space_id, title, last_visit) VALUES (?, 's', 'Facture - moi@gmail.com - Gmail', '2026-11-01T00:00:00Z')").run(url);
+      db.prepare("INSERT INTO texts (url, space_id, title, date, text, bytes, by_user) VALUES (?, 's', 't', '2026-11-01', ?, 10, 1)").run(url, `zorglubmail ${url}`);
+      db.prepare("INSERT INTO vectors (url, space_id, vec) VALUES (?, 's', X'00')").run(url);
+    }
+    db.close();
+    h = new History(path);
+    expect(h.recents().map((v) => v.title).sort()).toEqual(["Facture - moi@gmail.com - Gmail", "Gmail"]);
+    expect(h.keptText("https://mail.google.com/mail/u/0/#inbox/abc")).toBeNull();
+    expect(h.keptText("https://a.fr/")?.text).toBe("zorglubmail https://a.fr/");
+    expect(h.searchForAgent({ query: "zorglubmail" }).map((r) => r.url)).toEqual(["https://a.fr/"]);
+    h.close();
+    const check = new DatabaseSync(path);
+    expect(check.prepare("SELECT rowid FROM texts_fts WHERE texts_fts MATCH 'inbox'").all()).toEqual([]);
+    expect(check.prepare("SELECT url FROM vectors").all()).toEqual([{ url: "https://a.fr/" }]);
+    expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+    check.close();
+    h = new History(path);
+  });
 });
 
 describe("site favicons", () => {

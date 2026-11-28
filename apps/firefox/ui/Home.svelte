@@ -4,7 +4,7 @@
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
   import { fade } from "svelte/transition";
-  import { aiOn, api } from "./state.svelte";
+  import { aiOn, api, currentWindow } from "./state.svelte";
   import AiAsleep from "./components/AiAsleep.svelte";
   import { t } from "./i18n.svelte";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
@@ -38,9 +38,12 @@
       () => {},
     );
   }
+  // Agenda and Mails show the open space's login profile: a switch of space reads the home again.
+  const space = $derived(currentWindow()?.activeSpace);
   // AI off: no kernel, no widgets to read; the asleep card stands in for them.
   $effect(() => {
     if (!aiOn()) return;
+    void space;
     load();
     return api.home.onChange(load);
   });
@@ -99,6 +102,12 @@
   function addJournee() {
     homeMenu = false;
     api.home.journee.add();
+  }
+  /** Agenda and Mails not on this home (their folder, even unreadable, counts): offered once each. */
+  const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !widgets.some((w) => w.id === k)));
+  function addConnection(kind: "agenda" | "mails") {
+    homeMenu = false;
+    api.home.showConnection(kind);
   }
 
   // Drag and resize: a live free preview, then the layout sent on release.
@@ -170,14 +179,19 @@
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
   {:else if widgets.length}
-    {#if tileLess}
+    {#if tileLess || connectionsLess.length}
       <div class="toolbar">
         <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
           <Icon name="options" size={14} />
         </button>
         {#if homeMenu}
           <div class="list" role="menu" out:fade={{ duration: 150 }}>
-            <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+            {#if tileLess}
+              <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+            {/if}
+            {#each connectionsLess as kind (kind)}
+              <button role="menuitem" data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+            {/each}
           </div>
         {/if}
       </div>
@@ -239,6 +253,9 @@
     <div class="empty" data-testid="home-empty">
       <p>{t("home-empty")}</p>
       <button data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+      {#each connectionsLess as kind (kind)}
+        <button data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+      {/each}
     </div>
   {/if}
 </section>

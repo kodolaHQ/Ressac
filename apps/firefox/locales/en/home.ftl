@@ -257,6 +257,8 @@ home-options = Home options
 ## « Votre journée » tile
 
 home-journee-add = Add Your day
+home-connections-add-agenda = Add Agenda
+home-connections-add-mails = Add Mail
 home-journee-periods = Period
 home-journee-today = Today
 home-journee-tomorrow = Tomorrow
@@ -270,6 +272,7 @@ home-journee-now = Now
 home-journee-all-day = All day
 home-journee-midnight = midnight
 home-journee-reads = With your coffee
+home-journee-mails = Mail
 home-journee-later = Later
 home-journee-missing = { $names }: no data yet
 home-journee-empty = Ask the agent to add a widget to Your day.
@@ -303,3 +306,8 @@ home-request-mask-see-address = Show the address
 home-request-mask-hide-address = Hide the address
 home-request-mask-logins = Login to fill
 home-request-mask-login = Login { $n }
+home-connections-agenda-empty = Connect a calendar for the { $space } space
+home-connections-mails-empty = Connect Gmail for the { $space } space
+home-connections-connect = Connect
+home-connections-private = A private space reads no calendar and no mail.
+home-journee-join = Join

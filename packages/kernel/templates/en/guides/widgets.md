@@ -416,7 +416,7 @@ The five cases, all optional (a `ref` is a reference, a `field` the name of a fi
 | `verdict` | `{ elements: ref, date?: field, phrase, trous: { name: field }, si?: { champ, egal: text or list }, sinon?, ton? }` | the title sentence |
 | `chiffres` | up to 3 `{ valeur, unite?, libelle, elements?: ref, date?: field }` | the row of figures |
 | `courbe` | `{ points: ref, quand: field, valeur: field, unite? }` | the curve above the hours line |
-| `moments` | `{ elements: ref, debut: field, fin?, titre: field, sous_titre?, ton?: table, lien? }` | the hours line: a dot, or a bar with `fin` |
+| `moments` | `{ elements: ref, debut: field, fin?, titre: field, sous_titre?, ton?: table, lien?, visio? }` | the hours line: a dot, or a bar with `fin` |
 | `a_lire` | `{ elements: ref, titre: field, lien: field, source?, date?, max?: 1-6 }` | « Pour le café » |
 | `plus_tard` | `{ elements: ref, date: field, texte, lien? }` | « Plus tard » |
 
@@ -439,6 +439,8 @@ The five cases, all optional (a `ref` is a reference, a `field` the name of a fi
 - **Times**: a `debut`, `fin`, `date` or `quand` field reads an ISO date-time, a `YYYY-MM-DD` date
   (all day) or `HH:MM` (read as today). An unreadable element is left out quietly and counted in
   `dropped`. A link is kept only if it is http(s).
+- **`moments.visio`** (optional): an online meeting's link, shown as a « Rejoindre » (Join) button next to the
+  moment. Only an https link is kept; any other is left out (the moment stays) and counted in `dropped`.
 - **`plus_tard.texte`** is a sentence with holes (`"Sortie de {nom}"`, holes = fields of the element)
   or, without `{…}`, the name of a field. A fixed sentence without holes would be read as a field name:
   write it with holes, or not at all.

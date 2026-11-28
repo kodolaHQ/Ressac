@@ -17,6 +17,7 @@ import {
   type KeptPage,
   type BrowserDevTools,
   type BrowserBridge,
+  type ConnectionsRead,
   type NetworkRequest,
   type HistoryResult,
   type JsResult,
@@ -211,6 +212,7 @@ export class FakeBridge implements BrowserBridge {
   askFill?: BrowserBridge["askFill"];
   readPageInvisible?: (url: string, o: PageReadOptions) => Promise<ReadPage>;
   readHtmlInvisible?: (url: string, o: { localAddresses?: boolean; signal?: AbortSignal }) => Promise<{ url: string; html: string }>;
+  readConnections?: BrowserBridge["readConnections"];
   /** Suspended reads in progress, by URL: `relacher` lets them finish. */
   private readonly suspended = new Map<string, (() => void)[]>();
   askWidgetData?: (o: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" }, signal?: AbortSignal) => Promise<boolean | "always">;
@@ -266,6 +268,8 @@ export class FakeBridge implements BrowserBridge {
       devUnlock?: boolean;
       /** Provides the label alert card, which answers this value. */
       labelAlert?: boolean;
+      /** Provides `readConnections`: what each profile reads (a copy); any other profile is ProfileDenied. */
+      connections?: Record<string, ConnectionsRead>;
       /** Provides `fill` (commits recorded, raw value included) and the fill card, which answers this. */
       fill?: { yes: boolean; login?: number };
       /** Per window, its tab on screen (`activeTab(win)`); a window not named here shows `active`. */
@@ -347,6 +351,15 @@ export class FakeBridge implements BrowserBridge {
         return { url, html: reading.html?.[url] ?? "" };
       };
     }
+    const connections = o.connections;
+    if (connections)
+      this.readConnections = async (profile, only) => {
+        this.note("readConnections", profile);
+        const r = connections[profile];
+        if (!r) throw new ProfileDenied(profile);
+        const c = structuredClone(r);
+        return only === "calendars" ? { ...c, gmail: [] } : { ...c, calendars: [] };
+      };
     const searching = o.search;
     for (const u of searching?.failing ?? []) this.failing.add(u);
     for (const u of searching?.hanging ?? []) this.hanging.add(u);

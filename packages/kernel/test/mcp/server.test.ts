@@ -3918,6 +3918,13 @@ describe("check_resume", () => {
     expect(dataCards()).toHaveLength(0);
   });
 
+  test("check_resume counts a refused moments.visio in dropped, like a refused link; the moment stays placed", async () => {
+    const meetings = { events: [{ start: "2026-11-28T09:00:00", title: "A", visio: "https://meet.google.com/abc-defg-hij" }, { start: "2026-11-28T10:00:00", title: "B", visio: "http://meet.example/x" }] };
+    await withWidgets(fishing(meetings, { moments: { elements: "events", debut: "start", titre: "title", visio: "visio" } }, meetings), { widgetData: false });
+    const r = JSON.parse(await check());
+    expect([r.ok, r.placed.today.moments, r.dropped]).toEqual([true, 2, { moments: 1 }]);
+  });
+
   test("check_resume reports chemin absent after a data shape change", async () => {
     const { jours, ...rest } = FISHING;
     await withWidgets(fishing({ ...rest, days: jours }, FISHING_RESUME), { widgetData: false });

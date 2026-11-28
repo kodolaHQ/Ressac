@@ -6,7 +6,8 @@
   import Journee from "./journee/Journee.svelte";
   import Icon from "./components/Icon.svelte";
   import { nextRun } from "./components/next";
-  import { api, appState, labOn } from "./state.svelte";
+  import { api, appState, currentWindow, labOn } from "./state.svelte";
+  import { showSection } from "./components/settings-section.svelte";
   import { t } from "./i18n.svelte";
   import { freeUnits } from "./free-grid";
   import { pinChoices } from "./journee/view";
@@ -76,6 +77,22 @@
         ),
   );
 
+  /** Agenda and Mails: the open space's connections, drawn by Ressac when there are none (the display cannot open Réglages). */
+  const connections = $derived("connections" in widget ? widget.connections : undefined);
+  const spaceName = $derived(appState.value?.spaces.find((s) => s.id === currentWindow()?.activeSpace)?.name ?? "");
+  function connect() {
+    showSection("connections");
+    api.dispatch({ type: "openSettings", windowId: api.windowId });
+  }
+  // Another space's data in the same widget: the new content fades in (the frame stays, its data changes by message).
+  let body = $state<HTMLElement>();
+  let shownProfile: string | null | undefined;
+  $effect(() => {
+    const p = connections?.profile;
+    if (shownProfile !== undefined && p !== shownProfile) body?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+    shownProfile = p;
+  });
+
   // The real size becomes the grid units the display receives in postMessage.
   const size = $derived(freeUnits({ w: placement.w, h: placement.h }));
 
@@ -138,9 +155,12 @@
             </div>
           {:else if !("error" in widget)}
             <button role="menuitem" onclick={() => ((menuOpen = false), harvest())}>{t("home-widget-update-now")}</button>
-            <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
-              ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
-            >
+            <!-- Agenda and Mails: the agent never sees their content (v1). -->
+            {#if !connections}
+              <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
+                ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
+              >
+            {/if}
             <!-- The workflow builder is the lab's. -->
             {#if widget.hasHarvest && labOn()}
               <button role="menuitem" onclick={() => ((menuOpen = false), seeWorkflow())}>{t("home-widget-workflow")}</button>
@@ -172,12 +192,25 @@
       </div>
     {/if}
     {#if warning}<p class="warning">{warning}</p>{/if}
-    <WidgetFrame
-      {widget}
-      data={widget.data ?? widget.example}
-      size={size}
-      state={{ status: widget.state.status, lastUpdate: widget.state.lastUpdate }}
-    />
+    <div class="body" bind:this={body}>
+      {#if connections?.empty}
+        <div class="connect" data-testid="connections-empty">
+          {#if connections.profile === null}
+            <p>{t("home-connections-private")}</p>
+          {:else}
+            <p>{t(widget.id === "mails" ? "home-connections-mails-empty" : "home-connections-agenda-empty", { space: spaceName })}</p>
+            <button data-testid="connections-connect" onclick={connect}>{t("home-connections-connect")}</button>
+          {/if}
+        </div>
+      {:else}
+        <WidgetFrame
+          {widget}
+          data={widget.data ?? widget.example}
+          size={size}
+          state={{ status: widget.state.status, lastUpdate: widget.state.lastUpdate }}
+        />
+      {/if}
+    </div>
   {:else if warning}
     <p class="warning">{warning}</p>
   {/if}
@@ -221,6 +254,12 @@
   .banner button { padding: 3px 10px; border-radius: 8px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font-size: 12px; cursor: pointer; }
   .banner button:first-of-type { background: var(--home-accent); border-color: var(--home-accent); color: var(--accent-ink); }
   .warning { margin: 0; padding: 4px 12px; font-size: 12px; }
+  .body { flex: 1; min-height: 0; display: flex; }
+  .connect { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 13px; color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  .connect p { margin: 0; }
+  .connect button { padding: 6px 14px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
+  .connect button:hover { background: var(--bg-active); }
+  .connect button:active { transform: scale(0.97); }
   /* During a drag, the frame (in WidgetFrame) does not capture the mouse. */
   .gesture :global(browser) { pointer-events: none; }
   /* The handle only shows on card hover (the most sober look). */

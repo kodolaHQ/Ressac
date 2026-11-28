@@ -260,3 +260,31 @@ test("a hole named after an Object.prototype key reads the element's own field, 
   expect(r.later.map((l) => l.text)).toEqual(["A B"]);
   expect(r.dropped.plus_tard).toBe(1);
 });
+
+test("resume: moments.visio resolves and appears in journee.links", async () => {
+  const { composeJournee } = await import("../../src/home/journee.js");
+  const r = items(
+    { moments: { elements: "events", debut: "start", titre: "title", lien: "link", visio: "visio.url" } },
+    { events: [
+      { start: "2026-11-28T09:30:00+01:00", title: "Point", link: null, visio: { service: "meet", url: "https://meet.google.com/abc-defg-hij" } },
+      { start: "2026-11-28T12:00:00+01:00", title: "Déjeuner", link: null, visio: null },
+    ] },
+  );
+  expect(r.moments.map((m) => m.visio)).toEqual(["https://meet.google.com/abc-defg-hij", undefined]);
+  expect(r.dropped.moments).toBeUndefined();
+  const j = composeJournee([{ id: "agenda", name: "Agenda", order: 0, items: r }], { now, period: "today" });
+  expect(j.moments[0]!.visio).toBe("https://meet.google.com/abc-defg-hij");
+  expect(j.links).toEqual(["https://meet.google.com/abc-defg-hij"]);
+});
+
+test("resume: a non-https visio is dropped and counted", () => {
+  const r = items(
+    { moments: { elements: "events", debut: "start", titre: "title", visio: "visio" } },
+    { events: [
+      { start: "2026-11-28T09:30:00", title: "http", visio: "http://meet.example.com/x" },
+      { start: "2026-11-28T10:30:00", title: "js", visio: "javascript:alert(1)" },
+    ] },
+  );
+  expect(r.moments.map((m) => [m.title, m.visio])).toEqual([["http", undefined], ["js", undefined]]);
+  expect(r.dropped.moments).toBe(2);
+});

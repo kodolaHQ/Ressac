@@ -164,6 +164,9 @@ async function currentHashes(models: string, langs: string[], rel: string): Prom
 const GUIDES = ["guides/widgets.md", "guides/actions.md", "guides/site-apps.md"];
 const LOCALIZED_TEXTS = ["AGENTS.md", "CLAUDE.md", ...GUIDES];
 
+/** Shipped widgets a new home does not get: the user adds them. */
+export const ON_REQUEST = ["agenda", "mails"] as const;
+
 /**
  * Template file → destination in the workspace, and the hashes of the shipped versions the destination may be replaced
  * from. Starter widgets are only placed if `home/widgets/` does not exist: a widget deleted by the user must not come back.
@@ -176,7 +179,9 @@ async function matches(c: SpacePaths, models: string, lang: string, langs: strin
     pairs.push([localized(models, lang, f), join(c.root, f), known]);
   }
   if (!existsSync(c.widgets)) {
-    const files = new Set([...(await filesOf(join(models, lang, "widgets"))), ...(await filesOf(join(models, FALLBACK, "widgets")))]);
+    // Agenda and Mails are added by the user (Réglages › Connexions or the home), never placed on a new home.
+    const placed = (f: string) => !ON_REQUEST.some((id) => f.startsWith(`${id}/`));
+    const files = new Set([...(await filesOf(join(models, lang, "widgets"))), ...(await filesOf(join(models, FALLBACK, "widgets")))].filter(placed));
     for (const f of files) pairs.push([localized(models, lang, join("widgets", f)), join(c.widgets, f), undefined]);
   }
   return pairs;
@@ -329,6 +334,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
     // Before consent for every widget and widget_shape: fr, en.
     "5ccb33f4eee38cb06031234e8b20b67ba8b5b0392ae8c06e5578d17115034f0b",
     "2b00649cfdcee8a25f7457c352bbbcd42409474f7d913b100a8624b15399c406",
+    // Before moments.visio (« Rejoindre »): fr, en.
+    "f2d47b65ac0243b13d43e2764e6704a06cf20e4a5dbc0e814ace51ff9a2fbbeb",
+    "3ab5301e31cfbb620a3b0fb406f758b1314e014431fd3ef91b3e66d02769666a",
   ]),
   "guides/actions.md": new Set([
     // Before the caps of the harvest's copy: fr, en.

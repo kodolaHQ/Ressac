@@ -63,6 +63,7 @@ kernel-grant-widget-unreadable = Widget illisible : { $error }
 kernel-grant-widget-no-account = Le widget { $id } ne lit pas avec un compte
 kernel-grant-widget-changed = La déclaration du widget { $id } a changé depuis l'affichage de la demande : rien n'est accordé, relisez la nouvelle demande.
 kernel-widget-invalid = widget.json invalide : { $error }
+kernel-widget-builtin-no-harvest = Le widget { $id } est fourni par Ressac : il n'a pas de récolte à lancer.
 
 # Texts of the command runner (shown in install and workshop errors).
 kernel-run-not-found = { $command } introuvable

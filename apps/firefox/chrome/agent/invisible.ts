@@ -33,6 +33,13 @@ class Redirection extends Error {
   }
 }
 
+/** A top-level navigation outside the read's addresses, cancelled before it went out: `target` is where it led. */
+class NavigationBlocked extends Error {
+  constructor(readonly target: string) {
+    super("Navigation bloquée : la page mène hors des domaines permis");
+  }
+}
+
 /** An empty privileged page that hosts the <browser>, as BackgroundPageThumbs does. */
 const HOST_PAGE = "chrome://global/content/backgroundPageThumbs.xhtml";
 const PUBLIC_IDENTITY = "userContextIdInternal.webaios-reading";
@@ -194,7 +201,7 @@ async function createBrowser(userContextId: number, o: { private: boolean }): Pr
 async function load<T>(
   store: Store,
   url: string,
-  o: PageReadOptions & { pacedId?: string },
+  o: PageReadOptions & { pacedId?: string; only?: string },
   signal: AbortSignal | undefined,
   reading: Reading<T>,
   screens: number,
@@ -202,7 +209,8 @@ async function load<T>(
 ): Promise<T> {
   const { profile, domains } = o;
   const allowLocal = o.localAddresses === true;
-  const allowed = (u: string) => allowedUrl(u, domains, true) && (allowLocal || !localLiteral(hostOf(u)));
+  // `only`: no other top-level document at all, a redirect included, even on an allowed domain.
+  const allowed = (u: string) => (o.only === undefined || u === o.only) && allowedUrl(u, domains, true) && (allowLocal || !localLiteral(hostOf(u)));
   const checkProfile = () => {
     if (profile !== null && !readableProfiles(store.state).includes(profile)) throw new ProfileDenied(profile);
   };
@@ -314,6 +322,26 @@ export function readHtml(store: Store, url: string, o: { localAddresses?: boolea
 }
 
 /**
+ * The source of a document read with a login profile no private space uses (an XML feed): its serialization, 2 MB at
+ * most, same guards and limits as readPage. Only `url` itself loads: any other top-level document (a redirect, even on
+ * `domains`) is stopped before it goes out, and its address returned with an empty `text`.
+ * shortcut: the page actor's `html` query (outerHTML, an XML serialization for an XML document; Firefox's XML viewer
+ * lives in a shadow root, outside it), no build:ui; a text/plain document comes back wrapped in HTML, upgrade with an
+ * actor query if a text source is read.
+ */
+export async function readRaw(store: Store, url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal): Promise<{ url: string; text: string }> {
+  try {
+    return await load(store, url, { profile: o.profile, domains: o.domains, only: url }, signal, {
+      read: (actor) => actor.sendQuery("html", { max: HTML_MAX }),
+      shape: (u, raw) => ({ url: u, text: typeof raw === "string" ? raw.slice(0, HTML_MAX) : "" }),
+    }, 0);
+  } catch (e) {
+    if (e instanceof NavigationBlocked) return { url: e.target, text: "" };
+    throw e;
+  }
+}
+
+/**
  * Loads `url`, waits for the load then 2 s of calm (until `deadline` at most), scrolls if asked,
  * reads. Every request is guarded (`watchReading`); a top-level navigation outside `allowed` stops the read.
  */
@@ -350,7 +378,7 @@ function readIn<T>(
       if ("error" in r) reject(r.error);
       else resolve(r.page);
     };
-    const block = (_target: string) => finish({ error: new Error("Navigation bloquée : la page mène hors des domaines permis") });
+    const block = (target: string) => finish({ error: new NavigationBlocked(target) });
     const abort = () => finish({ error: signal!.reason });
     const current = () => browser.currentURI?.spec ?? "";
     const actor = () => browser.browsingContext.currentWindowGlobal.getActor("RessacPage");

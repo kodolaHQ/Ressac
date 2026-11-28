@@ -15,6 +15,7 @@ import {
   type BrowserDevTools,
   type DevToolsOwner,
   type ReadPage,
+  type ConnectionsRead,
   type BrowserBridge,
   type Band,
   type LoadOptions,
@@ -253,4 +254,7 @@ export class RemoteBridge implements BrowserBridge {
     const { signal, ...options } = o;
     return this.call<{ url: string; html: string }>("readHtmlInvisible", [url, options], signal);
   };
+
+  readConnections = (profile: string, only: "calendars" | "gmail", signal?: AbortSignal) => this.call<ConnectionsRead>("readConnections", [profile, only], signal);
+  loginProfiles = () => this.call<{ readable: string[]; spaces: Record<string, string | null> }>("loginProfiles", []);
 }

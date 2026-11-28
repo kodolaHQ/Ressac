@@ -186,22 +186,40 @@
   {:else if j.period === "week"}
     <Week days={j.days} {narrow} {locale} {nameOf} {open} {link} />
   {:else if j.moments.length || j.curve}
-    <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} />
+    <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} {link} />
   {/if}
 
+  {@const mails = j.reads.filter((r) => r.widget === "mails")}
+  {@const reads = j.reads.filter((r) => r.widget !== "mails")}
   {#if j.reads.length || j.later.length || j.notes.length}
     <div class="bottom">
       {#if j.reads.length}
+      <div class="main">
+      {#if mails.length}
+        <section aria-label={t("home-journee-mails")} data-testid="journee-mails">
+          <h3>{t("home-journee-mails")}</h3>
+          <div class="reads">
+            {#each mails as r, i (i)}
+              <button class="go read" data-testid="journee-mail" onclick={() => link(r.link)}>
+                <span class="what">{r.title}</span><span class="from">{r.source ?? nameOf(r.widget)}</span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+      {#if reads.length}
         <section aria-label={t("home-journee-reads")}>
           <h3>{t("home-journee-reads")}</h3>
           <div class="reads">
-            {#each j.reads as r, i (i)}
+            {#each reads as r, i (i)}
               <button class="go read" class:lead={i === 0} data-testid="journee-read" onclick={() => link(r.link)}>
                 <span class="what">{r.title}</span><span class="from">{r.source ?? (host(r.link) || nameOf(r.widget))}</span>
               </button>
             {/each}
           </div>
         </section>
+      {/if}
+      </div>
       {/if}
       {#if j.later.length || j.notes.length}
         <section aria-label={t("home-journee-later")}>
@@ -257,6 +275,7 @@
 
   .bottom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 40px; margin-top: auto; }
   .narrow .bottom { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .bottom section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--home-text-muted); }
   .reads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 24px; }

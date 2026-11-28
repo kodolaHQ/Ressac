@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "moments": { "elements": "events", "debut": "start", "fin": "end", "titre": "title", "sous_titre": "calendar", "lien": "link", "visio": "visio.url" }
+}

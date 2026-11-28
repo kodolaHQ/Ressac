@@ -13,6 +13,7 @@ import { pagePassport, passportSettings, type PagePassport, type PassportSetting
 import { installFormCapture } from "../passport/form-capture";
 import { tabInfos } from "../../core/agent/bridge";
 import { passwordSettings, type PasswordSettings } from "../passwords/settings";
+import { calendars, type Calendars } from "../connections/store";
 import { createAgentView, type AgentView } from "../agent/agent-view";
 import { readHtml, readPage } from "../agent/invisible";
 import { Questions } from "../agent/questions";
@@ -100,6 +101,8 @@ export interface RessacStore extends Store {
   readonly passportImport: PassportImporter;
   /** Réglages › Mots de passe: Firefox's saved logins behind Touch ID, for the settings page only (never the agent). */
   readonly passwords: PasswordSettings;
+  /** Réglages › Connexions: list, add, remove; never a calendar's address, and never `readCalendars` (the host's harvest). */
+  readonly calendars: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** The « non couverte » tooltip's names and masked displays (chrome/passport/store.ts passportShown). */
   passportShown(refs: readonly { profile: string; id: string }[]): { field: string | null; display: string | null }[];
   /** The noted visits, kept by the kernel host. */
@@ -757,6 +760,7 @@ async function start(): Promise<RessacStore> {
     hidePassport: { hide: (h) => passport.hide(h), unhide: (u) => passport.unhide(u) },
     passportShown: (refs) => passportShown(passportFiles(), refs),
     passwords: passwordSettings(),
+    calendars: (({ listCalendars, addCalendar, removeCalendar }) => ({ listCalendars, addCalendar, removeCalendar }))(calendars()),
     history,
     ask,
     downloads,

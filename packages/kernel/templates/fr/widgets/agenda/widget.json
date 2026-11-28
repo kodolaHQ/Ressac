@@ -1,0 +1,7 @@
+{
+  "name": "Agenda",
+  "description": "Vos événements du jour, avec « Rejoindre » pour les visios. Ressac lit les agendas branchés dans Réglages › Connexions.",
+  "builtin": "agenda",
+  "sizes": { "min": { "w": 3, "h": 2 }, "max": { "w": 12, "h": 10 }, "default": { "w": 4, "h": 4 } },
+  "sources": { "account": [], "public": [] }
+}

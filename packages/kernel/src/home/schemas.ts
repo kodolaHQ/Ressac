@@ -51,8 +51,11 @@ export const DeclarationWidget = z
     // For a widget with `account`, an empty `public` = no public fetch allowed (list applied by task 5).
     sources: DeclaredSources,
     config: z.unknown().optional(),
-    /** A tile drawn by Ressac itself (« Votre journée »): no display, no harvest of its own, never a summary source. */
-    builtin: z.literal("journee").optional(),
+    /**
+     * Ressac's own widgets, in the folder of the same name: « Votre journée » (a tile drawn by Ressac, never a summary source),
+     * Agenda and Mails (harvested by the host from the login profile's connections). No harvest nor sources of their own.
+     */
+    builtin: z.enum(["journee", "agenda", "mails"]).optional(),
   })
   .superRefine((d, ctx) => {
     checkSources(d.sources, ctx);

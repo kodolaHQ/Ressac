@@ -54,7 +54,7 @@ export const Resume = z.strictObject({
   chiffres: z.array(Figure).min(1).max(3).optional(),
   courbe: z.strictObject({ points: ref, quand: field, valeur: field, unite: text(20).optional() }).optional(),
   moments: z
-    .strictObject({ elements: ref, debut: field, fin: field.optional(), titre: field, sous_titre: field.optional(), ton: TonTable.optional(), lien: field.optional() })
+    .strictObject({ elements: ref, debut: field, fin: field.optional(), titre: field, sous_titre: field.optional(), ton: TonTable.optional(), lien: field.optional(), visio: field.optional() })
     .optional(),
   a_lire: z
     .strictObject({ elements: ref, titre: field, source: field.optional(), lien: field, date: field.optional(), max: z.number().int().min(1).max(6).optional() })
@@ -70,7 +70,7 @@ export type ResumeItems = {
   figures: Array<{ day: string | null; value: string; unit?: string; label: string }>;
   curve: Array<{ at: Date; value: number }>;
   unit?: string;
-  moments: Array<{ start: Date; end?: Date; allDay: boolean; title: string; subtitle?: string; ton?: Ton; link?: string }>;
+  moments: Array<{ start: Date; end?: Date; allDay: boolean; title: string; subtitle?: string; ton?: Ton; link?: string; visio?: string }>;
   reads: Array<{ title: string; source?: string; link: string; day?: string }>;
   later: Array<{ day: string; text: string; link?: string }>;
   /** Per case, elements left out because a time, a value, a hole or a link could not be read. */
@@ -275,9 +275,14 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date }): 
       const end = m.fin === undefined ? null : parseWhen(readPath(e, m.fin), start.at);
       const subtitle = m.sous_titre === undefined ? null : textOf(readPath(e, m.sous_titre));
       const link = m.lien === undefined ? null : linkOf(readPath(e, m.lien));
+      // « Rejoindre »: https only, the link is a meeting's; a bad one drops the button, never the moment.
+      const rawVisio = m.visio === undefined ? undefined : readPath(e, m.visio);
+      const visio = rawVisio === undefined || rawVisio === null ? null : linkOf(rawVisio);
+      if (rawVisio !== undefined && rawVisio !== null && (visio === null || !visio.startsWith("https:"))) drop("moments");
       out.moments.push({
         start: start.at, ...(end && end.at > start.at ? { end: end.at } : {}), allDay: start.allDay, title,
         ...(subtitle === null ? {} : { subtitle }), ...(m.ton ? { ton: tonOf(m.ton, e) } : {}), ...(link === null ? {} : { link }),
+        ...(visio?.startsWith("https:") ? { visio } : {}),
       });
     }
     out.moments.sort((a, b) => a.start.getTime() - b.start.getTime());

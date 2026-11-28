@@ -1,0 +1,11 @@
+{
+  "accounts": [{ "index": 0, "address": "you@gmail.com", "unread": 3 }],
+  "unread": 3,
+  "mails": [
+    { "account": "you@gmail.com", "from": "Lea Martin", "subject": "Thursday's minutes", "excerpt": "Here are the meeting notes…", "date": "2026-11-28T07:12:00Z", "link": "https://mail.google.com/mail/u/0/#inbox" },
+    { "account": "you@gmail.com", "from": "The bank", "subject": "Your November statement", "excerpt": "Your statement is ready.", "date": "2026-11-27T18:40:00Z", "link": "https://mail.google.com/mail/u/0/#inbox" }
+  ],
+  "signedOut": false,
+  "stale": false,
+  "at": "2026-11-28T08:00:00.000Z"
+}

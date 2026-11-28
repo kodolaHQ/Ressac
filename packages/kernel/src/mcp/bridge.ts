@@ -16,6 +16,16 @@ export interface PageReadOptions {
   scroll?: number;
 }
 
+/** What the browser reads of a login profile's connections for Agenda and Mails: raw texts, parsed by the kernel. */
+/** Why a calendar was not read; never its address (a secret): its path and query hold it. */
+export type CalendarError = "address" | "unreachable" | "not-calendar" | "primary";
+export interface ConnectionsRead {
+  /** `host`: the address's host only (`calendar.google.com`), never the address, a secret. */
+  calendars: { id: string; name: string; host: string; ics?: string; error?: CalendarError }[];
+  /** The Gmail accounts of the profile's session, by `/u/<index>`. */
+  gmail: { index: number; xml?: string; error?: "signed-out" | "unreachable" }[];
+}
+
 /** Where a link sits on its page, best first for the agent. */
 export type Zone = "main" | "other" | "aside" | "header" | "nav" | "footer" | "lang";
 
@@ -277,6 +287,18 @@ export interface BrowserBridge {
    * address, which must remain allowed.
    */
   readHtmlInvisible?(url: string, o: { localAddresses?: boolean; signal?: AbortSignal }): Promise<{ url: string; html: string }>;
+  /**
+   * The profile's calendars (anonymous reads of their kept addresses) and its Gmail unread feeds (read with its
+   * session, on addresses fixed by the browser). Throws ProfileDenied if this profile is unknown or used by a private
+   * space. `only`: the one kind read now (the other comes back empty). Absent: no connections. Only the host's harvest
+   * of Agenda and Mails calls it, never an agent tool.
+   */
+  readConnections?(profile: string, only: "calendars" | "gmail", signal?: AbortSignal): Promise<ConnectionsRead>;
+  /**
+   * The login profiles a read may use (none a private space uses), and each space's profile when readable (null:
+   * private, or its profile is shared with a private space).
+   */
+  loginProfiles?(): Promise<{ readable: string[]; spaces: Record<string, string | null> }>;
   /**
    * « donnees-widget » card: the agent asks to see a widget's collected data. True if they accept for the current
    * conversation, "always" for « Toujours pour ce widget » (widget cards only). `signal` raised: the card no longer has a subject (new conversation,

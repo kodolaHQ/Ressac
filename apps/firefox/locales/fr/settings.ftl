@@ -393,3 +393,34 @@ own-on-mac = Ce que le modèle lit et écrit reste sur votre Mac ; les recherche
 own-off-mac = Ce modèle n'est pas sur votre Mac : ce que l'agent lit et ce que vous lui écrivez sont envoyés à { $host }. Les données de votre passeport restent masquées.
 own-check = Vérifier
 own-check-ok = Connexion réussie avec { $model }.
+
+# Réglages › Connexions
+settings-section-connections = Connexions
+settings-connections-intro = Vos agendas et vos mails Gmail, sur l'accueil de chaque espace. Ressac les lit lui-même ; l'agent ne les voit pas.
+settings-connections-calendar-add = Ajouter un agenda
+settings-connections-calendar-name = Nom (facultatif)
+settings-connections-calendar-address = Adresse iCal secrète
+settings-connections-calendar-help = Où la trouver ?
+settings-connections-help-google = Google : Paramètres › votre agenda › Intégrer l'agenda › Adresse secrète au format iCal
+settings-connections-help-outlook = Outlook : Paramètres › Calendrier › Calendriers partagés › Publier un calendrier › ICS
+settings-connections-help-icloud = iCloud : Calendrier › partager › Calendrier public
+settings-connections-calendar-found = { $count ->
+    [one] { $count } événement trouvé
+   *[other] { $count } événements trouvés
+}
+settings-connections-calendar-added = Agenda ajouté.
+settings-connections-error-address = Adresse refusée : une adresse https ou webcal publique est attendue.
+settings-connections-error-unreachable = Adresse injoignable. Vérifiez-la, ou demandez à votre administrateur si l'adresse secrète est désactivée.
+settings-connections-error-not-calendar = Cette adresse ne donne pas un agenda iCal.
+settings-connections-error-primary = Déverrouillez vos mots de passe (mot de passe principal) puis réessayez.
+settings-connections-gmail-add = Ajouter mes comptes Gmail
+settings-connections-gmail-signed-out = Connectez-vous à Gmail dans l'espace { $space }, puis réessayez
+settings-connections-gmail-unreachable = Gmail ne répond pas pour l'instant, réessayez plus tard
+settings-connections-gmail-sign-in = Se connecter
+settings-connections-remove = Retirer
+settings-connections-cancel = Annuler
+settings-connections-save = Ajouter
+settings-connections-show-on-home = Afficher sur l'accueil
+settings-connections-agenda = Agenda
+settings-connections-mails = Mails
+settings-connections-not-on-home = Pas sur l'accueil

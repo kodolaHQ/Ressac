@@ -185,8 +185,20 @@ test("the throttle and the search base are passed to each harvest and each trial
 test("the builtin « Votre journée » tile is never harvested", async () => {
   const { p, c, harvests } = await prepare();
   await writeWidget(c, "journee", { name: "Votre journée", builtin: "journee", sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } }, sources: { account: [], public: [], web: false } });
-  await expect(p.harvestNow("journee", "agent")).rejects.toThrow("Votre journée");
+  await expect(p.harvestNow("journee", "agent")).rejects.toThrow(/journee est fourni par Ressac/);
   expect(harvests).toEqual([]);
+});
+
+test("an agent widget in a Ressac folder (mails, agenda) is a declaration error, never harvested", async () => {
+  const { p, c, harvests, harvest } = await prepare();
+  for (const id of ["mails", "agenda"]) {
+    await writeWidget(c, id, declarationWidget(undefined, { harvest: { minutes: 60 } }), { "harvest.mjs": "export default () => 1" });
+  }
+  expect(await p.check({ onLaunch: true })).not.toContain("mails");
+  expect(harvests).toEqual(["actus"]);
+  // Asked for by the agent, the harvest gets a declaration error: runHarvest stops there (« unreadable »), nothing runs.
+  await p.harvestNow("mails", "agent").catch(() => {});
+  expect(harvest.mock.calls.at(-1)![0].widget).toMatchObject({ id: "mails", error: expect.stringContaining("builtin") });
 });
 
 test("accord-requis is never retried on its own", async () => {

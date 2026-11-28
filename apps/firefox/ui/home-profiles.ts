@@ -1,5 +1,6 @@
 import type { ProfileForGrant, ShownWidget } from "../shared/api";
 import type { BrowserState, ProfileId, WindowId } from "../shared/model";
+import { JOURNEE_ID } from "../shared/journee";
 
 // Pure rules of the reads and the home page: the sidebar bundle cannot import
 // node:net.
@@ -58,7 +59,38 @@ export function openableUrl(raw: string): boolean {
   return (u.protocol === "http:" || u.protocol === "https:") && !localUrl(u.hostname);
 }
 
+/** Built-in widgets whose display may open only links from their last read (fail closed, none before a read). */
+export const LINKED_BUILTINS = new Set([JOURNEE_ID, "agenda", "mails"]);
+
+/** Gmail's sign-in, the one fixed address the Mails widget opens when its data says signed out (spec § 5.1). */
+export const GMAIL_SIGN_IN = "https://mail.google.com/";
+
+/** Agenda's visio and event links, Mails' thread links: only what the host put in this profile's data. */
+function connectionLinks(id: string, data: unknown): string[] {
+  const d = (data ?? {}) as { events?: unknown; mails?: unknown; signedOut?: unknown };
+  const events = Array.isArray(d.events) ? (d.events as Array<{ visio?: { url?: unknown } | null; link?: unknown }>) : [];
+  const mails = Array.isArray(d.mails) ? (d.mails as Array<{ link?: unknown }>) : [];
+  const signIn = id === "mails" && d.signedOut === true ? [GMAIL_SIGN_IN] : [];
+  return [...events.flatMap((e) => [e?.visio?.url, e?.link]), ...mails.map((m) => m?.link), ...signIn].filter((u): u is string => typeof u === "string");
+}
+
+/**
+ * The links of the user's own data: the shipped Agenda and Mails as the host filled them (a widget in their folder that
+ * is not the shipped one gets no data). Opened from them or from Votre journée, they are the user's tab; every other
+ * link a tile shows came from a widget the agent may have written.
+ */
+export function userLinks(widgets: ShownWidget[]): Set<string> {
+  return new Set(widgets.flatMap((w) => ("error" in w || !w.connections ? [] : connectionLinks(w.id, w.data))));
+}
+
 /** The links each built-in tile rendered, by tile id: such a tile opens those only. Ordinary widgets are absent. */
 export function tileLinks(widgets: ShownWidget[]): Map<string, Set<string>> {
-  return new Map(widgets.flatMap((w) => ("journee" in w && w.journee ? [[w.id, new Set(w.journee.links)] as const] : [])));
+  return new Map(
+    widgets.flatMap((w) => {
+      if ("error" in w) return [];
+      if (w.journee) return [[w.id, new Set(w.journee.links)] as const];
+      if (w.connections) return [[w.id, new Set(connectionLinks(w.id, w.data))] as const];
+      return [];
+    }),
+  );
 }

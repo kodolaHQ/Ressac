@@ -1,0 +1,7 @@
+{
+  "name": "Calendar",
+  "description": "Your events of the day, with « Join » for video calls. Ressac reads the calendars connected in Settings › Connections.",
+  "builtin": "agenda",
+  "sizes": { "min": { "w": 3, "h": 2 }, "max": { "w": 12, "h": 10 }, "default": { "w": 4, "h": 4 } },
+  "sources": { "account": [], "public": [] }
+}

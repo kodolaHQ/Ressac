@@ -257,6 +257,8 @@ home-options = Options de l'accueil
 ## « Votre journée » tile
 
 home-journee-add = Ajouter Votre journée
+home-connections-add-agenda = Ajouter Agenda
+home-connections-add-mails = Ajouter Mails
 home-journee-periods = Période
 home-journee-today = Aujourd'hui
 home-journee-tomorrow = Demain
@@ -270,6 +272,7 @@ home-journee-now = Maintenant
 home-journee-all-day = Toute la journée
 home-journee-midnight = minuit
 home-journee-reads = Pour le café
+home-journee-mails = Mails
 home-journee-later = Plus tard
 home-journee-missing = { $names } : pas encore de données
 home-journee-empty = Demandez à l'agent d'ajouter un widget à Votre journée.
@@ -303,3 +306,8 @@ home-request-mask-see-address = Voir l'adresse
 home-request-mask-hide-address = Masquer l'adresse
 home-request-mask-logins = Identifiant à remplir
 home-request-mask-login = Identifiant { $n }
+home-connections-agenda-empty = Branchez un agenda pour l'espace { $space }
+home-connections-mails-empty = Branchez Gmail pour l'espace { $space }
+home-connections-connect = Brancher
+home-connections-private = Un espace privé ne lit ni agenda ni mails.
+home-journee-join = Rejoindre

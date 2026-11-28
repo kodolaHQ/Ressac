@@ -177,8 +177,15 @@ export type OpenRequest = (url: string, o: { cookies: boolean }) => ImageRequest
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-/** Loads an image, following permitted redirects; null if refused, too big or not an image. */
-export function loadImage(open: OpenRequest, url: string, o: { allowed: (url: string) => boolean; cookies: boolean; max: number }): Promise<{ type: string; body: Uint8Array } | null> {
+/**
+ * Loads an image, following permitted redirects; null if refused, too big or not an image. `type` and `ms` (a calendar
+ * file: chrome/connections/store.ts) replace the image types and the 10 s.
+ */
+export function loadImage(
+  open: OpenRequest,
+  url: string,
+  o: { allowed: (url: string) => boolean; cookies: boolean; max: number; type?: RegExp; ms?: number },
+): Promise<{ type: string; body: Uint8Array } | null> {
   if (!o.allowed(url)) return Promise.resolve(null);
   return new Promise((render) => {
     let finished = false;
@@ -197,7 +204,7 @@ export function loadImage(open: OpenRequest, url: string, o: { allowed: (url: st
         }
       render(v);
     };
-    const timer = setTimeout(() => finish(null), IMAGE_DELAY_MS);
+    const timer = setTimeout(() => finish(null), o.ms ?? IMAGE_DELAY_MS);
     try {
       request = open(url, { cookies: o.cookies });
       request.on("redirect", (_status, _method, to) => {
@@ -217,7 +224,7 @@ export function loadImage(open: OpenRequest, url: string, o: { allowed: (url: st
       request.on("response", (r) => {
         if (finished) return;
         const type = first(r.headers["content-type"])?.split(";")[0]?.trim().toLowerCase() ?? "";
-        if (r.statusCode < 200 || r.statusCode >= 300 || !TYPE_IMAGE.test(type) || Number(first(r.headers["content-length"]) ?? 0) > o.max) return finish(null);
+        if (r.statusCode < 200 || r.statusCode >= 300 || !(o.type ?? TYPE_IMAGE).test(type) || Number(first(r.headers["content-length"]) ?? 0) > o.max) return finish(null);
         const chunks: Uint8Array[] = [];
         let size = 0;
         r.on("data", (m) => {

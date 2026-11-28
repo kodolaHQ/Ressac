@@ -1,4 +1,4 @@
-import { composeText, isYoutubeVideo, type PageParts } from "../../shared/page-text";
+import { composeText, isWebmail, isYoutubeVideo, type PageParts } from "../../shared/page-text";
 import type { History } from "../store/history";
 import { TAB_ID } from "./tabs";
 
@@ -89,7 +89,7 @@ export function trackVisits(gBrowser: any, history: History, context: (id: strin
     const url: string = browser.currentURI?.spec ?? "";
     const id = idOf(gBrowser.getTabForBrowser(browser));
     const c = id && context(id);
-    if (!c || c.private || !/^https?:\/\//.test(url) || skipped.has(browser)) return;
+    if (!c || c.private || !/^https?:\/\//.test(url) || isWebmail(url) || skipped.has(browser)) return;
     const read = () => {
       readAt.set(browser, Date.now());
       void retain(browser, id, url, c.spaceId, c.byAgent).catch(() => {});

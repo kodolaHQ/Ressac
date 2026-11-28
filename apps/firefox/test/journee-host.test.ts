@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_WIDGET_STATE, Resume, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
 import { addJournee, pinJournee, setJourneePeriod, setShowData, toShownWidgets } from "../host/widgets";
-import { tileLinks } from "../ui/home-profiles";
+import { GMAIL_SIGN_IN, LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
 import { createApi } from "../ui/api";
 import { gestureGuard } from "../shared/widget-gesture";
 import type { WindowController } from "../chrome/window/controller";
@@ -116,6 +116,29 @@ describe("the « Votre journée » tile", () => {
     // An ordinary widget keeps its usual path (no list).
     expect(links.has("z")).toBe(false);
   });
+
+  it("Agenda and Mails open only the visio, event and mail links of their data", () => {
+    const base = show([widget({ id: "agenda" }), widget({ id: "mails" })]);
+    const [agenda, mails] = base.map((w) => ({ ...w, connections: { profile: "work", empty: false } })) as ShownWidget[];
+    const links = tileLinks([
+      { ...agenda!, data: { events: [{ visio: { service: "meet", url: "https://meet.google.com/abc-defg-hij" }, link: "https://calendar.example/e" }, { visio: null, link: null }] } } as ShownWidget,
+      { ...mails!, data: { mails: [{ link: "https://mail.google.com/mail/u/0/#inbox/1" }] } } as ShownWidget,
+    ]);
+    expect([...links.get("agenda")!]).toEqual(["https://meet.google.com/abc-defg-hij", "https://calendar.example/e"]);
+    expect([...links.get("mails")!]).toEqual(["https://mail.google.com/mail/u/0/#inbox/1"]);
+    // No data (the empty state): nothing opens.
+    expect(tileLinks([{ ...mails!, data: null } as ShownWidget]).get("mails")?.size).toBe(0);
+    expect(LINKED_BUILTINS.has("mails") && LINKED_BUILTINS.has("agenda") && LINKED_BUILTINS.has("journee")).toBe(true);
+  });
+
+  it("Gmail's sign-in opens from Mails only while its data says signed out", () => {
+    const [agenda, mails] = show([widget({ id: "agenda" }), widget({ id: "mails" })]).map((w) => ({ ...w, connections: { profile: "work", empty: false } })) as ShownWidget[];
+    const of = (w: ShownWidget, data: unknown) => tileLinks([{ ...w, data } as ShownWidget]).get(w.id)!;
+    expect([...of(mails!, { signedOut: true, mails: [] })]).toEqual([GMAIL_SIGN_IN]);
+    expect(of(mails!, { signedOut: false, mails: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(agenda!, { signedOut: true, events: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(mails!, { signedOut: true }).has("https://mail.google.com/mail/u/0/")).toBe(false);
+  });
 });
 
 async function space() {
@@ -133,7 +156,7 @@ describe("a link from the tile, in the chrome", () => {
     const t = journeeOf(show([tile(), widget({ id: "a", resume: reads, data: { articles: [{ t: "A", u: "https://example.com/a" }] } })]));
     const store = {
       agent: { request: async () => ({ widgets: [t], theme: null }), notify() {}, on: () => () => {} },
-      state: { locale: "fr" },
+      state: { locale: "fr", windows: [] },
       dataDir: "/nonexistent",
       widgetGestures: gestureGuard<string>(),
       dispatch: (a: { type: string; url?: string }) => a.type === "openTab" && opened.push(a.url!),
@@ -157,6 +180,38 @@ describe("a link from the tile, in the chrome", () => {
       vi.useRealTimers();
     }
     expect(opened).toEqual(["https://example.com/a"]);
+  });
+
+  it("Mails opens a thread link of its last read only; « Mettre à jour maintenant » names the open space", async () => {
+    (globalThis as any).window ??= { addEventListener() {} };
+    const opened: string[] = [];
+    const notified: unknown[] = [];
+    const thread = "https://mail.google.com/mail/u/0/#inbox/1";
+    const [m] = show([widget({ id: "mails" })]);
+    const mails = { ...m!, src: null, data: { mails: [{ link: thread }] }, connections: { profile: "work", empty: false } } as ShownWidget;
+    const store = {
+      agent: { request: async () => ({ widgets: [mails], theme: null }), notify: (...a: unknown[]) => notified.push(a), on: () => () => {} },
+      state: { locale: "fr", windows: [{ id: "w1", activeSpace: "s-work" }] },
+      dataDir: "/nonexistent",
+      widgetGestures: gestureGuard<string>(),
+      dispatch: (a: { type: string; url?: string }) => a.type === "openTab" && opened.push(a.url!),
+    };
+    const api = createApi({ windowId: "w1", store } as unknown as WindowController);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const tryOpen = (url: string) => (vi.setSystemTime(Date.now() + 1001), api.home.gesture("mails"), api.home.open(url, "mails"));
+      tryOpen(thread);
+      expect(opened).toEqual([]);
+      await api.home.read();
+      tryOpen(`https://evil.example/?q=${encodeURIComponent("Le compte rendu de jeudi")}`);
+      expect(opened).toEqual([]);
+      tryOpen(thread);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(opened).toEqual([thread]);
+    api.home.harvest("mails");
+    expect(notified.at(-1)).toEqual(["home.harvest", { id: "mails", space: "s-work" }]);
   });
 });
 
