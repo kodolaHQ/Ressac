@@ -365,6 +365,28 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
   ]),
   "widgets/meteo/prevision.mjs": new Set(["10924f6f3aac8d100790899032d312d4ab6a72221361c3559a9956d5390c0256"]),
   "widgets/meteo/ville.mjs": new Set(["0de94927b376f20d4828eabf5b538933612b253a2499d9c16c4073ad2dd90e3d"]),
+  // The built-in Agenda and Mails from earlier commits (fr, en): an untouched old copy keeps its connection data and is
+  // refreshed by swapWidget. Add the old hashes here before each change to these templates.
+  "widgets/agenda/display.html": new Set([
+    "55f37c4a1ba191c0fa4a5c60a8539d7a4758eb200d0da27cc2f95b445bbd9068",
+    "58318327156bd9d38f73480e16a8d67b8793171fcd14ab09afd890526d82ac39",
+  ]),
+  "widgets/mails/display.html": new Set([
+    "618941f7d5a8db4d5f3a0e71ef83f19995e4abf94ad4c8be1d6bad05103ebedd",
+    "6f3e5b335ce05d0d0e2f01a6b5fe78192ba8acd06e528fa58b01299be4fc4308",
+    "dc20ce9be5f2b0d90b1aecb8a2ac734e0e3863cc847f8e81342fc9e7183824c9",
+    "ef1bf37061b609b45fa7103686704cf6d84da153f8cb9766d774a4fac8bab9b5",
+    "ce93cbf98e050d757013883bd5941bea07dca08bbb5babe10ae5f45903e0cec7",
+    "5fb4e1c30fec7650ec925c8adc9f696eda4debf15c980f6c62744eb773be6d4e",
+  ]),
+  "widgets/mails/resume.json": new Set([
+    "d8d88100eeb0d2e4178d02a7d2966c8377da67c68b28a5563e3fd54ed580435d",
+    "a7451509dbbf11d2472b836dab9f92a45131ba6f7adb140f104c902e4146224e",
+  ]),
+  "widgets/mails/example.json": new Set([
+    "2ffacea8ec66401aeea5ac747bb7de4df0960ddc4b4365c3ef95b59216c2fa41",
+    "f60398e18d0371a8c0dd0b39c01cbe7bdbede9d51cc28181af642f009d312334",
+  ]),
   // Before it declared `web` (it reads each article's own site): fr, en.
   "widgets/actus-tech/widget.json": new Set([
     "4ff80b95ebfed67f690c6efd116d513e8ecabd5de2762bcba06e4cc52c2bc985",

@@ -122,6 +122,13 @@ describe("built-in widgets", () => {
     conn.stop();
   });
 
+  it("a Mails folder left at an earlier shipped version is still the built-in; an edited file is not", async () => {
+    await cp(join(import.meta.dirname, "../../../packages/kernel/test/fixtures/old-mails-fr"), join(c.widgets, "mails"), { recursive: true });
+    expect(await builtinFor((await homeOf()).widgets[0]!)).toBe("mails");
+    await writeFile(join(c.widgets, "mails", "resume.json"), `${await readFile(join(c.widgets, "mails", "resume.json"), "utf8")} `);
+    expect(await builtinFor((await homeOf()).widgets[0]!)).toBeNull();
+  });
+
   it("the shipped templates parse, and their resume reads their example", async () => {
     for (const lang of ["fr", "en"])
       for (const kind of ["agenda", "mails"]) {
