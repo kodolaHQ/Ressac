@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { HistoryResult, KeptPage } from "@ressac/kernel";
 import type { Visit } from "../shared/model";
-import { isWebmail } from "../shared/page-text";
+import { isWebmail, webmailName } from "../shared/page-text";
 
 export type { HistoryResult, Visit };
 /** A ⌘T hit: the agent's result plus the site's favicon (the agent never needs it). */
@@ -59,6 +59,8 @@ const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCas
 const noNul = (s: string) => s.replaceAll("\0", "");
 /** A title as stored: without NUL, at most TITLE_MAX characters, no half character. */
 const cleanTitle = (s: string) => noNul(s).slice(0, TITLE_MAX).replace(/[\uD800-\uDBFF]$/, "");
+/** A visit's title as stored: a webmail page's is its service name (its tab title is a mail's subject and address). */
+const visitTitle = (url: string, s: string) => webmailName(url) ?? cleanTitle(s);
 
 /** Browsing history: one row per URL and per space, in `<profile>/history.sqlite`. */
 export class History {
@@ -262,10 +264,16 @@ export class History {
         this.db.exec(`INSERT INTO texts_fts (texts_fts, rank) VALUES ('secure-delete', 1);
           INSERT INTO texts_fts (texts_fts) VALUES ('rebuild'); PRAGMA user_version = 2;`);
       }
-      // Webmail texts kept before keep() refused them, erased once (user_version 3); texts_delete clears texts_fts.
+      // Webmail texts kept before keep() refused them, erased once (user_version 3), and their visits' titles (a mail's
+      // subject) replaced by the service name. texts_delete clears texts_fts; the vector triggers drop their vectors.
       if (version < 3) {
         const forget = this.db.prepare("DELETE FROM texts WHERE id = ?");
         for (const r of this.db.prepare("SELECT id, url FROM texts").all() as { id: number; url: string }[]) if (isWebmail(r.url)) forget.run(r.id);
+        const retitle = this.db.prepare("UPDATE visits SET title = ?, title_fold = ? WHERE rowid = ? AND title <> ?");
+        for (const r of this.db.prepare("SELECT rowid AS id, url FROM visits").all() as { id: number; url: string }[]) {
+          const name = webmailName(r.url);
+          if (name) retitle.run(name, fold(name), r.id, name);
+        }
         this.db.exec("PRAGMA user_version = 3");
       }
       const model = this.db.prepare("SELECT name FROM vector_model").get() as { name: string } | undefined;
@@ -299,7 +307,7 @@ export class History {
   /** `byAgent`: the visit of a tab the agent reached; only `false` counts as the user's (an RPC caller may omit it). */
   note(v: { url: string; title: string; spaceId: string; private: boolean; byAgent: boolean; date?: Date }): void {
     if (!this.db.isOpen) return; // a page can still navigate during the exit
-    const title = cleanTitle(v.title);
+    const title = visitTitle(v.url, v.title);
     this.req.note.run(v.url, v.spaceId, title, (v.date ?? new Date()).toISOString(), v.private ? 1 : 0, fold(v.url), fold(title), v.byAgent === false ? 1 : 0);
   }
 
@@ -312,7 +320,7 @@ export class History {
       for (const v of visits) {
         const t = v.date.getTime();
         if (!/^https?:\/\//i.test(v.url) || !(t >= oldest)) continue;
-        const title = cleanTitle(v.title || v.url);
+        const title = visitTitle(v.url, v.title || v.url);
         count += Number(this.req.importVisit.run(v.url, title, v.date.toISOString(), fold(v.url), fold(title)).changes);
       }
     });
@@ -322,7 +330,7 @@ export class History {
   /** The title often arrives after the navigation: it completes the visit without counting a new one. */
   updateTitle(url: string, spaceId: string, raw: string): void {
     if (!this.db.isOpen) return;
-    const title = cleanTitle(raw);
+    const title = visitTitle(url, raw);
     this.req.updateTitle.run(title, fold(title), url, spaceId);
     this.req.updateTitleText.run(title, url, spaceId, title);
   }
