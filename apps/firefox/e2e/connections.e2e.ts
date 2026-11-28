@@ -138,6 +138,10 @@ beforeAll(async () => {
       if (head.length) up.write(head);
       client.pipe(up).pipe(client);
     });
+    // Either end closing closes the other: a feed connection cut by the page server (gmailDown) leaves no half-open
+    // tunnel for afterAll's close to wait on.
+    up.on("close", () => client.destroy());
+    client.on("close", () => up.destroy());
     up.on("error", () => client.destroy());
     client.on("error", () => up.destroy());
   });
