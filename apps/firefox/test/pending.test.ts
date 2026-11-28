@@ -25,9 +25,33 @@ describe("the home's wait after an action", () => {
     const p = make();
     p.start("w");
     vi.advanceTimersByTime(6000);
+    expect(warned).toEqual(["w"]);
     sig = "b";
     p.check();
     expect(warned).toEqual([]);
+  });
+
+  it("drop ends the wait and keeps a warning set meanwhile (a refused grant shows its own)", () => {
+    const p = make();
+    p.start("w");
+    warned = ["refused"];
+    p.drop("w");
+    vi.advanceTimersByTime(60_000);
+    p.check();
+    expect(warned).toEqual(["refused"]);
+  });
+
+  it("start again restarts the delay and lifts the old warning", () => {
+    const p = make();
+    p.start("w");
+    vi.advanceTimersByTime(6000);
+    expect(warned).toEqual(["w"]);
+    p.start("w");
+    expect(warned).toEqual([]);
+    vi.advanceTimersByTime(5999);
+    expect(warned).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(warned).toEqual(["w"]);
   });
 
   it("queued when the warning is due: no warning while it waits", () => {

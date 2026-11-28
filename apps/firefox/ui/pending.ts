@@ -22,7 +22,7 @@ export function createPending(o: {
       else o.warn(id);
     }, o.delayMs);
   return {
-    /** Starts (or restarts) the wait for `id`, before sending its action. */
+    /** Starts (or restarts) the wait for `id`, once its action is sent: the signature is taken after it. */
     start(id: string): void {
       clearTimeout(waits.get(id)?.timer);
       o.clear(id);
