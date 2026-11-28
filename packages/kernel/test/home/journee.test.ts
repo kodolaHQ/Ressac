@@ -36,6 +36,38 @@ test("title rule: bon or mauvais beats neutre, then earliest start, then order",
   expect(tie.title?.source).toBe("b");
 });
 
+test("title rule: an upcoming start beats a past one", () => {
+  const nine = new Date("2026-11-28T09:00:00");
+  const j = composeJournee(
+    [
+      src("matin", { verdicts: [{ day: "2026-11-28", text: "Passé.", ton: "bon", start: at("2026-11-28T07:00:00") }] }),
+      src("midi", { verdicts: [{ day: "2026-11-28", text: "À venir.", ton: "bon", start: at("2026-11-28T10:00:00") }] }),
+    ],
+    { now: nine, period: "today" },
+  );
+  expect(j.title?.source).toBe("midi");
+});
+
+test("a span from yesterday is today only if it reaches 06:00", () => {
+  const j = composeJournee(
+    [
+      src("nuit", {
+        moments: [
+          { start: at("2026-11-27T22:00:00"), end: at("2026-11-28T07:00:00"), allDay: false, title: "Jusqu'à 7h" },
+          { start: at("2026-11-27T22:00:00"), end: at("2026-11-28T05:00:00"), allDay: false, title: "Jusqu'à 5h" },
+        ],
+      }),
+    ],
+    { now, period: "today" },
+  );
+  expect(j.moments.map((m) => m.title)).toEqual(["Jusqu'à 7h"]);
+});
+
+test("a week across the DST change has 7 distinct days", () => {
+  const j = composeJournee([], { now: new Date("2027-03-26T12:00:00"), period: "week" });
+  expect(j.days.map((d) => d.day)).toEqual(["2027-03-26", "2027-03-27", "2027-03-28", "2027-03-29", "2027-03-30", "2027-03-31", "2027-04-01"]);
+});
+
 test("pinned source wins the title when it has a verdict for the period", () => {
   const s = [
     src("peche", { verdicts: [{ day: "2026-11-28", text: "Ça mord.", ton: "bon" }] }),
@@ -147,6 +179,20 @@ test("later starts after the period end and stops at 30 days", () => {
   expect(t("week")).toEqual(["Firefox 162", "Dans 30 jours"]);
 });
 
+test("plus_tard items inside the shown period become that day's notes, with their links", () => {
+  const s = [src("sorties", { later: [{ day: "2026-11-28", text: "Aujourd'hui", link: "https://example.com/t" }, { day: "2026-11-30", text: "Lundi" }] })];
+  const today = composeJournee(s, { now, period: "today" });
+  expect(today.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", source: "sorties" }]);
+  expect(today.links).toEqual(["https://example.com/t"]);
+  expect(today.later.map((l) => l.text)).toEqual(["Lundi"]);
+  const week = composeJournee(s, { now, period: "week" });
+  expect(week.notes).toEqual([]);
+  expect(week.days[0]!.notes).toEqual([{ text: "Aujourd'hui", link: "https://example.com/t", source: "sorties" }]);
+  expect(week.days[2]!.notes).toEqual([{ text: "Lundi", source: "sorties" }]);
+  expect(week.later).toEqual([]);
+  expect(week.links).toEqual(["https://example.com/t"]);
+});
+
 test("overlapping moments get different lanes", () => {
   const j = composeJournee(
     [
@@ -174,10 +220,17 @@ test("one curve only (first source by order)", () => {
   expect(composeJournee([meteo, vent], { now, period: "tomorrow" }).curve).toEqual({ points: [{ at: at("2026-11-29T09:00:00"), value: 3 }], unit: "°", source: "meteo" });
 });
 
-test("empty when no source has items", () => {
-  expect(composeJournee([], { now, period: "today" }).empty).toBe(true);
-  expect(composeJournee([src("a", {})], { now, period: "week" }).empty).toBe(true);
-  expect(composeJournee([src("a", { reads: [{ title: "x", link: "https://example.com/x" }] })], { now, period: "today" }).empty).toBe(false);
+test("empty without sources, quiet when sources show nothing for the period", () => {
+  const none = composeJournee([], { now, period: "today" });
+  expect([none.empty, none.quiet]).toEqual([true, false]);
+  const bare = composeJournee([src("a", {})], { now, period: "week" });
+  expect([bare.empty, bare.quiet]).toEqual([false, true]);
+  const s = [src("a", { verdicts: [{ day: "2026-11-28", text: "Oui.", ton: "bon" }] })];
+  const tomorrow = composeJournee(s, { now, period: "tomorrow" });
+  expect([tomorrow.empty, tomorrow.quiet]).toEqual([false, true]);
+  expect(composeJournee(s, { now, period: "today" }).quiet).toBe(false);
+  expect(composeJournee(s, { now, period: "week" }).quiet).toBe(false);
+  expect(composeJournee([src("a", { reads: [{ title: "x", link: "https://example.com/x" }] })], { now, period: "today" }).quiet).toBe(false);
 });
 
 test("links lists exactly the links rendered", () => {

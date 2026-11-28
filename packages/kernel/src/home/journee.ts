@@ -7,6 +7,7 @@ export type JourneePeriod = "today" | "tomorrow" | "week";
 export type JourneeSource = { id: string; name: string; order: number; items: ResumeItems };
 type Moment = ResumeItems["moments"][number] & { source: string };
 type Figure = Omit<ResumeItems["figures"][number], "day"> & { source: string };
+type Note = Omit<ResumeItems["later"][number], "day"> & { source: string };
 
 export type Journee = {
   period: JourneePeriod;
@@ -18,15 +19,20 @@ export type Journee = {
   curve: { points: ResumeItems["curve"]; unit?: string; source: string } | null;
   /** Today or tomorrow only; `lane` keeps overlapping moments apart on the timeline. */
   moments: Array<Moment & { lane: number }>;
+  /** Today or tomorrow only: `plus_tard` items dated on the shown day. */
+  notes: Note[];
   /** Week only, one column per day from today. `missing`: names of sources with day-bound data but none that day. */
-  days: Array<{ day: string; verdict?: { text: string; ton: Ton; source: string }; figures: Figure[]; moments: Moment[]; missing: string[] }>;
+  days: Array<{ day: string; verdict?: { text: string; ton: Ton; source: string }; figures: Figure[]; moments: Moment[]; notes: Note[]; missing: string[] }>;
   /** Week only: the day with the most `bon` verdicts (earliest on a tie); the UI builds the sentence. */
   bestDay: { day: string; source: string; name: string } | null;
   reads: Array<ResumeItems["reads"][number] & { source: string }>;
   later: Array<ResumeItems["later"][number] & { source: string }>;
   /** Every link the tile renders. */
   links: string[];
+  /** No source at all. */
   empty: boolean;
+  /** Sources exist, but nothing shows for this period. */
+  quiet: boolean;
 };
 
 const LATER_DAYS = 30;
@@ -44,9 +50,10 @@ function onDay(m: ResumeItems["moments"][number], day: string): boolean {
 
 type Candidate = { text: string; ton: Ton; start?: Date; source: string; order: number };
 
-/** Title rule: pinned, then bon/mauvais before neutre, then earliest start, then home order. */
-function rank(c: Candidate[], pinned: string | undefined): Candidate[] {
-  const key = (x: Candidate) => [x.source === pinned ? 0 : 1, x.ton === "neutre" ? 1 : 0, x.start?.getTime() ?? Infinity, x.order];
+/** Title rule: pinned, then bon/mauvais before neutre, then the earliest upcoming start (past starts and none after), then home order. */
+function rank(c: Candidate[], pinned: string | undefined, now: Date): Candidate[] {
+  const upcoming = (x: Candidate) => (x.start !== undefined && x.start >= now ? x.start.getTime() : Infinity);
+  const key = (x: Candidate) => [x.source === pinned ? 0 : 1, x.ton === "neutre" ? 1 : 0, upcoming(x), x.order];
   return [...c].sort((a, b) => {
     const ka = key(a), kb = key(b);
     for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! - kb[i]!;
@@ -77,7 +84,7 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
   const laterEnd = localDay(shift(now, LATER_DAYS));
 
   const verdictsOn = (day: string) =>
-    rank(ordered.flatMap((s) => s.items.verdicts.filter((v) => v.day === day).map((v) => ({ ...v, source: s.id, order: s.order }))), pinned);
+    rank(ordered.flatMap((s) => s.items.verdicts.filter((v) => v.day === day).map((v) => ({ ...v, source: s.id, order: s.order }))), pinned, now);
   // Undated figures hold for today only.
   const figuresOn = (day: string) =>
     ordered.flatMap((s) => s.items.figures.filter((f) => (f.day ?? today) === day).map(({ day: _, ...f }) => ({ ...f, source: s.id })));
@@ -85,37 +92,40 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
     ordered
       .flatMap((s) => s.items.moments.filter((m) => onDay(m, day)).map((m) => ({ ...m, source: s.id })))
       .sort((a, b) => a.start.getTime() - b.start.getTime());
+  const notesOn = (day: string) =>
+    ordered.flatMap((s) => s.items.later.filter((l) => l.day === day).map(({ day: _, ...l }) => ({ ...l, source: s.id })));
 
   let title: Journee["title"] = null;
   let summary: Journee["summary"] = [];
   let figures: Figure[] = [];
   let curve: Journee["curve"] = null;
   let moments: Journee["moments"] = [];
+  let notes: Note[] = [];
   let days: Journee["days"] = [];
   let bestDay: Journee["bestDay"] = null;
 
   if (period === "week") {
+    // Reads and later do not depend on the day, so they never make a source « missing ».
+    const dayBound = (s: JourneeSource) => s.items.verdicts.length + s.items.figures.length + s.items.moments.length + s.items.curve.length > 0;
+    let best = 0;
     days = shown.map((day) => {
-      const [v] = verdictsOn(day);
+      const ranked = verdictsOn(day);
+      const [v] = ranked;
+      const bon = ranked.filter((x) => x.ton === "bon");
+      if (bon.length > best) {
+        best = bon.length;
+        bestDay = { day, source: bon[0]!.source, name: ordered.find((x) => x.id === bon[0]!.source)!.name };
+      }
       const dayMoments = momentsOn(day);
       const dayFigures = figuresOn(day);
-      // Reads and later do not depend on the day, so they never make a source « missing ».
-      const dayBound = (s: JourneeSource) => s.items.verdicts.length + s.items.figures.length + s.items.moments.length + s.items.curve.length > 0;
       const has = (s: JourneeSource) =>
         s.items.verdicts.some((x) => x.day === day) || [...dayMoments, ...dayFigures].some((x) => x.source === s.id) || s.items.curve.some((p) => localDay(p.at) === day);
       const missing = ordered.filter((s) => dayBound(s) && !has(s)).map((s) => s.name);
-      return { day, ...(v ? { verdict: { text: v.text, ton: v.ton, source: v.source } } : {}), figures: dayFigures, moments: dayMoments, missing };
+      return { day, ...(v ? { verdict: { text: v.text, ton: v.ton, source: v.source } } : {}), figures: dayFigures, moments: dayMoments, notes: notesOn(day), missing };
     });
-    let best = 0;
-    for (const day of shown) {
-      const bon = verdictsOn(day).filter((v) => v.ton === "bon");
-      if (bon.length > best) {
-        best = bon.length;
-        const s = ordered.find((x) => x.id === bon[0]!.source)!;
-        bestDay = { day, source: s.id, name: s.name };
-      }
-    }
-    title = { text: "Votre semaine", ton: bestDay ? "bon" : "neutre", source: bestDay?.source ?? "" };
+    // Set inside the map callback, which TypeScript's narrowing does not see.
+    const b = bestDay as Journee["bestDay"];
+    title = { text: "Votre semaine", ton: b ? "bon" : "neutre", source: b?.source ?? "" };
   } else {
     const day = shown[0]!;
     const [win, ...rest] = verdictsOn(day);
@@ -129,6 +139,7 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
       break;
     }
     moments = withLanes(momentsOn(day));
+    notes = notesOn(day);
   }
 
   const inShown = (day: string) => shown.includes(day);
@@ -145,8 +156,14 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
     .sort((a, b) => a.day.localeCompare(b.day));
 
   const shownMoments = period === "week" ? days.flatMap((d) => d.moments) : moments;
-  const links = [...new Set([...shownMoments, ...reads, ...later].flatMap((x) => (x.link === undefined ? [] : [x.link])))];
-  const empty = ordered.every((s) => Object.entries(s.items).every(([k, v]) => k === "dropped" || k === "unit" || (Array.isArray(v) && v.length === 0)));
+  const shownNotes = period === "week" ? days.flatMap((d) => d.notes) : notes;
+  const links = [...new Set([...shownMoments, ...shownNotes, ...reads, ...later].flatMap((x) => (x.link === undefined ? [] : [x.link])))];
+  const empty = sources.length === 0;
+  // The week title is always there, so it does not count.
+  const shows =
+    (period !== "week" && title !== null) || curve !== null || days.some((d) => d.verdict) ||
+    [summary, figures, shownMoments, shownNotes, reads, later, days.flatMap((d) => d.figures)].some((a) => a.length > 0);
+  const quiet = !empty && !shows;
 
-  return { period, range, title, summary, figures, curve, moments, days, bestDay, reads, later, links, empty };
+  return { period, range, title, summary, figures, curve, moments, notes, days, bestDay, reads, later, links, empty, quiet };
 }
