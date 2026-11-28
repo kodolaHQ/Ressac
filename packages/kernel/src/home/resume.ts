@@ -205,8 +205,7 @@ export function closedSetErrors(resume: Resume, example: unknown): string[] {
 
 // ---- Resolution ----
 
-export function resolveResume(resume: Resume, data: unknown, o: { now: Date; account: boolean }): ResumeItems | { errors: string[] } {
-  // `o.account`: no case emits an image and links are data strings, so an account changes nothing here today.
+export function resolveResume(resume: Resume, data: unknown, o: { now: Date }): ResumeItems | { errors: string[] } {
   const { now } = o;
   const out: ResumeItems = { verdicts: [], figures: [], curve: [], moments: [], reads: [], later: [], dropped: {} };
   const drop = (c: string) => (out.dropped[c] = (out.dropped[c] ?? 0) + 1);

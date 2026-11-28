@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { CLOSED_SET_ERROR, RESUME_MAX_BYTES, Resume, closedSetErrors, parseResume, parseWhen, resolveResume, type ResumeItems } from "../../src/home/resume.js";
 
 const now = new Date("2026-11-28T07:40:00"); // local, Europe/Paris
-const o = { now: now, account: false };
+const o = { now: now };
 
 const jours = [
   { date: "2026-11-28", reponse: "Oui", spot: "Arcachon", debut: "08:00", fin: "10:00", note: "Bonnes" },
@@ -192,12 +192,12 @@ test("links: only values that are strings in the data and http(s); javascript: d
   expect(m.moments[0]!.link).toBeUndefined();
 });
 
-test("account: image fields are never emitted", () => {
+test("image fields are never emitted", () => {
   const d = { ...data, articles: [{ t: "Un", u: "https://exemple.fr/un", image: "https://exemple.fr/i.png" }] };
   const r = resolveResume(
     Resume.parse({ verdict: fishing, a_lire: { elements: "articles", titre: "t", lien: "u" } }),
     d,
-    { now: now, account: true },
+    o,
   );
   expect(JSON.stringify(r)).not.toMatch(/image|i\.png/);
   expect(Object.keys(r).sort()).toEqual(["curve", "dropped", "figures", "later", "moments", "reads", "verdicts"]);

@@ -28,6 +28,7 @@ import {
   writeAtomic,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
+import { JOURNEE_ID } from "../shared/journee.ts";
 
 // The home page's widgets: free placement (version 3) and the theme.
 
@@ -109,7 +110,7 @@ function journeeSources(state: HomeState, placements: FreePlacement[], now: Date
     if (!("errors" in w.resume) && data === null) continue;
     let items: ReturnType<typeof resolveResume>;
     try {
-      items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
+      items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now });
     } catch (e) {
       // A resolver bug drops this widget only; logged by name, its message may quote the data.
       console.error(`[ressac] resume of widget ${w.id} unresolved:`, (e as Error).name);
@@ -121,10 +122,10 @@ function journeeSources(state: HomeState, placements: FreePlacement[], now: Date
   return { sources, resumeErrors, declared };
 }
 
-/** The tile's model for its stored period (back to today on another day) and pin; as JSON goes to the UI (dates as strings). */
+/** The tile's model for its stored period (back to today on another day) and pin; the JSON-RPC turns its dates into strings. */
 function tileModel(sources: JourneeSource[], declared: number, tile: WidgetState, now: Date): Wire<Journee> {
   const period = tile.period && tile.periodDay === localDay(now) ? tile.period : "today";
-  return JSON.parse(JSON.stringify(composeJournee(sources, { now, period, declared, ...(tile.pinned ? { pinned: tile.pinned } : {}) })));
+  return composeJournee(sources, { now, period, declared, ...(tile.pinned ? { pinned: tile.pinned } : {}) }) as unknown as Wire<Journee>;
 }
 
 /** « Ajouter Votre journée »: the builtin's only file, through the confined write. False when its folder already exists. */
@@ -136,7 +137,6 @@ export async function addJournee(c: SpacePaths): Promise<boolean> {
   return true;
 }
 
-const JOURNEE_ID = "journee";
 const JOURNEE_DECLARATION = {
   name: "Votre journée",
   builtin: "journee",

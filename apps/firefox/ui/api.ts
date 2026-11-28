@@ -7,6 +7,7 @@ import type { FreePlacement } from "../../../packages/kernel/src/home/schemas.ts
 import type { Execution, ResumeExecution } from "../../../packages/kernel/src/workflows/executions.ts";
 import { format } from "../shared/i18n";
 import { SHORTCUTS } from "../shared/shortcuts";
+import { JOURNEE_ID } from "../shared/journee";
 import { HOST_EXITED } from "../chrome/agent/host";
 import { reauth } from "../chrome/agent/reauth";
 import { validFolder } from "../chrome/store/app-folder";
@@ -20,8 +21,6 @@ import { createActionsApi, createRecapsApi, activeSpacePrivate, type ActionsFire
 import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
 
-/** The built-in « Votre journée » tile's id (the kernel reserves this folder for it). */
-const JOURNEE_ID = "journee";
 
 /** What the Firefox page reads: the widgets, plus the theme the ApiRessac type does not carry. */
 export interface HomeRead {

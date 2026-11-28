@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ShownWidget } from "../shared/api";
+  import { JOURNEE_ID } from "../shared/journee";
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
   import { fade } from "svelte/transition";
@@ -93,7 +94,7 @@
   const name = (w: ShownWidget) => ("name" in w ? w.name : w.id);
 
   /** « Ajouter Votre journée » is offered while the home has no tile (its folder, even unreadable, counts). */
-  const tileLess = $derived(!widgets.some((w) => w.id === "journee"));
+  const tileLess = $derived(!widgets.some((w) => w.id === JOURNEE_ID));
   let homeMenu = $state(false);
   function addJournee() {
     homeMenu = false;

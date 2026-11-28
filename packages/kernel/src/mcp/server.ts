@@ -2605,8 +2605,8 @@ function registerWidgetsTools(
       // A hole on a closed-set field without `si`, judged on the counted sample.
       const closed = [...new Set([example, live ? widget.data : null].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
       const now = new Date();
-      const structure = resolveResume(resume, widget.data ?? example, { now, account: widget.account });
-      const items = live || "errors" in structure ? structure : resolveResume(resume, example, { now, account: widget.account });
+      const structure = resolveResume(resume, widget.data ?? example, { now });
+      const items = live || "errors" in structure ? structure : resolveResume(resume, example, { now });
       if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed], basis }));
       const source = [{ id, name: widget.name, order: 0, items }];
       const count = (period: JourneePeriod) => {
