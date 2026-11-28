@@ -13,6 +13,9 @@ import { kernelError } from "../widgets/harvest.js";
 import { requiredInput, type LaunchResult } from "../actions/run.js";
 import type { PlanPage } from "../pages/plan.js";
 import { dataShape } from "../pages/shape.js";
+import { closedSetErrors, localDay, resolveResume } from "../home/resume.js";
+import { composeJournee, type JourneePeriod } from "../home/journee.js";
+import type { WidgetResume } from "../home/schemas.js";
 import { ID_SITE } from "../sites/schemas.js";
 import type { MemoryContent } from "../sites/memory.js";
 import { isLocal, type DevRight, type AccessPolicy } from "../access/policy.js";
@@ -315,6 +318,8 @@ export interface AgentWidget {
   showData?: boolean;
   /** Its example.json, written by the agent: the keys `widget_shape` may show. */
   example?: unknown | null;
+  /** Its resume.json, parsed (`check_resume`). */
+  resume?: WidgetResume;
 }
 
 /** What the kernel provides for the widgets' tools. */
@@ -2562,6 +2567,44 @@ function registerWidgetsTools(
       const widget = await read(id);
       // Always an example (`{}` without one): with none, every identifier key would show, content keys included.
       return text(dataShape(widget.data ?? widget.example ?? null, widget.example ?? {}));
+    }),
+  );
+
+  server.registerTool(
+    "check_resume",
+    {
+      description:
+        "Vérifie le resume.json d'un widget (ce qu'il apporte à « Votre journée ») sur ses dernières données (sinon example.json) : " +
+        "{ ok, errors, placed: { today, tomorrow, week } (éléments placés par case), dropped (éléments écartés par case) }. " +
+        "Des comptes et des erreurs seulement, jamais une valeur, sans carte.",
+      inputSchema: { id: ID_WIDGET },
+    },
+    protect(async ({ id }) => {
+      const widget = await read(id);
+      const resume = widget.resume ?? null;
+      if (resume === null) return text(`Pas de resume.json pour le widget ${id} : il n'apparaît pas dans « Votre journée ».`);
+      if ("errors" in resume) return text(json({ ok: false, errors: resume.errors }));
+      const data = widget.data ?? widget.example ?? null;
+      // A hole on a closed-set field without `si`, judged on the example and on the live data.
+      const closed = [...new Set([widget.example, widget.data].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
+      // Errors name the resume's paths and operations, never a value of the data.
+      const items = resolveResume(resume, data, { now: new Date(), account: widget.account });
+      if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed] }));
+      const source = [{ id, name: widget.name, order: 0, items }];
+      const count = (period: JourneePeriod) => {
+        const j = composeJournee(source, { now: new Date(), period });
+        const sum = (k: "figures" | "moments" | "notes") => (period === "week" ? j.days.reduce((n, d) => n + d[k].length, 0) : j[k].length);
+        return {
+          verdict: period === "week" ? j.days.filter((d) => d.verdict).length : (j.title ? 1 : 0) + j.summary.length,
+          figures: sum("figures"),
+          curve: period === "week" ? items.curve.filter((p) => localDay(p.at) >= j.range.from && localDay(p.at) <= j.range.to).length : (j.curve?.points.length ?? 0),
+          moments: sum("moments"),
+          notes: sum("notes"),
+          reads: j.reads.length,
+          later: j.later.length,
+        };
+      };
+      return text(json({ ok: closed.length === 0, errors: closed, placed: { today: count("today"), tomorrow: count("tomorrow"), week: count("week") }, dropped: items.dropped }));
     }),
   );
 

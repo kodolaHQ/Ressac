@@ -213,6 +213,7 @@ group(tickets, priorite)
 | `action_runs(id, run?)` | An action's recent runs (list) or the detail of one, page plan included; for an action with an account, status only without the user's grant |
 | `widget_data(id)` | A widget's last harvested data; unless the user already shows it to the agent, a card asks for their grant |
 | `widget_shape(id)` | The shape of a widget's harvested data (keys, kinds, sizes), never a value, no card: prefer it to `widget_data` |
+| `check_resume(id)` | Checks a widget's `resume.json` (« Votre journée ») on its data: `{ ok, errors, placed, dropped }`, counts per view (today, tomorrow, week) and errors, never a value, no card (see `guides/widgets.md`) |
 | `list_sites` | The user's site apps: id, name, current domain, open or closed (see « Site apps ») |
 | `open_site(id)` | Opens a site app's window and returns the tab id `site:<id>` |
 | `close_site(id)` | Closes a site app's window |

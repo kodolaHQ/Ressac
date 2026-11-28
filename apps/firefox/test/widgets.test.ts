@@ -17,6 +17,7 @@ const widget = (o: Partial<Extract<WidgetRead, { declaration: DeclarationWidget 
   state: { ...DEFAULT_WIDGET_STATE },
   data: null,
   example: null,
+  resume: null,
   hasHarvest: false,
   hasWorkflow: false,
   hasDisplay: true,

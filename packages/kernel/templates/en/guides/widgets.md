@@ -391,6 +391,100 @@ saved on its own in `workflow.json`. So:
    partial harvest looks successful there), and asking for the detail shows the user the same grant
    card as `widget_data`; a single grant covers both.
 
+### The summary for Votre journée
+
+The home's « Votre journée » tile gathers what each widget brings to the day, the next day and the
+week. A widget joins it through an optional `resume.json` file in its folder; without it, it stays an
+ordinary widget. The file holds only **references** to the data (`jours`, `actuel.temperature`,
+`keep(filter(jours, reponse = Oui), 1)`: the pages' language, with `count`, `sort`, `keep`, `filter`,
+`group`), field names and short texts. No HTML, no code; 32 KB at most. Values are read again at each
+display from the fresh data (otherwise `example.json`).
+
+**Write it from `widget_shape` and `example.json`, check it with `check_resume`, ask for the data only
+as a last resort.** `check_resume(id)` resolves the summary on the real data and returns only
+`{ ok, errors, placed, dropped }`: the items placed per case for today, tomorrow and the week, the items
+left out per case (unreadable time, empty hole, refused link) and the errors (« chemin absent : jours »
+when a field is gone). Never a value, no card. When you change the harvest, change the summary in the
+same move and run `check_resume` again.
+
+The five cases, all optional (a `ref` is a reference, a `field` the name of a field of each element):
+
+| Case | Shape | In the tile |
+|---|---|---|
+| `verdict` | `{ elements: ref, date?: field, phrase, trous: { name: field }, si?: { champ, egal: text or list }, sinon?, ton? }` | the title sentence |
+| `chiffres` | up to 3 `{ valeur, unite?, libelle, elements?: ref, date?: field }` | the row of figures |
+| `courbe` | `{ points: ref, quand: field, valeur: field, unite? }` | the curve above the hours line |
+| `moments` | `{ elements: ref, debut: field, fin?, titre: field, sous_titre?, ton?: table, lien? }` | the hours line: a dot, or a bar with `fin` |
+| `a_lire` | `{ elements: ref, titre: field, lien: field, source?, date?, max?: 1-6 }` | « Pour le café » |
+| `plus_tard` | `{ elements: ref, date: field, texte, lien? }` | « Plus tard » |
+
+- **The sentence with holes.** Each `{name}` in `phrase` or `sinon` is declared in `trous`, which gives
+  the field to read. The sentence shows only if all its holes have a value and `si` holds; if `si` is
+  false, `sinon` shows, or nothing. A time read in a hole is written « 8h ».
+- **`si` / `sinon`: one sentence per outcome.** `phrase` is for the value of `si.egal` (« Oui »),
+  `sinon` for the others (« Non »): write both when both matter. A verdict on a yes / no field (or one
+  with a few values) always needs a `si`, even on a single object: `check_resume` refuses the case on a
+  list, but cannot see it on a single object.
+- **The tone** comes from a table, never from a computation:
+  `"ton": { "champ": "reponse", "table": { "Oui": "bon", "Non": "mauvais" } }`, or a constant
+  (`"ton": "bon"`). A value missing from the table is `neutre`.
+
+  | Tone | Colour | Effect |
+  |---|---|---|
+  | `bon` | green | becomes the title before neutral verdicts; gives the week's best day |
+  | `mauvais` | red | also comes before neutral verdicts |
+  | `neutre` | grey | after the others |
+- **Times**: a `debut`, `fin`, `date` or `quand` field reads an ISO date-time, a `YYYY-MM-DD` date
+  (all day) or `HH:MM` (read as today). An unreadable element is left out quietly and counted in
+  `dropped`. A link is kept only if it is http(s).
+- **`plus_tard.texte`** is a sentence with holes (`"Sortie de {nom}"`, holes = fields of the element)
+  or, without `{…}`, the name of a field. A fixed sentence without holes would be read as a field name:
+  write it with holes, or not at all.
+
+**Date the cases when the data allows it** (forecasts, calendars, schedules): the tile shows Aujourd'hui,
+Demain or Semaine, which starts **today** (7 days from the current day), and keeps what falls in the
+period.
+- `verdict` with `date` reads a list and takes each day's element. Without `date`, it holds for today
+  only (a list's first element, or the object).
+- `chiffres` with `elements` and `date` gives one value per day, and `valeur` is then a field of each
+  element. Without them, `valeur` is a reference and holds for today.
+- `courbe`: dated points; a bare `HH:MM` is today.
+- `moments`: `debut` must carry the date; a bare `HH:MM` is today. A moment outside the period goes to
+  « Plus tard ».
+- `a_lire` shows everywhere, unless it has a `date`.
+- `plus_tard` starts at the end of the period (after tomorrow for « Demain », after the week for
+  « Semaine ») and runs up to 30 days; an element dated inside the period shows on its day.
+
+Three examples, from the provided widgets:
+
+Weather → `chiffres` + `courbe`:
+```json
+{
+  "chiffres": [{ "valeur": "actuel.temperature", "unite": "°C", "libelle": "Maintenant" }],
+  "courbe": { "points": "heures", "quand": "heure", "valeur": "temperature", "unite": "°C" }
+}
+```
+
+News → `a_lire`:
+```json
+{ "a_lire": { "elements": "articles", "titre": "title", "source": "source", "lien": "url", "max": 3 } }
+```
+
+Fishing → `verdict` + `moments`:
+```json
+{
+  "verdict": {
+    "elements": "jours", "date": "date",
+    "phrase": "Ça mord à {spot}, entre {debut} et {fin}.",
+    "trous": { "spot": "spot", "debut": "debut", "fin": "fin" },
+    "si": { "champ": "reponse", "egal": "Oui" },
+    "sinon": "Ça ne mord pas à {spot}.",
+    "ton": { "champ": "reponse", "table": { "Oui": "bon", "Non": "mauvais" } }
+  },
+  "moments": { "elements": "marees", "debut": "heure", "titre": "type" }
+}
+```
+
 ## Home page theme (Ressac)
 
 In Ressac, you can change the look of the home page with `home/theme.json`:

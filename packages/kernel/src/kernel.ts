@@ -487,7 +487,7 @@ export async function createKernel(o: {
       if (!w) return null;
       const grant = (await readGrants(widgetsFolder))[id] !== undefined;
       if ("error" in w) return { name: id, account: true, data: await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
-      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data, example: w.example, showData: w.state.showData === true };
+      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: w.data, example: w.example, resume: w.resume, showData: w.state.showData === true };
     },
     showDataAlways: async (id) => {
       await changeWidgetState(widgetsFolder, id, (s) => ({ ...s, showData: true }));

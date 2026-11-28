@@ -1,9 +1,10 @@
 import { say } from "../i18n.js";
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { SpacePaths } from "../paths.js";
 import { readData, readWidgetState } from "./data.js";
+import { parseResume, RESUME_MAX_BYTES } from "./resume.js";
 import {
   DeclarationWidget,
   FreeLayout,
@@ -11,15 +12,34 @@ import {
   FreePlacement,
   type HomeState,
   type WidgetRead,
+  type WidgetResume,
 } from "./schemas.js";
 
 const ID_WIDGET = /^[a-z0-9-]+$/;
 
-/** Reads a JSON of the workspace, refusing a symbolic link that would leave the widget's folder. */
-async function readJsonIn(folder: string, name: string): Promise<unknown> {
+/** A file of the widget's folder, refusing a symbolic link that would leave it. */
+async function realIn(folder: string, name: string): Promise<string> {
   const [root, real] = await Promise.all([realpath(folder), realpath(join(folder, name))]);
   if (!real.startsWith(root + sep)) throw new Error(`${name} sort du dossier du widget`);
-  return JSON.parse(await readFile(real, "utf8"));
+  return real;
+}
+
+/** Reads a JSON of the workspace, refusing a symbolic link that would leave the widget's folder. */
+async function readJsonIn(folder: string, name: string): Promise<unknown> {
+  return JSON.parse(await readFile(await realIn(folder, name), "utf8"));
+}
+
+/** resume.json, parsed and checked; null when there is none. Its size is checked before it is read. */
+async function readResume(folder: string): Promise<WidgetResume> {
+  let real: string;
+  try {
+    real = await realIn(folder, "resume.json");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return { errors: [(e as Error).message] };
+  }
+  if ((await stat(real)).size > RESUME_MAX_BYTES) return { errors: [`resume.json trop grand (plus de ${RESUME_MAX_BYTES} octets)`] };
+  return parseResume(await readFile(real, "utf8"));
 }
 
 async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, locale: string, withData = true): Promise<WidgetRead> {
@@ -36,7 +56,7 @@ async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, loca
   } catch {
     // example.json absent or damaged: no example.
   }
-  const [data, state] = await Promise.all([withData ? readData(widgetsFolder, id) : null, readWidgetState(widgetsFolder, id)]);
+  const [data, state, resume] = await Promise.all([withData ? readData(widgetsFolder, id) : null, readWidgetState(widgetsFolder, id), readResume(folder)]);
   const hasWorkflow = existsSync(join(folder, "workflow.json"));
   return {
     id,
@@ -45,6 +65,7 @@ async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, loca
     state: state,
     data: data,
     example: example,
+    resume,
     hasHarvest: hasWorkflow || existsSync(join(folder, "harvest.mjs")),
     hasWorkflow,
     hasDisplay: existsSync(join(folder, "display.html")),

@@ -22,6 +22,7 @@ import { ACTION_UNKNOWN, ACTION_WITHOUT_WORKFLOW, RESULT_TOO_BIG, requiredInput,
 import { INTERNAL_ACTION_ERROR } from "../../src/actions/file.js";
 import { ACTION_STOPPED } from "../../src/workflows/executions.js";
 import type { WidgetState } from "../../src/home/schemas.js";
+import { CLOSED_SET_ERROR, parseResume } from "../../src/home/resume.js";
 import type { Application } from "../../src/applications/manager.js";
 
 const github: TabInfo = { id: "github", title: "sveltejs/svelte", url: "https://github.com/sveltejs/svelte", space: "perso" };
@@ -3797,4 +3798,78 @@ test("a tab pointed with @ reads with no card in its session only; another tab o
   } finally {
     await Promise.all([c1.close(), c2.close()]);
   }
+});
+
+const FISHING = {
+  jours: [
+    { date: "2026-11-28", reponse: "Oui", spot: "Arcachon", debut: "08:00", fin: "10:00", score: 76 },
+    { date: "2026-11-29", reponse: "Non", spot: "Biscarrosse", debut: "09:15", fin: "11:45", score: 31 },
+  ],
+  marees: [{ heure: "2026-11-28T14:30", titre: "Pleine mer" }],
+};
+const FISHING_RESUME = {
+  verdict: {
+    elements: "jours", date: "date", phrase: "Ça mord à {spot}, entre {debut} et {fin}.", trous: { spot: "spot", debut: "debut", fin: "fin" },
+    si: { champ: "reponse", egal: "Oui" }, sinon: "Pas de pêche à {spot}.",
+  },
+  chiffres: [{ elements: "jours", date: "date", valeur: "score", libelle: "Score" }],
+  moments: { elements: "marees", debut: "heure", titre: "titre" },
+};
+
+function fishing(data: unknown, resume: unknown, example: unknown = FISHING): WidgetsTools {
+  const { tools } = fakeWidgets();
+  const parsed = resume === null ? null : parseResume(JSON.stringify(resume));
+  return { ...tools, read: async (id) => (id === "peche" ? { name: "Pêche", account: true, data, example, resume: parsed } : tools.read(id)) };
+}
+
+describe("check_resume", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 28, 7, 0));
+  });
+  afterEach(() => vi.useRealTimers());
+  const check = async () => text(await client.callTool({ name: "check_resume", arguments: { id: "peche" } }));
+
+  test("check_resume returns counts and errors, never a data value", async () => {
+    await withWidgets(fishing(FISHING, FISHING_RESUME), { widgetData: false });
+    const t = await check();
+    for (const v of ["Arcachon", "Biscarrosse", "76", "31", "08:00", "8h", "09:15", "14:30", "Pleine mer", "Oui", "Non", "2026-11-2"]) expect(t).not.toContain(v);
+    expect(JSON.parse(t)).toEqual({
+      ok: true,
+      errors: [],
+      placed: {
+        today: { verdict: 1, figures: 1, curve: 0, moments: 1, notes: 0, reads: 0, later: 0 },
+        tomorrow: { verdict: 1, figures: 1, curve: 0, moments: 0, notes: 0, reads: 0, later: 0 },
+        week: { verdict: 2, figures: 2, curve: 0, moments: 1, notes: 0, reads: 0, later: 0 },
+      },
+      dropped: {},
+    });
+    // Counts only: no card, even for a widget that reads with the account.
+    expect(dataCards()).toHaveLength(0);
+  });
+
+  test("check_resume reports chemin absent after a data shape change", async () => {
+    const { jours, ...rest } = FISHING;
+    await withWidgets(fishing({ ...rest, days: jours }, FISHING_RESUME), { widgetData: false });
+    const r = JSON.parse(await check());
+    expect(r.ok).toBe(false);
+    expect(r.errors).toEqual(expect.arrayContaining([expect.stringContaining("chemin absent : jours")]));
+  });
+
+  test("check_resume on a widget without resume.json says so", async () => {
+    await withWidgets(fishing(FISHING, null), { widgetData: false });
+    expect(await check()).toContain("resume.json");
+    expect(dataCards()).toHaveLength(0);
+  });
+
+  test("check_resume reports an invalid resume.json and a closed-set hole without si, once", async () => {
+    await withWidgets(fishing(FISHING, { verdict: { elements: "jours" } }), { widgetData: false });
+    expect(JSON.parse(await check()).errors.some((e: string) => e.startsWith("verdict."))).toBe(true);
+    const noSi = { verdict: { elements: "jours", phrase: "Pêche : {r}.", trous: { r: "reponse" } } };
+    const repeated = { jours: [{ reponse: "Oui" }, { reponse: "Non" }, { reponse: "Oui" }] };
+    await withWidgets(fishing(repeated, noSi, repeated), { widgetData: false });
+    const r = JSON.parse(await check());
+    expect(r.ok).toBe(false);
+    expect(r.errors).toEqual([CLOSED_SET_ERROR]);
+  });
 });

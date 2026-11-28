@@ -3,6 +3,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
 import { readHome, readOneWidget } from "../../src/home/read.js";
+import { RESUME_MAX_BYTES } from "../../src/home/resume.js";
 import { tempFolder } from "../helpers/temp.js";
 import { declarationWidget, writeWidget } from "../helpers/home.js";
 
@@ -107,4 +108,23 @@ test("readOneWidget reads one widget; a link named like a widget, or an unknown 
   expect(await readOneWidget(c, widgetsFolder, "lien")).toBeUndefined();
   expect(await readOneWidget(c, widgetsFolder, "absent")).toBeUndefined();
   expect(await readOneWidget(c, widgetsFolder, "../ok")).toBeUndefined();
+});
+
+test("resume.json is parsed; absent is null; a link outside the folder or an oversized file is refused", async () => {
+  const { c, widgetsFolder } = await space();
+  const resume = async (id: string) => {
+    const w = (await readOneWidget(c, widgetsFolder, id))!;
+    return "declaration" in w ? w.resume : "error";
+  };
+  await writeWidget(c, "sans");
+  expect(await resume("sans")).toBeNull();
+  await writeWidget(c, "ok", undefined, { "resume.json": JSON.stringify({ a_lire: { elements: "articles", titre: "t", lien: "u" } }) });
+  expect(await resume("ok")).toEqual({ a_lire: { elements: "articles", titre: "t", lien: "u" } });
+  await writeWidget(c, "gros", undefined, { "resume.json": " ".repeat(RESUME_MAX_BYTES + 1) });
+  expect(await resume("gros")).toEqual({ errors: [expect.stringContaining("trop grand")] });
+  const outside = await tempFolder();
+  await writeFile(join(outside, "resume.json"), "{}");
+  await writeWidget(c, "lien");
+  await symlink(join(outside, "resume.json"), join(c.widgets, "lien", "resume.json"));
+  expect(await resume("lien")).toEqual({ errors: [expect.stringContaining("sort du dossier")] });
 });

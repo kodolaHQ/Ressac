@@ -19,6 +19,9 @@ const FALLBACK = "en";
  * the old version's hash (`shasum -a 256 templates/<language>/AGENTS.md`) before modifying it.
  */
 export const OLD_AGENTS = new Set([
+  // Before check_resume: fr, en.
+  "2c0c6dc2435e0b17b0a4f2b7652458dc4cef7f5aa2b6036ac10d70bfb4dd50d6",
+  "b912553ed68995bce761883a96d14a8ed2f543ee376ee66078c2f8fceb2bca35",
   // Before consent for every widget and widget_shape: fr, en.
   "792f4579ecf6f8d6c3df7518f009bae208f2704944a62b93b9f50de007c8682a",
   "f30b7297791e0e4c4574b121636b89a5ab99ad62ea3cc60ae91ddd1265adb6a0",
@@ -303,6 +306,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
   "CLAUDE.md": OLD_CLAUDE_MD,
   // The 12-column layout text, replaced by the free layout one.
   "guides/widgets.md": new Set([
+    // Before the summary for « Votre journée » (check_resume): fr, en.
+    "75ba72fd327553e5b325982574574ea4b2e39e2805ba37e48c72502070017971",
+    "784987c91fd0d5fa19abc811d7d80bfd1dc0e67795d5dadf8b40b90b6feb0655",
     "687a950d62e647363f9c908d8b71356ecef73a70177af831f072aca33d6a1f9d",
     "517252df64b8d493bc8ad0dca33f40273fb3e10b03b5eac23e480de3c2e3d359",
     // Before the card in front of harvest_widget.

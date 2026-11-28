@@ -392,6 +392,101 @@ enregistrée toute seule dans `workflow.json`. Donc :
    récolte partielle y paraît réussie), et en demander le détail affiche à l'utilisateur la même carte
    d'accord que `widget_data` ; un seul accord couvre les deux.
 
+### Le résumé pour Votre journée
+
+La tuile « Votre journée » de l'accueil rassemble ce que chaque widget apporte au jour, au lendemain
+et à la semaine. Un widget y entre par un fichier facultatif `resume.json` dans son dossier ; sans
+lui, il reste un widget normal. Ce fichier ne contient que des **références** vers les données
+(`jours`, `actuel.temperature`, `keep(filter(jours, reponse = Oui), 1)` : le langage des pages,
+avec `count`, `sort`, `keep`, `filter`, `group`), des noms de champs et des textes courts. Ni HTML ni
+code ; 32 Ko au plus. Les valeurs sont relues à chaque affichage sur les données fraîches (sinon
+`example.json`).
+
+**Écrivez-le d'après `widget_shape` et `example.json`, vérifiez avec `check_resume`, ne demandez les
+données qu'en dernier recours.** `check_resume(id)` résout le résumé sur les vraies données et ne
+rend que `{ ok, errors, placed, dropped }` : les éléments placés par case pour aujourd'hui, demain et
+la semaine, les éléments écartés par case (heure illisible, trou vide, lien refusé) et les erreurs
+(« chemin absent : jours » quand un champ a disparu). Jamais une valeur, sans carte. Quand vous changez
+la récolte, changez le résumé dans le même geste et relancez `check_resume`.
+
+Les cinq cases, toutes facultatives (une `ref` est une référence, un `champ` le nom d'un champ de
+chaque élément) :
+
+| Case | Forme | Dans la tuile |
+|---|---|---|
+| `verdict` | `{ elements: ref, date?: champ, phrase, trous: { nom: champ }, si?: { champ, egal: texte ou liste }, sinon?, ton? }` | la phrase-titre |
+| `chiffres` | jusqu'à 3 `{ valeur, unite?, libelle, elements?: ref, date?: champ }` | la ligne de chiffres |
+| `courbe` | `{ points: ref, quand: champ, valeur: champ, unite? }` | la courbe au-dessus de la ligne des heures |
+| `moments` | `{ elements: ref, debut: champ, fin?, titre: champ, sous_titre?, ton?: table, lien? }` | la ligne des heures : un point, ou une barre avec `fin` |
+| `a_lire` | `{ elements: ref, titre: champ, lien: champ, source?, date?, max?: 1-6 }` | « Pour le café » |
+| `plus_tard` | `{ elements: ref, date: champ, texte, lien? }` | « Plus tard » |
+
+- **La phrase à trous.** Chaque `{nom}` de `phrase` ou de `sinon` est déclaré dans `trous`, qui donne
+  le champ à lire. La phrase ne s'affiche que si tous ses trous ont une valeur et que `si` est vrai ;
+  si `si` est faux, c'est `sinon`, ou rien. Une heure lue dans un trou s'écrit « 8h ».
+- **`si` / `sinon` : une phrase par issue.** `phrase` est pour la valeur de `si.egal` (« Oui »),
+  `sinon` pour les autres (« Non ») : écrivez les deux quand les deux comptent. Un verdict sur un champ
+  oui / non (ou à quelques valeurs) demande toujours un `si`, même sur un objet unique :
+  `check_resume` refuse le cas sur une liste, mais ne peut pas le voir sur un seul objet.
+- **Le ton** vient d'une table, jamais d'un calcul : `"ton": { "champ": "reponse", "table": { "Oui": "bon", "Non": "mauvais" } }`,
+  ou une constante (`"ton": "bon"`). Une valeur absente de la table vaut `neutre`.
+
+  | Ton | Couleur | Effet |
+  |---|---|---|
+  | `bon` | vert | passe en titre avant les verdicts neutres ; donne le meilleur jour de la semaine |
+  | `mauvais` | rouge | passe aussi avant les verdicts neutres |
+  | `neutre` | gris | après les autres |
+- **Les heures** : un champ `debut`, `fin`, `date` ou `quand` lit une date-heure ISO, une date
+  `AAAA-MM-JJ` (toute la journée) ou `HH:MM` (lu comme aujourd'hui). Un élément illisible est écarté
+  sans bruit et compté dans `dropped`. Un lien n'est gardé que s'il est en http(s).
+- **`plus_tard.texte`** est une phrase à trous (`"Sortie de {nom}"`, trous = champs de l'élément) ou,
+  sans `{…}`, le nom d'un champ. Une phrase fixe sans trou serait lue comme un nom de champ : écrivez-la
+  avec des trous, ou pas du tout.
+
+**Datez les cases quand les données le permettent** (prévisions, calendriers, programmes) : la tuile
+montre Aujourd'hui, Demain ou la Semaine, qui commence **aujourd'hui** (7 jours à partir du jour même),
+et garde ce qui tombe dans la période.
+- `verdict` avec `date` lit une liste et prend l'élément de chaque jour. Sans `date`, il vaut pour
+  aujourd'hui seulement (le premier élément d'une liste, ou l'objet).
+- `chiffres` avec `elements` et `date` donne une valeur par jour, et `valeur` est alors un champ de
+  chaque élément. Sans eux, `valeur` est une référence et vaut pour aujourd'hui.
+- `courbe` : les points datés ; un `HH:MM` seul est d'aujourd'hui.
+- `moments` : `debut` doit porter la date ; un `HH:MM` seul est d'aujourd'hui. Un moment hors de la
+  période passe dans « Plus tard ».
+- `a_lire` s'affiche partout, sauf s'il a un `date`.
+- `plus_tard` part de la fin de la période (après demain pour « Demain », après la semaine pour
+  « Semaine ») et va jusqu'à 30 jours ; un élément daté dans la période s'affiche sur son jour.
+
+Trois exemples, tirés des widgets fournis :
+
+Météo → `chiffres` + `courbe` :
+```json
+{
+  "chiffres": [{ "valeur": "actuel.temperature", "unite": "°C", "libelle": "Maintenant" }],
+  "courbe": { "points": "heures", "quand": "heure", "valeur": "temperature", "unite": "°C" }
+}
+```
+
+Actus → `a_lire` :
+```json
+{ "a_lire": { "elements": "articles", "titre": "title", "source": "source", "lien": "url", "max": 3 } }
+```
+
+Pêche → `verdict` + `moments` :
+```json
+{
+  "verdict": {
+    "elements": "jours", "date": "date",
+    "phrase": "Ça mord à {spot}, entre {debut} et {fin}.",
+    "trous": { "spot": "spot", "debut": "debut", "fin": "fin" },
+    "si": { "champ": "reponse", "egal": "Oui" },
+    "sinon": "Ça ne mord pas à {spot}.",
+    "ton": { "champ": "reponse", "table": { "Oui": "bon", "Non": "mauvais" } }
+  },
+  "moments": { "elements": "marees", "debut": "heure", "titre": "type" }
+}
+```
+
 ## Thème de l'accueil (Ressac)
 
 Dans Ressac, tu peux changer l'allure de la page d'accueil avec `home/theme.json` :

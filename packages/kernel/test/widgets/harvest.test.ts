@@ -100,6 +100,7 @@ async function prepare(id: string, code: string, sources = { account: [] as stri
       state: { status: "ok", lastUpdate: null, lastAttempt: null },
       data: null,
       example: null,
+      resume: null,
       hasHarvest: true,
       hasWorkflow: false,
       hasDisplay: true,

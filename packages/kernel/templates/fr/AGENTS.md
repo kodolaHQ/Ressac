@@ -215,6 +215,7 @@ group(tickets, priorite)
 | `action_runs(id, run?)` | Exécutions récentes d'une action (liste) ou le détail de l'une, plan de la page compris ; pour une action avec compte, statut seul sans l'accord de l'utilisateur |
 | `widget_data(id)` | Dernières données récoltées d'un widget ; sauf si l'utilisateur les montre déjà à l'agent, une carte lui demande l'accord |
 | `widget_shape(id)` | Forme des données récoltées d'un widget (clés, genres, tailles), jamais une valeur, sans carte : à préférer à `widget_data` |
+| `check_resume(id)` | Vérifie le `resume.json` d'un widget (« Votre journée ») sur ses données : `{ ok, errors, placed, dropped }`, des comptes par vue (aujourd'hui, demain, semaine) et des erreurs, jamais une valeur, sans carte (voir `guides/widgets.md`) |
 | `list_sites` | Applis de site de l'utilisateur : id, nom, domaine actuel, ouverte ou fermée (voir « Applis de site ») |
 | `open_site(id)` | Ouvre la fenêtre d'une appli de site et rend l'id d'onglet `site:<id>` |
 | `close_site(id)` | Ferme la fenêtre d'une appli de site |

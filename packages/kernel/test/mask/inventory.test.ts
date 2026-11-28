@@ -61,3 +61,7 @@ test("the outflows the spec lists, run_js among them, are outflows; the shared s
   expect(TOOL_KINDS.active_tab).toBe(TOOL_KINDS.list_tabs);
   expect(TOOL_KINDS.reveal_value).toBe("read");
 });
+
+test("inventory lists check_resume", () => {
+  expect(TOOL_KINDS.check_resume).toBe("read");
+});

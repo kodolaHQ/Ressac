@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Resume } from "./resume.js";
 
 export const COLUMNS = 12;
 export { DATA_MAX_SIZE } from "../workflows/protocol.js";
@@ -122,6 +123,9 @@ export type WidgetState = z.infer<typeof WidgetState>;
 
 export const DEFAULT_WIDGET_STATE: WidgetState = { status: "ok", lastUpdate: null, lastAttempt: null };
 
+/** resume.json, parsed and checked: null when absent, `errors` when unreadable or invalid. */
+export type WidgetResume = Resume | { errors: string[] } | null;
+
 export type WidgetRead =
   | {
       id: string;
@@ -130,6 +134,7 @@ export type WidgetRead =
       state: WidgetState;
       data: unknown | null;
       example: unknown | null;
+      resume: WidgetResume;
       /** The widget has a harvest: `workflow.json` or `harvest.mjs`. */
       hasHarvest: boolean;
       /** `workflow.json` present (it then wins over `harvest.mjs`). */
