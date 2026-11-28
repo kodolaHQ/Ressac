@@ -55,18 +55,19 @@ function stateUnderLock<T>(widgetsFolder: string, id: string, f: () => Promise<T
 async function writeStateWithoutLock(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
   // Hour tracking and the user's showData setting survive all state writes (running, error, grant, workshop stopped).
   const final = { ...state };
-  if (!state.hours || state.showData === undefined) {
+  if (!state.hours || state.showData === undefined || state.onHome === undefined) {
     const k = await kept(widgetsFolder, id);
     if (!final.hours && k.hours) final.hours = k.hours;
     if (final.showData === undefined && k.showData !== undefined) final.showData = k.showData;
+    if (final.onHome === undefined && k.onHome !== undefined) final.onHome = k.onHome;
   }
   await writeAtomic(join(widgetsFolder, id, "state.json"), JSON.stringify(final, null, 2));
 }
 
 /** Writes of a widget's state go one after the other: none loses another's hour tracking. */
 export function writeWidgetState(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
-  // showData is the user's: only changeWidgetState (on the stored state) sets it, so an older state never puts it back.
-  const { showData: _, ...rest } = state;
+  // showData and onHome are the user's: only changeWidgetState (on the stored state) sets it, so an older state never puts it back.
+  const { showData: _, onHome: __, ...rest } = state;
   return stateUnderLock(widgetsFolder, id, () => writeStateWithoutLock(widgetsFolder, id, rest));
 }
 
@@ -82,7 +83,7 @@ export function changeWidgetState(widgetsFolder: string, id: string, f: (state: 
   });
 }
 
-async function kept(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours" | "showData">> {
-  const { hours, showData } = await readWidgetState(widgetsFolder, id);
-  return { ...(hours ? { hours: hours } : {}), ...(showData !== undefined ? { showData: showData } : {}) };
+async function kept(widgetsFolder: string, id: string): Promise<Pick<WidgetState, "hours" | "showData" | "onHome">> {
+  const { hours, showData, onHome } = await readWidgetState(widgetsFolder, id);
+  return { ...(hours ? { hours: hours } : {}), ...(showData !== undefined ? { showData: showData } : {}), ...(onHome !== undefined ? { onHome: onHome } : {}) };
 }

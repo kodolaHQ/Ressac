@@ -3,6 +3,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeData, writeWidgetState, readData, readWidgetState, changeWidgetState, deleteData } from "../../src/home/data.js";
 import { writeRun, writeMemory, listRuns, readMemory } from "../../src/index.js";
+import type { WidgetState } from "../../src/home/schemas.js";
 import { tempFolder } from "../helpers/temp.js";
 
 test("atomic write of the data and the state; default state when state.json is missing or damaged", async () => {
@@ -88,4 +89,18 @@ test("an untick of showData wins over a later write built on an older state (the
   await changeWidgetState(d, "w", (s) => ({ ...s, showData: false }));
   await writeWidgetState(d, "w", before);
   expect((await readWidgetState(d, "w")).showData).toBe(false);
+});
+
+test("onHome survives a kernel state write", async () => {
+  const d = await tempFolder();
+  await changeWidgetState(d, "w", (s) => ({ ...s, onHome: true }));
+  await writeWidgetState(d, "w", { status: "ok", lastUpdate: null, lastAttempt: null });
+  expect((await readWidgetState(d, "w")).onHome).toBe(true);
+});
+
+test("writeWidgetState never sets onHome", async () => {
+  const d = await tempFolder();
+  await changeWidgetState(d, "w", (s) => ({ ...s, onHome: true }));
+  await writeWidgetState(d, "w", { status: "ok", lastUpdate: null, lastAttempt: null, onHome: false } as WidgetState);
+  expect((await readWidgetState(d, "w")).onHome).toBe(true);
 });

@@ -109,6 +109,8 @@ export const WidgetState = z.object({
    * « Toujours pour ce widget »), never by the agent: this file is outside its workspace.
    */
   showData: z.boolean().optional(),
+  /** Shown on the home grid; set by the browser only. Absent: the default (hidden when it feeds Votre journée). */
+  onHome: z.boolean().optional(),
   /** The « Votre journée » tile: its period, the local day it was chosen (another day reopens on today), its pinned source. */
   period: z.enum(["today", "tomorrow", "week"]).optional(),
   periodDay: z.string().optional(),
