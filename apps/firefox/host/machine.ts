@@ -526,6 +526,7 @@ export function createMachine(o: {
     if ((await instance()) === "Running") {
       // Real stops hardly happen any more here: freed blocks go back to the Mac's disk at each pause (a failure is ignored).
       await shell(["sudo", "fstrim", "-a"], { delayMs: 60_000 });
+      if (wakes !== seen) return; // a wake during the trim: in use again, the poll tries later
       const request = join(dir, SAVE_REQUEST);
       await writeFile(request, "");
       try {

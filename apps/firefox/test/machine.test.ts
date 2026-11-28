@@ -1022,6 +1022,22 @@ describe("pause (macOS 14+, driver present)", () => {
     expect(order).toEqual(["beforePause", "stop"]);
   });
 
+  it("a wake during the pause's fstrim cancels the pause", async () => {
+    const w = world({ instance: { status: "Stopped" }, pausable: true });
+    let trims = 0;
+    const run: Runner = (cmd, args, x) => {
+      if (args.includes("fstrim") && trims++ === 0) void m.wake("user");
+      return w.run(cmd, args, x);
+    };
+    const m: ReturnType<typeof machine> = machine(w, { run });
+    await m.wake("harvest");
+    await vi.waitFor(() => expect(trims).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stops(w)).toBe(0);
+    expect(w.s.saveSeen).toEqual([]);
+    expect(m.status().kind).toBe("running");
+  });
+
   it("beforePause answering in use (a message sent since the busy check) cancels the pause; the next quiet poll pauses", async () => {
     const w = world({ instance: { status: "Stopped" }, pausable: true });
     const seen: string[] = [];
