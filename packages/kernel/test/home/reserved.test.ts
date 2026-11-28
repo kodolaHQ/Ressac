@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { freeReservedFolders, giveGrant, approveReads, readGrants, readReads, readHome, readData, readWidgetState, spacePaths, writeData, writeWidgetState } from "../../src/index.js";
@@ -49,4 +49,22 @@ test("the built-in stays; a taken -2 gives -3; an unparseable widget.json is lef
   expect(await freeReservedFolders(c, widgetsFolder)).toEqual(["mails-3"]);
   expect(existsSync(join(c.widgets, "agenda", "widget.json"))).toBe(true);
   expect(existsSync(join(c.widgets, "journee", "widget.json"))).toBe(true);
+});
+
+test("a move cut by a crash is finished at the next start", async () => {
+  for (const cut of ["after the journal", "after the space rename"]) {
+    const { c, widgetsFolder } = await home029();
+    // What the cut run left: its journal, and maybe the space's folder already moved.
+    await writeFile(join(widgetsFolder, ".moving-mails"), "mails-2");
+    if (cut === "after the space rename") await rename(join(c.widgets, "mails"), join(c.widgets, "mails-2"));
+    expect(await freeReservedFolders(c, widgetsFolder), cut).toEqual(["mails-2"]);
+    expect(existsSync(join(c.widgets, "mails")), cut).toBe(false);
+    expect(await readData(widgetsFolder, "mails-2"), cut).toEqual({ n: 3 });
+    expect(existsSync(join(widgetsFolder, "mails")), cut).toBe(false);
+    expect(Object.keys(await readGrants(widgetsFolder)), cut).toEqual(["mails-2"]);
+    expect(Object.keys(await readReads(widgetsFolder)), cut).toEqual(["mails-2"]);
+    expect(JSON.parse(await readFile(c.layout, "utf8")).widgets.map((p: { id: string }) => p.id), cut).toEqual(["mails-2"]);
+    expect(existsSync(join(widgetsFolder, ".moving-mails")), cut).toBe(false);
+    expect(await freeReservedFolders(c, widgetsFolder), cut).toEqual([]);
+  }
 });
