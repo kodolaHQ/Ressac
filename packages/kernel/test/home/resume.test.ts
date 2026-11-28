@@ -68,8 +68,11 @@ test("ton comes from the table, unknown value is neutre", () => {
 
 test("closedSetErrors: a verdict without si on a closed-set field of the example is refused, never at render time", () => {
   const bare = Resume.parse({ verdict: { elements: "jours", date: "date", phrase: "Pêche : {r}", trous: { r: "reponse" } } });
-  expect(closedSetErrors(bare, { jours: [{ date: "2026-11-28", reponse: "Oui" }, { date: "2026-11-29", reponse: "Non" }] })).toEqual([CLOSED_SET_ERROR]);
-  expect(closedSetErrors({ verdict: { ...bare.verdict!, elements: "jour", date: undefined } }, { jour: { reponse: "Oui" } })).toEqual([CLOSED_SET_ERROR]);
+  expect(closedSetErrors(bare, data)).toEqual([CLOSED_SET_ERROR]); // Oui / Non / Oui
+  // A single object is never refused; free text that does not repeat is not closed.
+  expect(closedSetErrors({ verdict: { ...bare.verdict!, elements: "jour", date: undefined } }, { jour: { reponse: "Oui" } })).toEqual([]);
+  const events = { ev: [{ titre: "Match" }, { titre: "Concert" }, { titre: "Sortie" }] };
+  expect(closedSetErrors(Resume.parse({ verdict: { elements: "ev", phrase: "Prochain : {t}", trous: { t: "titre" } } }), events)).toEqual([]);
   expect(CLOSED_SET_ERROR).toBe("verdict sans condition sur un champ à valeurs fermées");
   // With si, or on a time field, or a missing path: nothing.
   expect(closedSetErrors(Resume.parse({ verdict: fishing }), data)).toEqual([]);
@@ -102,6 +105,15 @@ test("an empty undated figure is dropped, the rest of the widget stays", () => {
   expect(r.figures).toEqual([]);
   expect(r.dropped.chiffres).toBe(1);
   expect(r.moments.map((x) => x.title)).toEqual(["A"]);
+});
+
+test("a null list drops its case and keeps the others; an absent path is still an error", () => {
+  const r = items({ verdict: fishing, moments: { elements: "agenda", debut: "t", titre: "n" } }, { jours: null, agenda: [{ t: "08:00", n: "A" }] });
+  expect(r.verdicts).toEqual([]);
+  expect(r.moments.map((x) => x.title)).toEqual(["A"]);
+  const l = items({ moments: { elements: "agenda", debut: "t", titre: "n" }, a_lire: { elements: "arts", titre: "t", lien: "u" } }, { agenda: null, arts: [] });
+  expect(l.dropped.moments).toBe(1);
+  expect(resolveResume(Resume.parse({ moments: { elements: "agenda", debut: "t", titre: "n" } }), {}, o)).toEqual({ errors: ["moments : chemin absent : agenda"] });
 });
 
 test("time formatting is for verdict holes only: a title « 2:30 » stays « 2:30 »", () => {

@@ -156,8 +156,10 @@ function value(c: string, reference: string, data: unknown): unknown {
   return e.value;
 }
 
-function list(c: string, reference: string, data: unknown): unknown[] {
+/** A null list (the field exists, nothing harvested) drops the case and counts it; an absent path still throws. */
+function list(c: string, reference: string, data: unknown, drop: (c: string) => void): unknown[] {
   const v = value(c, reference, data);
+  if (v === null) { drop(c); return []; }
   if (!Array.isArray(v)) throw new ResumeError(`${c} : liste attendue`);
   return v.slice(0, ELEMENTS_MAX);
 }
@@ -174,18 +176,20 @@ function fill(phrase: string, fields: Record<string, string>, e: unknown, read: 
   return missing ? null : s;
 }
 
-/** A field whose values are a few strings (« Oui » / « Non »), not dates, times or addresses: a category. */
+/** A field whose values are a few strings that repeat (« Oui » / « Non »), not dates, times or addresses: a category. */
+// A list of 2+ elements whose plain-string values repeat; a single object is never judged (accepted blind spot).
 function closed(elements: unknown[], f: string): boolean {
   const values = elements.map((e) => readPath(e, f)).filter((v) => v !== undefined && v !== null && v !== "");
   // The clock does not matter here: only whether a value reads as a time.
-  if (values.length === 0 || !values.every((v) => typeof v === "string" && !parseWhen(v, new Date(0)) && linkOf(v) === null)) return false;
-  return new Set(values).size <= CLOSED_MAX;
+  if (values.length < 2 || !values.every((v) => typeof v === "string" && !parseWhen(v, new Date(0)) && linkOf(v) === null)) return false;
+  const distinct = new Set(values).size;
+  return distinct <= CLOSED_MAX && distinct < values.length;
 }
 
 export const CLOSED_SET_ERROR = "verdict sans condition sur un champ à valeurs fermées";
 
 /**
- * Refuses a verdict without `si` whose hole is a closed-set field, judged on the widget's example (example.json), never
+ * Refuses a verdict without `si` whose hole is a closed-set field, judged on a sample (example.json, live data), never
  * at render time. A missing path is left to resolveResume to report.
  */
 export function closedSetErrors(resume: Resume, example: unknown): string[] {
@@ -194,7 +198,8 @@ export function closedSetErrors(resume: Resume, example: unknown): string[] {
   const r = readReference(v.elements);
   const e = "error" in r ? r : evaluate(r, example);
   if ("error" in e) return [];
-  const elements = Array.isArray(e.value) ? e.value.slice(0, ELEMENTS_MAX) : [e.value];
+  if (!Array.isArray(e.value)) return [];
+  const elements = e.value.slice(0, ELEMENTS_MAX);
   return Object.values(v.trous).some((f) => closed(elements, f)) ? [CLOSED_SET_ERROR] : [];
 }
 
@@ -241,7 +246,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
       out.figures.push({ day: null, value: t, ...unit, label: c.libelle });
       return;
     }
-    for (const e of list("chiffres", c.elements, data)) {
+    for (const e of list("chiffres", c.elements, data, drop)) {
       const at = when(e, c.date), t = textOf(readPath(e, c.valeur));
       if (!at || t === null) { drop("chiffres"); continue; }
       out.figures.push({ day: localDay(at.at), value: t, ...unit, label: c.libelle });
@@ -250,7 +255,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
 
   const cu = resume.courbe;
   if (cu) cases.push(() => {
-    for (const e of list("courbe", cu.points, data)) {
+    for (const e of list("courbe", cu.points, data, drop)) {
       const at = when(e, cu.quand), raw = readPath(e, cu.valeur);
       const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
       if (!at || !Number.isFinite(n)) { drop("courbe"); continue; }
@@ -262,7 +267,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
 
   const m = resume.moments;
   if (m) cases.push(() => {
-    for (const e of list("moments", m.elements, data)) {
+    for (const e of list("moments", m.elements, data, drop)) {
       const start = when(e, m.debut), title = textOf(readPath(e, m.titre));
       if (!start || title === null) { drop("moments"); continue; }
       // A `HH:MM` end lands on the start's day; an end before the start is ignored (a point, not a span).
@@ -279,7 +284,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
 
   const r = resume.a_lire;
   if (r) cases.push(() => {
-    for (const e of list("a_lire", r.elements, data)) {
+    for (const e of list("a_lire", r.elements, data, drop)) {
       if (out.reads.length >= (r.max ?? 6)) break;
       const title = textOf(readPath(e, r.titre)), link = linkOf(readPath(e, r.lien));
       const source = r.source === undefined ? null : textOf(readPath(e, r.source));
@@ -293,7 +298,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date; acc
   if (p) cases.push(() => {
     // texte: a phrase with {holes} (fields of the element), or a field.
     const phrase = holes(p.texte).length > 0;
-    for (const e of list("plus_tard", p.elements, data)) {
+    for (const e of list("plus_tard", p.elements, data, drop)) {
       const at = when(e, p.date), t = phrase ? fill(p.texte, {}, e, textOf) : textOf(readPath(e, p.texte));
       const link = p.lien === undefined ? null : linkOf(readPath(e, p.lien));
       if (!at || t === null) { drop("plus_tard"); continue; }
