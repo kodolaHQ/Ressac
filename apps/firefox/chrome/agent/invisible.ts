@@ -1,5 +1,6 @@
 import type { ProfileId } from "../../shared/model";
 import { accumulateParts, HTML_MAX, readableProfiles, allowedUrl } from "../../core/agent/invisible-read";
+import { shapeOutlook } from "../../core/agent/outlook-shape";
 import { ProfileDenied, type PageReadOptions, type ReadPage } from "../shims/kernel";
 import { containerFor } from "../store/containers";
 import type { Store } from "../store/store";
@@ -56,7 +57,8 @@ interface Bounds {
 
 /** What one read asks the page actor, and how the answer (untrusted: a web process) is shaped. */
 interface Reading<T> {
-  read(actor: any): Promise<unknown>;
+  /** `deadline`: when the read fails as too slow (Date.now() time). */
+  read(actor: any, deadline: number): Promise<unknown>;
   shape(url: string, raw: unknown): T;
   /** With scrolling: joins the readings taken before each scroll and the final one. */
   cumulate?(readings: unknown[]): unknown;
@@ -341,28 +343,8 @@ export async function readRaw(store: Store, url: string, o: { profile: string; d
   }
 }
 
-const OUTLOOK_CONVERSATIONS = 40;
-const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
-
-/** The page actor's Outlook snapshot (a web process: untrusted), cut to its known fields, types and sizes. */
-function shapeOutlook(raw: unknown): unknown {
-  if (typeof raw !== "object" || raw === null) return null;
-  const s = raw as Record<string, unknown>;
-  const conversations = Array.isArray(s.conversations)
-    ? s.conversations.slice(0, OUTLOOK_CONVERSATIONS).map((c) => {
-        const r = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
-        const from = (typeof r.from === "object" && r.from !== null ? r.from : {}) as Record<string, unknown>;
-        return { id: text(r.id, 500), subject: text(r.subject, 500), from: { name: text(from.name, 300), address: text(from.address, 300) }, date: text(r.date, 100), preview: text(r.preview, 300), unread: r.unread === true };
-      })
-    : undefined;
-  return {
-    account: text(s.account, 300),
-    inboxUnread: typeof s.inboxUnread === "number" ? s.inboxUnread : undefined,
-    focused: s.focused === true,
-    othersNew: text(s.othersNew, 20),
-    conversations,
-  };
-}
+/** Time left for the snapshot's answer to come back before the read's deadline. */
+const OUTLOOK_MARGIN_MS = 1_500;
 
 /**
  * Outlook web read with a login profile no private space uses: the page actor's snapshot of Outlook's own in-page data
@@ -373,7 +355,8 @@ function shapeOutlook(raw: unknown): unknown {
 export async function readOutlook(store: Store, url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal): Promise<{ url: string; snapshot: unknown }> {
   try {
     return await load(store, url, { profile: o.profile, domains: o.domains, only: url }, signal, {
-      read: (actor) => actor.sendQuery("outlook"),
+      // The actor's wait ends before the read's 30 s: a late page gives null (« Outlook a changé »), not « too slow ».
+      read: (actor, deadline) => actor.sendQuery("outlook", { waitMs: Math.max(0, deadline - Date.now() - OUTLOOK_MARGIN_MS) }),
       shape: (u, raw) => ({ url: u, snapshot: shapeOutlook(raw) }),
     }, 0);
   } catch (e) {
@@ -479,7 +462,7 @@ function readIn<T>(
       try {
         const before = current();
         if (!g.allowed(before)) return block(before);
-        const raw = await reading.read(actor());
+        const raw = await reading.read(actor(), deadline);
         // pushState/replaceState may have changed the URL: it must stay allowed.
         const after = current();
         if (!g.allowed(after)) return block(after);
@@ -509,7 +492,7 @@ function readIn<T>(
           if (!g.allowed(here)) return block(here);
           // What the page shows before scrolling: a virtualized list removes it afterwards.
           if (reading.cumulate) {
-            readings.push(await reading.read(actor()));
+            readings.push(await reading.read(actor(), deadline));
             if (done) return;
           }
           const { height: before } = await measure("scroll");

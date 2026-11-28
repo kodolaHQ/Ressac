@@ -339,7 +339,7 @@ const OUTLOOK_POLL_MS = 100;
 /**
  * Runs in a sandbox with the page's principal (never privileged), stringified: no outside name. Outlook web's own
  * in-page store, reduced to the snapshot's fields (parseOutlook), as a JSON string; "null" while the inbox folder is
- * not there. `ready`: the shown view is there too. The focused-inbox rollup store's `uniqueSenders` is never read.
+ * not there. `ready`: the shown view's rows are there too (none only for an empty inbox). The focused-inbox rollup store's `uniqueSenders` is never read.
  */
 function outlookSnapshot(maxConversations: number, maxPreview: number): string {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -353,28 +353,24 @@ function outlookSnapshot(maxConversations: number, maxPreview: number): string {
   const listview = root.get("listview");
   const selected = listview?.listViewStateByModule?.get?.("Mail")?.selectedTableViewId;
   const view = selected === undefined ? undefined : listview?.tableViews?.get?.(selected);
-  let rollupKey: string | undefined;
-  for (const k of root.keys()) if (typeof k === "string" && k.endsWith("_focusedInboxRollupStore")) { rollupKey = k; break; }
+  // The owner's mailbox's rollup store: the only one, else the one named after the owner's address or mailbox guid.
+  const settings = config?.SessionSettings;
+  const rollups: string[] = [];
+  if (typeof root.keys === "function") for (const k of root.keys()) if (typeof k === "string" && k.endsWith("_focusedInboxRollupStore")) rollups.push(k);
+  const owner = [settings?.UserEmailAddress, settings?.MailboxGuid].filter((v) => typeof v === "string" && v).map((v) => `${v.toLowerCase()}_focusedinboxrollupstore`);
+  const rollupKey = rollups.length === 1 ? rollups[0] : rollups.find((k) => owner.includes(k.toLowerCase()));
+  // Undefined when « Autres » has nothing new (measured).
   const othersNew = rollupKey === undefined ? undefined : root.get(rollupKey)?.unseenCountToDisplay;
   let conversations: unknown[] | undefined;
   const rowKeys = view?.rowKeys;
   if (rowKeys && typeof rowKeys.length === "number") {
     const relations = listview.tableViewConversationRelations;
     const items = listview.conversationItems;
-    // A row's relation: by its key, else the one of this view whose instance key or conversation id it is.
-    const byRow = new Map<unknown, any>();
-    if (relations && typeof relations.entries === "function")
-      for (const [k, r] of relations.entries()) {
-        if (!r || typeof r !== "object") continue;
-        byRow.set(k, r);
-        if (r.tableViewId === undefined || r.tableViewId === view.id) {
-          if (!byRow.has(r.instanceKey)) byRow.set(r.instanceKey, r);
-          if (!byRow.has(r.id)) byRow.set(r.id, r);
-        }
-      }
+    // A row's relation is keyed by the selected view's id then the row key (measured 25/25): no other view's answers.
+    const relationOf = (rowKey: unknown) => relations?.get?.(String(selected) + rowKey);
     conversations = [];
     for (let i = 0; i < rowKeys.length && conversations.length < maxConversations; i++) {
-      const r = byRow.get(rowKeys[i]);
+      const r = relationOf(rowKeys[i]);
       if (!r) continue;
       const id = str(r.id);
       const sender = r.lastSender?.Mailbox;
@@ -389,7 +385,8 @@ function outlookSnapshot(maxConversations: number, maxPreview: number): string {
     }
   }
   return JSON.stringify({
-    ready: conversations !== undefined,
+    // An empty view is final only for an empty inbox: else its rows are still on their way.
+    ready: conversations !== undefined && (rowKeys.length > 0 || inbox.UnreadCount === 0),
     snapshot: {
       account: str(config?.SessionSettings?.UserEmailAddress),
       inboxUnread: typeof inbox.UnreadCount === "number" ? inbox.UnreadCount : undefined,
@@ -401,16 +398,16 @@ function outlookSnapshot(maxConversations: number, maxPreview: number): string {
 }
 
 /**
- * Outlook's snapshot once the inbox and the shown view are there (OUTLOOK_WAIT_MS at most: then what is there, null
+ * Outlook's snapshot once the inbox and the shown view's rows are there (`waitMs`, OUTLOOK_WAIT_MS at most: then what is there, null
  * without the inbox). Read in a throwaway sandbox with the page's principal: page code it calls runs unprivileged, and
  * only a string comes out, parsed here into plain values.
  */
-async function readOutlook(win: Window, doc: Document): Promise<unknown> {
+async function readOutlook(win: Window, doc: Document, waitMs: number): Promise<unknown> {
   const world = Cu.Sandbox((doc as any).nodePrincipal, { sandboxPrototype: win, wantXrays: false, wantComponents: false, sameZoneAs: win, sandboxName: "Ressac · outlook" });
   const code = `(${outlookSnapshot.toString()})(40, 300)`;
   let last: unknown = null;
   try {
-    for (const until = Date.now() + OUTLOOK_WAIT_MS; ; ) {
+    for (const until = Date.now() + waitMs; ; ) {
       let raw: unknown;
       try {
         raw = Cu.evalInSandbox(code, world, "latest", "ressac-outlook.js", 1);
@@ -506,7 +503,7 @@ export class RessacPageChild extends JSWindowActorChild {
       case "html":
         return (doc.documentElement?.outerHTML ?? "").slice(0, m.data.max);
       case "outlook":
-        return readOutlook(win, doc);
+        return readOutlook(win, doc, Math.min(OUTLOOK_WAIT_MS, Math.max(0, Number(m.data?.waitMs) || 0)));
     }
     return undefined;
   }

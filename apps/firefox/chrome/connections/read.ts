@@ -34,11 +34,21 @@ async function readOutlookKinds(profile: string, kinds: OutlookKind[], readOutlo
       out.push({ kind, error: "unreachable" });
       continue;
     }
-    // undefined: readOutlook stopped a navigation off the address; null: loaded without Outlook's data (the host's « Outlook a changé »).
-    out.push(page.snapshot === undefined ? { kind, error: "signed-out" } : { kind, snapshot: page.snapshot });
+    // null: loaded without Outlook's data (the host's « Outlook a changé »). undefined: readOutlook stopped a navigation
+    // off the address: to another host (the sign-in page) it is signed out, on Outlook's own host the page changed.
+    if (page.snapshot !== undefined) out.push({ kind, snapshot: page.snapshot });
+    else out.push(hostOf(page.url) === domain ? { kind, snapshot: null } : { kind, error: "signed-out" });
   }
   return out;
 }
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
 
 const landed = (url: string, i: number) => {
   try {

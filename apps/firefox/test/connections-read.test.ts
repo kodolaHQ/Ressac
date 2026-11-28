@@ -131,6 +131,24 @@ describe("readConnections (chrome)", () => {
       ]);
     });
 
+    it("a navigation blocked on Outlook's own host is a changed page, not signed-out", async () => {
+      const { read } = outlook(async (url) => ({ url: url === PERSO ? "https://outlook.live.com/mail/0/inbox?x=1" : "https://outlook.office.com/owa/", snapshot: undefined }));
+      expect((await read("default")).outlook).toEqual([
+        { kind: "perso", snapshot: null },
+        { kind: "pro", snapshot: null },
+      ]);
+    });
+
+    it("an aborted read rethrows, not unreachable", async () => {
+      const stop = new AbortController();
+      const readOutlook = vi.fn<ReadOutlook>(async () => {
+        stop.abort(new Error("stopped"));
+        throw new Error("stopped");
+      });
+      await expect(readConnections({ state }, "default", "outlook", { readRaw: vi.fn<ReadRaw>(), readOutlook, calendars: { readCalendars: vi.fn(async () => []) } }, stop.signal)).rejects.toThrow("stopped");
+      expect(readOutlook).toHaveBeenCalledTimes(1);
+    });
+
     it("a thrown read is unreachable", async () => {
       const { read } = outlook(async (url) => {
         if (url === PERSO) throw new Error("Page non chargée : NS_ERROR_UNKNOWN_HOST");
