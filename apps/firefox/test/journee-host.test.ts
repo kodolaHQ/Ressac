@@ -282,4 +282,17 @@ describe("the tile's state, outside the workspace", () => {
     await expect(setOnHome(paths, widgetsFolder, "peche", "oui")).rejects.toThrow();
     await expect(setOnHome(paths, widgetsFolder, "absent", true)).rejects.toThrow();
   });
+
+  it("onHome writes first what takes the widget off the grid: hiding sets the state first, showing drops the place first", async () => {
+    const { paths, widgetsFolder } = await space();
+    await mkdir(join(paths.widgets, "peche"));
+    await writeFile(join(paths.widgets, "peche", "widget.json"), JSON.stringify(declaration()));
+    // An unreadable layout makes the layout write fail: what was written before it tells the order.
+    await mkdir(paths.layout);
+    const onHome = async () => ((await readHome(paths, widgetsFolder)).widgets[0] as { state: { onHome?: boolean } }).state.onHome;
+    await expect(setOnHome(paths, widgetsFolder, "peche", false)).rejects.toThrow();
+    expect(await onHome()).toBe(false);
+    await expect(setOnHome(paths, widgetsFolder, "peche", true)).rejects.toThrow();
+    expect(await onHome()).toBe(false);
+  });
 });

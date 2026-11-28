@@ -61,11 +61,13 @@ export function toShownWidgets(o: {
   const feeding = feedingIds(o.state, sources);
   const hidden = hiddenAmong(o.state, feeding);
   // A hidden widget gets no place, and its stale layout entry reserves none.
-  const placements = placeMissingFree(
+  const laid = placeMissingFree(
     o.state.widgets.map((w) => w.id).filter((id) => !hidden.has(id)),
     o.placements.filter((p) => !hidden.has(p.id)),
     defaults,
   );
+  // Only while something is hidden: a gap the user left on a home without hidden widgets stays.
+  const placements = hidden.size > 0 ? collapseEmptyBands(laid) : laid;
   const hiddenPlacements = [...hidden].sort().map((id) => ({ id, x: 0, y: 0, ...defaults.get(id)! }));
   // Tile order: shown ones in home order (top to bottom, then left to right), then hidden ones by id.
   const order = [...[...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id), ...hiddenPlacements.map((p) => p.id)];
@@ -106,14 +108,36 @@ export function toShownWidgets(o: {
 }
 
 /**
+ * Display only: the horizontal bands where no widget sits are removed (the top one included), each widget moving up
+ * by the height removed above it. Bands are merged spans, so a widget's span is never cut and none comes to overlap.
+ */
+function collapseEmptyBands(placements: FreePlacement[]): FreePlacement[] {
+  const bands: Array<{ start: number; removed: number }> = [];
+  let end = 0;
+  let removed = 0;
+  for (const p of [...placements].sort((a, b) => a.y - b.y)) {
+    if (bands.length === 0 || p.y > end) {
+      removed += p.y - end;
+      bands.push({ start: p.y, removed });
+    }
+    end = Math.max(end, p.y + p.h);
+  }
+  return placements.map((p) => ({ ...p, y: p.y - bands.findLast((b) => b.start <= p.y)!.removed }));
+}
+
+/**
  * Widgets that could be hidden: not the tile (Agenda and Mails included), the tile is on this home, and they really are one of its sources (a
  * resolved summary on data or example). One without data or with a failing summary stays on the grid: never lost.
  */
 function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
   if (!state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")) return new Set();
-  const inTile = new Set(sources.map((s) => s.id));
-  return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id)).map((w) => w.id));
+  // A source that brings nothing to the tile could not be reached there: it stays on the grid.
+  const inTile = new Set(sources.filter((s) => Object.values(s.items).some((v) => Array.isArray(v) && v.length > 0)).map((s) => s.id));
+  // One that needs the user (a grant, an error, the lab) shows it on its grid card only, so it is never hidden.
+  return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id) && !NEEDS_USER.has(w.state.status)).map((w) => w.id));
 }
+
+const NEEDS_USER: ReadonlySet<WidgetState["status"]> = new Set(["grant-required", "error", "lab-required"]);
 
 /** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
 export function hiddenIds(state: HomeState, now: Date): Set<string> {
@@ -232,9 +256,12 @@ export async function setOnHome(c: SpacePaths, widgetsFolder: string, id: unknow
   if (typeof on !== "boolean") throw new Error("onHome : booléen attendu");
   const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
   if (!w) throw new Error(`widget inconnu : ${String(id)}`);
+  const state = () => changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, onHome: on }));
   // Its old place goes: shown again, it lands at its default size in the first free spot.
-  await queued(c.layout, async () => writeLayout(c, (await readFreeLayout(c, true)).filter((p) => p.id !== w.id)));
-  await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, onHome: on }));
+  const layout = () => queued(c.layout, async () => writeLayout(c, (await readFreeLayout(c, true)).filter((p) => p.id !== w.id)));
+  // The write that takes it off the grid goes first: a watch re-read between the two never shows it moving.
+  if (on) await layout().then(state);
+  else await state().then(layout);
 }
 
 /**

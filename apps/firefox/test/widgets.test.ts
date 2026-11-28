@@ -161,6 +161,49 @@ describe("widgets that feed « Votre journée »", () => {
     expect(journee.summary).toEqual([{ text: "Belle mer.", widget: "peche" }]);
   });
 
+  it("a widget that needs the user (grant, error, lab) stays on the grid until it is back to ok", () => {
+    for (const status of ["grant-required", "error", "lab-required"] as const) {
+      const needs = [tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })];
+      expect(named(show(needs), "peche").hidden).toBeUndefined();
+      expect(named(show(needs), "peche").canHide).toBe(false);
+      expect(hiddenIds(state(needs), new Date()).size).toBe(0);
+    }
+    // Global or passing states do not keep it shown.
+    for (const status of ["ok", "running", "workshop-stopped"] as const) expect(named(show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })]), "peche").hidden).toBe(true);
+  });
+
+  it("a source whose summary yields no item stays on the grid", () => {
+    // A « plus tard » case on an empty list: valid, resolved, nothing in the tile.
+    const later = Resume.parse({ plus_tard: { elements: "l", date: "d", texte: "t" } });
+    const empty = [tile, peche({ resume: later, data: { l: [] } })];
+    expect(named(show(empty), "peche").hidden).toBeUndefined();
+    expect(named(show(empty), "peche").canHide).toBe(false);
+    expect(hiddenIds(state(empty), new Date()).size).toBe(0);
+  });
+
+  it("bands left empty by hidden widgets collapse: the tile comes up from y 1888", () => {
+    const ws = show([tile, peche()], [{ id: "peche", x: 0, y: 0, w: 333, h: 1888 }, { id: "journee", x: 0, y: 1888, w: 667, h: 810 }]);
+    expect(named(ws, "journee").placement).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it("a gap made empty only by hidden widgets is removed; a band a shown widget spans is kept whole", () => {
+    const placements = [
+      { id: "journee", x: 0, y: 0, w: 667, h: 810 },
+      { id: "peche", x: 0, y: 810, w: 333, h: 180 },
+      // notes spans 900-1400: its band is not broken even though peche's band ends inside it.
+      { id: "notes", x: 700, y: 900, w: 300, h: 500 },
+      // d sits in the middle of notes' span, below an empty stretch of the left column: it keeps its offset to notes.
+      { id: "d", x: 0, y: 1200, w: 300, h: 90 },
+      { id: "c", x: 0, y: 1500, w: 300, h: 90 },
+    ];
+    const ws = show([tile, peche(), notes, widget({ id: "d" }), widget({ id: "c" })], placements);
+    expect(named(ws, "journee").placement).toMatchObject({ y: 0 });
+    // 810-900 (peche alone) and 1400-1500 (empty) go: notes moves up by 90, c by 190.
+    expect(named(ws, "notes").placement).toMatchObject({ y: 810, h: 500 });
+    expect(named(ws, "d").placement).toMatchObject({ y: 1110 });
+    expect(named(ws, "c").placement).toMatchObject({ y: 1310 });
+  });
+
   it("a layout with a hidden widget is refused", () => {
     const home = state([tile, peche(), notes]);
     const hidden = hiddenIds(home, new Date());
