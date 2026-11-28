@@ -54,14 +54,20 @@ function stateUnderLock<T>(widgetsFolder: string, id: string, f: () => Promise<T
 
 async function writeStateWithoutLock(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
   // Hour tracking and the user's showData setting survive all state writes (running, error, grant, workshop stopped).
-  const k = state.hours && state.showData !== undefined ? {} : await kept(widgetsFolder, id);
-  const final = { ...state, ...(state.hours ? {} : k.hours && { hours: k.hours }), ...(state.showData !== undefined ? {} : k.showData !== undefined && { showData: k.showData }) };
+  const final = { ...state };
+  if (!state.hours || state.showData === undefined) {
+    const k = await kept(widgetsFolder, id);
+    if (!final.hours && k.hours) final.hours = k.hours;
+    if (final.showData === undefined && k.showData !== undefined) final.showData = k.showData;
+  }
   await writeAtomic(join(widgetsFolder, id, "state.json"), JSON.stringify(final, null, 2));
 }
 
 /** Writes of a widget's state go one after the other: none loses another's hour tracking. */
 export function writeWidgetState(widgetsFolder: string, id: string, state: WidgetState): Promise<void> {
-  return stateUnderLock(widgetsFolder, id, () => writeStateWithoutLock(widgetsFolder, id, state));
+  // showData is the user's: only changeWidgetState (on the stored state) sets it, so an older state never puts it back.
+  const { showData: _, ...rest } = state;
+  return stateUnderLock(widgetsFolder, id, () => writeStateWithoutLock(widgetsFolder, id, rest));
 }
 
 /**

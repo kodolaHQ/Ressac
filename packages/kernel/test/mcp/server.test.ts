@@ -814,6 +814,16 @@ test("answer always sets showData and skips the card next conversation", async (
   expect(dataCards()).toHaveLength(1);
 });
 
+test("answer always whose setting write fails still answers for this conversation", async () => {
+  const { tools } = fakeWidgets();
+  tools.showDataAlways = async () => {
+    throw new Error("disque plein");
+  };
+  await withWidgets(tools, { widgetData: "always" });
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "plage" } }))).toContain("arcachon");
+  expect(policy.widgetDataGranted("plage")).toBe(true);
+});
+
 test("harvest_widget returns status and counts but no data without consent", async () => {
   const { tools, harvests } = fakeWidgets();
   await withWidgets(tools, { widgetData: false });

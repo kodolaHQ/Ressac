@@ -80,3 +80,12 @@ test("writes of a widget's state one after the other: a write without tracking d
   await expect(changeWidgetState(d, "w", () => null)).resolves.toBeNull();
   expect((await readWidgetState(d, "w")).status).toBe("ok");
 });
+
+test("an untick of showData wins over a later write built on an older state (the scheduler's `before`)", async () => {
+  const d = await tempFolder();
+  await changeWidgetState(d, "w", (s) => ({ ...s, showData: true }));
+  const before = await readWidgetState(d, "w");
+  await changeWidgetState(d, "w", (s) => ({ ...s, showData: false }));
+  await writeWidgetState(d, "w", before);
+  expect((await readWidgetState(d, "w")).showData).toBe(false);
+});

@@ -393,7 +393,7 @@ export const HIDDEN_DATA_NOTICE =
 export const HIDDEN_RUNS_NOTICE =
   "L'utilisateur ne montre pas les données de ce widget à l'agent : seul le statut des exécutions est montré. Demander le détail d'une exécution lui pose la question (même accord que widget_data).";
 /** Replaces, without a grant, the error of a widget with an account that is not a fixed kernel message. */
-export const RESERVED_ERROR = "La récolte a échoué (détail réservé : demande-le avec widget_data)";
+export const RESERVED_ERROR = "La récolte a échoué (détail réservé : demande-le avec widget_runs(id, run))";
 /** Replaces, without a grant, the error of an action with an account that is not a fixed kernel message. */
 export const RESERVED_ACTION_ERROR = "L'action a échoué (détail réservé : demande-le avec action_runs)";
 /** Fixed messages written by the kernel for an action, in addition to those of the widgets (`erreurDuNoyau`). */
@@ -2490,8 +2490,9 @@ function registerWidgetsTools(
     return askDataCard(
       bridge, policy, w.requests, { id, name: widget.name, agent: w.agent }, widget.account ? "account-widget-not-granted" : "widget-not-granted",
       async (always) => {
+        // The setting first; a failed write still lets this conversation see the data (logged without its text).
+        if (always) await w.tools.showDataAlways?.(id).catch((e) => console.error(`[ressac] showData of widget ${id} not saved:`, (e as NodeJS.ErrnoException).code ?? (e as Error).name));
         policy.grantWidgetData(id);
-        if (always) await w.tools.showDataAlways?.(id);
       },
       () => policy.widgetDataGranted(id),
     );
