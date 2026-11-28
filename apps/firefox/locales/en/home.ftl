@@ -272,6 +272,7 @@ home-journee-now = Now
 home-journee-all-day = All day
 home-journee-midnight = midnight
 home-journee-reads = With your coffee
+home-journee-mails = Mail
 home-journee-later = Later
 home-journee-missing = { $names }: no data yet
 home-journee-empty = Ask the agent to add a widget to Your day.

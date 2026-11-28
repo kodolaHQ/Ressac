@@ -272,6 +272,7 @@ home-journee-now = Maintenant
 home-journee-all-day = Toute la journée
 home-journee-midnight = minuit
 home-journee-reads = Pour le café
+home-journee-mails = Mails
 home-journee-later = Plus tard
 home-journee-missing = { $names } : pas encore de données
 home-journee-empty = Demandez à l'agent d'ajouter un widget à Votre journée.

@@ -353,7 +353,12 @@ describe("Agenda and Mails in Votre journée", () => {
     await closeSettings();
     await tileText(m, "5 mails non lus", 30_000);
     const link = `https://mail.google.com/mail/u/1/#inbox/${MAIL_U1}`;
-    await click(m, tid("journee-read"), { text: "Revue du budget" });
+    // Mails have their own « Mails » section, not the news one.
+    await expect
+      .poll(() => inUi(m, `return [...doc.querySelectorAll('[data-testid="journee-mails"] [data-testid="journee-mail"]')].map((b) => b.textContent).join("|");`), { timeout: 15_000 })
+      .toContain("Revue du budget");
+    expect(await inUi(m, `return [...doc.querySelectorAll('[data-testid="journee-read"]')].map((b) => b.textContent).join("|");`)).not.toContain("Revue du budget");
+    await click(m, tid("journee-mail"), { text: "Revue du budget" });
     await expect.poll(openedUrls, { timeout: 15_000 }).toContain(link);
   });
 
