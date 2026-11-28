@@ -241,6 +241,31 @@ async function closeSettings(): Promise<void> {
   if (id) await dispatch(m, { type: "closeTab", id });
   await has(tid("journee"), 15_000);
 }
+/** Tabs at `url`, by space (an essential keeps its own). */
+const tabsAt = async (url: string) => Object.values((await state(m)).tabs).filter((t) => !t.link && t.url === url).map((t) => t.spaceId);
+const closeTabsAt = async (url: string) => {
+  for (const [id, t] of Object.entries((await state(m)).tabs)) if (!t.link && t.url === url) await dispatch(m, { type: "closeTab", id });
+};
+/**
+ * A real press on `sel` inside widget `id`'s display (a script click is not a gesture, home.e2e.ts). Pressed once the
+ * frame's process knows where it is, as home.e2e.ts does.
+ */
+async function pressInWidget(id: string, sel: string): Promise<void> {
+  const frame = `${tid(`widget-${id}`)} browser`;
+  await inUi(m, `doc.querySelector(arguments[0]).scrollIntoView({ block: "center" }); await new Promise((r) => requestAnimationFrame(r));`, [frame]);
+  const where = () =>
+    Promise.all([inUi<number>(m, `return ui.mozInnerScreenY + doc.querySelector(arguments[0]).getBoundingClientRect().top;`, [frame]), inFrame<number>(m, frame, "window.mozInnerScreenY")]);
+  await expect.poll(async () => { const [outer, inner] = await where(); return Math.abs(outer - inner) < 1; }, { timeout: 15_000 }).toBe(true);
+  const q = await inFrame<{ left: number; top: number; width: number; height: number }>(m, frame, `document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect().toJSON()`);
+  await inUi(
+    m,
+    `const r = doc.querySelector(arguments[0]).getBoundingClientRect(), q = arguments[1];
+     const x = r.left + q.left + q.width / 2, y = r.top + q.top + q.height / 2;
+     ui.synthesizeMouseEvent("mousedown", x, y, { button: 0, clickCount: 1 });
+     ui.synthesizeMouseEvent("mouseup", x, y, { button: 0, clickCount: 1 });`,
+    [frame, q],
+  );
+}
 /** « Ajouter un agenda » in `profile`'s group; returns the line that answers it. */
 async function addCalendar(profile: string, token: string, name: string): Promise<string> {
   await click(m, `${group(profile)} ${tid("connections-calendar-add")}`);
@@ -382,6 +407,11 @@ describe("Agenda and Mails in Votre journée", () => {
     signedOut = true;
     await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
     await shows(`${group("default")} ${tid("connections-notice")}`, "Connectez-vous à Gmail dans l'espace Perso, puis réessayez", 60_000);
+    // « Se connecter »: Gmail's sign-in in a tab of the profile's space.
+    const perso = (await state(m)).spaces.find((x) => x.profile === "default")!;
+    await click(m, `${group("default")} ${tid("connections-gmail-sign-in")}`);
+    await expect.poll(() => tabsAt("https://mail.google.com/"), { timeout: 15_000 }).toEqual([perso.id]);
+    await closeTabsAt("https://mail.google.com/");
     await expect.poll(() => connectionData("mails").then((d) => d?.profiles?.default?.signedOut ?? null), { timeout: 20_000 }).toBe(true);
     const kept = (await connectionData("mails")).profiles.default;
     expect(kept.stale).toBe(true);
@@ -400,6 +430,29 @@ describe("Agenda and Mails in Votre journée", () => {
     const before = feedReads;
     await click(m, `${tid("widget-mails")} [role="menuitem"]`, { text: "Mettre à jour maintenant" });
     await expect.poll(() => feedReads, { timeout: 30_000 }).toBeGreaterThan(before);
+    // The display's « Se connecter »: the one address it may open besides its mails, in this space.
+    await expect.poll(() => inFrame<boolean>(m, `${tid("widget-mails")} browser`, `!!document.querySelector('[data-testid="mails-sign-in"]')`).catch(() => false), { timeout: 20_000 }).toBe(true);
+    await pressInWidget("mails", '[data-testid="mails-sign-in"]');
+    await expect.poll(() => tabsAt("https://mail.google.com/"), { timeout: 15_000 }).toEqual([perso.id]);
+  });
+
+  it("Agenda and Mails are added from the home's menu, each offered once", { timeout: 120_000 }, async () => {
+    await launch();
+    const menu = tid("home-options");
+    await click(m, menu);
+    await has(tid("home-add-mails"));
+    await click(m, tid("home-add-agenda"));
+    // The shipped builtin, as Réglages places it: Ressac's empty state, nothing connected yet.
+    await shows(`${tid("widget-agenda")} ${tid("connections-empty")}`, "Branchez un agenda pour l'espace Perso", 20_000);
+    for (const f of await readdir(path.join(SHIPPED, "agenda")))
+      expect(await readFile(path.join(WIDGET_FOLDER(dataDir!, "agenda"), f), "utf8"), f).toBe(await readFile(path.join(SHIPPED, "agenda", f), "utf8"));
+    await click(m, menu);
+    await has(tid("home-add-mails"));
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [tid("home-add-agenda")])).toBe(false);
+    await click(m, tid("home-add-mails"));
+    await has(tid("widget-mails"), 20_000);
+    // Nothing left to add: the menu goes.
+    await gone(menu);
   });
 
   it("the iCal address appears nowhere under the space folder nor in the run traces", { timeout: 120_000 }, async () => {

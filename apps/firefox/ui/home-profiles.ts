@@ -62,12 +62,16 @@ export function openableUrl(raw: string): boolean {
 /** Built-in widgets whose display may open only links from their last read (fail closed, none before a read). */
 export const LINKED_BUILTINS = new Set([JOURNEE_ID, "agenda", "mails"]);
 
+/** Gmail's sign-in, the one fixed address the Mails widget opens when its data says signed out (spec § 5.1). */
+export const GMAIL_SIGN_IN = "https://mail.google.com/";
+
 /** Agenda's visio and event links, Mails' thread links: only what the host put in this profile's data. */
-function connectionLinks(data: unknown): string[] {
-  const d = (data ?? {}) as { events?: unknown; mails?: unknown };
+function connectionLinks(id: string, data: unknown): string[] {
+  const d = (data ?? {}) as { events?: unknown; mails?: unknown; signedOut?: unknown };
   const events = Array.isArray(d.events) ? (d.events as Array<{ visio?: { url?: unknown } | null; link?: unknown }>) : [];
   const mails = Array.isArray(d.mails) ? (d.mails as Array<{ link?: unknown }>) : [];
-  return [...events.flatMap((e) => [e?.visio?.url, e?.link]), ...mails.map((m) => m?.link)].filter((u): u is string => typeof u === "string");
+  const signIn = id === "mails" && d.signedOut === true ? [GMAIL_SIGN_IN] : [];
+  return [...events.flatMap((e) => [e?.visio?.url, e?.link]), ...mails.map((m) => m?.link), ...signIn].filter((u): u is string => typeof u === "string");
 }
 
 /** The links each built-in tile rendered, by tile id: such a tile opens those only. Ordinary widgets are absent. */
@@ -76,7 +80,7 @@ export function tileLinks(widgets: ShownWidget[]): Map<string, Set<string>> {
     widgets.flatMap((w) => {
       if ("error" in w) return [];
       if (w.journee) return [[w.id, new Set(w.journee.links)] as const];
-      if (w.connections) return [[w.id, new Set(connectionLinks(w.data))] as const];
+      if (w.connections) return [[w.id, new Set(connectionLinks(w.id, w.data))] as const];
       return [];
     }),
   );

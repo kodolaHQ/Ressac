@@ -17,7 +17,7 @@
   let onHome = $state<Set<string> | null>(null);
   let adding = $state<{ profile: string; name: string; url: string; help: boolean; error: string | null } | null>(null);
   /** A profile's last result line: `alert` for a refusal. */
-  let notice = $state<{ profile: string; text: string; alert: boolean } | null>(null);
+  let notice = $state<{ profile: string; text: string; alert: boolean; signIn?: boolean } | null>(null);
   let busy = $state(false);
 
   async function load() {
@@ -92,7 +92,7 @@
       // Gmail not answering is not a sign-out: the accounts shown stay, with a neutral line.
       if (r.gmail || r.signedOut) gmail = { ...gmail, [profile]: r };
       if (!r.gmail)
-        notice = { profile, text: r.signedOut ? t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }) : t("settings-connections-gmail-unreachable"), alert: r.signedOut };
+        notice = { profile, text: r.signedOut ? t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }) : t("settings-connections-gmail-unreachable"), alert: r.signedOut, signIn: r.signedOut };
     });
   const forget = (profile: string) =>
     act(async () => {
@@ -101,6 +101,15 @@
       await load();
     });
   const show = (kind: "agenda" | "mails") => act(() => c.showOnHome(kind));
+  /** A space that shows this profile, never a private one: Gmail's sign-in opens there, in its session. */
+  const spaceIdOf = (profile: string) => appState.value?.spaces.find((s) => s.profile === profile && !s.private)?.id;
+  function signIn(profile: string) {
+    const spaceId = spaceIdOf(profile);
+    if (!spaceId) return;
+    api.dispatch({ type: "openTab", windowId: api.windowId, url: "https://mail.google.com/", spaceId, activate: true });
+    // Shown: Réglages may be open in another space.
+    api.dispatch({ type: "activateSpace", windowId: api.windowId, id: spaceId });
+  }
 
   /** Agenda or Mails has a connection somewhere but no widget on the home. */
   const missing = $derived(
@@ -180,6 +189,13 @@
         <p class="row notice appear" class:alert={notice.alert} role={notice.alert ? "alert" : "status"} data-testid="connections-notice" out:fade={{ duration: 150 }}>{notice.text}</p>
       {:else if g && gmail[profile]?.signedOut}
         <p class="row notice alert" role="status" data-testid="connections-signed-out">{t("settings-connections-gmail-signed-out", { space: spaceOf(profile) })}</p>
+      {/if}
+      {#if (notice?.profile === profile && notice.signIn) || (notice?.profile !== profile && g && gmail[profile]?.signedOut)}
+        {#if spaceIdOf(profile)}
+          <div class="row appear" out:fade={{ duration: 150 }}>
+            <button data-testid="connections-gmail-sign-in" onclick={() => signIn(profile)}>{t("settings-connections-gmail-sign-in")}</button>
+          </div>
+        {/if}
       {/if}
       <div class="row actions">
         <button data-testid="connections-calendar-add" disabled={busy || adding?.profile === profile} onclick={() => startAdd(profile)}><Icon name="plus" size={14} />{t("settings-connections-calendar-add")}</button>

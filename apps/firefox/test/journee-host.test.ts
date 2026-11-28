@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_WIDGET_STATE, Resume, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
 import { addJournee, pinJournee, setJourneePeriod, setShowData, toShownWidgets } from "../host/widgets";
-import { LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
+import { GMAIL_SIGN_IN, LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
 import { createApi } from "../ui/api";
 import { gestureGuard } from "../shared/widget-gesture";
 import type { WindowController } from "../chrome/window/controller";
@@ -129,6 +129,15 @@ describe("the « Votre journée » tile", () => {
     // No data (the empty state): nothing opens.
     expect(tileLinks([{ ...mails!, data: null } as ShownWidget]).get("mails")?.size).toBe(0);
     expect(LINKED_BUILTINS.has("mails") && LINKED_BUILTINS.has("agenda") && LINKED_BUILTINS.has("journee")).toBe(true);
+  });
+
+  it("Gmail's sign-in opens from Mails only while its data says signed out", () => {
+    const [agenda, mails] = show([widget({ id: "agenda" }), widget({ id: "mails" })]).map((w) => ({ ...w, connections: { profile: "work", empty: false } })) as ShownWidget[];
+    const of = (w: ShownWidget, data: unknown) => tileLinks([{ ...w, data } as ShownWidget]).get(w.id)!;
+    expect([...of(mails!, { signedOut: true, mails: [] })]).toEqual([GMAIL_SIGN_IN]);
+    expect(of(mails!, { signedOut: false, mails: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(agenda!, { signedOut: true, events: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(mails!, { signedOut: true }).has("https://mail.google.com/mail/u/0/")).toBe(false);
   });
 });
 

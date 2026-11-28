@@ -103,6 +103,12 @@
     homeMenu = false;
     api.home.journee.add();
   }
+  /** Agenda and Mails not on this home (their folder, even unreadable, counts): offered once each. */
+  const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !widgets.some((w) => w.id === k)));
+  function addConnection(kind: "agenda" | "mails") {
+    homeMenu = false;
+    api.home.showConnection(kind);
+  }
 
   // Drag and resize: a live free preview, then the layout sent on release.
   let widthPx = $state(0);
@@ -173,14 +179,19 @@
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
   {:else if widgets.length}
-    {#if tileLess}
+    {#if tileLess || connectionsLess.length}
       <div class="toolbar">
         <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
           <Icon name="options" size={14} />
         </button>
         {#if homeMenu}
           <div class="list" role="menu" out:fade={{ duration: 150 }}>
-            <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+            {#if tileLess}
+              <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+            {/if}
+            {#each connectionsLess as kind (kind)}
+              <button role="menuitem" data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+            {/each}
           </div>
         {/if}
       </div>
@@ -242,6 +253,9 @@
     <div class="empty" data-testid="home-empty">
       <p>{t("home-empty")}</p>
       <button data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+      {#each connectionsLess as kind (kind)}
+        <button data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+      {/each}
     </div>
   {/if}
 </section>

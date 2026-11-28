@@ -463,6 +463,8 @@ export interface ApiRessac {
       /** « Ajouter Votre journée »: creates the tile, placed at the first free spot. */
       add(): void;
     };
+    /** « Ajouter Agenda / Mails » from the home's menu: the shipped builtin, as Réglages › Connexions places it. */
+    showConnection(kind: "agenda" | "mails"): void;
     /** « Montrer les données à l'agent », from the widget's menu. */
     showData(id: string, on: boolean): void;
     /** Login profiles a grant can use (never a private space's). */

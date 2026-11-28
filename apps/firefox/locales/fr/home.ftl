@@ -257,6 +257,8 @@ home-options = Options de l'accueil
 ## « Votre journée » tile
 
 home-journee-add = Ajouter Votre journée
+home-connections-add-agenda = Ajouter Agenda
+home-connections-add-mails = Ajouter Mails
 home-journee-periods = Période
 home-journee-today = Aujourd'hui
 home-journee-tomorrow = Demain

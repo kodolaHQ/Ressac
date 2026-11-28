@@ -19,6 +19,7 @@
   button.subject { all: unset; cursor: pointer; font-weight: 600; color: var(--link); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   button.subject:hover, button.subject:focus-visible { text-decoration: underline; }
   button.connect { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: transparent; color: var(--link); }
+  .notice + button.connect { margin-bottom: 6px; }
   .from { color: var(--muted); font-size: 11px; }
   .excerpt { margin: 2px 0 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { color: var(--muted); }
@@ -36,6 +37,7 @@
     signedOut: "Sign in to Gmail again in this space: these emails are from the last read.",
     stale: "Gmail is not answering: these emails are from the last read.",
     none: "No unread email.",
+    signIn: "Sign in",
     unread: (n) => (n === 1 ? "1 unread" : `${n} unread`),
   };
   const post = (m) => parent.postMessage(m, "*");
@@ -59,7 +61,15 @@
       root.append(box);
       return;
     }
-    if (data.signedOut) root.append(el("div", "notice", T.signedOut));
+    if (data.signedOut) {
+      root.append(el("div", "notice", T.signedOut));
+      // The one address Ressac lets this widget open besides its mails (ui/home-profiles.ts).
+      const b = el("button", "connect", T.signIn);
+      b.type = "button";
+      b.dataset.testid = "mails-sign-in";
+      b.addEventListener("click", () => openLink("https://mail.google.com/"));
+      root.append(b);
+    }
     else if (data.stale) root.append(el("div", "notice", T.stale));
     const accounts = Array.isArray(data.accounts) ? data.accounts : [];
     const mails = Array.isArray(data.mails) ? data.mails : [];

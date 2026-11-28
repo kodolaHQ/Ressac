@@ -416,6 +416,7 @@ settings-connections-error-primary = Unlock your passwords (primary password), t
 settings-connections-gmail-add = Add my Gmail accounts
 settings-connections-gmail-signed-out = Sign in to Gmail in the { $space } space, then try again
 settings-connections-gmail-unreachable = Gmail is not answering right now, try again later
+settings-connections-gmail-sign-in = Sign in
 settings-connections-remove = Remove
 settings-connections-cancel = Cancel
 settings-connections-save = Add

@@ -332,6 +332,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         pin: (id, source) => host.notify("home.journee.pin", { id, source }),
         add: () => host.notify("home.journee.add"),
       },
+      showConnection: (kind) => host.notify("connections.showOnHome", { kind: kind === "mails" ? "mails" : "agenda" }),
       showData: (id, on) => host.notify("home.widget.showData", { id, on }),
       denyGrant: (id) => host.notify("home.denyGrant", { id }),
       harvest: (id) => host.notify("home.harvest", { id, space: activeSpace() }),
