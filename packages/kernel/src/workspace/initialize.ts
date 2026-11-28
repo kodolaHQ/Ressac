@@ -311,6 +311,9 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
   "CLAUDE.md": OLD_CLAUDE_MD,
   // The 12-column layout text, replaced by the free layout one.
   "guides/widgets.md": new Set([
+    // Before the style kit: fr, en.
+    "8466e23cea73c11f650c674c3e297a9429e20f6152a2f100aff80844f0689fc8",
+    "a6f58ede943f5919a1154305d45d046653440c72016d795421e50a469be76431",
     // Before the summary for « Votre journée » (check_resume): fr, en.
     "75ba72fd327553e5b325982574574ea4b2e39e2805ba37e48c72502070017971",
     "784987c91fd0d5fa19abc811d7d80bfd1dc0e67795d5dadf8b40b90b6feb0655",
@@ -368,10 +371,16 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
   // The built-in Agenda and Mails from earlier commits (fr, en): an untouched old copy keeps its connection data and is
   // refreshed by swapWidget. Add the old hashes here before each change to these templates.
   "widgets/agenda/display.html": new Set([
+    // Before the style kit: fr, en.
+    "653c5f78eaf1833c08bee6b5e8fa81b497a6e016de4f1fe983ee72cc84031eea",
+    "7f09eba29998b14bac64a62b133b391ad06f889960a958576f4c41b28a077e38",
     "55f37c4a1ba191c0fa4a5c60a8539d7a4758eb200d0da27cc2f95b445bbd9068",
     "58318327156bd9d38f73480e16a8d67b8793171fcd14ab09afd890526d82ac39",
   ]),
   "widgets/mails/display.html": new Set([
+    // Before the style kit: fr, en.
+    "ab26d6d9005a5ba01e7d2122bef651dac4144267347a5162307532cc9a9c3f63",
+    "f077c1a092c30dc58d9edac9fe3c347afc9a3266436d436055ac5918b48f956f",
     "618941f7d5a8db4d5f3a0e71ef83f19995e4abf94ad4c8be1d6bad05103ebedd",
     "6f3e5b335ce05d0d0e2f01a6b5fe78192ba8acd06e528fa58b01299be4fc4308",
     "dc20ce9be5f2b0d90b1aecb8a2ac734e0e3863cc847f8e81342fc9e7183824c9",
@@ -391,6 +400,21 @@ export const OLD_TEMPLATES: Readonly<Record<string, ReadonlySet<string>>> = {
   "widgets/actus-tech/widget.json": new Set([
     "4ff80b95ebfed67f690c6efd116d513e8ecabd5de2762bcba06e4cc52c2bc985",
     "5f58a3c91e4e65fbc6a4fd1970626b1071cdfdb5ebabed972ba9ec171fbb74a5",
+  ]),
+  "widgets/meteo/display.html": new Set([
+    // Before the style kit: fr, en.
+    "14ad14ccaabe30bde074d9aea207cac85159fdd698a00bdb561e4546b55735d1",
+    "599c225c3dc50eba6f1ba02a8130ed9b0dae3515f7b4aae492440b661b93e262",
+  ]),
+  "widgets/actus-tech/display.html": new Set([
+    // Before the style kit: fr, en.
+    "7447de30453b790f3cc8dcee9fd28cd52a1074993e276c5a391c4998303559ea",
+    "f4eaa4216c45702082fddd81a78dbe95b5f70e3c26fb3fdf42c7bf5f8cd6ee22",
+  ]),
+  "widgets/daily-dev/display.html": new Set([
+    // Before the style kit: fr, en.
+    "59eb04f1502b9b5bebaa035f7bddb4114aba62c15c49c9e33aaf68c56998914a",
+    "3badcdc72a2e7e7d6e92f44bdf8f471c66002032713e6889396dc66179173beb",
   ]),
 };
 

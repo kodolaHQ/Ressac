@@ -372,7 +372,55 @@ saved on its own in `workflow.json`. So:
   `createElement("link")`. WebRTC does not exist in the display.
 - No code as text: no `javascript:` URL, no `setAttribute("onclick", …)`, no text of a
   `<script>` created by script. Use `addEventListener`.
-- The style is sober and follows the user's light / dark theme.
+- For the style, use Ressac's kit (next section).
+
+### The style kit
+
+Ressac puts the « Votre journée » tile's style sheet in every display: its fonts (Funnel Display for titles and
+figures, Geist for text), its colours (they follow the light / dark theme) and ready classes. It is already in the
+page: do not copy it, do not load it.
+
+- Use the `r-*` classes and the `var(--r-*)` colours; your own sheet keeps only the widget's layout.
+- No background of your own: `body` is transparent, the tile's glass shows through. No `font-family` of your own.
+- The home theme (`home/theme.json`) overrides `--r-text`, `--r-muted`, `--r-accent` and `--r-line`: do not
+  redefine those four.
+- Colours: `--r-text`, `--r-muted`, `--r-faint`, `--r-line`, `--r-soft-line`, `--r-surface`, and the tones
+  `--r-good`, `--r-fair`, `--r-warn`, `--r-bad`, `--r-rain`, `--r-accent`. Fonts: `--r-display`, `--r-body`.
+- Classes:
+  - `r-title` (the big sentence; an `<em>` in it takes the `--r-good` tone), `r-sub` (its subtitle), `r-label` (a
+    small section heading, in capitals);
+  - `r-figures` > `r-fig` (`<b>` the figure, `<span>` its label);
+  - `r-cols` (two columns, one below 560 px) > `r-section` (a section: an `r-label` then its content);
+  - `r-rows` > `r-row` (the name on the left, the value on the right; `r-note` below, full width);
+  - `r-chip` with `good`, `fair`, `warn` or `bad` (a pill); `r-verdict` (`<small>` then `<strong>`: the verdict);
+  - `r-lead` (the item put forward: `r-label`, `<strong>`, `<p>`), `r-list` > `r-item` (a clickable line);
+  - `r-foot` (the source, at the bottom), `r-button` (a quiet button).
+- `r-lead` and `r-item` are made for links; on a `<button>` (for `ressacOpen`), add
+  `font: inherit; text-align: start; cursor: pointer` and, for `r-item`, `background: none; border: 0;
+  border-top: 1px solid var(--r-soft-line)`.
+- `r-title` follows the width: the same widget stays readable as a small card. When `px.width` is small, hide the
+  secondary blocks (figures, summaries, sources).
+
+A short example (the script fills the same elements with `textContent`):
+
+```html
+<style>
+  #root { display: flex; flex-direction: column; gap: 20px; padding: 10px 12px; }
+  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
+</style>
+<div id="root">
+  <h1 class="r-title">3 articles for you, <em>1 worth reading.</em></h1>
+  <div class="r-figures">
+    <div class="r-fig"><b>3</b><span>articles</span></div>
+    <div class="r-fig"><b>1</b><span>to read</span></div>
+  </div>
+  <div class="r-list">
+    <button type="button" class="r-item">Svelte 6: runes become the norm</button>
+    <button type="button" class="r-item">Firefox 162: the new font rendering</button>
+  </div>
+  <span class="r-foot">Source: next.ink</span>
+</div>
+```
 
 ### Building and testing a widget
 
@@ -396,7 +444,8 @@ saved on its own in `workflow.json`. So:
 
 The home's « Votre journée » tile gathers what each widget brings to the day, the next day and the
 week. A widget joins it through an optional `resume.json` file in its folder; without it, it stays an
-ordinary widget. The file holds only **references** to the data (`jours`, `actuel.temperature`,
+ordinary widget. A widget with a `resume.json` lives in « Votre journée »: it is not placed on the home
+page, the user can show it there. The file holds only **references** to the data (`jours`, `actuel.temperature`,
 `keep(filter(jours, reponse = Oui), 1)`: the pages' language, with `count`, `sort`, `keep`, `filter`,
 `group`), field names and short texts. No HTML, no code; 32 KB at most. Values are read again at each
 display from the fresh data (otherwise `example.json`).

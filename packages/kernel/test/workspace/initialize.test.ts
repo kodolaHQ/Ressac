@@ -514,3 +514,16 @@ test("a built-in Mails folder left at an earlier shipped version is brought to t
   expect(await readFile(join(folder, "display.html"), "utf8")).toBe(edited);
   expect(await readFile(join(folder, "resume.json"), "utf8")).toBe(await readFile(join(OLD_MAILS, "resume.json"), "utf8"));
 });
+
+// ——— The starter displays from before the style kit ———
+
+test("a starter display left at its pre-kit version is brought to the kit template", async () => {
+  const old = await readFile(join(import.meta.dirname, "../fixtures/old-displays/meteo-fr-before-kit.html"));
+  expect(OLD_TEMPLATES["widgets/meteo/display.html"]?.has(sha256(old))).toBe(true);
+  const c = spacePaths(await tempFolder());
+  await initSpace(c, "fr");
+  await writeFile(join(c.widgets, "meteo", "display.html"), old);
+  const { created } = await initSpace(c, "fr");
+  expect(await readFile(join(c.widgets, "meteo", "display.html"), "utf8")).toBe(await readFile(join(FR, "widgets", "meteo", "display.html"), "utf8"));
+  expect(created).toContain(join(c.widgets, "meteo", "display.html"));
+});

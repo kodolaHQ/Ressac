@@ -5,23 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calendar</title>
 <style>
-  :root { color-scheme: light dark; --background: #ffffff; --text: #1c1c1e; --muted: #6b6b70; --link: #0b57d0; --line: #e4e4e7; --accent: #0b57d0; --on-accent: #ffffff; --warn: #b3261e; }
-  @media (prefers-color-scheme: dark) { :root { --background: #1c1c1e; --text: #f2f2f4; --muted: #9a9aa2; --link: #8ab4f8; --line: #3a3a3e; --accent: #8ab4f8; --on-accent: #1c1c1e; --warn: #f2b8b5; } }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--background); color: var(--text); font: 13px/1.35 system-ui, -apple-system, sans-serif; }
-  body { padding: 8px 10px; overflow: auto; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
-  li:last-child { border-bottom: 0; }
-  .time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.2em; }
-  .what { flex: 1; min-width: 0; }
-  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .calendar { color: var(--muted); font-size: 11px; }
-  button { font: inherit; cursor: pointer; border-radius: 6px; }
-  button.join { border: 0; padding: 3px 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
-  button.connect { border: 1px solid var(--line); padding: 4px 10px; background: transparent; color: var(--link); }
-  .empty, .error { color: var(--muted); }
-  .error { color: var(--warn); font-size: 11px; padding: 2px 0; }
+  html, body { height: 100%; }
+  body { padding: 10px 12px; overflow: auto; }
+  #root { display: flex; flex-direction: column; gap: 8px; }
+  .r-row { align-items: center; }
+  .r-row:first-child { border-top: 0; }
+  .what { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+  .time { color: var(--r-muted); font-variant-numeric: tabular-nums; flex: none; min-width: 48px; }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .r-note { padding-left: 60px; }
+  .error { color: var(--r-warn); font-size: 13px; }
   .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
 </style>
 </head>
@@ -47,8 +41,8 @@
     const data = m.data;
     if (!data || typeof data !== "object") {
       const box = el("div", "center");
-      box.append(el("div", "empty", T.connect));
-      const b = el("button", "connect", T.connectButton);
+      box.append(el("p", "r-sub", T.connect));
+      const b = el("button", "r-button", T.connectButton);
       b.type = "button";
       // Unreached for the shipped widget: Ressac draws the empty state itself (ui/HomeWidget.svelte).
       b.addEventListener("click", () => post({ type: "connect" }));
@@ -65,23 +59,22 @@
       const s = new Date(start), end = e.end ? new Date(e.end) : s;
       return localDay(s) === today && end.getTime() >= now;
     });
-    if (!events.length) { root.append(el("div", "empty", T.none)); return; }
-    const list = el("ul");
+    if (!events.length) { root.append(el("p", "r-sub", T.none)); return; }
+    const list = el("div", "r-rows");
     for (const e of events) {
-      const li = el("li");
+      const li = el("div", "r-row");
       const s = new Date(e.start);
-      li.append(el("span", "time", e.allDay ? T.allDay : `${pad(s.getHours())}:${pad(s.getMinutes())}`));
       const what = el("div", "what");
-      what.append(el("div", "title", e.title || "—"));
-      if (e.calendar) what.append(el("div", "calendar", e.calendar));
+      what.append(el("span", "time", e.allDay ? T.allDay : `${pad(s.getHours())}:${pad(s.getMinutes())}`), el("span", "title", e.title || "—"));
       li.append(what);
       const url = e.visio && e.visio.url;
       if (url && https(url)) {
-        const b = el("button", "join", T.join);
+        const b = el("button", "r-button", T.join);
         b.type = "button";
         b.addEventListener("click", () => openLink(url));
         li.append(b);
       }
+      if (e.calendar) li.append(el("span", "r-note", e.calendar));
       list.append(li);
     }
     root.append(list);

@@ -5,34 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mails</title>
 <style>
-  :root { color-scheme: light dark; --background: #ffffff; --text: #1c1c1e; --muted: #6b6b70; --link: #0b57d0; --line: #e4e4e7; --warn: #b3261e; }
-  @media (prefers-color-scheme: dark) { :root { --background: #1c1c1e; --text: #f2f2f4; --muted: #9a9aa2; --link: #8ab4f8; --line: #3a3a3e; --warn: #f2b8b5; } }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--background); color: var(--text); font: 13px/1.35 system-ui, -apple-system, sans-serif; }
-  body { padding: 8px 10px; overflow: auto; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { padding: 5px 0; border-bottom: 1px solid var(--line); }
-  li:last-child { border-bottom: 0; }
-  .account { color: var(--muted); font-size: 11px; margin: 6px 0 2px; }
-  .account:first-child { margin-top: 0; }
-  button { font: inherit; cursor: pointer; }
-  button.subject { all: unset; cursor: pointer; font-weight: 600; color: var(--link); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  button.subject:hover, button.subject:focus-visible { text-decoration: underline; }
-  button.connect { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: transparent; color: var(--link); }
-  .notice + button.connect { margin: 2px 0 6px; }
-  .from { color: var(--muted); font-size: 11px; }
-  .others { color: var(--muted); font-size: 11px; padding: 2px 0 4px; }
-  .excerpt { margin: 2px 0 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .empty { color: var(--muted); }
-  .notice { color: var(--warn); font-size: 11px; padding: 2px 0 4px; }
+  html, body { height: 100%; }
+  body { padding: 10px 12px; overflow: auto; }
+  #root { display: flex; flex-direction: column; gap: 20px; }
+  #root > .accounts { display: flex; flex-direction: column; gap: 20px; }
+  #root > .accounts.r-cols { display: grid; }
+  /* The kit's items are links; here they are buttons (ressacOpen), without a button's own look. */
+  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
+  .mail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .from { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subject, .excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .excerpt { color: var(--r-muted); font-size: 13px; }
+  .account { text-transform: none; letter-spacing: 0; }
+  .others { color: var(--r-faint); font-size: 12px; }
+  .notice { color: var(--r-warn); font-size: 13px; }
+  .r-button { align-self: start; }
   .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
-  body.narrow .excerpt { display: none; }
+  body.narrow #root, body.narrow #root > .accounts { gap: 8px; }
+  body.narrow .excerpt, body.narrow #title { display: none; }
+  body.narrow .r-item { padding-block: 7px; }
 </style>
 </head>
 <body class="narrow">
 <div id="root"></div>
 <script>
   const T = {
+    title: (n) => (n === 1 ? "1 mail non lu." : `${n} mails non lus.`),
     connect: "Branchez Gmail pour cet espace.",
     connectButton: "Brancher Gmail",
     signedOut: (p) => `Reconnectez-vous à ${p} dans cet espace : ces mails datent de la dernière lecture.`,
@@ -49,15 +48,16 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
   const https = (u) => { try { return new URL(u).protocol === "https:"; } catch { return false; } };
   function render(m) {
-    const root = document.getElementById("root");
-    root.replaceChildren();
+    const top = document.getElementById("root");
+    top.replaceChildren();
+    let root = top;
     const large = (m.px && m.px.width >= 360) || (m.size && m.size.w >= 5);
     document.body.className = large ? "large" : "narrow";
     const data = m.data;
     if (!data || typeof data !== "object") {
       const box = el("div", "center");
-      box.append(el("div", "empty", T.connect));
-      const b = el("button", "connect", T.connectButton);
+      box.append(el("p", "r-sub", T.connect));
+      const b = el("button", "r-button", T.connectButton);
       b.type = "button";
       // Unreached for the shipped widget: Ressac draws the empty state itself (ui/HomeWidget.svelte).
       b.addEventListener("click", () => post({ type: "connect" }));
@@ -68,7 +68,7 @@
     // The only addresses Ressac lets this widget open besides its mails, each while its account is signed out (ui/home-profiles.ts).
     const SIGN_IN = { gmail: "https://mail.google.com/", perso: "https://outlook.live.com/mail/", pro: "https://outlook.office.com/mail/" };
     const signIn = (part) => {
-      const b = el("button", "connect", T.signIn);
+      const b = el("button", "r-button", T.signIn);
       b.type = "button";
       b.dataset.testid = part === "gmail" ? "mails-sign-in" : `mails-sign-in-${part}`;
       b.addEventListener("click", () => openLink(SIGN_IN[part]));
@@ -81,26 +81,30 @@
     }
     const accounts = Array.isArray(data.accounts) ? data.accounts : [];
     const mails = Array.isArray(data.mails) ? data.mails : [];
-    if (!mails.length && !accounts.length) { if (!data.gmailFailed) root.append(el("div", "empty", T.none)); return; }
+    if (!mails.length && !accounts.length) { if (!data.gmailFailed) root.append(el("p", "r-sub", T.none)); return; }
+    const unread = Number(data.unread) || 0;
+    if (large && unread) { const title = el("h1", "r-title", T.title(unread)); title.id = "title"; top.prepend(title); }
+    const columns = el("div", large && accounts.length > 1 ? "accounts r-cols" : "accounts");
+    top.append(columns);
     for (const a of accounts) {
+      root = el("div", "r-section");
+      columns.append(root);
       const outlook = a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro");
       const part = outlook ? a.kind : "gmail";
       const provider = outlook ? "Outlook" : "Gmail";
-      root.append(el("div", "account", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(Number(a.unread) || 0)}`));
+      root.append(el("span", "r-label account", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(Number(a.unread) || 0)}`));
       if (a.signedOut) { root.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
       else if (a.changed) root.append(el("div", "notice", T.changed));
       else if (a.stale) root.append(el("div", "notice", T.stale(provider)));
-      const list = el("ul");
+      const list = el("div", "r-list");
       // A mail's account: an Outlook kind's, or a Gmail address (Gmail's mails carry no kind).
       for (const x of mails.filter((x) => (outlook ? x.kind === a.kind : !x.kind && x.account === a.address))) {
-        const li = el("li");
-        const subject = el("button", "subject", x.subject || "—");
-        subject.type = "button";
-        if (https(x.link)) subject.addEventListener("click", () => openLink(x.link));
-        li.append(subject);
-        if (x.from) li.append(el("div", "from", x.from));
-        if (x.excerpt) li.append(el("p", "excerpt", x.excerpt));
-        list.append(li);
+        const item = el(https(x.link) ? "button" : "div", "r-item mail");
+        if (https(x.link)) { item.type = "button"; item.addEventListener("click", () => openLink(x.link)); }
+        if (x.from) item.append(el("span", "from", x.from));
+        item.append(el("span", "subject", x.subject || "—"));
+        if (x.excerpt) item.append(el("span", "excerpt", x.excerpt));
+        list.append(item);
       }
       root.append(list);
       // Outlook's own « Autres » banner figure, shown as Outlook shows it (« 99+ »).

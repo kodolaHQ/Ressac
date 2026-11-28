@@ -373,7 +373,55 @@ enregistrée toute seule dans `workflow.json`. Donc :
   `createElement("link")`. WebRTC n'existe pas dans l'affichage.
 - Pas de code en texte : ni URL `javascript:`, ni `setAttribute("onclick", …)`, ni texte d'un
   `<script>` créé par script. Utilise `addEventListener`.
-- Le style est sobre et suit le thème clair / sombre de l'utilisateur.
+- Pour le style, sers-toi du kit de Ressac (section suivante).
+
+### Le kit de style
+
+Ressac met dans chaque affichage la feuille de style de la tuile « Votre journée » : ses polices (Funnel Display
+pour les titres et les chiffres, Geist pour le texte), ses couleurs (elles suivent le thème clair / sombre) et des
+classes prêtes. Elle est déjà dans la page : ne la recopie pas, ne la charge pas.
+
+- Utilise les classes `r-*` et les couleurs `var(--r-*)` ; ta propre feuille ne garde que la mise en page du widget.
+- Pas de fond à toi : `body` est transparent, le verre de la tuile se voit à travers. Pas de `font-family` à toi.
+- Le thème de l'accueil (`home/theme.json`) remplace `--r-text`, `--r-muted`, `--r-accent` et `--r-line` : ne
+  redéfinis pas ces quatre-là.
+- Couleurs : `--r-text`, `--r-muted`, `--r-faint`, `--r-line`, `--r-soft-line`, `--r-surface`, et les tons
+  `--r-good`, `--r-fair`, `--r-warn`, `--r-bad`, `--r-rain`, `--r-accent`. Polices : `--r-display`, `--r-body`.
+- Classes :
+  - `r-title` (la grande phrase ; un `<em>` y prend le ton `--r-good`), `r-sub` (son sous-titre), `r-label` (petit
+    titre de section, en capitales) ;
+  - `r-figures` > `r-fig` (`<b>` le chiffre, `<span>` son libellé) ;
+  - `r-cols` (deux colonnes, une seule sous 560 px) > `r-section` (une section : `r-label` puis son contenu) ;
+  - `r-rows` > `r-row` (à gauche le nom, à droite la valeur ; `r-note` en dessous, sur toute la largeur) ;
+  - `r-chip` avec `good`, `fair`, `warn` ou `bad` (une pastille) ; `r-verdict` (`<small>` puis `<strong>` : l'avis) ;
+  - `r-lead` (l'élément mis en avant : `r-label`, `<strong>`, `<p>`), `r-list` > `r-item` (une ligne cliquable) ;
+  - `r-foot` (la source, en pied), `r-button` (un bouton discret).
+- `r-lead` et `r-item` sont faits pour des liens ; sur un `<button>` (pour `ressacOpen`), ajoute
+  `font: inherit; text-align: start; cursor: pointer` et, pour `r-item`, `background: none; border: 0;
+  border-top: 1px solid var(--r-soft-line)`.
+- `r-title` suit la largeur : le même widget reste lisible en petite carte. Quand `px.width` est petit, cache les
+  blocs secondaires (chiffres, résumés, sources).
+
+Un exemple court (le script remplit les mêmes éléments avec `textContent`) :
+
+```html
+<style>
+  #root { display: flex; flex-direction: column; gap: 20px; padding: 10px 12px; }
+  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
+</style>
+<div id="root">
+  <h1 class="r-title">3 articles pour vous, <em>dont 1 à lire.</em></h1>
+  <div class="r-figures">
+    <div class="r-fig"><b>3</b><span>articles</span></div>
+    <div class="r-fig"><b>1</b><span>à lire</span></div>
+  </div>
+  <div class="r-list">
+    <button type="button" class="r-item">Svelte 6 : les runes deviennent la norme</button>
+    <button type="button" class="r-item">Firefox 162 : le nouveau rendu des polices</button>
+  </div>
+  <span class="r-foot">Source : next.ink</span>
+</div>
+```
 
 ### Construire et tester un widget
 
@@ -397,7 +445,8 @@ enregistrée toute seule dans `workflow.json`. Donc :
 
 La tuile « Votre journée » de l'accueil rassemble ce que chaque widget apporte au jour, au lendemain
 et à la semaine. Un widget y entre par un fichier facultatif `resume.json` dans son dossier ; sans
-lui, il reste un widget normal. Ce fichier ne contient que des **références** vers les données
+lui, il reste un widget normal. Un widget avec un `resume.json` vit dans « Votre journée » : il n'est
+pas posé sur l'accueil, l'utilisateur peut l'y afficher. Ce fichier ne contient que des **références** vers les données
 (`jours`, `actuel.temperature`, `keep(filter(jours, reponse = Oui), 1)` : le langage des pages,
 avec `count`, `sort`, `keep`, `filter`, `group`), des noms de champs et des textes courts. Ni HTML ni
 code ; 32 Ko au plus. Les valeurs sont relues à chaque affichage sur les données fraîches (sinon
