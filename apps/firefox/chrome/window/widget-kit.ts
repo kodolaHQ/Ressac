@@ -3,7 +3,7 @@
 // nothing but `body`, the `--r-*` tokens on `:root` and the `r-*` classes: a widget written without it is unchanged.
 
 /** Part of the served copies' key: a new kit makes new copies. */
-export const KIT_VERSION = 1;
+export const KIT_VERSION = 2;
 
 const SOFT = "color-mix(in srgb, var(--r-text) 7%, transparent)";
 const tint = (tone: string) => `color-mix(in srgb, var(--r-${tone}) 12%, transparent)`;
@@ -58,6 +58,9 @@ body { margin: 0; background: transparent; font: 14px/1.45 var(--r-body); color:
 .r-lead p { margin: 0; color: color-mix(in oklab, var(--r-text) 75%, var(--r-muted)); max-width: 80ch; }
 .r-list { display: flex; flex-direction: column; }
 .r-item { display: flex; gap: 12px; align-items: baseline; padding: 11px 10px; margin: 0 -10px; border-radius: 8px; border-top: 1px solid var(--r-soft-line); color: inherit; text-decoration: none; transition: background .12s; }
+/* Displays open links from buttons (ressacOpen): a button row looks like a link row. */
+button.r-lead, button.r-item { font: inherit; text-align: start; cursor: pointer; }
+button.r-item { background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
 .r-lead:hover, .r-item:hover { background: ${SOFT}; }
 .r-foot { color: var(--r-faint); font-size: 12px; border-top: 1px solid var(--r-soft-line); padding-top: 10px; }
 .r-button { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--r-line); background: transparent; color: var(--r-muted); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; transition: background .12s, color .12s; }

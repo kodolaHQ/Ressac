@@ -253,6 +253,12 @@ describe("displayServed", () => {
     expect(served.indexOf("<html>")).toBeGreaterThan(at + kit.length - 1);
   });
 
+  it("the kit dresses a button row like a link row", () => {
+    const kit = kitStyle({ display: "", body: "" });
+    expect(kit).toContain("button.r-lead, button.r-item { font: inherit;");
+    expect(kit).toContain("button.r-item { background: none; border: 0;");
+  });
+
   it("a network hint still denies, kit or not", () => {
     expect(displayServed(html('<link rel="preload" href="https://exemple.test/x">'), CSP_WIDGET, kitStyle({ display: "A", body: "B" }))).toBe(displayDenied());
   });

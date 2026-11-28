@@ -396,9 +396,8 @@ classes prêtes. Elle est déjà dans la page : ne la recopie pas, ne la charge 
   - `r-chip` avec `good`, `fair`, `warn` ou `bad` (une pastille) ; `r-verdict` (`<small>` puis `<strong>` : l'avis) ;
   - `r-lead` (l'élément mis en avant : `r-label`, `<strong>`, `<p>`), `r-list` > `r-item` (une ligne cliquable) ;
   - `r-foot` (la source, en pied), `r-button` (un bouton discret).
-- `r-lead` et `r-item` sont faits pour des liens ; sur un `<button>` (pour `ressacOpen`), ajoute
-  `font: inherit; text-align: start; cursor: pointer` et, pour `r-item`, `background: none; border: 0;
-  border-top: 1px solid var(--r-soft-line)`.
+- Une ligne cliquable : `<button type="button" class="r-item">` (pour `ressacOpen`) ou `<a class="r-item">` ;
+  `r-lead` de même.
 - `r-title` suit la largeur : le même widget reste lisible en petite carte. Quand `px.width` est petit, cache les
   blocs secondaires (chiffres, résumés, sources).
 
@@ -407,7 +406,6 @@ Un exemple court (le script remplit les mêmes éléments avec `textContent`) :
 ```html
 <style>
   #root { display: flex; flex-direction: column; gap: 20px; padding: 10px 12px; }
-  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
 </style>
 <div id="root">
   <h1 class="r-title">3 articles pour vous, <em>dont 1 à lire.</em></h1>

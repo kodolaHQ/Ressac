@@ -395,9 +395,8 @@ page: do not copy it, do not load it.
   - `r-chip` with `good`, `fair`, `warn` or `bad` (a pill); `r-verdict` (`<small>` then `<strong>`: the verdict);
   - `r-lead` (the item put forward: `r-label`, `<strong>`, `<p>`), `r-list` > `r-item` (a clickable line);
   - `r-foot` (the source, at the bottom), `r-button` (a quiet button).
-- `r-lead` and `r-item` are made for links; on a `<button>` (for `ressacOpen`), add
-  `font: inherit; text-align: start; cursor: pointer` and, for `r-item`, `background: none; border: 0;
-  border-top: 1px solid var(--r-soft-line)`.
+- A clickable line: `<button type="button" class="r-item">` (for `ressacOpen`) or `<a class="r-item">`;
+  `r-lead` likewise.
 - `r-title` follows the width: the same widget stays readable as a small card. When `px.width` is small, hide the
   secondary blocks (figures, summaries, sources).
 
@@ -406,7 +405,6 @@ A short example (the script fills the same elements with `textContent`):
 ```html
 <style>
   #root { display: flex; flex-direction: column; gap: 20px; padding: 10px 12px; }
-  button.r-item { font: inherit; text-align: start; cursor: pointer; background: none; border: 0; border-top: 1px solid var(--r-soft-line); }
 </style>
 <div id="root">
   <h1 class="r-title">3 articles for you, <em>1 worth reading.</em></h1>
