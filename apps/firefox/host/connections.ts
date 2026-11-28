@@ -85,7 +85,9 @@ const mailPart = (m: { kind?: OutlookKind }): Part => m.kind ?? "gmail";
 function normalized(e: MailsEntry | undefined): MailsEntry | undefined {
   if (!e) return undefined;
   const accounts = (Array.isArray(e.accounts) ? e.accounts : []).map((a) => (a.provider ? a : { ...a, provider: "gmail" as const, signedOut: !!e.signedOut, stale: !!e.stale }));
-  return { ...e, accounts, mails: Array.isArray(e.mails) ? e.mails : [] };
+  // The Gmail-only version kept a signed-out Gmail with no account as `signedOut` alone.
+  const gmailFailed = e.gmailFailed ?? (!accounts.length && e.signedOut ? { signedOut: true } : undefined);
+  return { ...e, accounts, mails: Array.isArray(e.mails) ? e.mails : [], ...(gmailFailed ? { gmailFailed } : {}) };
 }
 
 /** `last` with `part`'s accounts and mails replaced; null when the profile has nothing left. */
@@ -395,6 +397,8 @@ export function startConnections(o: {
       else if (x.snapshot !== undefined) reads.set(x.kind, parseOutlook(x.snapshot, x.kind) ?? "changed");
     }
     const fresh = [...reads.values()].filter((v): v is OutlookAccount => typeof v === "object");
+    // Recorded before its account is written: a crash between never leaves an account that forgetOutlook cannot reach.
+    if (detect && fresh.length) await setOutlook(profile, [...(await outlookKinds(profile)), ...fresh.map((a) => a.kind)]);
     const now = clock().toISOString();
     await changeEntry(profile, async (last) => {
       const recorded = await outlookKinds(profile);
@@ -501,7 +505,6 @@ export function startConnections(o: {
       if (!(await o.profiles()).includes(profile)) return { outlook: null };
       const found = await outlook(profile, true);
       if (!found?.length) return { outlook: null };
-      await setOutlook(profile, [...(await outlookKinds(profile)), ...found.map((a) => a.kind)]);
       return { outlook: found.map((a) => ({ kind: a.kind, address: a.address })) };
     },
     /** « Retirer » one Outlook account: that kind no longer read, its account and mails erased (the others stay). */

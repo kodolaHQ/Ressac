@@ -1,5 +1,6 @@
 process.env.TZ = "Europe/Paris";
 
+import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -513,6 +514,58 @@ describe("Outlook", () => {
     // Gmail forgotten too: nothing of the profile is left.
     await conn.forgetGmail("work");
     expect((await data("mails")).profiles).toEqual({});
+    conn.stop();
+  });
+
+  it("Gmail failing before any Gmail account is known keeps « Se connecter » through Outlook writes; a Gmail success or forgetGmail clears it", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, error: "signed-out" }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const { h } = harvest(reads, ["work"], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    await conn.refresh("work");
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts.map((a) => a.provider)).toEqual(["outlook"]);
+    expect([e.signedOut, e.stale, e.gmailFailed]).toEqual([true, true, { signedOut: true }]);
+    expect((await conn.state())[0]).toMatchObject({ gmail: [], signedOut: true });
+    reads.work = { ...reads.work, gmail: [{ index: 0, xml: atom(0) }] };
+    await conn.refresh("work");
+    const ok = (await data<MailsEntry>("mails")).profiles.work!;
+    expect([ok.signedOut, ok.stale, ok.gmailFailed]).toEqual([false, false, undefined]);
+    reads.work = { ...reads.work, gmail: [{ index: 0, error: "signed-out" }] };
+    await conn.forgetGmail("work");
+    await conn.refresh("work");
+    const gone = (await data<MailsEntry>("mails")).profiles.work!;
+    expect([gone.signedOut, gone.gmailFailed, gone.accounts.map((a) => a.provider)]).toEqual([false, undefined, ["outlook"]]);
+    // Forgotten while failed: forgetGmail clears the flag too.
+    await setGmailFailed();
+    await conn.forgetGmail("work");
+    expect((await data<MailsEntry>("mails")).profiles.work!.gmailFailed).toBeUndefined();
+    conn.stop();
+    async function setGmailFailed() {
+      const d = await data<MailsEntry>("mails");
+      d.profiles.work!.gmailFailed = { signedOut: true };
+      await writeFile(join(folder, "mails.json"), JSON.stringify(d));
+    }
+  });
+
+  it("an old entry with no account, signed out, still shows Gmail signed out", async () => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "mails.json"), JSON.stringify({ profiles: { work: { accounts: [], unread: 0, mails: [], signedOut: true, stale: true, at: "2026-11-27T08:00:00.000Z" } } }));
+    const { h } = harvest({ work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } }, ["work"], async () => false, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    expect((await conn.state())[0]).toMatchObject({ gmail: [], signedOut: true });
+    conn.stop();
+  });
+
+  it("detection records the kind before its account is written", async () => {
+    const { h, onChange } = harvest({ work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", error: "signed-out" }] } });
+    const conn = await h;
+    await conn.started;
+    const seen: unknown[] = [];
+    onChange.mockImplementation(() => seen.push(JSON.parse(readFileSync(join(folder, "state.json"), "utf8")).outlook));
+    await conn.detectOutlook("work");
+    expect(seen).toEqual([{ work: ["perso"] }]);
     conn.stop();
   });
 
