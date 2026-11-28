@@ -108,13 +108,13 @@ export function toShownWidgets(o: {
 }
 
 /**
- * Widgets that could be hidden: not a builtin, the tile is on this home, and they really are one of its sources (a
+ * Widgets that could be hidden: not the tile (Agenda and Mails included), the tile is on this home, and they really are one of its sources (a
  * resolved summary on data or example). One without data or with a failing summary stays on the grid: never lost.
  */
 function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
   if (!state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")) return new Set();
   const inTile = new Set(sources.map((s) => s.id));
-  return new Set(state.widgets.filter((w) => !("error" in w) && !w.declaration.builtin && inTile.has(w.id)).map((w) => w.id));
+  return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id)).map((w) => w.id));
 }
 
 /** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */

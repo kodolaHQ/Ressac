@@ -105,6 +105,12 @@ describe("widgets that feed « Votre journée »", () => {
     expect(ws.map((w) => w.id)).toEqual(["journee", "notes", "peche"]);
   });
 
+  it("Agenda and Mails builtins are hidden too", () => {
+    const ws = show([tile, peche({ id: "mails", declaration: declaration({ name: "Mails", builtin: "mails" }) })]);
+    expect(named(ws, "mails").hidden).toBe(true);
+    expect(named(ws, "mails").canHide).toBe(true);
+  });
+
   it("onHome true shows it, at the first free spot", () => {
     const ws = show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), notes]);
     expect(named(ws, "peche").hidden).toBeUndefined();

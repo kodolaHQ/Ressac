@@ -22,7 +22,7 @@ import {
   type SpacePaths,
 } from "../../../packages/kernel/src/index";
 import { builtinFor, builtinShown, connectionsView, profileOf, startConnections, type AgendaEntry, type MailsEntry } from "../host/connections";
-import { addConnectionWidget, toShownWidgets } from "../host/widgets";
+import { addConnectionWidget, addJournee, toShownWidgets } from "../host/widgets";
 
 const NOW = new Date("2026-11-28T08:00:00");
 const ics = (title: string, start = "20261128T100000") =>
@@ -162,6 +162,16 @@ describe("built-in widgets", () => {
     await writeFile(join(widgetsFolder, "agenda", "state.json"), JSON.stringify({ ...(await readWidgetState(widgetsFolder, "agenda")), onHome: false }));
     expect(await addConnectionWidget(c, widgetsFolder, "agenda", "fr")).toBe(false);
     expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
+  });
+
+  it("Mails is hidden under the tile until « Afficher sur l'accueil »", async () => {
+    await mkdir(c.root, { recursive: true });
+    await addJournee(c);
+    await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
+    const mails = async () => toShownWidgets({ state: await homeOf(), placements: [], theme: null, mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
+    expect("hidden" in (await mails())).toBe(true);
+    await addConnectionWidget(c, widgetsFolder, "mails", "fr");
+    expect("hidden" in (await mails())).toBe(false);
   });
 
   it("an agent widget in folder mails (or agenda, journee) without its builtin is a declaration error", async () => {
