@@ -4,6 +4,7 @@ import type { ChangeHost } from "../workflows/pacing.js";
 import type { ReadPage } from "../workflows/protocol.js";
 import type { Band } from "../search/sessions.js";
 import type { AskSink } from "./asks.js";
+import type { OutlookKind } from "../connections/outlook.js";
 
 /** The options of an invisible page read (see `BrowserBridge.lirePageInvisible`). */
 export interface PageReadOptions {
@@ -24,6 +25,8 @@ export interface ConnectionsRead {
   calendars: { id: string; name: string; host: string; ics?: string; error?: CalendarError }[];
   /** The Gmail accounts of the profile's session, by `/u/<index>`. */
   gmail: { index: number; xml?: string; error?: "signed-out" | "unreachable" }[];
+  /** The Outlook web snapshots of the session, one per kind read (`parseOutlook`); `snapshot: null`: loaded without Outlook's data. */
+  outlook: { kind: OutlookKind; snapshot?: unknown; error?: "signed-out" | "unreachable" }[];
 }
 
 /** Where a link sits on its page, best first for the agent. */
@@ -288,12 +291,13 @@ export interface BrowserBridge {
    */
   readHtmlInvisible?(url: string, o: { localAddresses?: boolean; signal?: AbortSignal }): Promise<{ url: string; html: string }>;
   /**
-   * The profile's calendars (anonymous reads of their kept addresses) and its Gmail unread feeds (read with its
-   * session, on addresses fixed by the browser). Throws ProfileDenied if this profile is unknown or used by a private
-   * space. `only`: the one kind read now (the other comes back empty). Absent: no connections. Only the host's harvest
-   * of Agenda and Mails calls it, never an agent tool.
+   * The profile's calendars (anonymous reads of their kept addresses), its Gmail unread feeds and its Outlook web
+   * snapshots (read with its session, on addresses fixed by the browser). Throws ProfileDenied if this profile is unknown
+   * or used by a private space. `only`: the one kind read now (the others come back empty); `kinds`: the Outlook
+   * addresses read (both by default). Absent: no connections. Only the host's harvest of Agenda and Mails calls it, never
+   * an agent tool.
    */
-  readConnections?(profile: string, only: "calendars" | "gmail", signal?: AbortSignal): Promise<ConnectionsRead>;
+  readConnections?(profile: string, only: "calendars" | "gmail" | "outlook", signal?: AbortSignal, kinds?: OutlookKind[]): Promise<ConnectionsRead>;
   /**
    * The login profiles a read may use (none a private space uses), and each space's profile when readable (null:
    * private, or its profile is shared with a private space).

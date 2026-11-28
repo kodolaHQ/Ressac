@@ -490,3 +490,27 @@ test("CLAUDE.md imports AGENTS.md (loaded at start, not left to the agent); the 
   expect(OLD_CLAUDE_MD.has("11baa6aab5848a8fff974dabc5e78e9ccc69b8d2a53a91d23fa9a3f0ca73632b")).toBe(true); // « Lis et applique /workspace/AGENTS.md. »
   expect(OLD_CLAUDE_MD.has("4690fb441d1ffb32d9e9915a8fc65545f25de774d368c48041e86de43d7a8cab")).toBe(true); // « Read and apply /workspace/AGENTS.md. »
 });
+
+// ——— The built-in Mails left at an earlier commit ———
+
+const OLD_MAILS = join(import.meta.dirname, "../fixtures/old-mails-fr");
+
+test("a built-in Mails folder left at an earlier shipped version is brought to the current template; an edited one is left alone", async () => {
+  const c = spacePaths(await tempFolder());
+  await initSpace(c, "fr");
+  const folder = join(c.widgets, "mails");
+  await mkdir(folder, { recursive: true });
+  for (const f of await readdir(OLD_MAILS)) await writeFile(join(folder, f), await readFile(join(OLD_MAILS, f)));
+  const { created } = await initSpace(c, "fr");
+  for (const f of await readdir(join(FR, "widgets", "mails"))) expect(await readFile(join(folder, f), "utf8"), f).toBe(await readFile(join(FR, "widgets", "mails", f), "utf8"));
+  expect(created).toContain(join(folder, "display.html"));
+  expect((await initSpace(c, "fr")).created).toEqual([]);
+
+  // An edited old display keeps the whole folder as it is.
+  for (const f of await readdir(OLD_MAILS)) await writeFile(join(folder, f), await readFile(join(OLD_MAILS, f)));
+  const edited = `${await readFile(join(OLD_MAILS, "display.html"), "utf8")}\n<!-- mine -->`;
+  await writeFile(join(folder, "display.html"), edited);
+  expect((await initSpace(c, "fr")).created).toEqual([]);
+  expect(await readFile(join(folder, "display.html"), "utf8")).toBe(edited);
+  expect(await readFile(join(folder, "resume.json"), "utf8")).toBe(await readFile(join(OLD_MAILS, "resume.json"), "utf8"));
+});

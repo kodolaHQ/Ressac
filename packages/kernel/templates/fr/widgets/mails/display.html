@@ -19,8 +19,9 @@
   button.subject { all: unset; cursor: pointer; font-weight: 600; color: var(--link); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   button.subject:hover, button.subject:focus-visible { text-decoration: underline; }
   button.connect { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: transparent; color: var(--link); }
-  .notice + button.connect { margin-bottom: 6px; }
+  .notice + button.connect { margin: 2px 0 6px; }
   .from { color: var(--muted); font-size: 11px; }
+  .others { color: var(--muted); font-size: 11px; padding: 2px 0 4px; }
   .excerpt { margin: 2px 0 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { color: var(--muted); }
   .notice { color: var(--warn); font-size: 11px; padding: 2px 0 4px; }
@@ -34,8 +35,11 @@
   const T = {
     connect: "Branchez Gmail pour cet espace.",
     connectButton: "Brancher Gmail",
-    signedOut: "Reconnectez-vous à Gmail dans cet espace : ces mails datent de la dernière lecture.",
-    stale: "Gmail ne répond pas : ces mails datent de la dernière lecture.",
+    signedOut: (p) => `Reconnectez-vous à ${p} dans cet espace : ces mails datent de la dernière lecture.`,
+    stale: (p) => `${p} ne répond pas : ces mails datent de la dernière lecture.`,
+    changed: "Outlook a changé : ces mails datent de la dernière lecture.",
+    others: (n) => `+ ${n} nouveaux dans Autres`,
+    outlook: { perso: "Outlook (perso)", pro: "Outlook (pro)" },
     none: "Aucun mail non lu.",
     signIn: "Se connecter",
     unread: (n) => (n === 1 ? "1 non lu" : `${n} non lus`),
@@ -61,23 +65,34 @@
       root.append(box);
       return;
     }
-    if (data.signedOut) {
-      root.append(el("div", "notice", T.signedOut));
-      // The one address Ressac lets this widget open besides its mails (ui/home-profiles.ts).
+    // The only addresses Ressac lets this widget open besides its mails, each while its account is signed out (ui/home-profiles.ts).
+    const SIGN_IN = { gmail: "https://mail.google.com/", perso: "https://outlook.live.com/mail/", pro: "https://outlook.office.com/mail/" };
+    const signIn = (part) => {
       const b = el("button", "connect", T.signIn);
       b.type = "button";
-      b.dataset.testid = "mails-sign-in";
-      b.addEventListener("click", () => openLink("https://mail.google.com/"));
+      b.dataset.testid = part === "gmail" ? "mails-sign-in" : `mails-sign-in-${part}`;
+      b.addEventListener("click", () => openLink(SIGN_IN[part]));
       root.append(b);
+    };
+    // Gmail failed before any Gmail account was known: no heading to carry it.
+    if (data.gmailFailed) {
+      root.append(el("div", "notice", data.gmailFailed.signedOut ? T.signedOut("Gmail") : T.stale("Gmail")));
+      if (data.gmailFailed.signedOut) signIn("gmail");
     }
-    else if (data.stale) root.append(el("div", "notice", T.stale));
     const accounts = Array.isArray(data.accounts) ? data.accounts : [];
     const mails = Array.isArray(data.mails) ? data.mails : [];
-    if (!mails.length && !accounts.length) { root.append(el("div", "empty", T.none)); return; }
+    if (!mails.length && !accounts.length) { if (!data.gmailFailed) root.append(el("div", "empty", T.none)); return; }
     for (const a of accounts) {
-      root.append(el("div", "account", `${a.address || "Gmail"} · ${T.unread(Number(a.unread) || 0)}`));
+      const outlook = a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro");
+      const part = outlook ? a.kind : "gmail";
+      const provider = outlook ? "Outlook" : "Gmail";
+      root.append(el("div", "account", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(Number(a.unread) || 0)}`));
+      if (a.signedOut) { root.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
+      else if (a.changed) root.append(el("div", "notice", T.changed));
+      else if (a.stale) root.append(el("div", "notice", T.stale(provider)));
       const list = el("ul");
-      for (const x of mails.filter((x) => x.account === a.address)) {
+      // A mail's account: an Outlook kind's, or a Gmail address (Gmail's mails carry no kind).
+      for (const x of mails.filter((x) => (outlook ? x.kind === a.kind : !x.kind && x.account === a.address))) {
         const li = el("li");
         const subject = el("button", "subject", x.subject || "—");
         subject.type = "button";
@@ -88,6 +103,8 @@
         list.append(li);
       }
       root.append(list);
+      // Outlook's own « Autres » banner figure, shown as Outlook shows it (« 99+ »).
+      if (outlook && a.others != null && a.others !== "") root.append(el("div", "others", T.others(a.others)));
     }
   }
   // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.

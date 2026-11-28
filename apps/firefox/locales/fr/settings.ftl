@@ -396,7 +396,7 @@ own-check-ok = Connexion réussie avec { $model }.
 
 # Réglages › Connexions
 settings-section-connections = Connexions
-settings-connections-intro = Vos agendas et vos mails Gmail, sur l'accueil de chaque espace. Ressac les lit lui-même ; l'agent ne les voit pas.
+settings-connections-intro = Vos agendas et vos mails Gmail et Outlook, sur l'accueil de chaque espace. Ressac les lit lui-même ; l'agent ne les voit pas.
 settings-connections-calendar-add = Ajouter un agenda
 settings-connections-calendar-name = Nom (facultatif)
 settings-connections-calendar-address = Adresse iCal secrète
@@ -417,6 +417,12 @@ settings-connections-gmail-add = Ajouter mes comptes Gmail
 settings-connections-gmail-signed-out = Connectez-vous à Gmail dans l'espace { $space }, puis réessayez
 settings-connections-gmail-unreachable = Gmail ne répond pas pour l'instant, réessayez plus tard
 settings-connections-gmail-sign-in = Se connecter
+settings-connections-outlook-add = Ajouter mes comptes Outlook
+settings-connections-outlook-none = Aucun compte Outlook trouvé : connectez-vous à Outlook dans l'espace { $space }, puis réessayez
+settings-connections-outlook-perso = Outlook (perso)
+settings-connections-outlook-pro = Outlook (pro)
+settings-connections-outlook-pro-untried = Compte pro : pas encore essayé
+settings-connections-outlook-changed = Outlook a changé : ces mails datent de la dernière lecture.
 settings-connections-remove = Retirer
 settings-connections-cancel = Annuler
 settings-connections-save = Ajouter

@@ -1,0 +1,7 @@
+{
+  "name": "Mails",
+  "description": "Vos mails non lus de Gmail. Ressac lit les comptes branchés dans Réglages › Connexions.",
+  "builtin": "mails",
+  "sizes": { "min": { "w": 3, "h": 2 }, "max": { "w": 12, "h": 10 }, "default": { "w": 4, "h": 4 } },
+  "sources": { "account": [], "public": [] }
+}

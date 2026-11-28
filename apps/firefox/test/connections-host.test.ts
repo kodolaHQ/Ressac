@@ -1,5 +1,6 @@
 process.env.TZ = "Europe/Paris";
 
+import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import {
   spacePaths,
   type BrowserBridge,
   type ConnectionsRead,
+  type OutlookKind,
   type SpacePaths,
 } from "../../../packages/kernel/src/index";
 import { builtinFor, builtinShown, connectionsView, profileOf, startConnections, type AgendaEntry, type MailsEntry } from "../host/connections";
@@ -45,10 +47,11 @@ afterEach(async () => {
 
 /** A bridge that reads `reads` per profile; any other bridge method throws (no workshop, no page read). */
 function fakeBridge(reads: Record<string, Partial<ConnectionsRead>>, spaces: Record<string, string | null> = {}) {
-  const readConnections = vi.fn(async (profile: string, only: "calendars" | "gmail"): Promise<ConnectionsRead> => {
+  // Outlook: every snapshot listed, asked kinds or not (the host keeps only those it asked for).
+  const readConnections = vi.fn(async (profile: string, only: "calendars" | "gmail" | "outlook", _signal?: AbortSignal, _kinds?: OutlookKind[]): Promise<ConnectionsRead> => {
     const r = reads[profile];
     if (!r) throw new ProfileDenied(profile);
-    return { calendars: only === "calendars" ? (r.calendars ?? []) : [], gmail: only === "gmail" ? (r.gmail ?? []) : [] };
+    return { calendars: only === "calendars" ? (r.calendars ?? []) : [], gmail: only === "gmail" ? (r.gmail ?? []) : [], outlook: only === "outlook" ? (r.outlook ?? []) : [] };
   });
   const loginProfiles = vi.fn(async () => ({ readable: Object.keys(reads), spaces }));
   const bridge = new Proxy({ readConnections, loginProfiles } as unknown as Required<Pick<BrowserBridge, "readConnections" | "loginProfiles">>, {
@@ -61,9 +64,9 @@ function fakeBridge(reads: Record<string, Partial<ConnectionsRead>>, spaces: Rec
 }
 
 const say = (id: string, a?: Record<string, string>) => `${id}(${a?.host ?? ""})`;
-function harvest(reads: Record<string, Partial<ConnectionsRead>>, gmail: string[] = [], shown: (kind: string) => Promise<boolean> = async () => true) {
+function harvest(reads: Record<string, Partial<ConnectionsRead>>, gmail: string[] = [], shown: (kind: string) => Promise<boolean> = async () => true, outlook?: Record<string, OutlookKind[]>) {
   const f = fakeBridge(reads);
-  const ready = mkdir(folder, { recursive: true }).then(() => writeFile(join(folder, "state.json"), JSON.stringify({ gmail })));
+  const ready = mkdir(folder, { recursive: true }).then(() => writeFile(join(folder, "state.json"), JSON.stringify(outlook ? { gmail, outlook } : { gmail })));
   const onChange = vi.fn();
   const h = ready.then(() => startConnections({ bridge: f.bridge, folder, profiles: async () => Object.keys(reads), say, clock: () => NOW, onChange, shown }));
   return { ...f, h, onChange };
@@ -117,6 +120,13 @@ describe("built-in widgets", () => {
     expect(fixed.connections).toEqual({ agenda: { profile: "work", empty: false }, mails: { profile: "work", empty: false } });
     expect((fixed.state.widgets.find((w) => w.id === "agenda") as { data: AgendaEntry }).data.events.map((e) => e.title)).toEqual(["Point"]);
     conn.stop();
+  });
+
+  it("a Mails folder left at an earlier shipped version is still the built-in; an edited file is not", async () => {
+    await cp(join(import.meta.dirname, "../../../packages/kernel/test/fixtures/old-mails-fr"), join(c.widgets, "mails"), { recursive: true });
+    expect(await builtinFor((await homeOf()).widgets[0]!)).toBe("mails");
+    await writeFile(join(c.widgets, "mails", "resume.json"), `${await readFile(join(c.widgets, "mails", "resume.json"), "utf8")} `);
+    expect(await builtinFor((await homeOf()).widgets[0]!)).toBeNull();
   });
 
   it("the shipped templates parse, and their resume reads their example", async () => {
@@ -209,7 +219,7 @@ describe("harvest", () => {
     const conn = await h;
     await conn.started;
     const e = (await data<MailsEntry>("mails")).profiles.work!;
-    expect(e.accounts).toEqual([{ index: 0, address: "compte0@gmail.com", unread: 2 }]);
+    expect(e.accounts).toEqual([{ provider: "gmail", index: 0, address: "compte0@gmail.com", unread: 2, signedOut: false, stale: false }]);
     expect(e.unread).toBe(2);
     expect(e.mails.map((x) => x.link)).toEqual(["https://mail.google.com/mail/u/0/#inbox/18c0ffee00000001"]);
     conn.stop();
@@ -220,7 +230,7 @@ describe("harvest", () => {
     const conn = await h;
     await conn.started;
     const first = (await data<MailsEntry>("mails")).profiles.work!;
-    expect(first.accounts).toEqual([{ index: 0, address: "compte0@gmail.com", unread: 2 }]);
+    expect(first.accounts).toEqual([{ provider: "gmail", index: 0, address: "compte0@gmail.com", unread: 2, signedOut: false, stale: false }]);
     expect(first.mails[0]!.excerpt).toHaveLength(300);
     expect(first.mails[0]!.link).toBe("https://mail.google.com/mail/u/0/#inbox/18c0ffee00000001");
     expect([first.unread, first.stale, first.signedOut]).toEqual([2, false, false]);
@@ -229,7 +239,7 @@ describe("harvest", () => {
     const after = (await data<MailsEntry>("mails")).profiles.work!;
     expect(after.mails).toEqual(first.mails);
     expect([after.unread, after.stale, after.signedOut]).toEqual([2, true, true]);
-    expect((await conn.state())).toEqual([{ id: "work", gmail: [{ address: "compte0@gmail.com" }], signedOut: true }]);
+    expect((await conn.state())).toEqual([{ id: "work", gmail: [{ address: "compte0@gmail.com" }], signedOut: true, outlook: null }]);
     conn.stop();
   });
 
@@ -252,7 +262,7 @@ describe("harvest", () => {
     const conn = await h;
     await conn.started;
     expect(readConnections.mock.calls.filter((c) => c[1] === "gmail")).toEqual([]);
-    expect(await conn.state()).toEqual([{ id: "work", gmail: null, signedOut: false }]);
+    expect(await conn.state()).toEqual([{ id: "work", gmail: null, signedOut: false, outlook: null }]);
     // An index past /u/5 is never parsed (its address would go into a link).
     expect(await conn.detectGmail("work")).toEqual({ gmail: [{ address: "compte0@gmail.com" }], signedOut: false });
     expect(await conn.detectGmail("other")).toEqual({ gmail: null, signedOut: false });
@@ -361,6 +371,239 @@ describe("harvest", () => {
     expect(errors).not.toHaveBeenCalled();
     expect(onChange).toHaveBeenCalled();
     errors.mockRestore();
+    conn.stop();
+  });
+});
+
+/** An Outlook web snapshot (Task 3's fields) with one unread conversation. */
+const snap = (account: string, o: { subject?: string; date?: string; unread?: number; id?: string } = {}) => ({
+  account,
+  inboxUnread: o.unread ?? 4,
+  rowCount: 1,
+  focused: false,
+  conversations: [{ id: o.id ?? "AAQk1", subject: o.subject ?? "Réunion", from: { name: "Marc", address: "marc@example.com" }, date: o.date ?? "2026-11-28T07:30:00Z", preview: "p", unread: true }],
+});
+const stateFile = async () => JSON.parse(await readFile(join(folder, "state.json"), "utf8")) as { gmail: string[]; outlook?: Record<string, OutlookKind[]> };
+const outlookCalls = (rc: ReturnType<typeof fakeBridge>["readConnections"]) => rc.mock.calls.filter((c) => c[1] === "outlook").map((c) => c[3]);
+
+describe("Outlook", () => {
+  it("detection records perso only when pro redirects to sign-in", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", error: "signed-out" }] } };
+    const { h, readConnections } = harvest(reads);
+    const conn = await h;
+    await conn.started;
+    expect(outlookCalls(readConnections)).toEqual([]);
+    expect(await conn.detectOutlook("work")).toEqual({ outlook: [{ kind: "perso", address: "ana@outlook.fr" }] });
+    expect(outlookCalls(readConnections)).toEqual([["perso", "pro"]]);
+    expect((await stateFile()).outlook).toEqual({ work: ["perso"] });
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    // Never read on the work address: no pro account, nothing signed out.
+    expect(e.accounts).toEqual([{ provider: "outlook", kind: "perso", address: "ana@outlook.fr", unread: 4, others: null, signedOut: false, stale: false, changed: false }]);
+    expect([e.signedOut, e.stale, e.unread]).toEqual([false, false, 4]);
+    expect(e.mails.map((m) => m.link)).toEqual(["https://outlook.live.com/mail/0/inbox/id/AAQk1"]);
+    expect(await conn.state()).toEqual([{ id: "work", gmail: null, signedOut: false, outlook: [{ kind: "perso", address: "ana@outlook.fr", signedOut: false, changed: false }] }]);
+    // Nothing found: nothing recorded, no entry for that profile.
+    reads.perso = { outlook: [{ kind: "perso", error: "signed-out" }, { kind: "pro", snapshot: null }] };
+    expect(await conn.detectOutlook("perso")).toEqual({ outlook: null });
+    expect((await stateFile()).outlook).toEqual({ work: ["perso"] });
+    expect((await data("mails")).profiles.perso).toBeUndefined();
+    conn.stop();
+  });
+
+  it("periodic read never reads an unrecorded kind", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { h, readConnections } = harvest({ work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", snapshot: snap("ana@corp.fr") }] } }, [], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    await conn.refresh("work");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.waitFor(() => expect(outlookCalls(readConnections)).toHaveLength(3));
+    expect(outlookCalls(readConnections)).toEqual([["perso"], ["perso"], ["perso"]]);
+    // A pro snapshot the session gave anyway is not kept.
+    expect((await data<MailsEntry>("mails")).profiles.work!.accounts.map((a) => a.kind)).toEqual(["perso"]);
+    conn.stop();
+  });
+
+  it("Gmail and Outlook mails merge newest first, unread summed", async () => {
+    const { h } = harvest({ work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr", { date: "2026-11-28T07:30:00Z" }) }, { kind: "pro", snapshot: snap("ana@corp.fr", { date: "2026-11-28T06:00:00Z", unread: 10, subject: "Budget" }) }] } }, ["work"], undefined, { work: ["perso", "pro"] });
+    const conn = await h;
+    await conn.started;
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.unread).toBe(2 + 4 + 10);
+    expect(e.mails.map((m) => [m.account, m.subject])).toEqual([["ana@outlook.fr", "Réunion"], ["compte0@gmail.com", "Bonjour"], ["ana@corp.fr", "Budget"]]);
+    expect(e.accounts.map((a) => [a.provider, a.kind, a.address])).toEqual([["gmail", undefined, "compte0@gmail.com"], ["outlook", "perso", "ana@outlook.fr"], ["outlook", "pro", "ana@corp.fr"]]);
+    expect(e.mails.find((m) => m.subject === "Budget")!.link).toBe("https://outlook.office.com/mail/inbox/id/AAQk1");
+    conn.stop();
+  });
+
+  it("the home's mails carry each provider's unread (« 16 Gmail · 13 502 Outlook »), null without such an account, and the tile drops that figure", async () => {
+    await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
+    const { h } = harvest({ work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", snapshot: snap("ana@corp.fr", { unread: 10 }) }] }, perso: { gmail: [{ index: 0, xml: atom(1) }] } }, ["work", "perso"], undefined, { work: ["perso", "pro"] });
+    const conn = await h;
+    await conn.started;
+    const shown = async (profile: string) => (await connectionsView(await homeOf(), profile, folder)).state.widgets[0] as { data: MailsEntry };
+    expect((await shown("work")).data).toMatchObject({ unread: 16, unreadGmail: 2, unreadOutlook: 14 });
+    const gmailOnly = (await shown("perso")).data;
+    expect([gmailOnly.unreadGmail, gmailOnly.unreadOutlook]).toEqual([2, null]);
+    const resume = parseResume(await readFile(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails", "resume.json"), "utf8"));
+    if ("errors" in resume) throw new Error(resume.errors.join("; "));
+    const figures = (d: unknown) => { const r = resolveResume(resume, d, { now: NOW }); if ("errors" in r) throw new Error(r.errors.join("; ")); return r.figures.map((f) => `${f.value} ${f.label}`); };
+    expect(figures((await shown("work")).data)).toEqual(["2 Gmail", "14 Outlook"]);
+    expect(figures(gmailOnly)).toEqual(["2 Gmail"]);
+    conn.stop();
+  });
+
+  it("an Outlook snapshot of unknown shape marks that account changed and keeps its last mails", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const { h } = harvest(reads, ["work"], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    const first = (await data<MailsEntry>("mails")).profiles.work!;
+    // Loaded without Outlook's data, an unknown shape, rows with none mapped: all « Outlook a changé ».
+    for (const snapshot of [null, { foo: 1 }, { ...snap("ana@outlook.fr"), rowCount: 25, conversations: [] }]) {
+      reads.work = { ...reads.work, outlook: [{ kind: "perso", snapshot }] };
+      await conn.refresh("work");
+      const e = (await data<MailsEntry>("mails")).profiles.work!;
+      expect(e.mails).toEqual(first.mails);
+      expect(e.unread).toBe(6);
+      expect(e.accounts.find((a) => a.provider === "outlook")).toMatchObject({ address: "ana@outlook.fr", unread: 4, changed: true, stale: true, signedOut: false });
+      expect(e.accounts.find((a) => a.provider === "gmail")).toMatchObject({ stale: false, signedOut: false });
+      expect([e.stale, e.signedOut]).toEqual([true, false]);
+      expect((await conn.state())[0]!.outlook).toEqual([{ kind: "perso", address: "ana@outlook.fr", signedOut: false, changed: true }]);
+    }
+    // A good read again clears it.
+    reads.work = { ...reads.work, outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] };
+    await conn.refresh("work");
+    expect((await data<MailsEntry>("mails")).profiles.work!.accounts.find((a) => a.provider === "outlook")).toMatchObject({ changed: false, stale: false });
+    conn.stop();
+  });
+
+  it("Outlook signed out does not mark Gmail signed out", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const { h } = harvest(reads, ["work"], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    reads.work = { ...reads.work, outlook: [{ kind: "perso", error: "signed-out" }] };
+    await conn.refresh("work");
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts.map((a) => [a.provider, a.signedOut, a.stale])).toEqual([["gmail", false, false], ["outlook", true, true]]);
+    expect(e.mails).toHaveLength(2);
+    expect(await conn.state()).toEqual([{ id: "work", gmail: [{ address: "compte0@gmail.com" }], signedOut: false, outlook: [{ kind: "perso", address: "ana@outlook.fr", signedOut: true, changed: false }] }]);
+    // And the other way round.
+    reads.work = { gmail: [{ index: 0, error: "signed-out" }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] };
+    await conn.refresh("work");
+    expect((await data<MailsEntry>("mails")).profiles.work!.accounts.map((a) => [a.provider, a.signedOut])).toEqual([["gmail", true], ["outlook", false]]);
+    conn.stop();
+  });
+
+  it("old state.json and mails.json (Gmail only, no provider) still read", async () => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "state.json"), JSON.stringify({ gmail: ["work"] }));
+    const old = { accounts: [{ index: 0, address: "compte0@gmail.com", unread: 2 }], unread: 2, mails: [{ account: "compte0@gmail.com", from: "Léa", subject: "Ancien", excerpt: "", date: "2026-11-27T07:00:00Z", link: "https://mail.google.com/mail/u/0/#inbox/1" }], signedOut: false, stale: false, at: "2026-11-27T08:00:00.000Z" };
+    await writeFile(join(folder, "mails.json"), JSON.stringify({ profiles: { work: old } }));
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, error: "unreachable" }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const f = fakeBridge(reads);
+    const conn = startConnections({ bridge: f.bridge, folder, profiles: async () => ["work"], say, clock: () => NOW, onChange: vi.fn(), shown: async () => true });
+    await conn.started;
+    expect(outlookCalls(f.readConnections)).toEqual([]);
+    const kept = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(kept.mails).toEqual(old.mails);
+    expect(kept.accounts).toEqual([{ provider: "gmail", index: 0, address: "compte0@gmail.com", unread: 2, signedOut: false, stale: true }]);
+    expect(await conn.state()).toEqual([{ id: "work", gmail: [{ address: "compte0@gmail.com" }], signedOut: false, outlook: null }]);
+    await conn.detectOutlook("work");
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.mails.map((m) => m.subject)).toEqual(["Réunion", "Ancien"]);
+    expect(e.unread).toBe(6);
+    expect(await stateFile()).toEqual({ gmail: ["work"], outlook: { work: ["perso"] } });
+    conn.stop();
+  });
+
+  it("forgetOutlook drops that kind's account and mails only", async () => {
+    const { h, readConnections } = harvest({ work: { gmail: [{ index: 0, xml: atom(0) }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", snapshot: snap("ana@corp.fr", { subject: "Budget" }) }] } }, ["work"], undefined, { work: ["perso", "pro"] });
+    const conn = await h;
+    await conn.started;
+    await conn.forgetOutlook("work", "pro");
+    let e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts.map((a) => a.kind ?? a.provider)).toEqual(["gmail", "perso"]);
+    expect(e.mails.map((m) => m.subject).sort()).toEqual(["Bonjour", "Réunion"]);
+    expect(e.unread).toBe(6);
+    expect(await stateFile()).toEqual({ gmail: ["work"], outlook: { work: ["perso"] } });
+    readConnections.mockClear();
+    await conn.refresh("work");
+    expect(outlookCalls(readConnections)).toEqual([["perso"]]);
+    await conn.forgetOutlook("work", "perso");
+    e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts.map((a) => a.provider)).toEqual(["gmail"]);
+    expect((await conn.state())[0]!.outlook).toBeNull();
+    // Gmail forgotten too: nothing of the profile is left.
+    await conn.forgetGmail("work");
+    expect((await data("mails")).profiles).toEqual({});
+    conn.stop();
+  });
+
+  it("Gmail failing before any Gmail account is known keeps « Se connecter » through Outlook writes; a Gmail success or forgetGmail clears it", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, error: "signed-out" }], outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const { h } = harvest(reads, ["work"], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    await conn.refresh("work");
+    const e = (await data<MailsEntry>("mails")).profiles.work!;
+    expect(e.accounts.map((a) => a.provider)).toEqual(["outlook"]);
+    expect([e.signedOut, e.stale, e.gmailFailed]).toEqual([true, true, { signedOut: true }]);
+    expect((await conn.state())[0]).toMatchObject({ gmail: [], signedOut: true });
+    reads.work = { ...reads.work, gmail: [{ index: 0, xml: atom(0) }] };
+    await conn.refresh("work");
+    const ok = (await data<MailsEntry>("mails")).profiles.work!;
+    expect([ok.signedOut, ok.stale, ok.gmailFailed]).toEqual([false, false, undefined]);
+    reads.work = { ...reads.work, gmail: [{ index: 0, error: "signed-out" }] };
+    await conn.forgetGmail("work");
+    await conn.refresh("work");
+    const gone = (await data<MailsEntry>("mails")).profiles.work!;
+    expect([gone.signedOut, gone.gmailFailed, gone.accounts.map((a) => a.provider)]).toEqual([false, undefined, ["outlook"]]);
+    // Forgotten while failed: forgetGmail clears the flag too.
+    await setGmailFailed();
+    await conn.forgetGmail("work");
+    expect((await data<MailsEntry>("mails")).profiles.work!.gmailFailed).toBeUndefined();
+    conn.stop();
+    async function setGmailFailed() {
+      const d = await data<MailsEntry>("mails");
+      d.profiles.work!.gmailFailed = { signedOut: true };
+      await writeFile(join(folder, "mails.json"), JSON.stringify(d));
+    }
+  });
+
+  it("an old entry with no account, signed out, still shows Gmail signed out", async () => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "mails.json"), JSON.stringify({ profiles: { work: { accounts: [], unread: 0, mails: [], signedOut: true, stale: true, at: "2026-11-27T08:00:00.000Z" } } }));
+    const { h } = harvest({ work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } }, ["work"], async () => false, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    expect((await conn.state())[0]).toMatchObject({ gmail: [], signedOut: true });
+    conn.stop();
+  });
+
+  it("detection records the kind before its account is written", async () => {
+    const { h, onChange } = harvest({ work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }, { kind: "pro", error: "signed-out" }] } });
+    const conn = await h;
+    await conn.started;
+    const seen: unknown[] = [];
+    onChange.mockImplementation(() => seen.push(JSON.parse(readFileSync(join(folder, "state.json"), "utf8")).outlook));
+    await conn.detectOutlook("work");
+    expect(seen).toEqual([{ work: ["perso"] }]);
+    conn.stop();
+  });
+
+  it("a private-space profile drops the entry", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { outlook: [{ kind: "perso", snapshot: snap("ana@outlook.fr") }] } };
+    const { h } = harvest(reads, [], undefined, { work: ["perso"] });
+    const conn = await h;
+    await conn.started;
+    expect((await data("mails")).profiles.work).toBeDefined();
+    delete reads.work;
+    await conn.refresh("work");
+    expect((await data("mails")).profiles).toEqual({});
+    expect(await conn.detectOutlook("work")).toEqual({ outlook: null });
+    expect(await conn.detectOutlook("other")).toEqual({ outlook: null });
     conn.stop();
   });
 });

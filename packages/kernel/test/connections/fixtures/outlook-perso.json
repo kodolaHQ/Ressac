@@ -1,0 +1,11 @@
+{
+  "account": "ana@outlook.fr",
+  "inboxUnread": 13502,
+  "focused": true,
+  "othersNew": "12",
+  "conversations": [
+    { "id": "AAQk1", "subject": "Older unread", "from": { "name": "Bob", "address": "bob@example.com" }, "date": "2026-11-27T08:00:00Z", "preview": "Hello", "unread": true },
+    { "id": "AAQk2", "subject": "Already read", "from": { "name": "Cy", "address": "cy@example.com" }, "date": "2026-11-28T09:00:00Z", "preview": "Seen", "unread": false },
+    { "id": "AAQk3", "subject": "Newest unread", "from": { "name": "Dee", "address": "dee@example.com" }, "date": "2026-11-28T10:00:00Z", "preview": "Fresh", "unread": true }
+  ]
+}

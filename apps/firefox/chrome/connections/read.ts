@@ -1,6 +1,6 @@
-// What Agenda and Mails show for a login profile: the raw calendar texts and Gmail feeds, parsed by the kernel.
+// What Agenda and Mails show for a login profile: the raw calendar texts, Gmail feeds and Outlook snapshots, parsed by the kernel.
 import { readableProfiles } from "../../core/agent/invisible-read";
-import { ProfileDenied, type ConnectionsRead } from "../shims/kernel";
+import { ProfileDenied, type ConnectionsRead, type OutlookKind } from "../shims/kernel";
 import type { BrowserState } from "../../shared/model";
 import type { Calendars } from "./store";
 
@@ -11,6 +11,44 @@ const feed = (i: number) => `https://${GMAIL}/mail/u/${i}/feed/atom`;
 
 /** chrome/agent/invisible.ts's readRaw, on the store. */
 export type ReadRaw = (url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal) => Promise<{ url: string; text: string }>;
+
+/** chrome/agent/invisible.ts's readOutlook, on the store. */
+export type ReadOutlook = (url: string, o: { profile: string; domains: string[] }, signal?: AbortSignal) => Promise<{ url: string; snapshot: unknown }>;
+
+/** Fixed here too: the only Outlook addresses read with the user's session, and the one domain each may load. */
+const OUTLOOK: Record<OutlookKind, { url: string; domain: string }> = {
+  perso: { url: "https://outlook.live.com/mail/0/", domain: "outlook.live.com" },
+  pro: { url: "https://outlook.office.com/mail/", domain: "outlook.office.com" },
+};
+
+/** Each asked kind at its fixed address: a page that left it (login.live.com, login.microsoftonline.com) is signed out. */
+async function readOutlookKinds(profile: string, kinds: OutlookKind[], readOutlook: ReadOutlook, signal?: AbortSignal): Promise<ConnectionsRead["outlook"]> {
+  const out: ConnectionsRead["outlook"] = [];
+  for (const kind of kinds) {
+    const { url, domain } = OUTLOOK[kind];
+    let page: { url: string; snapshot: unknown };
+    try {
+      page = await readOutlook(url, { profile, domains: [domain] }, signal);
+    } catch (e) {
+      if (e instanceof ProfileDenied || signal?.aborted) throw e;
+      out.push({ kind, error: "unreachable" });
+      continue;
+    }
+    // null: loaded without Outlook's data (the host's « Outlook a changé »). undefined: readOutlook stopped a navigation
+    // off the address: to another host (the sign-in page) it is signed out, on Outlook's own host the page changed.
+    if (page.snapshot !== undefined) out.push({ kind, snapshot: page.snapshot });
+    else out.push(hostOf(page.url) === domain ? { kind, snapshot: null } : { kind, error: "signed-out" });
+  }
+  return out;
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
 
 const landed = (url: string, i: number) => {
   try {
@@ -50,18 +88,21 @@ async function readGmail(profile: string, readRaw: ReadRaw, signal?: AbortSignal
 export async function readConnections(
   store: { state: Pick<BrowserState, "profiles" | "spaces"> },
   profile: string,
-  only: "calendars" | "gmail",
-  d: { readRaw: ReadRaw; calendars: Pick<Calendars, "readCalendars"> },
+  only: "calendars" | "gmail" | "outlook",
+  d: { readRaw: ReadRaw; readOutlook: ReadOutlook; calendars: Pick<Calendars, "readCalendars"> },
   signal?: AbortSignal,
+  /** The Outlook addresses to read; both by default (detection). */
+  kinds: OutlookKind[] = ["perso", "pro"],
 ): Promise<ConnectionsRead> {
   const check = () => {
     if (!readableProfiles(store.state).includes(profile)) throw new ProfileDenied(profile);
   };
   check();
-  // One kind at a time: Gmail is read with the session only for a profile whose Gmail is connected.
+  // One kind at a time: Gmail and Outlook are read with the session only for a profile whose mails are connected.
   const calendars = only === "calendars" ? await d.calendars.readCalendars(profile) : [];
   const gmail = only === "gmail" ? await readGmail(profile, d.readRaw, signal) : [];
+  const outlook = only === "outlook" ? await readOutlookKinds(profile, kinds, d.readOutlook, signal) : [];
   // The profile went to a private space during the read: nothing leaves.
   check();
-  return { calendars, gmail };
+  return { calendars, gmail, outlook };
 }

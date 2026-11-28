@@ -396,7 +396,7 @@ own-check-ok = Connected to { $model }.
 
 # Settings › Connections
 settings-section-connections = Connections
-settings-connections-intro = Your calendars and Gmail, on each space's home. Ressac reads them itself; the agent does not see them.
+settings-connections-intro = Your calendars, Gmail and Outlook, on each space's home. Ressac reads them itself; the agent does not see them.
 settings-connections-calendar-add = Add a calendar
 settings-connections-calendar-name = Name (optional)
 settings-connections-calendar-address = Secret iCal address
@@ -417,6 +417,12 @@ settings-connections-gmail-add = Add my Gmail accounts
 settings-connections-gmail-signed-out = Sign in to Gmail in the { $space } space, then try again
 settings-connections-gmail-unreachable = Gmail is not answering right now, try again later
 settings-connections-gmail-sign-in = Sign in
+settings-connections-outlook-add = Add my Outlook accounts
+settings-connections-outlook-none = No Outlook account found: sign in to Outlook in the { $space } space, then try again
+settings-connections-outlook-perso = Outlook (personal)
+settings-connections-outlook-pro = Outlook (work)
+settings-connections-outlook-pro-untried = Work account: not tried yet
+settings-connections-outlook-changed = Outlook has changed: these emails are from the last read.
 settings-connections-remove = Remove
 settings-connections-cancel = Cancel
 settings-connections-save = Add

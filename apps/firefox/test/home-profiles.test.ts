@@ -90,3 +90,22 @@ test("userLinks: only the links of the host-filled Agenda and Mails, never anoth
   ] as unknown as ShownWidget[];
   expect([...userLinks(widgets)].sort()).toEqual(["https://calendar.google.com/e", "https://mail.google.com/mail/u/0/#inbox/a", "https://meet.google.com/x"]);
 });
+
+test("Outlook mail links open as the user's; an Outlook sign-in link only while that account is signed out; any other outlook.live.com URL is refused", () => {
+  const mails = (accounts: unknown[], extra: Record<string, unknown> = {}) =>
+    [{ id: "mails", data: { accounts, mails: [{ kind: "perso", link: "https://outlook.live.com/mail/0/inbox/id/AQ%3D%3D" }], ...extra }, connections: { profile: "p", empty: false } }] as unknown as ShownWidget[];
+  const perso = { provider: "outlook", kind: "perso", address: "a@outlook.fr", signedOut: false };
+  const signedIn = userLinks(mails([perso]));
+  expect([...signedIn]).toEqual(["https://outlook.live.com/mail/0/inbox/id/AQ%3D%3D"]);
+  expect(signedIn.has("https://outlook.live.com/mail/")).toBe(false);
+  expect(signedIn.has("https://outlook.live.com/mail/0/options")).toBe(false);
+  // Signed out: its own sign-in, never the other kind's nor Gmail's (the top-level signedOut is any account's).
+  const out = userLinks(mails([{ ...perso, signedOut: true }], { signedOut: true }));
+  expect(out.has("https://outlook.live.com/mail/")).toBe(true);
+  expect(out.has("https://outlook.office.com/mail/")).toBe(false);
+  expect(out.has("https://mail.google.com/")).toBe(false);
+  expect(userLinks(mails([{ provider: "outlook", kind: "pro", address: "", signedOut: true }])).has("https://outlook.office.com/mail/")).toBe(true);
+  // Gmail's sign-in: a signed-out Gmail account, or a Gmail read that failed signed out before any account.
+  expect(userLinks(mails([{ provider: "gmail", index: 0, address: "g@gmail.com", signedOut: true }])).has("https://mail.google.com/")).toBe(true);
+  expect(userLinks(mails([], { gmailFailed: { signedOut: true } })).has("https://mail.google.com/")).toBe(true);
+});

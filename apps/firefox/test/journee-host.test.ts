@@ -131,12 +131,15 @@ describe("the « Votre journée » tile", () => {
     expect(LINKED_BUILTINS.has("mails") && LINKED_BUILTINS.has("agenda") && LINKED_BUILTINS.has("journee")).toBe(true);
   });
 
-  it("Gmail's sign-in opens from Mails only while its data says signed out", () => {
+  it("Gmail's sign-in opens from Mails only while its data says Gmail is signed out", () => {
     const [agenda, mails] = show([widget({ id: "agenda" }), widget({ id: "mails" })]).map((w) => ({ ...w, connections: { profile: "work", empty: false } })) as ShownWidget[];
     const of = (w: ShownWidget, data: unknown) => tileLinks([{ ...w, data } as ShownWidget]).get(w.id)!;
-    expect([...of(mails!, { signedOut: true, mails: [] })]).toEqual([GMAIL_SIGN_IN]);
-    expect(of(mails!, { signedOut: false, mails: [] }).has(GMAIL_SIGN_IN)).toBe(false);
-    expect(of(agenda!, { signedOut: true, events: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect([...of(mails!, { accounts: [], gmailFailed: { signedOut: true }, mails: [] })]).toEqual([GMAIL_SIGN_IN]);
+    expect([...of(mails!, { accounts: [{ provider: "gmail", address: "a@gmail.com", signedOut: true }], mails: [] })]).toEqual([GMAIL_SIGN_IN]);
+    // The top-level signedOut is any account's: alone, or from an Outlook account, it is not Gmail's.
+    expect(of(mails!, { signedOut: true, mails: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(mails!, { signedOut: true, accounts: [{ provider: "outlook", kind: "perso", address: "", signedOut: true }], mails: [] }).has(GMAIL_SIGN_IN)).toBe(false);
+    expect(of(agenda!, { accounts: [{ provider: "gmail", signedOut: true }], gmailFailed: { signedOut: true }, events: [] }).has(GMAIL_SIGN_IN)).toBe(false);
     expect(of(mails!, { signedOut: true }).has("https://mail.google.com/mail/u/0/")).toBe(false);
   });
 });

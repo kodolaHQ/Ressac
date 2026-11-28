@@ -353,12 +353,16 @@ export class FakeBridge implements BrowserBridge {
     }
     const connections = o.connections;
     if (connections)
-      this.readConnections = async (profile, only) => {
+      this.readConnections = async (profile, only, _signal, kinds = ["perso", "pro"]) => {
         this.note("readConnections", profile);
         const r = connections[profile];
         if (!r) throw new ProfileDenied(profile);
         const c = structuredClone(r);
-        return only === "calendars" ? { ...c, gmail: [] } : { ...c, calendars: [] };
+        return {
+          calendars: only === "calendars" ? c.calendars : [],
+          gmail: only === "gmail" ? c.gmail : [],
+          outlook: only === "outlook" ? (c.outlook ?? []).filter((o) => kinds.includes(o.kind)) : [],
+        };
       };
     const searching = o.search;
     for (const u of searching?.failing ?? []) this.failing.add(u);

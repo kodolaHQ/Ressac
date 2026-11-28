@@ -8,6 +8,7 @@ import {
   ordinaryFile,
   parseGmailAtom,
   parseIcal,
+  parseOutlook,
   queued,
   readOneWidget,
   shippedWidgetFile,
@@ -19,6 +20,8 @@ import {
   type GmailAccount,
   type GmailMail,
   type HomeState,
+  type OutlookAccount,
+  type OutlookKind,
   type SpacePaths,
   type WidgetRead,
 } from "../../../packages/kernel/src/index.ts";
@@ -42,17 +45,83 @@ export type ConnectionKind = "agenda" | "mails";
 export const CONNECTION_KINDS: readonly ConnectionKind[] = ["agenda", "mails"];
 
 export type AgendaEntry = { events: CalendarEvent[]; errors: Array<{ calendar: string; message: string }>; at: string };
+/** One account's own states: a failed read keeps its last mails (`stale`); `changed`: Outlook's page no longer reads. */
+export type MailsAccount = {
+  provider: "gmail" | "outlook";
+  /** Gmail's /u/N. */
+  index?: number;
+  kind?: OutlookKind;
+  address: string;
+  unread: number;
+  /** Outlook's « Autres » banner figure (« 12 », « 99+ »). */
+  others?: string | null;
+  signedOut: boolean;
+  stale: boolean;
+  changed?: boolean;
+};
+/** `kind`: an Outlook account's mail (none: Gmail's). */
+export type MailsItem = GmailMail & { account: string; kind?: OutlookKind };
 export type MailsEntry = {
-  accounts: Array<Omit<GmailAccount, "mails">>;
+  accounts: MailsAccount[];
   /** Every account's unread count, summed (« N mails non lus »). */
   unread: number;
   /** Each account's last 20, newest first. */
-  mails: Array<GmailMail & { account: string }>;
+  mails: MailsItem[];
+  /** Some account is signed out. */
   signedOut: boolean;
-  /** The last read failed: these are the previous read's. */
+  /** Some account's last read failed: its mails are the previous read's. */
   stale: boolean;
+  /** Gmail's last read failed with no Gmail account known yet (no account to carry it). */
+  gmailFailed?: { signedOut: boolean };
   at: string;
+  /** Added for the home only (connectionsView): each provider's unread, null without such an account (the tile drops it). */
+  unreadGmail?: number | null;
+  unreadOutlook?: number | null;
 };
+const OUTLOOK_KINDS: readonly OutlookKind[] = ["perso", "pro"];
+/** An account's or a mail's part of the entry: Gmail, or one Outlook kind. */
+type Part = "gmail" | OutlookKind;
+const partOf = (a: { provider?: string; kind?: OutlookKind }): Part => (a.provider === "outlook" && a.kind ? a.kind : "gmail");
+const mailPart = (m: { kind?: OutlookKind }): Part => m.kind ?? "gmail";
+
+/** An entry as written by any version: accounts without `provider` are Gmail's, with the entry's states. */
+function normalized(e: MailsEntry | undefined): MailsEntry | undefined {
+  if (!e) return undefined;
+  const accounts = (Array.isArray(e.accounts) ? e.accounts : []).map((a) => (a.provider ? a : { ...a, provider: "gmail" as const, signedOut: !!e.signedOut, stale: !!e.stale }));
+  // The Gmail-only version kept a signed-out Gmail with no account as `signedOut` alone.
+  const gmailFailed = e.gmailFailed ?? (!accounts.length && e.signedOut ? { signedOut: true } : undefined);
+  return { ...e, accounts, mails: Array.isArray(e.mails) ? e.mails : [], ...(gmailFailed ? { gmailFailed } : {}) };
+}
+
+/** The entry as the home reads it: any version's, with « Votre journée »'s « 16 Gmail · 13 502 Outlook » sums. */
+function forHome(e: MailsEntry): MailsEntry {
+  const n = normalized(e)!;
+  const sum = (p: MailsAccount["provider"]) => {
+    const a = n.accounts.filter((x) => x.provider === p);
+    return a.length ? a.reduce((t, x) => t + x.unread, 0) : null;
+  };
+  return { ...n, unreadGmail: sum("gmail"), unreadOutlook: sum("outlook") };
+}
+
+/** `last` with `part`'s accounts and mails replaced; null when the profile has nothing left. */
+function withPart(last: MailsEntry | undefined, part: Part, accounts: MailsAccount[], mails: MailsItem[], at: string, gmailFailed?: { signedOut: boolean }): MailsEntry | null {
+  const others = last?.accounts.filter((a) => partOf(a) !== part) ?? [];
+  const order = (a: MailsAccount) => ["gmail", ...OUTLOOK_KINDS].indexOf(partOf(a));
+  const all = [...others, ...accounts].sort((a, b) => order(a) - order(b));
+  const failed = part === "gmail" ? gmailFailed : last?.gmailFailed;
+  if (!all.length && !failed) return null;
+  const time = (m: { date: string }) => Date.parse(m.date) || 0;
+  const list = [...(last?.mails.filter((m) => mailPart(m) !== part) ?? []), ...mails].sort((a, b) => time(b) - time(a));
+  return {
+    accounts: all,
+    unread: all.reduce((n, a) => n + a.unread, 0),
+    mails: list,
+    signedOut: !!failed?.signedOut || all.some((a) => a.signedOut),
+    stale: !!failed || all.some((a) => a.stale),
+    ...(failed ? { gmailFailed: failed } : {}),
+    at,
+  };
+}
 type ConnectionsData<E> = { profiles: Record<string, E> };
 type Bridge = Required<Pick<BrowserBridge, "readConnections" | "loginProfiles">>;
 
@@ -143,17 +212,24 @@ export async function connectionsView(
       const profiles = ((await readConnectionData(folder, kind)) as ConnectionsData<unknown> | null)?.profiles;
       const data = profile !== null && profiles && typeof profiles === "object" && Object.hasOwn(profiles, profile) ? profiles[profile] : null;
       connections[w.id] = { profile, empty: data === null };
-      return { ...w, data, example: null };
+      return { ...w, data: kind === "mails" && data && typeof data === "object" ? forHome(data as MailsEntry) : data, example: null };
     }),
   );
   return { state: { widgets }, connections };
 }
 
-export type ConnectionsState = Array<{ id: string; gmail: Array<{ address: string }> | null; signedOut: boolean }>;
+export type ConnectionsState = Array<{
+  id: string;
+  gmail: Array<{ address: string }> | null;
+  /** Gmail's. */
+  signedOut: boolean;
+  /** The recorded Outlook kinds' accounts (null: none recorded). */
+  outlook: Array<{ kind: OutlookKind; address: string; signedOut: boolean; changed: boolean }> | null;
+}>;
 
 export function startConnections(o: {
   bridge: Bridge;
-  /** `<dataDir>/connections`: each kind's data and the « Gmail connected » profiles (`state.json`), outside /workspace. */
+  /** `<dataDir>/connections`: each kind's data and the connected Gmail and Outlook kinds per profile (`state.json`), outside /workspace. */
   folder: string;
   /** The readable login profiles (none a private space uses). */
   profiles: () => Promise<string[]>;
@@ -183,20 +259,49 @@ export function startConnections(o: {
   };
 
   const stateFile = join(o.folder, "state.json");
-  const gmailProfiles = async (): Promise<Set<string>> => {
+  /** `state.json`; a file from the Gmail-only version has no `outlook`: none connected. */
+  const readState = async (): Promise<{ gmail: Set<string>; outlook: Record<string, OutlookKind[]> }> => {
     try {
-      const j = JSON.parse(await readFile(stateFile, "utf8")) as { gmail?: unknown };
-      return new Set(Array.isArray(j.gmail) ? j.gmail.filter((x): x is string => typeof x === "string") : []);
+      const j = JSON.parse(await readFile(stateFile, "utf8")) as { gmail?: unknown; outlook?: unknown };
+      const outlook: Record<string, OutlookKind[]> = {};
+      if (j.outlook && typeof j.outlook === "object")
+        for (const [id, kinds] of Object.entries(j.outlook)) {
+          const k = Array.isArray(kinds) ? OUTLOOK_KINDS.filter((x) => kinds.includes(x)) : [];
+          if (k.length) outlook[id] = k;
+        }
+      return { gmail: new Set(Array.isArray(j.gmail) ? j.gmail.filter((x): x is string => typeof x === "string") : []), outlook };
     } catch {
-      return new Set();
+      return { gmail: new Set(), outlook: {} };
     }
   };
-  const setGmail = (profile: string, on: boolean) =>
+  const gmailProfiles = async () => (await readState()).gmail;
+  const outlookKinds = async (profile: string) => {
+    const r = (await readState()).outlook;
+    return Object.hasOwn(r, profile) ? r[profile]! : [];
+  };
+  const setState = (f: (s: { gmail: Set<string>; outlook: Record<string, OutlookKind[]> }) => void) =>
     queued(stateFile, async () => {
-      const s = await gmailProfiles();
-      if (on) s.add(profile);
-      else s.delete(profile);
-      await writeAtomic(stateFile, JSON.stringify({ gmail: [...s] }));
+      const s = await readState();
+      f(s);
+      await writeAtomic(stateFile, JSON.stringify({ gmail: [...s.gmail], outlook: s.outlook }));
+    });
+  const setGmail = (profile: string, on: boolean) => setState((s) => void (on ? s.gmail.add(profile) : s.gmail.delete(profile)));
+  const setOutlook = (profile: string, kinds: OutlookKind[]) =>
+    setState((s) => {
+      const k = OUTLOOK_KINDS.filter((x) => kinds.includes(x));
+      if (k.length) s.outlook[profile] = k;
+      else delete s.outlook[profile];
+    });
+  /** Writes `profile`'s entry from its last one (null: nothing written); no entry left: it goes. */
+  const changeEntry = (profile: string, f: (last: MailsEntry | undefined) => Promise<MailsEntry | null | undefined> | MailsEntry | null | undefined) =>
+    change<MailsEntry>("mails", async (p) => {
+      const last = normalized(Object.hasOwn(p, profile) ? p[profile] : undefined);
+      const next = await f(last);
+      if (next === undefined) return null;
+      if (next) return { ...p, [profile]: next };
+      if (!last) return null;
+      delete p[profile];
+      return p;
     });
 
   async function agenda(profile: string): Promise<void> {
@@ -231,7 +336,7 @@ export function startConnections(o: {
   }
 
   /** Reads `profile`'s Gmail; `detect`: even when not connected yet (« Ajouter mes comptes Gmail »). */
-  async function mails(profile: string, detect = false): Promise<{ fresh: GmailAccount[]; signedOut: boolean } | null> {
+  async function gmail(profile: string, detect = false): Promise<{ fresh: GmailAccount[]; signedOut: boolean } | null> {
     if (!detect && !(await gmailProfiles()).has(profile)) return null;
     let r;
     try {
@@ -260,32 +365,78 @@ export function startConnections(o: {
     fresh.sort((a, b) => a.index - b.index);
     fresh.splice(0, fresh.length, ...fresh.filter((a, i) => fresh.findIndex((b) => b.address === a.address) === i));
     const now = clock().toISOString();
-    await change<MailsEntry>("mails", async (p) => {
+    const stale = signedOut || failed;
+    await changeEntry(profile, async (last) => {
       // Forgotten meanwhile: nothing comes back.
-      if (!detect && !(await gmailProfiles()).has(profile)) return null;
-      const last = Object.hasOwn(p, profile) ? p[profile] : undefined;
-      if (signedOut || failed) {
+      if (!detect && !(await gmailProfiles()).has(profile)) return undefined;
+      const kept = last?.accounts.filter((a) => partOf(a) === "gmail") ?? [];
+      if (stale) {
         // Never an empty « 0 non lus » after a failure: the last mails stay, marked stale.
-        if (last) return { ...p, [profile]: { ...last, signedOut, stale: true } };
-        if (detect && !fresh.length) return null;
-      }
+        if (kept.length) return withPart(last, "gmail", kept.map((a) => ({ ...a, signedOut, stale: true })), last!.mails.filter((m) => mailPart(m) === "gmail"), now);
+        if (detect && !fresh.length) return undefined;
+        if (!fresh.length) return withPart(last, "gmail", [], [], now, { signedOut });
+      } else if (detect && !fresh.length) return undefined;
       const list = fresh.flatMap((a) =>
         a.mails.slice(0, MAILS_PER_ACCOUNT).map((m) => ({ account: a.address, from: cap(m.from, 100), subject: cap(m.subject, 200), excerpt: cap(m.excerpt, 300), date: m.date, link: m.link })),
       );
-      const time = (m: { date: string }) => Date.parse(m.date) || 0;
-      list.sort((a, b) => time(b) - time(a));
-      const entry: MailsEntry = {
-        accounts: fresh.map(({ mails: _, ...a }) => a),
-        unread: fresh.reduce((n, a) => n + a.unread, 0),
-        mails: list,
-        signedOut,
-        stale: signedOut || failed,
-        at: now,
-      };
-      return { ...p, [profile]: entry };
+      return withPart(last, "gmail", fresh.map(({ mails: _, ...a }) => ({ provider: "gmail" as const, ...a, signedOut, stale })), list, now);
     });
     return { fresh, signedOut };
   }
+
+  /**
+   * Reads `profile`'s recorded Outlook kinds only; `detect`: both, and records those with data. Each account keeps its own
+   * states: a failure keeps its last mails (`stale`), an unreadable page marks it `changed`. Returns the accounts read.
+   */
+  async function outlook(profile: string, detect = false): Promise<OutlookAccount[] | null> {
+    const kinds = detect ? [...OUTLOOK_KINDS] : await outlookKinds(profile);
+    if (!kinds.length) return null;
+    let r;
+    try {
+      r = await o.bridge.readConnections(profile, "outlook", undefined, kinds);
+    } catch (e) {
+      if (e instanceof ProfileDenied) {
+        await change("mails", drop(profile));
+        return null;
+      }
+      throw e;
+    }
+    type Read = OutlookAccount | "signed-out" | "unreachable" | "changed";
+    const reads = new Map<OutlookKind, Read>(kinds.map((k) => [k, "unreachable"]));
+    for (const x of r.outlook) {
+      // Only the kinds asked for: never an account the user did not connect.
+      if (!reads.has(x.kind)) continue;
+      if (x.error) reads.set(x.kind, x.error === "signed-out" ? "signed-out" : "unreachable");
+      else if (x.snapshot !== undefined) reads.set(x.kind, parseOutlook(x.snapshot, x.kind) ?? "changed");
+    }
+    const fresh = [...reads.values()].filter((v): v is OutlookAccount => typeof v === "object");
+    // Recorded before its account is written: a crash between never leaves an account that forgetOutlook cannot reach.
+    if (detect && fresh.length) await setOutlook(profile, [...(await outlookKinds(profile)), ...fresh.map((a) => a.kind)]);
+    const now = clock().toISOString();
+    await changeEntry(profile, async (last) => {
+      const recorded = await outlookKinds(profile);
+      let entry = last;
+      let wrote = false;
+      for (const [kind, v] of reads) {
+        // Forgotten meanwhile, or found nothing at detection (a personal-only user is never signed out at work).
+        if (!recorded.includes(kind) && !(detect && typeof v === "object")) continue;
+        const keptMails = entry?.mails.filter((m) => mailPart(m) === kind) ?? [];
+        const kept = entry?.accounts.find((a) => partOf(a) === kind);
+        const account: MailsAccount =
+          typeof v === "object"
+            ? { provider: "outlook", kind, address: v.address, unread: v.unread, others: v.others, signedOut: false, stale: false, changed: false }
+            : { ...(kept ?? { provider: "outlook", kind, address: "", unread: 0, others: null }), signedOut: v === "signed-out", stale: true, changed: v === "changed" };
+        const mails = typeof v === "object" ? v.mails.map((m) => ({ ...m, account: v.address, kind })) : keptMails;
+        entry = withPart(entry, kind, [account], mails, now) ?? undefined;
+        wrote = true;
+      }
+      return wrote ? entry : undefined;
+    });
+    return fresh;
+  }
+
+  /** Every connected provider of `profile`, each written on its own. */
+  const mails = (profile: string) => Promise.all([gmail(profile), outlook(profile)]).then(() => {});
 
   const logged = (what: string) => (e: unknown) => console.error(`[ressac] ${what} not harvested:`, (e as Error).name);
   const running = new Map<ConnectionKind, Promise<void>>();
@@ -301,7 +452,7 @@ export function startConnections(o: {
           return gone.length ? p : null;
         });
         if (!(await o.shown(kind))) return;
-        await Promise.all(profiles.map((id) => (kind === "agenda" ? agenda(id) : mails(id).then(() => {})).catch(logged(kind))));
+        await Promise.all(profiles.map((id) => (kind === "agenda" ? agenda(id) : mails(id)).catch(logged(kind))));
       })()
         .catch(logged(kind))
         .finally(() => running.delete(kind));
@@ -328,27 +479,51 @@ export function startConnections(o: {
         ...(withMails ? [mails(profile).catch(logged("mails"))] : []),
       ]);
     },
-    /** Per readable profile, its Gmail accounts (null: not connected) from the mails data: addresses only. */
+    /** Per readable profile, its Gmail accounts and recorded Outlook kinds (null: not connected) from the mails data: addresses only. */
     async state(): Promise<ConnectionsState> {
-      const [profiles, connected, data] = await Promise.all([o.profiles(), gmailProfiles(), readConnectionData(o.folder, "mails")]);
+      const [profiles, connected, data] = await Promise.all([o.profiles(), readState(), readConnectionData(o.folder, "mails")]);
       const entries = (data as ConnectionsData<MailsEntry> | null)?.profiles ?? {};
       return profiles.map((id) => {
-        const e = Object.hasOwn(entries, id) ? entries[id] : undefined;
-        return { id, gmail: connected.has(id) ? (e?.accounts ?? []).map((a) => ({ address: a.address })) : null, signedOut: e?.signedOut ?? false };
+        const e = normalized(Object.hasOwn(entries, id) ? entries[id] : undefined);
+        const gmails = e?.accounts.filter((a) => partOf(a) === "gmail") ?? [];
+        const kinds = Object.hasOwn(connected.outlook, id) ? connected.outlook[id]! : [];
+        return {
+          id,
+          gmail: connected.gmail.has(id) ? gmails.map((a) => ({ address: a.address })) : null,
+          signedOut: !!e?.gmailFailed?.signedOut || gmails.some((a) => a.signedOut),
+          outlook: kinds.length
+            ? kinds.map((kind) => {
+                const a = e?.accounts.find((x) => partOf(x) === kind);
+                return { kind, address: a?.address ?? "", signedOut: a?.signedOut ?? false, changed: a?.changed ?? false };
+              })
+            : null,
+        };
       });
     },
     /** « Ajouter mes comptes Gmail »: reads now; one account or more connects the profile's Gmail. */
     async detectGmail(profile: string): Promise<{ gmail: Array<{ address: string }> | null; signedOut: boolean }> {
       if (!(await o.profiles()).includes(profile)) return { gmail: null, signedOut: false };
-      const r = await mails(profile, true);
+      const r = await gmail(profile, true);
       if (!r?.fresh.length) return { gmail: null, signedOut: r?.signedOut ?? false };
       await setGmail(profile, true);
       return { gmail: r.fresh.map((a) => ({ address: a.address })), signedOut: r.signedOut };
     },
-    /** « Retirer » Gmail: no more reads of its session, its mails erased. */
+    /** « Retirer » Gmail: no more reads of its session, its mails erased (Outlook's stay). */
     async forgetGmail(profile: string): Promise<void> {
       await setGmail(profile, false);
-      await change("mails", drop(profile));
+      await changeEntry(profile, (last) => (last ? withPart(last, "gmail", [], [], clock().toISOString()) : undefined));
+    },
+    /** « Ajouter mes comptes Outlook »: reads both kinds now; each with data is recorded (null: none found). */
+    async detectOutlook(profile: string): Promise<{ outlook: Array<{ kind: OutlookKind; address: string }> | null }> {
+      if (!(await o.profiles()).includes(profile)) return { outlook: null };
+      const found = await outlook(profile, true);
+      if (!found?.length) return { outlook: null };
+      return { outlook: found.map((a) => ({ kind: a.kind, address: a.address })) };
+    },
+    /** « Retirer » one Outlook account: that kind no longer read, its account and mails erased (the others stay). */
+    async forgetOutlook(profile: string, kind: OutlookKind): Promise<void> {
+      await setOutlook(profile, (await outlookKinds(profile)).filter((k) => k !== kind));
+      await changeEntry(profile, (last) => (last ? withPart(last, kind, [], [], clock().toISOString()) : undefined));
     },
     /** The first harvest, done (tests). */
     started,

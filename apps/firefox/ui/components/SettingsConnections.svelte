@@ -3,27 +3,29 @@
   import type { CalendarShown } from "../../shared/api";
   import { api, appState, currentWindow } from "../state.svelte";
   import { t } from "../i18n.svelte";
-  import { profileLabel, readableProfiles } from "../home-profiles";
+  import { GMAIL_SIGN_IN, profileLabel, readableProfiles } from "../home-profiles";
+  import { OUTLOOK_SIGN_IN, type OutlookKind } from "../../../../packages/kernel/src/connections/outlook";
   import Icon from "./Icon.svelte";
 
   // Styles of groups, rows and buttons come from Settings.svelte. A calendar's address goes from its field to the chrome
   // and is never read back: the page lists names and hosts only (chrome/connections/store.ts).
   const c = api.settings.connections!;
-  type Gmail = { gmail: Array<{ address: string }> | null; signedOut: boolean };
+  type Outlook = Array<{ kind: OutlookKind; address: string; signedOut: boolean; changed: boolean }> | null;
+  type Gmail = { gmail: Array<{ address: string }> | null; signedOut: boolean; outlook: Outlook };
 
   let calendars = $state<CalendarShown[]>([]);
   let gmail = $state<Record<string, Gmail>>({});
   /** The built-in widgets on the home: « Afficher sur l'accueil » is offered for the others. */
   let onHome = $state<Set<string> | null>(null);
   let adding = $state<{ profile: string; name: string; url: string; help: boolean; error: string | null } | null>(null);
-  /** A profile's last result line: `alert` for a refusal. */
-  let notice = $state<{ profile: string; text: string; alert: boolean; signIn?: boolean } | null>(null);
+  /** A profile's last result line: `alert` for a refusal; `signIn`: the sign-in it offers. */
+  let notice = $state<{ profile: string; text: string; alert: boolean; signIn?: string } | null>(null);
   let busy = $state(false);
 
   async function load() {
     const [list, state] = await Promise.all([c.calendars(), c.state()]);
     calendars = list;
-    gmail = Object.fromEntries(state.map((s) => [s.id, { gmail: s.gmail, signedOut: s.signedOut }]));
+    gmail = Object.fromEntries(state.map((s) => [s.id, { gmail: s.gmail, signedOut: s.signedOut, outlook: s.outlook }]));
   }
   const loadHome = () =>
     api.home.read().then(
@@ -90,9 +92,23 @@
       notice = null;
       const r = await c.detectGmail(profile);
       // Gmail not answering is not a sign-out: the accounts shown stay, with a neutral line.
-      if (r.gmail || r.signedOut) gmail = { ...gmail, [profile]: r };
+      if (r.gmail || r.signedOut) gmail = { ...gmail, [profile]: { ...r, outlook: gmail[profile]?.outlook ?? null } };
       if (!r.gmail)
-        notice = { profile, text: r.signedOut ? t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }) : t("settings-connections-gmail-unreachable"), alert: r.signedOut, signIn: r.signedOut };
+        notice = { profile, text: r.signedOut ? t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }) : t("settings-connections-gmail-unreachable"), alert: r.signedOut, signIn: r.signedOut ? GMAIL_SIGN_IN : undefined };
+    });
+  const detectOutlook = (profile: string) =>
+    act(async () => {
+      notice = null;
+      const r = await c.detectOutlook(profile);
+      await load();
+      // Signed out and not answering read the same here: the personal sign-in is offered.
+      if (!r.outlook) notice = { profile, text: t("settings-connections-outlook-none", { space: spaceOf(profile) }), alert: false, signIn: OUTLOOK_SIGN_IN.perso };
+    });
+  const forgetOutlook = (profile: string, kind: OutlookKind) =>
+    act(async () => {
+      notice = null;
+      await c.forgetOutlook(profile, kind);
+      await load();
     });
   const forget = (profile: string) =>
     act(async () => {
@@ -101,12 +117,12 @@
       await load();
     });
   const show = (kind: "agenda" | "mails") => act(() => c.showOnHome(kind));
-  /** A space that shows this profile, never a private one: Gmail's sign-in opens there, in its session. */
+  /** A space that shows this profile, never a private one: a sign-in opens there, in its session. */
   const spaceIdOf = (profile: string) => appState.value?.spaces.find((s) => s.profile === profile && !s.private)?.id;
-  function signIn(profile: string) {
+  function signIn(profile: string, url: string) {
     const spaceId = spaceIdOf(profile);
     if (!spaceId) return;
-    api.dispatch({ type: "openTab", windowId: api.windowId, url: "https://mail.google.com/", spaceId, activate: true, agentReached: false });
+    api.dispatch({ type: "openTab", windowId: api.windowId, url, spaceId, activate: true, agentReached: false });
     // Shown: Réglages may be open in another space.
     api.dispatch({ type: "activateSpace", windowId: api.windowId, id: spaceId });
   }
@@ -114,7 +130,7 @@
   /** Agenda or Mails has a connection somewhere but no widget on the home. */
   const missing = $derived(
     onHome
-      ? (["agenda", "mails"] as const).filter((k) => !onHome!.has(k) && (k === "agenda" ? calendars.length > 0 : Object.values(gmail).some((g) => g.gmail)))
+      ? (["agenda", "mails"] as const).filter((k) => !onHome!.has(k) && (k === "agenda" ? calendars.length > 0 : Object.values(gmail).some((g) => g.gmail || g.outlook)))
       : [],
   );
 
@@ -163,6 +179,21 @@
           <button class="link danger" data-testid="connections-gmail-remove" disabled={busy} onclick={() => forget(profile)}>{t("settings-connections-remove")}</button>
         </div>
       {/if}
+      {#each gmail[profile]?.outlook ?? [] as a (a.kind)}
+        <div class="row appear" data-testid="connections-outlook" data-kind={a.kind} out:fade={{ duration: 150 }}>
+          <div class="grow">
+            <b>Outlook</b><span class="muted">{a.address || t(`settings-connections-outlook-${a.kind}`)}</span>
+            {#if a.kind === "pro"}<span class="muted">{t("settings-connections-outlook-pro-untried")}</span>{/if}
+          </div>
+          {#if a.signedOut && spaceIdOf(profile)}
+            <button data-testid="connections-outlook-sign-in" onclick={() => signIn(profile, OUTLOOK_SIGN_IN[a.kind])}>{t("settings-connections-gmail-sign-in")}</button>
+          {/if}
+          <button class="link danger" data-testid="connections-outlook-remove" disabled={busy} onclick={() => forgetOutlook(profile, a.kind)}>{t("settings-connections-remove")}</button>
+        </div>
+        {#if a.changed}
+          <p class="row notice alert appear" role="status" data-testid="connections-outlook-changed" out:fade={{ duration: 150 }}>{t("settings-connections-outlook-changed")}</p>
+        {/if}
+      {/each}
       {#if adding?.profile === profile}
         {@const d = adding}
         <!-- svelte-ignore a11y_no_static_element_interactions: Enter adds and Escape cancels from any of its fields -->
@@ -193,13 +224,14 @@
       {#if (notice?.profile === profile && notice.signIn) || (notice?.profile !== profile && g && gmail[profile]?.signedOut)}
         {#if spaceIdOf(profile)}
           <div class="row appear" out:fade={{ duration: 150 }}>
-            <button data-testid="connections-gmail-sign-in" onclick={() => signIn(profile)}>{t("settings-connections-gmail-sign-in")}</button>
+            <button data-testid={notice?.profile === profile && notice.signIn === OUTLOOK_SIGN_IN.perso ? "connections-outlook-none-sign-in" : "connections-gmail-sign-in"} onclick={() => signIn(profile, notice?.profile === profile && notice.signIn ? notice.signIn : GMAIL_SIGN_IN)}>{t("settings-connections-gmail-sign-in")}</button>
           </div>
         {/if}
       {/if}
       <div class="row actions">
         <button data-testid="connections-calendar-add" disabled={busy || adding?.profile === profile} onclick={() => startAdd(profile)}><Icon name="plus" size={14} />{t("settings-connections-calendar-add")}</button>
         <button data-testid="connections-gmail-add" disabled={busy} onclick={() => detect(profile)}><Icon name="plus" size={14} />{t("settings-connections-gmail-add")}</button>
+        <button data-testid="connections-outlook-add" disabled={busy} onclick={() => detectOutlook(profile)}><Icon name="plus" size={14} />{t("settings-connections-outlook-add")}</button>
       </div>
     </div>
   {/each}
