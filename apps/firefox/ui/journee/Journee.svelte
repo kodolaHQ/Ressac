@@ -186,7 +186,7 @@
   {:else if j.period === "week"}
     <Week days={j.days} {narrow} {locale} {nameOf} {open} {link} />
   {:else if j.moments.length || j.curve}
-    <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} />
+    <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} {link} />
   {/if}
 
   {#if j.reads.length || j.later.length || j.notes.length}

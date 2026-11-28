@@ -18,7 +18,7 @@ import {
   type ConnectionsRead,
   type SpacePaths,
 } from "../../../packages/kernel/src/index";
-import { builtinFor, connectionsView, profileOf, startConnections, type AgendaEntry, type MailsEntry } from "../host/connections";
+import { builtinFor, builtinShown, connectionsView, profileOf, startConnections, type AgendaEntry, type MailsEntry } from "../host/connections";
 import { addConnectionWidget, toShownWidgets } from "../host/widgets";
 
 const NOW = new Date("2026-11-28T08:00:00");
@@ -61,11 +61,11 @@ function fakeBridge(reads: Record<string, Partial<ConnectionsRead>>, spaces: Rec
 }
 
 const say = (id: string, a?: Record<string, string>) => `${id}(${a?.host ?? ""})`;
-function harvest(reads: Record<string, Partial<ConnectionsRead>>, gmail: string[] = []) {
+function harvest(reads: Record<string, Partial<ConnectionsRead>>, gmail: string[] = [], shown: (kind: string) => Promise<boolean> = async () => true) {
   const f = fakeBridge(reads);
   const ready = mkdir(folder, { recursive: true }).then(() => writeFile(join(folder, "state.json"), JSON.stringify({ gmail })));
   const onChange = vi.fn();
-  const h = ready.then(() => startConnections({ bridge: f.bridge, folder, profiles: async () => Object.keys(reads), say, clock: () => NOW, onChange }));
+  const h = ready.then(() => startConnections({ bridge: f.bridge, folder, profiles: async () => Object.keys(reads), say, clock: () => NOW, onChange, shown }));
   return { ...f, h, onChange };
 }
 const data = async <E,>(kind: string) => JSON.parse(await readFile(join(folder, `${kind}.json`), "utf8")) as { profiles: Record<string, E> };
@@ -271,6 +271,36 @@ describe("harvest", () => {
     conn.stop();
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect([count("calendars"), count("gmail")]).toEqual([3, 4]);
+  });
+
+  it("a kind is read only while its built-in widget is on the home; its data stays until its connection goes", async () => {
+    const on = new Set<string>(["agenda"]);
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { calendars: [{ id: "a", name: "T", host: "h", ics: ics("Point") }], gmail: [{ index: 0, xml: atom(0) }] } };
+    const { h, readConnections } = harvest(reads, ["work"], async (k) => on.has(k));
+    const conn = await h;
+    await conn.started;
+    const count = (k: string) => readConnections.mock.calls.filter((c) => c[1] === k).length;
+    expect([count("calendars"), count("gmail")]).toEqual([1, 0]);
+    on.delete("agenda");
+    await conn.refresh();
+    expect([count("calendars"), count("gmail")]).toEqual([1, 0]);
+    expect(Object.keys((await data("agenda")).profiles)).toEqual(["work"]);
+    // A changed calendar list with no tile: no read, and the old entry goes.
+    await conn.refresh("work");
+    expect([count("calendars"), count("gmail")]).toEqual([1, 0]);
+    expect((await data("agenda")).profiles).toEqual({});
+    on.add("mails");
+    await conn.refresh("work");
+    expect([count("calendars"), count("gmail")]).toEqual([1, 1]);
+    conn.stop();
+  });
+
+  it("builtinShown: only the shipped widget in its own folder counts", async () => {
+    expect(await builtinShown(c, widgetsFolder, "agenda")).toBe(false);
+    await placeAgenda();
+    expect(await builtinShown(c, widgetsFolder, "agenda")).toBe(true);
+    await writeFile(join(c.widgets, "agenda", "display.html"), "<p>changed</p>");
+    expect(await builtinShown(c, widgetsFolder, "agenda")).toBe(false);
   });
 
   it("no workshop call is made", async () => {

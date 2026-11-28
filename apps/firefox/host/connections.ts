@@ -9,6 +9,7 @@ import {
   parseGmailAtom,
   parseIcal,
   queued,
+  readOneWidget,
   shippedWidgetFile,
   writeAtomic,
   DATA_MAX_SIZE,
@@ -18,6 +19,7 @@ import {
   type GmailAccount,
   type GmailMail,
   type HomeState,
+  type SpacePaths,
   type WidgetRead,
 } from "../../../packages/kernel/src/index.ts";
 
@@ -100,6 +102,12 @@ export async function builtinFor(w: WidgetRead, models = DEFAULT_TEMPLATES): Pro
   return kind;
 }
 
+/** The kind's built-in widget is on this home (the harvester reads a kind only then). */
+export async function builtinShown(c: SpacePaths, widgetsFolder: string, kind: ConnectionKind): Promise<boolean> {
+  const w = await readOneWidget(c, widgetsFolder, kind);
+  return !!w && (await builtinFor(w)) === kind;
+}
+
 /** The space's login profile when a read may use it; null for a private space, an unknown one, or no answer. */
 export async function profileOf(bridge: Pick<Bridge, "loginProfiles">, space: unknown): Promise<string | null> {
   if (typeof space !== "string") return null;
@@ -148,6 +156,8 @@ export function startConnections(o: {
   say: (id: string, args?: Record<string, string>) => string;
   clock?: () => Date;
   onChange: () => void;
+  /** The kind's built-in widget is on the home: without its tile, nothing of that kind is read. */
+  shown: (kind: ConnectionKind) => Promise<boolean>;
 }) {
   const clock = o.clock ?? (() => new Date());
 
@@ -283,6 +293,7 @@ export function startConnections(o: {
           for (const k of gone) delete p[k];
           return gone.length ? p : null;
         });
+        if (!(await o.shown(kind))) return;
         await Promise.all(profiles.map((id) => (kind === "agenda" ? agenda(id) : mails(id).then(() => {})).catch(logged(kind))));
       })()
         .catch(logged(kind))
@@ -302,7 +313,13 @@ export function startConnections(o: {
         await Promise.all([all("agenda"), all("mails")]);
         return;
       }
-      await Promise.all([agenda(profile).catch(logged("agenda")), mails(profile).catch(logged("mails"))]);
+      const [withAgenda, withMails] = await Promise.all([o.shown("agenda"), o.shown("mails")]);
+      // No Agenda tile: no read, but a changed calendar list makes the kept entry wrong, so it goes (showOnHome reads again).
+      // The mails entry stays: Réglages lists the Gmail accounts from it.
+      await Promise.all([
+        (withAgenda ? agenda(profile) : change("agenda", drop(profile))).catch(logged("agenda")),
+        ...(withMails ? [mails(profile).catch(logged("mails"))] : []),
+      ]);
     },
     /** Per readable profile, its Gmail accounts (null: not connected) from the mails data: addresses only. */
     async state(): Promise<ConnectionsState> {

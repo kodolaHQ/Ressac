@@ -32,6 +32,15 @@ export function momentTime(m: Pick<JourneeMoment, "start" | "end" | "allDay">, l
   return m.end ? `${hourLabel(m.start, locale)}–${hourLabel(m.end, locale)}` : hourLabel(m.start, locale);
 }
 
+const JOIN_BEFORE_MS = 10 * 60_000;
+
+/** « Rejoindre » shows from 10 minutes before a meeting's start until its end (its start when it has none). */
+export function joinable(m: Pick<JourneeMoment, "start" | "end" | "allDay" | "visio">, now: Date | null): boolean {
+  if (!m.visio || m.allDay || !now) return false;
+  const t = now.getTime();
+  return t >= new Date(m.start).getTime() - JOIN_BEFORE_MS && t <= new Date(m.end ?? m.start).getTime();
+}
+
 /** A title's two clauses, split at its first comma: the tone colours the second. */
 export function splitTitle(text: string): [string, string] {
   const i = text.indexOf(", ");

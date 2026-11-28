@@ -8,6 +8,7 @@ import type { SitePermissions } from "../chrome/store/site-permissions";
 import type { PassportSettings } from "../chrome/passport/settings";
 import type { PassportImporter } from "../chrome/passport/import";
 import type { PasswordSettings } from "../chrome/passwords/settings";
+import type { Calendars } from "../chrome/connections/store";
 import { passportName, type Space } from "../shared/model";
 
 /** The site permissions Settings lists, with their message ids. */
@@ -35,6 +36,8 @@ export function createSettingsApi(o: {
   passportImport?: Pick<PassportImporter, "sources" | "proposals" | "add">;
   /** Only in the document showing the settings page, like `passport`. */
   passwords?: PasswordSettings;
+  /** Only in the document showing the settings page, like `passwords`: list, add, remove (never the calendars' reads). */
+  calendars?: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** The spaces, read at each call: they name the passports. */
   spaces(): readonly Pick<Space, "name" | "profile" | "private">[];
   /** Ends a chrome subscription with this document (api.ts): the chrome outlives a closed settings page. */
@@ -72,7 +75,36 @@ export function createSettingsApi(o: {
   const pageTokens = new Set<string>();
   const mine = (token: unknown) => (typeof token === "string" && pageTokens.has(token) ? token : "");
   const importer = o.passportImport;
+  const cal = o.calendars;
+  /** A profile's connections changed: harvested again in the background. */
+  const refresh = (profile: string) => void ask("connections.refresh", { profile }, undefined);
   return {
+    ...(cal && {
+      connections: {
+        calendars: () => cal.listCalendars().then((r) => structuredClone(r)),
+        async addCalendar(profile, name, url) {
+          const r = await cal.addCalendar(String(profile), String(name ?? ""), String(url ?? ""));
+          if ("error" in r) return { error: r.error };
+          // The calendar's text goes to the host to be counted, then nowhere: never to the page.
+          const n = await ask<{ events: number } | { error: "unreadable" } | null>("connections.count", { ics: r.ics }, null);
+          if (n && "error" in n) {
+            // ical.js cannot read it: it would only show an error in Agenda.
+            await cal.removeCalendar(r.id);
+            return { error: "not-calendar" as const };
+          }
+          refresh(String(profile));
+          return { id: r.id, events: n ? n.events : null };
+        },
+        async removeCalendar(id, profile) {
+          await cal.removeCalendar(String(id));
+          refresh(String(profile));
+        },
+        state: () => ask("connections.state", undefined, []),
+        detectGmail: (profile) => ask("connections.detectGmail", { profile: String(profile) }, { gmail: null, signedOut: false }),
+        forgetGmail: (profile) => ask("connections.forgetGmail", { profile: String(profile) }, undefined),
+        showOnHome: (kind) => ask("connections.showOnHome", { kind: kind === "mails" ? "mails" : "agenda" }, undefined),
+      },
+    }),
     ...(importer && {
       passportImport: {
         sources: () => importer.sources().then((r) => structuredClone(r)),

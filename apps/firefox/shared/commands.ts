@@ -9,8 +9,9 @@ import { SHORTCUT_IDS, SHORTCUTS, shortcutLabel, type ShortcutId } from "./short
 const SECTION_WORDS: Partial<Record<string, string>> = {
   passport: " passeport identité nom adresse masquer cacher agent données personnelles",
   passwords: " mots de passe mot de passe identifiants logins passwords trousseau",
+  connections: " connexions agenda calendrier ical gmail mails connections calendar",
 };
-export const SETTINGS_SECTIONS = ["general", "agent", "ai", "workshop", "shortcuts", "privacy", "passport", "passwords", "data", "about"] as const;
+export const SETTINGS_SECTIONS = ["general", "agent", "ai", "workshop", "shortcuts", "privacy", "passport", "passwords", "connections", "data", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type CommandRun = { kind: "shortcut"; id: ShortcutId } | { kind: "dispatch"; action: Action } | { kind: "settings"; section: SettingsSection };

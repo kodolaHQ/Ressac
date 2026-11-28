@@ -54,6 +54,11 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     remove: vi.fn(async () => ({ ok: true as const, guid: "g1" })),
     primaryPassword: vi.fn(() => false),
   };
+  const calendars = {
+    listCalendars: vi.fn(async () => [{ id: "c1", profile: "work", name: "Travail", host: "calendar.google.com" }]),
+    addCalendar: vi.fn(async (_p: string, _n: string, url: string) => (url.includes("bad") ? { error: "unreachable" as const } : { id: "c2", ics: "BEGIN:VCALENDAR secret-text" })),
+    removeCalendar: vi.fn(async () => {}),
+  };
   const spaces = [
     { id: "s1", name: "Perso", profile: "default", private: false },
     { id: "s2", name: "Privé", profile: "secret", private: true },
@@ -61,7 +66,7 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     { id: "s4", name: "Clients", profile: "work", private: false },
   ];
   const api = createSettingsApi({
-    ...(settingsPage ? { passport, passwords, passportImport: { sources: async () => [], proposals: async () => ({ proposals: [], incomplete: 0, name: "", access: "ready" as const }), add: async () => ({ ok: true as const, added: 0, variants: 0, full: 0, invalid: 0 }) } } : {}),
+    ...(settingsPage ? { passport, passwords, calendars, passportImport: { sources: async () => [], proposals: async () => ({ proposals: [], incomplete: 0, name: "", access: "ready" as const }), add: async () => ({ ok: true as const, added: 0, variants: 0, full: 0, invalid: 0 }) } } : {}),
     spaces: () => spaces as any,
     host,
     chrome,
@@ -74,7 +79,7 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     locale: () => "fr",
     untilUnload: (off) => (untilUnload.push(off), off),
   });
-  return { api, calls, chrome, forget, dispatched, openAgent, switchAgent, passport, passwords, untilUnload };
+  return { api, calls, chrome, forget, dispatched, openAgent, switchAgent, passport, passwords, calendars, untilUnload };
 }
 
 const row = (kind: GrantRow["kind"], key: string): GrantRow => ({ kind, key, name: key, profile: null, detail: "" });
@@ -291,6 +296,28 @@ describe("settings api", () => {
     expect(passwords.lock).toHaveBeenCalledWith("pw1");
     await api.passwords!.copyPassword("pw1", "g1");
     expect(passwords.copyPassword).toHaveBeenLastCalledWith("", "g1");
+  });
+
+  it("connections: a new calendar's text is counted by the host, never returned, and its profile harvested again", async () => {
+    const { api, calls, calendars } = setup({ "connections.count": () => ({ events: 12 }), "connections.refresh": () => {} });
+    const r = await api.connections!.addCalendar("work", "", "webcal://calendar.google.com/x.ics");
+    expect(r).toEqual({ id: "c2", events: 12 });
+    expect(JSON.stringify(r)).not.toContain("secret-text");
+    expect(calendars.addCalendar).toHaveBeenCalledWith("work", "", "webcal://calendar.google.com/x.ics");
+    expect(calls.map((c) => c.method)).toEqual(["connections.count", "connections.refresh"]);
+    expect(calls[1]!.params).toEqual({ profile: "work" });
+    expect(await api.connections!.addCalendar("work", "", "https://bad.example/x.ics")).toEqual({ error: "unreachable" });
+    await api.connections!.removeCalendar("c1", "work");
+    expect(calendars.removeCalendar).toHaveBeenCalledWith("c1");
+    expect(calls.at(-1)).toEqual({ method: "connections.refresh", params: { profile: "work" } });
+  });
+
+  it("connections: a calendar the host cannot read is not kept", async () => {
+    const { api, calendars, calls } = setup({ "connections.count": () => ({ error: "unreadable" }) });
+    expect(await api.connections!.addCalendar("work", "Perso", "https://p.example/x.ics")).toEqual({ error: "not-calendar" });
+    expect(calendars.removeCalendar).toHaveBeenCalledWith("c2");
+    expect(calls.map((c) => c.method)).toEqual(["connections.count"]);
+    expect(setup({}, false).api).not.toHaveProperty("connections");
   });
 
   it("the passport API exists only on the settings page's API", () => {

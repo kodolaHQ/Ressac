@@ -76,7 +76,7 @@ const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
-const { connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
+const { builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
 const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
@@ -1426,7 +1426,12 @@ const rpc = createRpc({
       if (typeof p?.profile !== "string") throw new Error(hostSay("host-invalid-params"));
       return harvester().forgetGmail(p.profile);
     },
-    "connections.showOnHome": (p: { kind?: unknown }) => homeChange("connections", addConnectionWidget(paths, p?.kind, hostLocale())),
+    "connections.showOnHome": (p: { kind?: unknown }) => {
+      const added = addConnectionWidget(paths, p?.kind, hostLocale());
+      homeChange("connections", added);
+      // Without its tile the kind was not read: its data starts now.
+      void added.then(() => harvester().refresh(), () => {});
+    },
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {
       const n = await ready;
@@ -2006,6 +2011,7 @@ const harvester = () =>
     say: hostSay,
     clock: homeNow,
     onChange: () => rpc.notify("home.change"),
+    shown: (kind) => builtinShown(paths, widgetsFolder, kind),
   }));
 const bridge = new RemoteBridge(rpc, hist, (site, url) => sites.urlAllowed(site, url), maskNotice, asksLog(join(dataDir, "logs", "asks.jsonl")), callingChatNow);
 // The titles the agent's list_tabs gives, for the chat's « Lit la page « … » » lines (read_tab's input has the id only).

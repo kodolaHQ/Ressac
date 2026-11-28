@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { curveShape, hourLabel, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import { curveShape, hourLabel, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -58,5 +58,19 @@ describe("labels", () => {
     expect(pinChoices(j, undefined)).toEqual(["a", "b"]);
     expect(pinChoices(j, "b")).toEqual(["a", "b"]);
     expect(pinChoices(j, "c")).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("« Rejoindre »", () => {
+  it("shows from 10 minutes before a meeting with a visio until its end, today only", () => {
+    const m = moment(at("10:00"), { end: at("11:00"), visio: "https://meet.google.com/abc-defg-hij" });
+    const now = (hm: string) => new Date(at(hm));
+    expect(joinable(m, now("09:49"))).toBe(false);
+    expect(joinable(m, now("09:50"))).toBe(true);
+    expect(joinable(m, now("10:30"))).toBe(true);
+    expect(joinable(m, now("11:01"))).toBe(false);
+    expect(joinable(m, null)).toBe(false);
+    expect(joinable({ ...m, visio: undefined }, now("10:30"))).toBe(false);
+    expect(joinable({ ...m, allDay: true }, now("10:30"))).toBe(false);
   });
 });

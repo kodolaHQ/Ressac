@@ -4,7 +4,7 @@ import { HINT_IDS } from "./hints";
 import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
 import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
-import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee } from "@ressac/kernel";
+import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError } from "@ressac/kernel";
 import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
 import type { AskReply, ChatDraft, ChatModel, ChatSummary, ChatView } from "./chat";
@@ -726,6 +726,27 @@ export interface SettingsApi {
   passwords?: PasswordsSettingsApi;
   /** « Importer depuis… »: only in the document showing the settings page and the welcome, like `passport`. */
   passportImport?: PassportImportApi;
+  /** Réglages › Connexions: only in the document showing ressac://settings, like `passwords`. */
+  connections?: ConnectionsSettingsApi;
+}
+
+/** A calendar as Réglages › Connexions lists it: never its address, only its host. */
+export type CalendarShown = { id: string; profile: string; name: string; host: string };
+/**
+ * Réglages › Connexions: calendars kept by the chrome (their addresses never reach the page), Gmail accounts read by
+ * the host. Each change of a profile's connections harvests it again.
+ */
+export interface ConnectionsSettingsApi {
+  calendars(): Promise<CalendarShown[]>;
+  /** Read once, then kept; `events`: those found over the agenda's 30 days (null when the host did not answer). */
+  addCalendar(profile: string, name: string, url: string): Promise<{ id: string; events: number | null } | { error: CalendarError }>;
+  removeCalendar(id: string, profile: string): Promise<void>;
+  /** Per readable profile, its Gmail accounts (null: not connected). */
+  state(): Promise<Array<{ id: string; gmail: Array<{ address: string }> | null; signedOut: boolean }>>;
+  /** « Ajouter mes comptes Gmail »: null when no account was found (signed out, or none). */
+  detectGmail(profile: string): Promise<{ gmail: Array<{ address: string }> | null; signedOut: boolean }>;
+  forgetGmail(profile: string): Promise<void>;
+  showOnHome(kind: "agenda" | "mails"): Promise<void>;
 }
 
 /** A saved login as Réglages › Mots de passe lists it: never its password. `host`: the origin itself when not http(s). */

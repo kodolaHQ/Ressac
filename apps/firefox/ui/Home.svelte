@@ -4,7 +4,7 @@
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
   import { fade } from "svelte/transition";
-  import { aiOn, api } from "./state.svelte";
+  import { aiOn, api, currentWindow } from "./state.svelte";
   import AiAsleep from "./components/AiAsleep.svelte";
   import { t } from "./i18n.svelte";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
@@ -38,9 +38,12 @@
       () => {},
     );
   }
+  // Agenda and Mails show the open space's login profile: a switch of space reads the home again.
+  const space = $derived(currentWindow()?.activeSpace);
   // AI off: no kernel, no widgets to read; the asleep card stands in for them.
   $effect(() => {
     if (!aiOn()) return;
+    void space;
     load();
     return api.home.onChange(load);
   });

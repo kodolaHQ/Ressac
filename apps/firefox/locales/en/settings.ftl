@@ -393,3 +393,32 @@ own-on-mac = What the model reads and writes stays on your Mac; searches and ope
 own-off-mac = This model is not on your Mac: what the agent reads and what you write to it are sent to { $host }. Your passport data stays masked.
 own-check = Check
 own-check-ok = Connected to { $model }.
+
+# Settings › Connections
+settings-section-connections = Connections
+settings-connections-intro = Your calendars and Gmail, on each space's home. Ressac reads them itself; the agent does not see them.
+settings-connections-calendar-add = Add a calendar
+settings-connections-calendar-name = Name (optional)
+settings-connections-calendar-address = Secret iCal address
+settings-connections-calendar-help = Where to find it?
+settings-connections-help-google = Google: Settings › your calendar › Integrate calendar › Secret address in iCal format
+settings-connections-help-outlook = Outlook: Settings › Calendar › Shared calendars › Publish a calendar › ICS
+settings-connections-help-icloud = iCloud: Calendar › share › Public calendar
+settings-connections-calendar-found = { $count ->
+    [one] { $count } event found
+   *[other] { $count } events found
+}
+settings-connections-calendar-added = Calendar added.
+settings-connections-error-address = Address refused: a public https or webcal address is expected.
+settings-connections-error-unreachable = Address unreachable. Check it, or ask your administrator whether secret addresses are turned off.
+settings-connections-error-not-calendar = This address does not give an iCal calendar.
+settings-connections-error-primary = Unlock your passwords (primary password), then try again.
+settings-connections-gmail-add = Add my Gmail accounts
+settings-connections-gmail-signed-out = Sign in to Gmail in the { $space } space, then try again
+settings-connections-remove = Remove
+settings-connections-cancel = Cancel
+settings-connections-save = Add
+settings-connections-show-on-home = Show on the home page
+settings-connections-agenda = Calendar
+settings-connections-mails = Mails
+settings-connections-not-on-home = Not on the home page
