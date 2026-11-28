@@ -4,6 +4,7 @@ export * from "./workspace/initialize.js";
 export * from "./workspace/confined.js";
 export type { InstructionKind, InstructionChange, InstructionIo, DiffLine, Snapshot } from "./workspace/instructions.js";
 export * from "./connections/gmail.js";
+export * from "./connections/outlook.js";
 export * from "./connections/ical.js";
 export * from "./connections/visio.js";
 export * from "./home/schemas.js";
