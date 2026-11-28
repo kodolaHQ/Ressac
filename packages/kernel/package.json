@@ -15,6 +15,7 @@
     "@fluent/bundle": "0.19.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "chokidar": "^6.0.0",
+    "ical.js": "2.2.1",
     "node-pty": "^1.1.0",
     "zod": "^4.6.7"
   },

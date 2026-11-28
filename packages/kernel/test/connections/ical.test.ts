@@ -1,0 +1,68 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { IcalError, parseIcal } from "../../src/connections/ical.js";
+
+const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8");
+const win = (from: string, to: string) => ({ calendar: "Work", from: new Date(from), to: new Date(to) });
+
+describe("parseIcal", () => {
+  it("expands a weekly RRULE inside the window only", () => {
+    const ev = parseIcal(fx("recurrence.ics"), win("2026-12-14T00:00:00Z", "2026-12-23T00:00:00Z"));
+    expect(ev.map((e) => e.title)).toEqual(["Weekly moved", "Weekly"]);
+    expect(parseIcal(fx("recurrence.ics"), win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))).toHaveLength(1);
+  });
+
+  it("EXDATE removes an occurrence", () => {
+    const ev = parseIcal(fx("recurrence.ics"), win("2026-12-07T00:00:00Z", "2026-12-09T00:00:00Z"));
+    expect(ev).toEqual([]);
+  });
+
+  it("RECURRENCE-ID moves one occurrence and the original slot disappears", () => {
+    const ev = parseIcal(fx("recurrence.ics"), win("2026-12-15T00:00:00Z", "2026-12-17T00:00:00Z"));
+    expect(ev).toHaveLength(1);
+    expect(new Date(ev[0]!.start).toISOString()).toBe("2026-12-16T15:00:00.000Z");
+    expect(ev[0]!.title).toBe("Weekly moved");
+  });
+
+  it("TZID America/New_York 10:00 is 16:00 Europe/Paris in winter", () => {
+    const [e] = parseIcal(fx("newyork.ics"), win("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z"));
+    expect(e!.start).toBe("2026-12-15T16:00:00+01:00");
+    expect(e!.end).toBe("2026-12-15T17:00:00+01:00");
+  });
+
+  it("a daily 09:00 Europe/Paris stays 09:00 on 2026-03-29 and 2026-10-25", () => {
+    for (const [day, offset] of [["2026-03-29", "+02:00"], ["2026-10-25", "+01:00"]] as const) {
+      const next = new Date(Date.parse(day) + 86_400_000).toISOString();
+      const [e] = parseIcal(fx("paris-daily.ics"), win(`${day}T00:00:00Z`, next));
+      expect(e!.start).toBe(`${day}T09:00:00${offset}`);
+    }
+  });
+
+  it("all-day event has allDay true and a date-only start", () => {
+    const [e] = parseIcal(fx("allday.ics"), win("2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z"));
+    expect(e).toMatchObject({ allDay: true, start: "2026-12-10", title: "Holiday" });
+  });
+
+  it("multi-day event overlapping the window is kept", () => {
+    const ev = parseIcal(fx("allday.ics"), win("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"));
+    expect(ev.map((e) => e.title)).toEqual(["Trip"]);
+  });
+
+  it("garbage throws IcalError", () => {
+    expect(() => parseIcal("not a calendar", win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"))).toThrow(IcalError);
+  });
+
+  it("more than 500 occurrences are capped", () => {
+    const ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:c@t\r\nDTSTART:20260101T080000Z\r\nDTEND:20260101T081000Z\r\nRRULE:FREQ=HOURLY\r\nSUMMARY:Spam\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    expect(parseIcal(ics, win("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"))).toHaveLength(500);
+  });
+
+  it("carries calendar, visio, location and an https-only link", () => {
+    const [g] = parseIcal(fx("google.ics"), win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"));
+    expect(g).toMatchObject({ calendar: "Work", visio: { service: "meet", url: "https://meet.google.com/abc-defg-hij" }, link: "https://calendar.example.com/e/1" });
+    const [o] = parseIcal(fx("outlook.ics"), win("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"));
+    expect(o).toMatchObject({ visio: { service: "teams" }, location: "Salle 4" });
+    const [i] = parseIcal(fx("icloud.ics"), win("2026-12-03T00:00:00Z", "2026-12-04T00:00:00Z"));
+    expect(i).toMatchObject({ link: null, location: "Cabinet, 12 rue X" });
+  });
+});

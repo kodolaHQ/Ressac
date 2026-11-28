@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { findVisio } from "../../src/connections/visio.js";
+
+describe("findVisio", () => {
+  it("X-GOOGLE-CONFERENCE wins over a zoom link in DESCRIPTION", () => {
+    expect(findVisio({ conference: "https://meet.google.com/abc-defg-hij", description: "https://us02web.zoom.us/j/123" })?.service).toBe("meet");
+  });
+
+  it("SafeLink-wrapped Teams link in DESCRIPTION is unwrapped", () => {
+    const wrapped = "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2Fxyz&data=05";
+    expect(findVisio({ description: `Join ${wrapped}` })).toEqual({ service: "teams", url: "https://teams.microsoft.com/l/meetup-join/xyz" });
+  });
+
+  it("google.com/url?q= wrapped Zoom link is unwrapped", () => {
+    const wrapped = "https://www.google.com/url?q=https://us02web.zoom.us/j/123456?pwd%3Dabc&sa=D";
+    expect(findVisio({ description: wrapped })).toEqual({ service: "zoom", url: "https://us02web.zoom.us/j/123456?pwd=abc" });
+  });
+
+  it("a YouTube link in DESCRIPTION gives null", () => {
+    expect(findVisio({ description: "https://www.youtube.com/watch?v=abc" })).toBeNull();
+  });
+
+  it("HTML DESCRIPTION is stripped before matching", () => {
+    expect(findVisio({ description: '<p>Go <a href="https://meet.jit.si/room1">here</a></p>' })).toEqual({ service: "jitsi", url: "https://meet.jit.si/room1" });
+  });
+
+  it("location wins over description at equal service tier", () => {
+    expect(findVisio({ location: "https://us02web.zoom.us/j/111", description: "https://us02web.zoom.us/j/222" })?.url).toBe("https://us02web.zoom.us/j/111");
+  });
+});
