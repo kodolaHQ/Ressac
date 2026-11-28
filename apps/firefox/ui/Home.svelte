@@ -62,15 +62,19 @@
   $effect(() => {
     if (!aiOn()) return;
     const follow = (e: { waiting: string[] }) => ((waiting = e.waiting), checkPending());
-    api.workflow.live().then(follow, () => {});
-    return api.workflow.onLive(follow);
+    // The snapshot never overwrites a newer feed event, nor lands after the teardown.
+    let fed = false, stale = false;
+    api.workflow.live().then((e) => !stale && !fed && follow(e), () => {});
+    const off = api.workflow.onLive((e) => ((fed = true), follow(e)));
+    return () => ((stale = true), off(), (waiting = []));
   });
 
   /**
    * Actions sent with no possible reply (grant, update): a warning if THIS widget's state does not move. Only a change
-   * of this widget (state, data, or its removal) or its request still queued behind another harvest when the warning is due lifts the wait and the warning.
+   * of this widget (state, data, or its removal) lifts the wait and the warning. A request still queued behind another
+   * harvest when the warning is due keeps its wait without a warning; if it leaves the queue without running, a new delay starts.
    */
-  const waits = new Map<string, { signature: string; timer: ReturnType<typeof setTimeout> }>();
+  const waits = new Map<string, { signature: string; timer: ReturnType<typeof setTimeout>; queued: boolean }>();
   let warnings = $state<Record<string, string>>({});
   const signature = (id: string) => {
     const w = widgets.find((x) => x.id === id);
@@ -81,18 +85,28 @@
     const { [id]: _, ...rest } = warnings;
     warnings = rest;
   }
+  // Every request goes through the queue for an instant: only being in it when the warning is due counts.
+  const arm = (id: string) =>
+    setTimeout(() => {
+      const a = waits.get(id);
+      if (!a) return;
+      if (waiting.includes(id)) a.queued = true;
+      else warnings = { ...warnings, [id]: t("home-no-effect") };
+    }, NO_EFFECT_DELAY_MS);
   function act(id: string, action: () => void) {
     clearTimeout(waits.get(id)?.timer);
     withoutWarning(id);
     action();
     // The wait stays after the warning: it is the widget's change that lifts both.
-    const timer = setTimeout(() => ((warnings = { ...warnings, [id]: t("home-no-effect") }), checkPending()), NO_EFFECT_DELAY_MS);
-    waits.set(id, { signature: signature(id), timer: timer });
+    waits.set(id, { signature: signature(id), timer: arm(id), queued: false });
   }
   function checkPending() {
     for (const [id, a] of waits) {
-      // Queued behind another harvest counts once the warning is due: every request goes through the queue for an instant.
-      if (signature(id) === a.signature && !(waiting.includes(id) && id in warnings)) continue;
+      if (signature(id) === a.signature) {
+        // Left the queue without running (lane change, error…): one more delay before the warning.
+        if (a.queued && !waiting.includes(id)) Object.assign(a, { queued: false, timer: arm(id) });
+        continue;
+      }
       clearTimeout(a.timer);
       waits.delete(id);
       withoutWarning(id);
