@@ -1395,7 +1395,7 @@ const rpc = createRpc({
         // A placement needs no kernel: the space's folders are enough.
         // A hidden widget has no place: a layout that places one is refused.
         const home = await readHome(paths, widgetsFolder);
-        const hidden = hiddenIds(home);
+        const hidden = hiddenIds(home, homeNow());
         const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
         await placeWidgets(paths, validatePlacements(p?.placements, ids));
       } catch (e) {

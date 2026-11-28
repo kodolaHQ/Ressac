@@ -59,7 +59,8 @@ export function toShownWidgets(o: {
 }): { widgets: ShownWidget[]; theme: HomeTheme | null } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
-  const hidden = hiddenIds(o.state);
+  const { sources, resumeErrors, declared } = journeeSources(o.state, now);
+  const hidden = hiddenAmong(o.state, resumeErrors);
   // A hidden widget gets no place, and its stale layout entry reserves none.
   const placements = placeMissingFree(
     o.state.widgets.map((w) => w.id).filter((id) => !hidden.has(id)),
@@ -67,7 +68,9 @@ export function toShownWidgets(o: {
     defaults,
   );
   const hiddenPlacements = [...hidden].sort().map((id) => ({ id, x: 0, y: 0, ...defaults.get(id)! }));
-  const { sources, resumeErrors, declared } = journeeSources(o.state, placements, [...hidden].sort(), now);
+  // Tile order: shown ones in home order (top to bottom, then left to right), then hidden ones by id.
+  const order = [...[...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id), ...hiddenPlacements.map((p) => p.id)];
+  for (const src of sources) src.order = order.indexOf(src.id);
   const widgets = [...placements, ...hiddenPlacements].flatMap((placement): ShownWidget[] => {
     const w = o.state.widgets.find((x) => x.id === placement.id);
     if (!w) return [];
@@ -114,18 +117,23 @@ function feedsTile(state: HomeState, w: HomeState["widgets"][number]): boolean {
   );
 }
 
-/** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
-export function hiddenIds(state: HomeState): Set<string> {
-  return new Set(state.widgets.filter((w) => feedsTile(state, w) && !("error" in w) && w.state.onHome !== true).map((w) => w.id));
+/**
+ * Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). A summary that fails
+ * to resolve keeps its widget on the grid, where its error line shows.
+ */
+export function hiddenIds(state: HomeState, now: Date): Set<string> {
+  return hiddenAmong(state, journeeSources(state, now).resumeErrors);
+}
+
+function hiddenAmong(state: HomeState, resumeErrors: Map<string, string>): Set<string> {
+  return new Set(state.widgets.filter((w) => feedsTile(state, w) && !("error" in w) && w.state.onHome !== true && !resumeErrors.has(w.id)).map((w) => w.id));
 }
 
 /**
- * Every widget's resolved summary: shown ones in home order (top to bottom, then left to right), then hidden ones by id,
- * on its data or else its example. The tile is never a source; an unreadable or invalid summary drops its widget only,
- * its errors kept apart.
+ * Every widget's resolved summary, on its data or else its example; `order` is set by the caller. The tile is never a
+ * source; an unreadable or invalid summary drops its widget only, its errors kept apart.
  */
-function journeeSources(state: HomeState, placements: FreePlacement[], hidden: string[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
-  const order = [...[...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id), ...hidden];
+function journeeSources(state: HomeState, now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
   const sources: JourneeSource[] = [];
   const resumeErrors = new Map<string, string>();
   // Widgets with a resume.json, valid or not: the tile is « empty » only without any.
@@ -144,7 +152,7 @@ function journeeSources(state: HomeState, placements: FreePlacement[], hidden: s
       items = { errors: ["resume.json : résumé illisible"] };
     }
     if ("errors" in items) resumeErrors.set(w.id, items.errors.join(" ; "));
-    else sources.push({ id: w.id, name: w.declaration.name, order: order.indexOf(w.id), items });
+    else sources.push({ id: w.id, name: w.declaration.name, order: -1, items });
   }
   return { sources, resumeErrors, declared };
 }

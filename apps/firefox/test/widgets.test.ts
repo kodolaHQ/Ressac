@@ -123,6 +123,15 @@ describe("widgets that feed « Votre journée »", () => {
     expect(named(ws, "peche").hidden).toBeUndefined();
   });
 
+  it("a resume that fails to resolve keeps the widget on the grid", () => {
+    // Bypasses the schema: a texte that is not a string makes the resolver throw.
+    const broken = { plus_tard: { elements: "l", date: "d", texte: 5 } } as unknown as Resume;
+    const ws = show([tile, peche({ resume: broken, data: { l: [{ d: "2026-11-28" }] } })]);
+    expect(named(ws, "peche").hidden).toBeUndefined();
+    expect(named(ws, "peche").resumeError).toBeDefined();
+    expect(hiddenIds(state([tile, peche({ resume: broken, data: { l: [{ d: "2026-11-28" }] } })]), new Date()).size).toBe(0);
+  });
+
   it("a stale layout entry of a hidden widget reserves no space", () => {
     const ws = show([peche(), notes, tile], [{ id: "peche", x: 0, y: 0, w: 333, h: 180 }, { id: "journee", x: 400, y: 0, w: 600, h: 810 }]);
     expect(named(ws, "notes").placement).toMatchObject({ x: 0, y: 0 });
@@ -139,7 +148,7 @@ describe("widgets that feed « Votre journée »", () => {
 
   it("a layout with a hidden widget is refused", () => {
     const home = state([tile, peche(), notes]);
-    const hidden = hiddenIds(home);
+    const hidden = hiddenIds(home, new Date());
     const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
     expect(() => validatePlacements([{ id: "peche", x: 0, y: 0, w: 333, h: 180 }], ids)).toThrow(/inconnu/);
   });
