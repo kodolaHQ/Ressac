@@ -21,6 +21,8 @@
   // Replaced as a whole on each read: no deep proxy (the data goes to the frames as is).
   let widgets = $state.raw<ShownWidget[]>([]);
   let theme = $state.raw<HomeTheme | null>(null);
+  // Hidden widgets stay in the list (the tile's detail mounts them) but never on the grid: their placement is a dummy.
+  const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
   /** The first read is done: the empty screen does not flash before it. */
   let onLoaded = $state(false);
   // Overlapping reads (burst of changes): only the last one counts.
@@ -104,7 +106,7 @@
     api.home.journee.add();
   }
   /** Agenda and Mails not on this home (their folder, even unreadable, counts): offered once each. */
-  const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !widgets.some((w) => w.id === k)));
+  const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !shown.some((w) => w.id === k)));
   function addConnection(kind: "agenda" | "mails") {
     homeMenu = false;
     api.home.showConnection(kind);
@@ -117,13 +119,13 @@
   let inGesture = $state(false);
   let preview = $state.raw<FreePlacement[] | null>(null);
   let guides = $state.raw<{ x: number[]; y: number[] }>({ x: [], y: [] });
-  const placements = $derived(new Map((preview ?? widgets.map((w) => w.placement)).map((p) => [p.id, p])));
+  const placements = $derived(new Map((preview ?? shown.map((w) => w.placement)).map((p) => [p.id, p])));
   const height = $derived(Math.max(0, ...[...placements.values()].map((p) => p.y + p.h)));
 
   function beginGesture(w: ShownWidget, mode: "move" | "resize", e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
-    const start = widgets.map((x) => x.placement);
+    const start = shown.map((x) => x.placement);
     const p0 = start.find((p) => p.id === w.id);
     if (!p0) return;
     gesture = {
@@ -178,7 +180,7 @@
 <section class="home" style={styleTheme} data-testid="home" data-theme={theme ? "agent" : "default"}>
   {#if !aiOn()}
     <AiAsleep feature="widgets" />
-  {:else if widgets.length}
+  {:else if shown.length}
     {#if tileLess || connectionsLess.length}
       <div class="toolbar">
         <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
@@ -197,7 +199,7 @@
       </div>
     {/if}
     <div class="grid" class:gesture={inGesture} bind:clientWidth={widthPx} style:height="{height}px">
-      {#each widgets as widget (widget.id)}
+      {#each shown as widget (widget.id)}
         {@const p = placements.get(widget.id) ?? widget.placement}
         <div
           class="case"

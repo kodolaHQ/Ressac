@@ -29,7 +29,7 @@
   }
   const loadHome = () =>
     api.home.read().then(
-      (r) => (onHome = new Set(r.widgets.map((w) => w.id))),
+      (r) => (onHome = new Set(r.widgets.filter((w) => !("hidden" in w && w.hidden)).map((w) => w.id))),
       () => {},
     );
   $effect(() => {

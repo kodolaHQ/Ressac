@@ -165,6 +165,9 @@
             {#if widget.hasHarvest && labOn()}
               <button role="menuitem" onclick={() => ((menuOpen = false), seeWorkflow())}>{t("home-widget-workflow")}</button>
             {/if}
+            {#if widget.canHide && !widget.hidden}
+              <button role="menuitem" data-testid="widget-hide" onclick={() => ((menuOpen = false), api.home.onHome(widget.id, false))}>{t("home-widget-hide")}</button>
+            {/if}
           {/if}
           <button role="menuitem" onclick={() => ((menuOpen = false), remove())}>{t("home-remove")}</button>
         </div>

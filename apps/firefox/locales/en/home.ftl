@@ -228,6 +228,7 @@ home-no-effect = No effect for now: the widget service is not answering (agent s
 home-grant-not-saved = Approval not saved: { $error }
 home-remove-confirm = Remove “{ $name }” from the home page?
 home-remove = Remove
+home-widget-hide = Hide from home
 home-widget-unreadable = Widget “{ $id }” unreadable: { $error }
 home-widget-progress = updating… { $done } / { $total }
 home-widget-updating = updating…
@@ -278,7 +279,8 @@ home-journee-missing = { $names }: no data yet
 home-journee-empty = Ask the agent to add a widget to Your day.
 home-journee-quiet = Nothing planned for this period.
 home-journee-back = Your day
-home-journee-detail-meta = { $name } widget · updated { $time }
+home-journee-detail-meta = { $name } · updated at { $time }
+home-journee-show = Show on home
 home-journee-pin = Always as the title
 home-journee-pin-none = None
 

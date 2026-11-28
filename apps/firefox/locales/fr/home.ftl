@@ -228,6 +228,7 @@ home-no-effect = Sans effet pour l'instant : le service des widgets ne répond p
 home-grant-not-saved = Accord non enregistré : { $error }
 home-remove-confirm = Retirer « { $name } » de la page d'accueil ?
 home-remove = Retirer
+home-widget-hide = Masquer de l'accueil
 home-widget-unreadable = Widget « { $id } » illisible : { $error }
 home-widget-progress = mise à jour… { $done } / { $total }
 home-widget-updating = mise à jour…
@@ -278,7 +279,8 @@ home-journee-missing = { $names } : pas encore de données
 home-journee-empty = Demandez à l'agent d'ajouter un widget à Votre journée.
 home-journee-quiet = Rien de prévu pour cette période.
 home-journee-back = Votre journée
-home-journee-detail-meta = widget { $name } · maj { $time }
+home-journee-detail-meta = { $name } · mis à jour à { $time }
+home-journee-show = Afficher sur l'accueil
 home-journee-pin = Toujours en titre
 home-journee-pin-none = Aucun
 

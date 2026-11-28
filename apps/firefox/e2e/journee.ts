@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Marionette } from "./marionette";
 import { inUi, waitUi } from "./ui";
@@ -204,6 +204,17 @@ export async function resetHome(dataDir: string, ids: string[]): Promise<void> {
 /** The tile's text once it shows what `ok` wants (its views fade: only the layer that stays is read). */
 export function tileText(m: Marionette, ok: string, ms = 15_000): Promise<string> {
   return waitUi<string>(m, `const t = doc.querySelector('[data-testid="journee"]')?.textContent ?? ""; return t.includes(arguments[0]) ? t : "";`, [ok], ms);
+}
+
+/**
+ * The widget's `onHome` in its state.json, as « Afficher sur l'accueil » / « Masquer de l'accueil » write it (`undefined`:
+ * the default, hidden under the tile). Written before a layout write, which is what makes the home read it.
+ */
+export async function setOnHome(dataDir: string, id: string, on: boolean | undefined): Promise<void> {
+  const file = path.join(WIDGET_DATA(dataDir, id), "state.json");
+  const state = await readFile(file, "utf8").then((t) => JSON.parse(t), () => ({ status: "ok", lastUpdate: null, lastAttempt: null }));
+  await mkdir(WIDGET_DATA(dataDir, id), { recursive: true });
+  await writeFile(file, JSON.stringify({ ...state, onHome: on }));
 }
 
 /** The text of the elements matching `selector` inside the tile. */

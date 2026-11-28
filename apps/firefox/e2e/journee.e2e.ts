@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatch, state, waitReady } from "./firefox";
-import { FIXTURES, HOME_NOW, SEVEN, WIDGET_DATA, WIDGET_FOLDER, resetHome, texts, tileText, writeFixture, writeLayout, writeTile } from "./journee";
+import { FIXTURES, HOME_NOW, SEVEN, WIDGET_DATA, WIDGET_FOLDER, resetHome, setOnHome, texts, tileText, writeFixture, writeLayout, writeTile } from "./journee";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import { callTool } from "./mcp";
 import type { Marionette } from "./marionette";
@@ -72,7 +72,11 @@ describe("Votre journée, with seven widgets", () => {
   beforeAll(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-"));
     await writeTile(dataDir);
-    for (const id of SEVEN) await writeFixture(dataDir, id);
+    // Shown on the grid as well, as « Afficher sur l'accueil » leaves them: these tests use their cards' menus.
+    for (const id of SEVEN) {
+      await writeFixture(dataDir, id);
+      await setOnHome(dataDir, id, true);
+    }
     await writeLayout(dataDir, SEVEN);
     w = await launch(dataDir);
     m = w.marionette;
@@ -287,6 +291,59 @@ describe("Votre journée, with seven widgets", () => {
     await click(m, OPTIONS("journee"));
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-show-data"]');`)).toBe(false);
     await click(m, OPTIONS("journee"));
+  });
+});
+
+describe("Votre journée, a source under the tile only", () => {
+  let dataDir: string;
+  let w: LaunchedRessac;
+  let m: Marionette;
+  const cards = () => inUi<string[]>(m, `return [...doc.querySelectorAll('[data-testid="home"] .case > article.widget')].map((e) => e.dataset.testid);`);
+  const onHome = () => readFile(path.join(WIDGET_DATA(dataDir, "peche"), "state.json"), "utf8").then((t) => JSON.parse(t).onHome ?? null, () => null);
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-seule-"));
+    await writeTile(dataDir);
+    await writeFixture(dataDir, "peche");
+    await writeLayout(dataDir, []);
+    w = await launch(dataDir);
+    m = w.marionette;
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("a widget with a summary is not on the grid, its detail offers Afficher sur l'accueil", async () => {
+    await setOnHome(dataDir, "peche", undefined);
+    await writeLayout(dataDir, []);
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE], 15_000);
+    await expect.poll(cards).toEqual(["widget-journee"]);
+    await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "Coup du matin à Andernos" });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"] [data-testid="journee-show"]');`);
+    expect(await inUi(m, `return doc.querySelector('[data-testid="journee-detail"] .crumb')?.textContent;`)).toMatch(/^Pêche · mis à jour à /);
+    await click(m, '[data-testid="journee-show"]');
+    await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee", "widget-peche"]);
+    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"]') && !doc.querySelector('[data-testid="journee-show"]');`);
+    expect(await onHome()).toBe(true);
+    await click(m, '[data-testid="journee-back"]');
+    await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);
+  });
+
+  it("Masquer de l'accueil puts it back in the tile only", async () => {
+    await setOnHome(dataDir, "peche", true);
+    await writeLayout(dataDir, []);
+    await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee", "widget-peche"]);
+    // The tile has no such entry: it cannot leave the home that way.
+    await click(m, OPTIONS("journee"));
+    expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-hide"]');`)).toBe(false);
+    await click(m, OPTIONS("journee"));
+    await click(m, OPTIONS("peche"));
+    await click(m, '[data-testid="widget-peche"] [data-testid="widget-hide"]');
+    await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee"]);
+    await expect.poll(onHome).toBe(false);
+    // Still a source of the tile.
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE], 15_000);
   });
 });
 

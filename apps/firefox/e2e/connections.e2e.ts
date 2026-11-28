@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Action } from "../shared/api";
 import { dispatch, state, waitReady } from "./firefox";
-import { WIDGET_FOLDER, tileText, writeLayout, writeTile } from "./journee";
+import { WIDGET_FOLDER, setOnHome, tileText, writeLayout, writeTile } from "./journee";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, inFrame, inUi, missingApi, waitUi } from "./ui";
@@ -230,13 +230,17 @@ afterEach(async () => {
 
 /**
  * The home: « Votre journée » narrow (its vertical list, whatever the hour) and, with `builtins`, Agenda and Mails as
- * « Afficher sur l'accueil » writes them (the shipped files, byte for byte). The browser's output goes to the data folder.
+ * « Afficher sur l'accueil » writes them (the shipped files, byte for byte, and `onHome`; with `hidden`, without it: under
+ * the tile only). The browser's output goes to the data folder.
  */
-async function launch(o: { builtins?: boolean } = {}): Promise<void> {
+async function launch(o: { builtins?: boolean; hidden?: boolean } = {}): Promise<void> {
   dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-connexions-"));
   await writeTile(dataDir);
   const ids = o.builtins ? ["agenda", "mails"] : [];
-  for (const id of ids) await cp(path.join(SHIPPED, id), WIDGET_FOLDER(dataDir, id), { recursive: true });
+  for (const id of ids) {
+    await cp(path.join(SHIPPED, id), WIDGET_FOLDER(dataDir, id), { recursive: true });
+    if (!o.hidden) await setOnHome(dataDir, id, true);
+  }
   await writeLayout(dataDir, ids, { w: 450, h: 630 });
   w = await launchRessac({
     dataDir,
@@ -526,6 +530,20 @@ describe("Agenda and Mails in Votre journée", () => {
     await has(tid("widget-mails"), 20_000);
     // Nothing left to add: the menu goes.
     await gone(menu);
+  });
+
+  it("an Agenda hidden under the tile is offered again, in Réglages and in the home's menu", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true, hidden: true });
+    await openConnections();
+    expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
+    // Its folder is there, but it feeds the tile only: « Afficher sur l'accueil » stays offered.
+    await has(tid("connections-show-agenda"), 15_000);
+    await closeSettings();
+    await waitMoment("Point d'équipe");
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [tid("widget-agenda")])).toBe(false);
+    await click(m, tid("home-options"));
+    await click(m, tid("home-add-agenda"));
+    await has(tid("widget-agenda"), 20_000);
   });
 
   it("the iCal address appears nowhere under the space folder nor in the run traces", { timeout: 120_000 }, async () => {
