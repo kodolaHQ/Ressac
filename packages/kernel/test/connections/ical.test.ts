@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { IcalError, parseIcal } from "../../src/connections/ical.js";
 
+// The expected offsets are Paris ones; the zone is read lazily at the first Date use.
+process.env.TZ = "Europe/Paris";
+
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8");
 const win = (from: string, to: string) => ({ calendar: "Work", from: new Date(from), to: new Date(to) });
 
@@ -64,5 +67,12 @@ describe("parseIcal", () => {
     expect(o).toMatchObject({ visio: { service: "teams" }, location: "Salle 4" });
     const [i] = parseIcal(fx("icloud.ics"), win("2026-12-03T00:00:00Z", "2026-12-04T00:00:00Z"));
     expect(i).toMatchObject({ link: null, location: "Cabinet, 12 rue X" });
+  });
+
+  it("a runaway rule from years ago returns fast and does not starve other events", () => {
+    const ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:s@t\r\nDTSTART:20150101T000000Z\r\nDTEND:20150101T000001Z\r\nRRULE:FREQ=SECONDLY\r\nSUMMARY:Spam\r\nEND:VEVENT\r\n" +
+      "BEGIN:VEVENT\r\nUID:k@t\r\nDTSTART:20261201T100000Z\r\nDTEND:20261201T110000Z\r\nSUMMARY:Real\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const ev = parseIcal(ics, win("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"));
+    expect(ev.map((e) => e.title)).toContain("Real");
   });
 });

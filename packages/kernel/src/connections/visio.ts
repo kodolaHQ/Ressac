@@ -3,14 +3,14 @@ export type Visio = { service: string; url: string };
 // Own patterns, ordered by service tier: the first service that matches anywhere wins.
 export const VISIO_SERVICES: ReadonlyArray<{ service: string; pattern: RegExp }> = [
   { service: "meet", pattern: /https:\/\/meet\.google\.com\/[a-z0-9-]+(?:\?[^\s"'<>]*)?/i },
-  { service: "zoom", pattern: /https:\/\/[a-z0-9.-]*zoom\.(?:us|com)\/(?:j|my|wc\/join)\/[^\s"'<>]+/i },
+  { service: "zoom", pattern: /https:\/\/(?:[a-z0-9-]+\.)*zoom\.(?:us|com)\/(?:j|my|wc\/join)\/[^\s"'<>]+/i },
   { service: "teams", pattern: /https:\/\/teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join|meet)\/[^\s"'<>]+/i },
   { service: "webex", pattern: /https:\/\/[a-z0-9.-]*\.webex\.com\/[^\s"'<>]*(?:meet|join|wbxmjs)[^\s"'<>]*/i },
   { service: "jitsi", pattern: /https:\/\/meet\.jit\.si\/[^\s"'<>]+/i },
   { service: "whereby", pattern: /https:\/\/whereby\.com\/[^\s"'<>]+/i },
   { service: "goto", pattern: /https:\/\/(?:global\.gotomeeting\.com\/join|meet\.goto\.com|app\.goto\.com\/meeting)\/[^\s"'<>]+/i },
   { service: "chime", pattern: /https:\/\/(?:chime\.aws|app\.chime\.aws\/meetings)\/[^\s"'<>]+/i },
-  { service: "bluejeans", pattern: /https:\/\/[a-z0-9.-]*bluejeans\.com\/[0-9]+[^\s"'<>]*/i },
+  { service: "bluejeans", pattern: /https:\/\/(?:[a-z0-9-]+\.)*bluejeans\.com\/[0-9]+[^\s"'<>]*/i },
   { service: "skype", pattern: /https:\/\/join\.skype\.com\/[^\s"'<>]+/i },
   { service: "slack", pattern: /https:\/\/app\.slack\.com\/huddle\/[^\s"'<>]+/i },
   { service: "discord", pattern: /https:\/\/discord\.(?:gg|com\/invite)\/[^\s"'<>]+/i },

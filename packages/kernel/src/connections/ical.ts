@@ -20,6 +20,8 @@ export class IcalError extends Error {
 }
 
 const MAX_EVENTS = 500;
+// Hard stop per recurring event, so a SECONDLY rule from years ago cannot stall the host.
+const MAX_ITERATIONS = 50_000;
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
@@ -97,7 +99,9 @@ export function parseIcal(text: string, o: { calendar: string; from: Date; to: D
       continue;
     }
     const it = ev.iterator();
-    for (let next = it.next(); next && out.length < MAX_EVENTS * 2; next = it.next()) {
+    const before = out.length;
+    let steps = 0;
+    for (let next = it.next(); next && steps++ < MAX_ITERATIONS && out.length - before < MAX_EVENTS; next = it.next()) {
       if (ms(next) >= to) break;
       const d = ev.getOccurrenceDetails(next);
       add(d.item, d.startDate, d.endDate);

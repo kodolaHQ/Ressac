@@ -27,4 +27,12 @@ describe("findVisio", () => {
   it("location wins over description at equal service tier", () => {
     expect(findVisio({ location: "https://us02web.zoom.us/j/111", description: "https://us02web.zoom.us/j/222" })?.url).toBe("https://us02web.zoom.us/j/111");
   });
+
+  it("a look-alike host does not match", () => {
+    expect(findVisio({ description: "https://evilzoom.us/j/1" })).toBeNull();
+    expect(findVisio({ description: "https://evilbluejeans.com/123" })).toBeNull();
+    expect(findVisio({ description: "https://evilwebex.com/meet/x" })).toBeNull();
+    expect(findVisio({ description: "https://meet.google.com.evil.com/abc" })).toBeNull();
+    expect(findVisio({ description: "https://sub.zoom.us/j/1" })?.service).toBe("zoom");
+  });
 });
