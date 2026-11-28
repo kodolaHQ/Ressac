@@ -76,7 +76,7 @@ const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
-const { builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
+const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
 const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
@@ -1466,7 +1466,13 @@ const rpc = createRpc({
       if (!n || typeof p?.id !== "string") return;
       await n.denyGrant(p.id).catch((e) => console.error(`[ressac] grant removal of widget ${p.id}:`, e));
     },
-    "home.harvest": async (p: { id?: unknown }) => {
+    "home.harvest": async (p: { id?: unknown; space?: unknown }) => {
+      // Agenda and Mails have no harvest: « Mettre à jour maintenant » reads the open space's profile again (none if private).
+      if (CONNECTION_KINDS.includes(p?.id as never)) {
+        const profile = await profileOf(bridge, p?.space);
+        if (profile !== null) await harvester().refresh(profile);
+        return;
+      }
       const n = await ready;
       if (!n || typeof p?.id !== "string") return;
       await n.harvestNow(p.id).catch((e) => console.error(`[ressac] harvest of widget ${p.id}:`, e));

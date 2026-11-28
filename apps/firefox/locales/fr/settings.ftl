@@ -415,6 +415,7 @@ settings-connections-error-not-calendar = Cette adresse ne donne pas un agenda i
 settings-connections-error-primary = Déverrouillez vos mots de passe (mot de passe principal) puis réessayez.
 settings-connections-gmail-add = Ajouter mes comptes Gmail
 settings-connections-gmail-signed-out = Connectez-vous à Gmail dans l'espace { $space }, puis réessayez
+settings-connections-gmail-unreachable = Gmail ne répond pas pour l'instant, réessayez plus tard
 settings-connections-remove = Retirer
 settings-connections-cancel = Annuler
 settings-connections-save = Ajouter

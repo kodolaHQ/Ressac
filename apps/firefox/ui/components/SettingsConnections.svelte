@@ -89,8 +89,10 @@
     act(async () => {
       notice = null;
       const r = await c.detectGmail(profile);
-      gmail = { ...gmail, [profile]: r };
-      if (!r.gmail) notice = { profile, text: t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }), alert: true };
+      // Gmail not answering is not a sign-out: the accounts shown stay, with a neutral line.
+      if (r.gmail || r.signedOut) gmail = { ...gmail, [profile]: r };
+      if (!r.gmail)
+        notice = { profile, text: r.signedOut ? t("settings-connections-gmail-signed-out", { space: spaceOf(profile) }) : t("settings-connections-gmail-unreachable"), alert: r.signedOut };
     });
   const forget = (profile: string) =>
     act(async () => {

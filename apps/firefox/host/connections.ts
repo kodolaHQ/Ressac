@@ -135,7 +135,11 @@ export async function connectionsView(
       if ("error" in w || !CONNECTION_KINDS.includes(w.id as ConnectionKind)) return w;
       // Only the shipped widget shows the connections; a data.json in its folder is never anyone's to show.
       const kind = await builtinFor(w, models);
-      if (!kind) return { ...w, data: null };
+      // Never its example as if it were real (a stray .DS_Store, an edit): the empty state, until the folder is shipped again.
+      if (!kind) {
+        connections[w.id] = { profile, empty: true };
+        return { ...w, data: null, example: null };
+      }
       const profiles = ((await readConnectionData(folder, kind)) as ConnectionsData<unknown> | null)?.profiles;
       const data = profile !== null && profiles && typeof profiles === "object" && Object.hasOwn(profiles, profile) ? profiles[profile] : null;
       connections[w.id] = { profile, empty: data === null };

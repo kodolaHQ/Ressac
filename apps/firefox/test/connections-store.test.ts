@@ -42,6 +42,22 @@ describe("calendar connections (chrome)", () => {
     expect(stored.map((l) => l.guid)).toContain("site");
   });
 
+  it("one entry edited to a non-address is skipped, the others still list", async () => {
+    const { c, stored } = setup();
+    await c.addCalendar("default", "Travail", SECRET);
+    stored.push({ guid: "bad", origin: CONNECTIONS_ORIGIN, username: "default\nbad\nAbîmé", password: "pas une adresse" });
+    expect((await c.listCalendars()).map((r) => r.name)).toEqual(["Travail"]);
+  });
+
+  it("the same address added twice for a profile is kept once (another profile gets its own)", async () => {
+    const { c, stored } = setup();
+    const first = await c.addCalendar("default", "Travail", SECRET);
+    expect(await c.addCalendar("default", "Encore", `  ${SECRET} `)).toEqual(first);
+    expect(stored).toHaveLength(2);
+    await c.addCalendar("perso", "Travail", SECRET);
+    expect((await c.listCalendars()).map((r) => r.profile)).toEqual(["default", "perso"]);
+  });
+
   it("addCalendar refuses http and local hosts", async () => {
     const { c, stored, fetch } = setup();
     for (const url of ["http://calendar.google.com/a.ics", "https://127.0.0.1/a.ics", "https://localhost/a.ics", "https://box.local/a.ics", "https://user:pw@example.test/a.ics", "pas une adresse"])

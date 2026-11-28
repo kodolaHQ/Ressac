@@ -7,7 +7,6 @@ import type { FreePlacement } from "../../../packages/kernel/src/home/schemas.ts
 import type { Execution, ResumeExecution } from "../../../packages/kernel/src/workflows/executions.ts";
 import { format } from "../shared/i18n";
 import { SHORTCUTS } from "../shared/shortcuts";
-import { JOURNEE_ID } from "../shared/journee";
 import { HOST_EXITED } from "../chrome/agent/host";
 import { reauth } from "../chrome/agent/reauth";
 import { validFolder } from "../chrome/store/app-folder";
@@ -16,7 +15,7 @@ import type { WindowController } from "../chrome/window/controller";
 // Here, not in shared/api.ts: a value import from there pulls the Node kernel (@ressac/kernel) into the UI bundle.
 export const NO_MASKING: MaskingStatus = { locked: null, lockedAgreement: "one-m", uncovered: false, uncoveredPassport: [], notice: null, passportUnreadable: [] };
 import { forgetWidget, prepareWidget } from "../chrome/window/widget-frame";
-import { readableProfiles, profilesForGrant, openableUrl, tileLinks } from "./home-profiles";
+import { readableProfiles, profilesForGrant, openableUrl, tileLinks, LINKED_BUILTINS } from "./home-profiles";
 import { createActionsApi, createRecapsApi, activeSpacePrivate, type ActionsFirefox, type RecapsFirefox } from "./actions-api";
 import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
@@ -308,8 +307,9 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         if (!win.store.widgetGestures.accept(windowId, id)) return console.warn("[ressac] widget link ignored (no click in the widget):", url);
         const now = Date.now();
         if (now - lastLink < 1000) return console.warn("[ressac] widget link ignored (too soon):", url);
-        // The built-in tile fails closed: only a link its last-read model rendered (none before a read).
-        if (!openableUrl(url) || (id === JOURNEE_ID && !builtinLinks.get(id)?.has(url))) return console.warn("[ressac] widget link refused:", url);
+        // The built-in tile, Agenda and Mails fail closed: only a link of their last read (none before a read). A display
+        // swapped in the workspace after the host's check gets no other link out.
+        if (!openableUrl(url) || (LINKED_BUILTINS.has(id) && !builtinLinks.get(id)?.has(url))) return console.warn("[ressac] widget link refused:", url);
         lastLink = now;
         win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true });
       },
@@ -334,7 +334,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
       },
       showData: (id, on) => host.notify("home.widget.showData", { id, on }),
       denyGrant: (id) => host.notify("home.denyGrant", { id }),
-      harvest: (id) => host.notify("home.harvest", { id }),
+      harvest: (id) => host.notify("home.harvest", { id, space: activeSpace() }),
       runs: (id) =>
         host.request<ResumeExecution[]>("home.runs", { id }).then(
           (v) => structuredClone(v),

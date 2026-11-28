@@ -95,7 +95,28 @@ describe("built-in widgets", () => {
     await writeFile(join(c.widgets, "agenda", "display.html"), "<script>parent.postMessage(1,'*')</script>");
     const edited = await connectionsView(await homeOf(), "work", folder);
     expect((edited.state.widgets[0] as { data: unknown }).data).toBeNull();
-    expect(edited.connections).toEqual({});
+    expect(edited.connections).toEqual({ agenda: { profile: "work", empty: true } });
+  });
+
+  it("a widget that stops being the shipped one never shows its example, and shows the data again once restored", async () => {
+    for (const kind of ["agenda", "mails"] as const) {
+      await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", kind), join(c.widgets, kind), { recursive: true });
+      await writeFile(join(c.widgets, kind, ".DS_Store"), "Finder");
+    }
+    const { h } = harvest({ work: { calendars: [{ id: "c", name: "Travail", host: "calendar.google.com", ics: ics("Point") }], gmail: [{ index: 0, xml: atom(0) }] } }, ["work"]);
+    const conn = await h;
+    await conn.started;
+    const broken = await connectionsView(await homeOf(), "work", folder);
+    for (const w of broken.state.widgets) expect([(w as { data: unknown }).data, (w as { example: unknown }).example]).toEqual([null, null]);
+    expect(broken.connections).toEqual({ agenda: { profile: "work", empty: true }, mails: { profile: "work", empty: true } });
+    // Not harvested while broken; the folder clean again, the next harvest fills it.
+    expect(await builtinShown(c, widgetsFolder, "agenda")).toBe(false);
+    for (const kind of ["agenda", "mails"]) await rm(join(c.widgets, kind, ".DS_Store"));
+    await conn.refresh("work");
+    const fixed = await connectionsView(await homeOf(), "work", folder);
+    expect(fixed.connections).toEqual({ agenda: { profile: "work", empty: false }, mails: { profile: "work", empty: false } });
+    expect((fixed.state.widgets.find((w) => w.id === "agenda") as { data: AgendaEntry }).data.events.map((e) => e.title)).toEqual(["Point"]);
+    conn.stop();
   });
 
   it("the shipped templates parse, and their resume reads their example", async () => {
@@ -198,6 +219,20 @@ describe("harvest", () => {
     expect(after.mails).toEqual(first.mails);
     expect([after.unread, after.stale, after.signedOut]).toEqual([2, true, true]);
     expect((await conn.state())).toEqual([{ id: "work", gmail: [{ address: "compte0@gmail.com" }], signedOut: true }]);
+    conn.stop();
+  });
+
+  it("detectGmail tells a sign-out from Gmail not answering, and keeps the last mails either way", async () => {
+    const reads: Record<string, Partial<ConnectionsRead>> = { work: { gmail: [{ index: 0, xml: atom(0) }] } };
+    const { h } = harvest(reads, ["work"]);
+    const conn = await h;
+    await conn.started;
+    reads.work = { gmail: [{ index: 0, error: "unreachable" }] };
+    expect(await conn.detectGmail("work")).toEqual({ gmail: null, signedOut: false });
+    expect((await data<MailsEntry>("mails")).profiles.work!.mails).toHaveLength(1);
+    reads.work = { gmail: [{ index: 0, error: "signed-out" }] };
+    expect(await conn.detectGmail("work")).toEqual({ gmail: null, signedOut: true });
+    expect((await data<MailsEntry>("mails")).profiles.work!.mails).toHaveLength(1);
     conn.stop();
   });
 

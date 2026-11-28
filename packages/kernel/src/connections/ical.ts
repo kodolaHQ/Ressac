@@ -21,6 +21,8 @@ export class IcalError extends Error {
 
 const MAX_EVENTS = 500;
 // Hard stop per recurring event, so a SECONDLY rule from years ago cannot stall the host.
+// shortcut: iterating from DTSTART, an HOURLY rule started ~6 years ago (MINUTELY ~35 days) runs out before the window
+// and shows nothing; upgrade by starting the iterator near the window (ical.js fast-forward) if such rules show up.
 const MAX_ITERATIONS = 50_000;
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");

@@ -90,6 +90,10 @@ const FEEDS = [
 ];
 /** The session lost: every feed is sent to Google's sign-in. */
 let signedOut = false;
+/** Gmail unreachable: every feed connection is cut. */
+let gmailDown = false;
+/** Feed requests received (« Mettre à jour maintenant » reads again). */
+let feedReads = 0;
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
   const host = (req.headers.host ?? "").replace(/:\d+$/, "");
@@ -102,6 +106,8 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   }
   const index = host === "mail.google.com" ? /^\/mail\/u\/(\d)\/feed\/atom$/.exec(pathname)?.[1] : undefined;
   if (index !== undefined) {
+    feedReads++;
+    if (gmailDown) return void req.socket.destroy();
     if (signedOut) return redirect("https://accounts.google.com/ServiceLogin?service=mail");
     const make = FEEDS[Number(index)];
     if (!make) return redirect("https://mail.google.com/mail/u/0/");
@@ -149,6 +155,7 @@ let m: Marionette;
 let dataDir: string | undefined;
 afterEach(async () => {
   signedOut = false;
+  gmailDown = false;
   try {
     if (w) expect(await missingApi(m)).toEqual([]);
   } finally {
@@ -360,6 +367,13 @@ describe("Agenda and Mails in Votre journée", () => {
     await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
     await shows(`${group("default")} ${tid("connections-gmail")}`, "pro.ressac@gmail.com", 60_000);
     await expect.poll(() => connectionData("mails").then((d) => d?.profiles?.default?.mails?.length ?? 0), { timeout: 20_000 }).toBe(2);
+    // Gmail not answering is no sign-out: a neutral line, the accounts and the mails stay.
+    gmailDown = true;
+    await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
+    await shows(`${group("default")} ${tid("connections-notice")}`, "Gmail ne répond pas pour l'instant", 60_000);
+    expect(await inUi(m, "return doc.querySelector(arguments[0])?.textContent ?? '';", [`${group("default")} ${tid("connections-gmail")}`])).toContain("pro.ressac@gmail.com");
+    expect((await connectionData("mails")).profiles.default.mails).toHaveLength(2);
+    gmailDown = false;
     // The session is lost; « Ajouter mes comptes Gmail » again reads it now.
     signedOut = true;
     await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
@@ -374,6 +388,14 @@ describe("Agenda and Mails in Votre journée", () => {
     await expect.poll(body, { timeout: 20_000 }).toContain("Reconnectez-vous à Gmail dans cet espace");
     expect(await body()).toContain("Revue du budget");
     await tileText(m, "Revue du budget");
+    // Its menu: « Mettre à jour maintenant » reads Gmail again; no « Montrer les données à l'agent » (never the agent's).
+    const options = `${tid("widget-mails")} button[aria-label="Options du widget"]`;
+    await click(m, options);
+    await has(`${tid("widget-mails")} [role="menuitem"]`);
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [`${tid("widget-mails")} ${tid("widget-show-data")}`])).toBe(false);
+    const before = feedReads;
+    await click(m, `${tid("widget-mails")} [role="menuitem"]`, { text: "Mettre à jour maintenant" });
+    await expect.poll(() => feedReads, { timeout: 30_000 }).toBeGreaterThan(before);
   });
 
   it("the iCal address appears nowhere under the space folder nor in the run traces", { timeout: 120_000 }, async () => {

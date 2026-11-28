@@ -61,7 +61,8 @@ export function createCalendars(o: {
   };
   return {
     async listCalendars(profile?: string): Promise<CalendarRow[]> {
-      return (await entries()).filter((e) => profile === undefined || e.profile === profile).map((e) => ({ id: e.id, profile: e.profile, name: e.name, host: new URL(e.url).hostname }));
+      // An entry edited in about:logins to a non-address is skipped, never the whole list.
+      return (await entries()).flatMap((e) => ((profile === undefined || e.profile === profile) && hostOf(e.url) ? [{ id: e.id, profile: e.profile, name: e.name, host: hostOf(e.url) }] : []));
     },
     /** Read once before it is kept: the host counts its events (Réglages). */
     async addCalendar(profile: string, name: string, url: string): Promise<{ id: string; ics: string } | { error: CalendarError }> {
@@ -71,6 +72,9 @@ export function createCalendars(o: {
       const address = url.trim().replace(/^webcal:\/\//i, "https://");
       const r = await read(address);
       if ("error" in r) return r;
+      // Already kept for this profile: the same calendar, not a second copy of its events.
+      const same = (await entries()).find((e) => e.profile === profile && e.url === address);
+      if (same) return { id: same.id, ics: r.ics };
       const id = crypto.randomUUID();
       const label = String(name ?? "").replace(/\s+/g, " ").trim() || new URL(address).hostname;
       await o.logins.add({ origin: CONNECTIONS_ORIGIN, username: `${profile}\n${id}\n${label}`, password: address });

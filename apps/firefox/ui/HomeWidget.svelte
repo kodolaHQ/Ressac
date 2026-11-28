@@ -155,9 +155,12 @@
             </div>
           {:else if !("error" in widget)}
             <button role="menuitem" onclick={() => ((menuOpen = false), harvest())}>{t("home-widget-update-now")}</button>
-            <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
-              ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
-            >
+            <!-- Agenda and Mails: the agent never sees their content (v1). -->
+            {#if !connections}
+              <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
+                ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
+              >
+            {/if}
             <!-- The workflow builder is the lab's. -->
             {#if widget.hasHarvest && labOn()}
               <button role="menuitem" onclick={() => ((menuOpen = false), seeWorkflow())}>{t("home-widget-workflow")}</button>
