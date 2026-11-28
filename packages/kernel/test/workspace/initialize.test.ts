@@ -331,9 +331,9 @@ test("a new space gets the workflows", async () => {
 
 const DISPLAYS = join(import.meta.dirname, "shipped-displays");
 
-test("the 17 shipped versions of display.html have the known hashes", async () => {
+test("the 20 shipped versions of display.html have the known hashes", async () => {
   const files = (await readdir(DISPLAYS)).sort();
-  expect(files).toHaveLength(17);
+  expect(files).toHaveLength(20);
   const hashes: Record<string, string[]> = {};
   for (const f of files) {
     const id = f.replace(/-[0-9a-f]{7}\.html$/, "");
@@ -517,13 +517,18 @@ test("a built-in Mails folder left at an earlier shipped version is brought to t
 
 // ——— The starter displays from before the style kit ———
 
-test("a starter display left at its pre-kit version is brought to the kit template", async () => {
-  const old = await readFile(join(import.meta.dirname, "../fixtures/old-displays/meteo-fr-before-kit.html"));
-  expect(OLD_TEMPLATES["widgets/meteo/display.html"]?.has(sha256(old))).toBe(true);
+test("an English starter display left at its pre-kit version is refreshed in English, even with another file edited", async () => {
+  const old = await readFile(join(DISPLAYS, "meteo-ab2b701.html"), "utf8");
   const c = spacePaths(await tempFolder());
+  await initSpace(c, "en");
+  // An edited widget.json keeps swapWidget away: only updateStartDisplay can refresh the display.
+  await writeFile(join(c.widgets, "meteo", "widget.json"), (await readFile(join(c.widgets, "meteo", "widget.json"), "utf8")) + "\n");
+  await writeFile(join(c.widgets, "meteo", "display.html"), await readFile(join(import.meta.dirname, "../fixtures/old-displays/meteo-en-before-kit.html")));
+  expect((await initSpace(c, "en")).created).toContain(join(c.widgets, "meteo", "display.html"));
+  expect(await readFile(join(c.widgets, "meteo", "display.html"), "utf8")).toBe(await readFile(join(EN, "widgets", "meteo", "display.html"), "utf8"));
+  // The French one, same edit, is refreshed in French.
   await initSpace(c, "fr");
   await writeFile(join(c.widgets, "meteo", "display.html"), old);
-  const { created } = await initSpace(c, "fr");
+  await initSpace(c, "fr");
   expect(await readFile(join(c.widgets, "meteo", "display.html"), "utf8")).toBe(await readFile(join(FR, "widgets", "meteo", "display.html"), "utf8"));
-  expect(created).toContain(join(c.widgets, "meteo", "display.html"));
 });

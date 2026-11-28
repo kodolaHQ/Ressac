@@ -190,8 +190,8 @@ async function matches(c: SpacePaths, models: string, lang: string, langs: strin
 /**
  * sha256 hashes of the shipped versions of the starter widgets' `display.html`. A display left at one of them is replaced by the
  * current template; a display modified by the user or the agent (unknown hash) is not touched.
- * Every hash here is a French display and `updateStartDisplay` copies the `fr` one: an English display hash must not be
- * added without first splitting this set per language.
+ * Every hash here is a French display and `updateStartDisplay` copies the `fr` one; English ones go in
+ * DISPLAYS_SHIPPED_EN.
  */
 export const DISPLAYS_SHIPPED: Record<"meteo" | "actus-tech" | "daily-dev", ReadonlySet<string>> = {
   meteo: new Set([
@@ -200,6 +200,8 @@ export const DISPLAYS_SHIPPED: Record<"meteo" | "actus-tech" | "daily-dev", Read
     "a7e25ca8a7b10d0f48812bef3130fc16a2d6a05799d56a512171a7861e594c56",
     "19a96d4ff1e7fe19e115d61b15d86cf37ef69832d1ec922ca1576876a79dce00",
     "e9c469982f2f97ed68d95f554382972e2749b57eb85c95ffc669b60297eab297",
+    // Before the style kit.
+    "14ad14ccaabe30bde074d9aea207cac85159fdd698a00bdb561e4546b55735d1",
   ]),
   "actus-tech": new Set([
     "da8afce4e0676662aa65787df9c913f684f5f6b1c2bf2bf8961a69fa531ba209",
@@ -208,6 +210,8 @@ export const DISPLAYS_SHIPPED: Record<"meteo" | "actus-tech" | "daily-dev", Read
     "45f707b6454cea62bb36f181d70bc18f6dd2ba034ec0e84561897a3806b8f6bc",
     "66b319bac163fa6947d4047dd20e567dafa5eb93334b11c4bc9ea3936e66abba",
     "b4e8220c69f7ba0b132596e90ffcd2b0dc46ee59c2b8667075be9410063fbdf8",
+    // Before the style kit.
+    "7447de30453b790f3cc8dcee9fd28cd52a1074993e276c5a391c4998303559ea",
   ]),
   "daily-dev": new Set([
     "9bc668a4f1515d8f66b9a040a828099432f659ba976263af43aea2696b3a9e99",
@@ -216,7 +220,16 @@ export const DISPLAYS_SHIPPED: Record<"meteo" | "actus-tech" | "daily-dev", Read
     "714e787e5ca2dd69a1ac34a7b0f5b599d1aa3ebde11cde57d7ba3500272dcb23",
     "d1a96303f8474de20ac875874f45eb982c44e742e8cd0a0f8e060ba90466f7e4",
     "b6eed58e315ddf505327f264aae1dad98c07933858f2da8934c3dc2fdf3b4182",
+    // Before the style kit.
+    "59eb04f1502b9b5bebaa035f7bddb4114aba62c15c49c9e33aaf68c56998914a",
   ]),
+};
+
+/** The English starter displays from before the style kit: `updateStartDisplay` copies the `en` template for them. */
+const DISPLAYS_SHIPPED_EN: Record<keyof typeof DISPLAYS_SHIPPED, ReadonlySet<string>> = {
+  meteo: new Set(["599c225c3dc50eba6f1ba02a8130ed9b0dae3515f7b4aae492440b661b93e262"]),
+  "actus-tech": new Set(["f4eaa4216c45702082fddd81a78dbe95b5f70e3c26fb3fdf42c7bf5f8cd6ee22"]),
+  "daily-dev": new Set(["3badcdc72a2e7e7d6e92f44bdf8f471c66002032713e6889396dc66179173beb"]),
 };
 
 /** The content of an ordinary file (never a symbolic link); null if it is absent or something else. */
@@ -237,9 +250,11 @@ export async function ordinaryFile(path: string): Promise<Buffer | null> {
 async function updateStartDisplay(c: SpacePaths, models: string, id: keyof typeof DISPLAYS_SHIPPED): Promise<boolean> {
   const file = join(c.widgets, id, "display.html");
   const content = await ordinaryFile(file);
-  if (!content || !DISPLAYS_SHIPPED[id].has(hash(content))) return false;
-  // Every display shipped before the languages is French: its update stays French, never mixing languages in a widget.
-  const model = join(models, "fr", "widgets", id, "display.html");
+  if (!content) return false;
+  // An update stays in the display's language, never mixing languages in a widget.
+  const lang = DISPLAYS_SHIPPED[id].has(hash(content)) ? "fr" : DISPLAYS_SHIPPED_EN[id].has(hash(content)) ? "en" : null;
+  if (!lang) return false;
+  const model = join(models, lang, "widgets", id, "display.html");
   if (!existsSync(model)) return false;
   if (content.equals(await readFile(model))) return false;
   await copyFile(model, file);

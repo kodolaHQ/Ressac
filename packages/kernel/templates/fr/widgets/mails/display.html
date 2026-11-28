@@ -110,13 +110,15 @@
       const fig = el("div", "r-fig");
       fig.dataset.account = a.address || part;
       // Large: the count, then « Gmail · address ». Small card: no big count, the label ends with it.
-      const label = el("span", "", a.address ? `${provider} · ${a.address}` : outlook ? T.outlook[a.kind] : "Gmail");
+      const who = a.address ? `${provider} · ${a.address}` : outlook ? T.outlook[a.kind] : "Gmail";
+      const label = el("span", "", who);
       label.append(el("span", "count", ` · ${T.unread(n)}`));
       fig.append(el("b", "", n), label);
       figures.append(fig);
-      if (a.signedOut) { notices.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
-      else if (a.changed) notices.append(el("div", "notice", T.changed));
-      else if (a.stale) notices.append(el("div", "notice", T.stale(provider)));
+      // A notice names its account: several can be signed out at once.
+      const notice = a.signedOut ? T.signedOut(provider) : a.changed ? T.changed : a.stale ? T.stale(provider) : "";
+      if (notice) notices.append(el("div", "notice", `${who} : ${notice}`));
+      if (a.signedOut) signIn(part);
       // A mail's account: an Outlook kind's, or a Gmail address (Gmail's mails carry no kind).
       for (const x of mails.filter((x) => (outlook ? x.kind === a.kind : !x.kind && x.account === a.address))) service.set(x, provider);
     }
@@ -147,7 +149,7 @@
     if (shown.length) top.append(days);
     // Outlook's own « Autres » banner figure, shown as Outlook shows it (« 99+ »).
     for (const a of accounts)
-      if (a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro") && a.others != null && a.others !== "") top.append(el("div", "others", T.others(a.others)));
+      if (a.provider === "outlook" && (a.kind === "perso" || a.kind === "pro") && a.others != null && a.others !== "") top.append(el("div", "others", `${T.others(a.others)} · ${a.address || T.outlook[a.kind]}`));
   }
   // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.
   addEventListener("message", (e) => { if (e.data && e.data.type === "widget") render(e.data); });

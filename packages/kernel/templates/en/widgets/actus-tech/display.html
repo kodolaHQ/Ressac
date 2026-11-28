@@ -9,8 +9,10 @@
   body { padding: 10px 12px; overflow: auto; }
   #root { display: flex; flex-direction: column; gap: 20px; }
   .src { flex: 0 0 110px; color: var(--r-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ttl { font-weight: 500; min-width: 0; }
-  body.narrow .src, body.narrow #title { display: none; }
+  .ttl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ttl strong { font-weight: 500; }
+  .sum { color: var(--r-muted); font-size: 13px; }
+  body.narrow .src, body.narrow #title, body.narrow .sum { display: none; }
   body.narrow #root { gap: 8px; }
   body.narrow .r-item { padding-block: 7px; }
   body.narrow .r-item:first-child { border-top: 0; }
@@ -58,8 +60,12 @@
     const list = el("div", "r-list");
     for (const a of rest) {
       const item = entry("r-item", String(a.url ?? ""));
-      item.append(el("span", "src", a.source ?? ""), el("span", "ttl", a.title ?? ""));
-      if (a.summary) item.title = String(a.summary);
+      // No source: no empty column, the title takes the line.
+      if (a.source) item.append(el("span", "src", a.source));
+      const ttl = el("span", "ttl");
+      ttl.append(el("strong", "", a.title ?? ""));
+      if (a.summary) ttl.append(el("span", "sum", a.summary));
+      item.append(ttl);
       list.append(item);
     }
     root.append(list);
