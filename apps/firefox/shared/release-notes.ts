@@ -7,6 +7,22 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.30",
+    date: "novembre 2026",
+    items: [
+      "« Votre journée » : une nouvelle tuile de l'accueil montre aujourd'hui, demain et la semaine à partir de vos widgets : vos rendez-vous, vos mails non lus et vos lectures. Cliquez sur un élément pour voir le détail de son widget.",
+      "Réglages › Connexions : branchez vos agendas (l'adresse iCal secrète de Google, Outlook ou iCloud) et vos comptes Gmail et Outlook, pour chaque espace. Ressac les lit lui-même, l'agent ne les voit pas. Un espace privé ne lit ni agenda ni mails.",
+      "Un rendez-vous avec une visio (Meet, Teams, Zoom) a son bouton « Rejoindre » : un clic et l'appel s'ouvre dans votre onglet.",
+      "Le widget Mails montre le nombre de non-lus et l'adresse de chaque compte, puis vos mails jour par jour. Tant qu'Agenda ou Mails n'est pas branché, il reste caché, et le menu de l'accueil vous le propose.",
+      "Les widgets qui alimentent « Votre journée » n'encombrent plus la grille de l'accueil. Dans leur détail, « Afficher sur l'accueil » les remet sur la grille, et « Masquer de l'accueil » les en retire.",
+      "L'accueil et les widgets suivent le mode clair ou sombre de Ressac, avec un style commun. Le thème de l'accueil écrit par l'agent n'est plus utilisé. Pour vos propres widgets, une carte « Vos widgets peuvent passer au nouveau style » demande à l'agent de les refaire.",
+      "Sécurité : l'agent ne voit plus les données d'un widget sans votre accord. Une carte vous demande d'abord : « Non », « Pour cette conversation » ou « Toujours pour ce widget ». « Toujours » vous est redemandé si le widget change de sources.",
+      "Historique : Ressac ne garde plus le texte des pages de vos webmails et efface celui qu'il avait déjà gardé.",
+      "Sur un Mac Apple silicon avec macOS 14 ou plus, la machine de l'atelier se met en pause au lieu de s'éteindre, 30 secondes après son dernier usage, et repart là où elle en était. Une discussion inactive ne la garde plus allumée.",
+      "Corrections : une autorisation qui attend derrière une longue mise à jour de widget affiche « En attente » au lieu de « Sans effet ». Un agenda mal formé ne peut plus bloquer Ressac. Un ancien widget nommé « agenda » ou « mails » est renommé, sans rien perdre.",
+    ],
+  },
+  {
     version: "0.1.29",
     date: "novembre 2026",
     items: [
