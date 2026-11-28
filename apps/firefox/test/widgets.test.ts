@@ -118,6 +118,11 @@ describe("widgets that feed « Votre journée »", () => {
     }
   });
 
+  it("a copy declaring the Agenda builtin under another id is never hidden: the home menu could not bring it back", () => {
+    const copy = [tile, peche({ id: "agenda-2", declaration: declaration({ name: "Agenda", builtin: "agenda" }), data: null, example: null })];
+    expect(named(show(copy), "agenda-2").hidden).toBeUndefined();
+  });
+
   it("onHome true shows it, at the first free spot", () => {
     const ws = show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), notes]);
     expect(named(ws, "peche").hidden).toBeUndefined();
