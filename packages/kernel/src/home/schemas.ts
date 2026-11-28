@@ -51,6 +51,8 @@ export const DeclarationWidget = z
     // For a widget with `account`, an empty `public` = no public fetch allowed (list applied by task 5).
     sources: DeclaredSources,
     config: z.unknown().optional(),
+    /** A tile drawn by Ressac itself (« Votre journée »): no display, no harvest of its own, never a summary source. */
+    builtin: z.literal("journee").optional(),
   })
   .superRefine((d, ctx) => {
     checkSources(d.sources, ctx);
@@ -101,6 +103,10 @@ export const WidgetState = z.object({
    * « Toujours pour ce widget »), never by the agent: this file is outside its workspace.
    */
   showData: z.boolean().optional(),
+  /** The « Votre journée » tile: its period, the local day it was chosen (another day reopens on today), its pinned source. */
+  period: z.enum(["today", "tomorrow", "week"]).optional(),
+  periodDay: z.string().optional(),
+  pinned: z.string().optional(),
   /** Grant required because the widget's code changed since its reads were approved (shown on the banner). */
   codeChanged: z.literal(true).optional(),
   /** Run in progress: items done out of the total. */

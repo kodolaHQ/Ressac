@@ -4,7 +4,7 @@ import { HINT_IDS } from "./hints";
 import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
 import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
-import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile } from "@ressac/kernel";
+import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee } from "@ressac/kernel";
 import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
 import type { AskReply, ChatDraft, ChatModel, ChatSummary, ChatView } from "./chat";
@@ -454,6 +454,17 @@ export interface ApiRessac {
      * if a real click of the user just landed in this widget's display (seen by the UI's listener on the frame).
      */
     open(url: string, id: string): void;
+    /** The built-in « Votre journée » tile. */
+    journee: {
+      /** Its period (« Aujourd'hui · Demain · Semaine »), kept until the day changes. */
+      period(id: string, period: "today" | "tomorrow" | "week"): void;
+      /** « Toujours en titre »: the source widget pinned as its title, null to unpin. */
+      pin(id: string, source: string | null): void;
+      /** « Ajouter Votre journée »: creates the tile, placed at the first free spot. */
+      add(): void;
+    };
+    /** « Montrer les données à l'agent », from the widget's menu. */
+    showData(id: string, on: boolean): void;
     /** Login profiles a grant can use (never a private space's). */
     profilesForGrant(): Promise<ProfileForGrant[]>;
     /**
@@ -981,8 +992,17 @@ export type ShownWidget =
       hours: string[];
       /** Harvest frequency in minutes, null without it. */
       minutes: number | null;
+      /** « Montrer les données à l'agent » is ticked. */
+      showData: boolean;
+      /** Its resume.json is invalid: the tile leaves it out, the widget's state shows this line. */
+      resumeError?: string;
+      /** The built-in « Votre journée » tile only: its model, built by the host from the other widgets' summaries. */
+      journee?: Wire<Journee>;
     }
   | { id: string; error: string; placement: Placement };
+
+/** A value as it crosses the host's JSON-RPC: dates become ISO strings. */
+export type Wire<T> = T extends Date ? string : T extends Array<infer U> ? Wire<U>[] : T extends object ? { [K in keyof T]: Wire<T[K]> } : T;
 
 export interface ProfileForGrant {
   id: string;

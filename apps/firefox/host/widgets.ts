@@ -1,6 +1,15 @@
-import { mkdir, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, rename } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import {
+  changeWidgetState,
+  composeJournee,
+  inFolder,
+  localDay,
+  readOneWidget,
+  resolveResume,
+  writeEntries,
+  type JourneePeriod,
+  type JourneeSource,
   ID_EXECUTION,
   readFreeLayout,
   readRun,
@@ -13,10 +22,12 @@ import {
   type Execution,
   type ResumeExecution,
   type HomeTheme,
+  type Journee,
+  type WidgetState,
   queued,
   writeAtomic,
 } from "../../../packages/kernel/src/index.ts";
-import type { ShownWidget } from "../shared/api.ts";
+import type { ShownWidget, Wire } from "../shared/api.ts";
 
 // The home page's widgets: free placement (version 3) and the theme.
 
@@ -38,24 +49,31 @@ export function toShownWidgets(o: {
   placements: FreePlacement[];
   theme: HomeTheme | null;
   mtimes: Record<string, number>;
+  /** The host's clock, for the « Votre journée » tile. */
+  now?: Date;
 }): { widgets: ShownWidget[]; theme: HomeTheme | null } {
+  const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
   const placements = placeMissingFree(
     o.state.widgets.map((w) => w.id),
     o.placements,
     defaults,
   );
+  const { sources, resumeErrors } = journeeSources(o.state, placements, now);
   const widgets = placements.flatMap((placement): ShownWidget[] => {
     const w = o.state.widgets.find((x) => x.id === placement.id);
     if (!w) return [];
     if ("error" in w) return [{ id: w.id, error: w.error, placement }];
+    const builtin = w.declaration.builtin === "journee";
+    const resumeError = resumeErrors.get(w.id);
     return [
       {
         id: w.id,
         name: w.declaration.name,
         placement,
         sizes: w.declaration.sizes,
-        src: w.hasDisplay ? displayUrl(w.id, o.mtimes[w.id] ?? 0) : null,
+        // The tile is drawn by Ressac: a display.html the agent put in its folder is never served.
+        src: w.hasDisplay && !builtin ? displayUrl(w.id, o.mtimes[w.id] ?? 0) : null,
         data: w.data,
         example: w.example,
         state: w.state,
@@ -65,10 +83,85 @@ export function toShownWidgets(o: {
         hasHarvest: w.hasHarvest,
         hours: w.declaration.harvest?.hours ?? [],
         minutes: w.declaration.harvest?.minutes ?? null,
+        showData: w.state.showData === true,
+        ...(resumeError === undefined ? {} : { resumeError }),
+        ...(builtin ? { journee: tileModel(sources, w.state, now) } : {}),
       },
     ];
   });
   return { widgets, theme: o.theme };
+}
+
+/**
+ * Every visible widget's resolved summary, in home order (top to bottom, then left to right), on its data or else its
+ * example. The tile is never a source; an unreadable or invalid summary drops its widget only, its errors kept apart.
+ */
+function journeeSources(state: HomeState, placements: FreePlacement[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string> } {
+  const order = [...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id);
+  const sources: JourneeSource[] = [];
+  const resumeErrors = new Map<string, string>();
+  for (const w of state.widgets) {
+    if ("error" in w || w.declaration.builtin || !w.resume) continue;
+    const data = w.data ?? w.example;
+    if (data === null) continue;
+    const items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, account: w.declaration.sources.account.length > 0 });
+    if ("errors" in items) resumeErrors.set(w.id, items.errors.join(" ; "));
+    else sources.push({ id: w.id, name: w.declaration.name, order: order.indexOf(w.id), items });
+  }
+  return { sources, resumeErrors };
+}
+
+/** The tile's model for its stored period (back to today on another day) and pin; as JSON goes to the UI (dates as strings). */
+function tileModel(sources: JourneeSource[], tile: WidgetState, now: Date): Wire<Journee> {
+  const period = tile.period && tile.periodDay === localDay(now) ? tile.period : "today";
+  return JSON.parse(JSON.stringify(composeJournee(sources, { now, period, ...(tile.pinned ? { pinned: tile.pinned } : {}) })));
+}
+
+/** « Ajouter Votre journée »: the builtin's only file, through the confined write. False when its folder already exists. */
+export async function addJournee(c: SpacePaths): Promise<boolean> {
+  if (await lstat(join(c.widgets, JOURNEE_ID)).then(() => true, () => false)) return false;
+  const names = [...relative(c.root, c.widgets).split(sep), JOURNEE_ID];
+  const r = await inFolder(c.root, names, writeEntries, [[["widget.json", Buffer.from(JSON.stringify(JOURNEE_DECLARATION, null, 2)).toString("base64")]], []], { create: true });
+  if (r !== "done") throw new Error("widget.json de Votre journée non écrit");
+  return true;
+}
+
+const JOURNEE_ID = "journee";
+const JOURNEE_DECLARATION = {
+  name: "Votre journée",
+  builtin: "journee",
+  sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 7 } },
+  sources: { account: [], public: [], web: false },
+};
+const PERIODS: readonly JourneePeriod[] = ["today", "tomorrow", "week"];
+
+/** A builtin tile of this home, else throws. */
+async function builtinTile(c: SpacePaths, widgetsFolder: string, id: unknown): Promise<string> {
+  const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
+  if (!w || "error" in w || w.declaration.builtin !== "journee") throw new Error(`pas une tuile Votre journée : ${String(id)}`);
+  return w.id;
+}
+
+/** The tile's period, with the day it was chosen: the tile reopens on today another day. */
+export async function setJourneePeriod(c: SpacePaths, widgetsFolder: string, id: unknown, period: unknown, now: Date): Promise<void> {
+  if (!PERIODS.includes(period as JourneePeriod)) throw new Error(`période invalide : ${String(period)}`);
+  const tile = await builtinTile(c, widgetsFolder, id);
+  await changeWidgetState(widgetsFolder, tile, (s) => ({ ...s, period: period as JourneePeriod, periodDay: localDay(now) }));
+}
+
+/** « Toujours en titre »: the pinned source's id, or null to unpin. */
+export async function pinJournee(c: SpacePaths, widgetsFolder: string, id: unknown, source: unknown): Promise<void> {
+  if (source !== null && !(typeof source === "string" && ID_WIDGET.test(source))) throw new Error(`widget invalide : ${String(source)}`);
+  const tile = await builtinTile(c, widgetsFolder, id);
+  await changeWidgetState(widgetsFolder, tile, ({ pinned: _, ...s }) => (source === null ? s : { ...s, pinned: source }));
+}
+
+/** « Montrer les données à l'agent », from the widget's menu: the browser's own setting, outside the agent's workspace. */
+export async function setShowData(c: SpacePaths, widgetsFolder: string, id: unknown, on: unknown): Promise<void> {
+  if (typeof on !== "boolean") throw new Error("showData : booléen attendu");
+  const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
+  if (!w) throw new Error(`widget inconnu : ${String(id)}`);
+  await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, showData: on }));
 }
 
 /**

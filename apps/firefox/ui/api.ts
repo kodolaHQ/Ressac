@@ -15,7 +15,7 @@ import type { WindowController } from "../chrome/window/controller";
 // Here, not in shared/api.ts: a value import from there pulls the Node kernel (@ressac/kernel) into the UI bundle.
 export const NO_MASKING: MaskingStatus = { locked: null, lockedAgreement: "one-m", uncovered: false, uncoveredPassport: [], notice: null, passportUnreadable: [] };
 import { forgetWidget, prepareWidget } from "../chrome/window/widget-frame";
-import { readableProfiles, profilesForGrant, openableUrl } from "./home-profiles";
+import { readableProfiles, profilesForGrant, openableUrl, tileLinks } from "./home-profiles";
 import { createActionsApi, createRecapsApi, activeSpacePrivate, type ActionsFirefox, type RecapsFirefox } from "./actions-api";
 import { createSettingsApi } from "./settings-api";
 import { createDesignApi, createExternalApi, createReviewApi } from "./design-api";
@@ -99,6 +99,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
   let lastSelection: unknown; // the last workflow.selection this window sent
   /** When this window last opened a widget link: a display cannot make links leave in a burst. */
   let lastLink = 0;
+  /** The links each built-in tile rendered at the last read: it opens those only. */
+  let builtinLinks = new Map<string, Set<string>>();
   /** States this document makes itself: the host did not start, or stopped. */
   const localStates = new Set<(e: AgentPanelState) => void>();
   /** The widgets whose display this document prepared: the others' substitutions and copies are cleared. */
@@ -291,6 +293,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         // The host not answering rejects: an empty list is not evidence that the widgets are gone, the callers keep theirs.
         const r = structuredClone((await host.request<HomeRead>("home.read")) ?? { widgets: [], theme: null });
         await serveDisplays(r.widgets, win.store.dataDir, prepares);
+        builtinLinks = tileLinks(r.widgets);
         return r;
       },
       onChange: (callback) => untilUnload(host.on("home.change", () => callback())),
@@ -303,7 +306,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         if (!win.store.widgetGestures.accept(windowId, id)) return console.warn("[ressac] widget link ignored (no click in the widget):", url);
         const now = Date.now();
         if (now - lastLink < 1000) return console.warn("[ressac] widget link ignored (too soon):", url);
-        if (!openableUrl(url)) return console.warn("[ressac] widget link refused:", url);
+        if (!openableUrl(url) || builtinLinks.get(id)?.has(url) === false) return console.warn("[ressac] widget link refused:", url);
         lastLink = now;
         win.store.dispatch({ type: "openTab", windowId: windowId, url, activate: true });
       },
@@ -321,6 +324,12 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
           (r) => structuredClone(r),
           (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
         ),
+      journee: {
+        period: (id, period) => host.notify("home.journee.period", { id, period }),
+        pin: (id, source) => host.notify("home.journee.pin", { id, source }),
+        add: () => host.notify("home.journee.add"),
+      },
+      showData: (id, on) => host.notify("home.widget.showData", { id, on }),
       denyGrant: (id) => host.notify("home.denyGrant", { id }),
       harvest: (id) => host.notify("home.harvest", { id }),
       runs: (id) =>

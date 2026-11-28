@@ -1,0 +1,148 @@
+process.env.TZ = "Europe/Paris";
+
+import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_WIDGET_STATE, Resume, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
+import { addJournee, pinJournee, setJourneePeriod, setShowData, toShownWidgets } from "../host/widgets";
+import { tileLinks } from "../ui/home-profiles";
+import type { ShownWidget } from "../shared/api";
+
+const now = new Date("2026-11-28T07:40:00");
+
+const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
+  name: "Démo",
+  description: "",
+  sizes: { min: { w: 2, h: 1 }, max: { w: 12, h: 10 }, default: { w: 4, h: 2 } },
+  sources: { account: [], public: [], web: false },
+  ...o,
+});
+
+const widget = (o: Partial<Extract<WidgetRead, { declaration: DeclarationWidget }>> = {}): WidgetRead => ({
+  id: "demo",
+  folder: "/space/home/widgets/demo",
+  declaration: declaration(),
+  state: { ...DEFAULT_WIDGET_STATE },
+  data: null,
+  example: null,
+  resume: null,
+  hasHarvest: false,
+  hasWorkflow: false,
+  hasDisplay: true,
+  ...o,
+});
+
+const verdict = (phrase: string) => Resume.parse({ verdict: { elements: "jour", phrase, trous: {}, ton: "bon" } });
+const reads = Resume.parse({ a_lire: { elements: "articles", titre: "t", lien: "u" } });
+const tile = (state: Partial<WidgetState> = {}) =>
+  widget({ id: "journee", hasDisplay: true, declaration: declaration({ name: "Votre journée", builtin: "journee" }), state: { ...DEFAULT_WIDGET_STATE, ...state } });
+
+const show = (widgets: WidgetRead[], placements: Array<{ id: string; x: number; y: number }> = []) =>
+  toShownWidgets({ state: { widgets }, placements: placements.map((p) => ({ ...p, w: 100, h: 90 })), theme: null, mtimes: {}, now }).widgets;
+const journeeOf = (ws: ShownWidget[]) => ws.find((w) => w.id === "journee" && "journee" in w)! as Extract<ShownWidget, { name: string }>;
+
+describe("the « Votre journée » tile", () => {
+  it("home.read gives the builtin a journee built from visible widgets in layout order", () => {
+    const ws = show(
+      [tile(), widget({ id: "a", resume: verdict("Phrase de A."), data: { jour: {} } }), widget({ id: "b", resume: verdict("Phrase de B."), data: { jour: {} } })],
+      // b above a: b comes first (y then x).
+      [{ id: "journee", x: 0, y: 400 }, { id: "a", x: 0, y: 100 }, { id: "b", x: 500, y: 0 }],
+    );
+    const t = journeeOf(ws);
+    expect(t.src).toBeNull();
+    expect(t.journee?.title).toEqual({ text: "Phrase de B.", ton: "bon", source: "b" });
+    expect(t.journee?.summary).toEqual([{ text: "Phrase de A.", source: "a" }]);
+    // The tile is never a source of itself, and an ordinary widget has no model.
+    const a = ws.find((w) => w.id === "a")!;
+    expect("journee" in a && a.journee).toBeFalsy();
+  });
+
+  it("data.json wins over example.json", () => {
+    const resume = Resume.parse({ verdict: { elements: "jour", phrase: "{x}", trous: { x: "x" } } });
+    const t = journeeOf(show([tile(), widget({ id: "a", resume, data: { jour: { x: "réel" } }, example: { jour: { x: "exemple" } } })]));
+    expect(t.journee?.title?.text).toBe("réel");
+  });
+
+  it("an invalid resume drops that widget only and sets a state line", () => {
+    const ws = show([tile(), widget({ id: "a", resume: { errors: ["verdict : trou non déclaré"] }, data: { jour: {} } }), widget({ id: "b", resume: verdict("B."), data: { jour: {} } })]);
+    expect(journeeOf(ws).journee?.title?.source).toBe("b");
+    const a = ws.find((w) => w.id === "a")!;
+    expect("resumeError" in a && a.resumeError).toBe("verdict : trou non déclaré");
+    expect("resumeError" in ws.find((w) => w.id === "b")!).toBe(false);
+  });
+
+  it("period resets to today when periodDay is not today", () => {
+    expect(journeeOf(show([tile({ period: "week", periodDay: "2026-11-28" })])).journee?.period).toBe("week");
+    expect(journeeOf(show([tile({ period: "week", periodDay: "2026-11-27" })])).journee?.period).toBe("today");
+  });
+
+  it("account widget: no image in the model, links only from its data", () => {
+    const t = journeeOf(show([tile(), widget({ id: "a", declaration: declaration({ sources: { account: ["mail.example.com"], public: [], web: false } }), resume: reads, data: { articles: [{ t: "Lettre", u: "https://mail.example.com/1", image: "https://cdn.example.com/x.png" }] } })]));
+    expect(t.journee?.links).toEqual(["https://mail.example.com/1"]);
+    expect(JSON.stringify(t.journee)).not.toContain("x.png");
+  });
+
+  it("open refuses a url not in journee.links", () => {
+    const t = journeeOf(show([tile(), widget({ id: "a", resume: reads, data: { articles: [{ t: "A", u: "https://example.com/a" }] } })]));
+    const links = tileLinks([t, ...show([widget({ id: "z" })])]);
+    expect(links.get("journee")?.has("https://example.com/a")).toBe(true);
+    expect(links.get("journee")?.has("https://evil.example/")).toBe(false);
+    // An ordinary widget keeps its usual path (no list).
+    expect(links.has("z")).toBe(false);
+  });
+});
+
+async function space() {
+  const top = await mkdtemp(join(tmpdir(), "journee-"));
+  const paths = spacePaths(join(top, "workspace"));
+  const widgetsFolder = join(top, "widgets");
+  await mkdir(paths.widgets, { recursive: true });
+  return { paths, widgetsFolder };
+}
+
+describe("the tile's state, outside the workspace", () => {
+  it("home.journee.add writes the builtin's widget.json and nothing else; a second add changes nothing", async () => {
+    const { paths, widgetsFolder } = await space();
+    expect(await addJournee(paths)).toBe(true);
+    expect(JSON.parse(await readFile(join(paths.widgets, "journee", "widget.json"), "utf8"))).toEqual({
+      name: "Votre journée",
+      builtin: "journee",
+      sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 7 } },
+      sources: { account: [], public: [], web: false },
+    });
+    expect(await addJournee(paths)).toBe(false);
+    const read = (await readHome(paths, widgetsFolder)).widgets;
+    expect(read.map((w) => ("declaration" in w ? w.declaration.builtin : w.error))).toEqual(["journee"]);
+  });
+
+  it("period is stored with today's day; a widget that is not the builtin is refused", async () => {
+    const { paths, widgetsFolder } = await space();
+    await addJournee(paths);
+    await setJourneePeriod(paths, widgetsFolder, "journee", "tomorrow", now);
+    expect(await readWidgetState(widgetsFolder, "journee")).toMatchObject({ period: "tomorrow", periodDay: "2026-11-28" });
+    await expect(setJourneePeriod(paths, widgetsFolder, "journee", "year", now)).rejects.toThrow();
+    await expect(setJourneePeriod(paths, widgetsFolder, "autre", "week", now)).rejects.toThrow();
+  });
+
+  it("pin persists in the tile state, null unpins", async () => {
+    const { paths, widgetsFolder } = await space();
+    await addJournee(paths);
+    await pinJournee(paths, widgetsFolder, "journee", "peche");
+    expect((await readWidgetState(widgetsFolder, "journee")).pinned).toBe("peche");
+    await pinJournee(paths, widgetsFolder, "journee", null);
+    expect((await readWidgetState(widgetsFolder, "journee")).pinned).toBeUndefined();
+  });
+
+  it("showData toggle writes WidgetState.showData", async () => {
+    const { paths, widgetsFolder } = await space();
+    await mkdir(join(paths.widgets, "meteo"));
+    await writeFile(join(paths.widgets, "meteo", "widget.json"), JSON.stringify(declaration()));
+    await setShowData(paths, widgetsFolder, "meteo", true);
+    expect((await readWidgetState(widgetsFolder, "meteo")).showData).toBe(true);
+    await setShowData(paths, widgetsFolder, "meteo", false);
+    expect((await readWidgetState(widgetsFolder, "meteo")).showData).toBe(false);
+    await expect(setShowData(paths, widgetsFolder, "absent", true)).rejects.toThrow();
+    await expect(setShowData(paths, widgetsFolder, "meteo", "oui")).rejects.toThrow();
+  });
+});

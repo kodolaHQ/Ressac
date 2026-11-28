@@ -1,4 +1,4 @@
-import type { ProfileForGrant } from "../shared/api";
+import type { ProfileForGrant, ShownWidget } from "../shared/api";
 import type { BrowserState, ProfileId, WindowId } from "../shared/model";
 
 // Pure rules of the reads and the home page: the sidebar bundle cannot import
@@ -56,4 +56,9 @@ export function openableUrl(raw: string): boolean {
     return false;
   }
   return (u.protocol === "http:" || u.protocol === "https:") && !localUrl(u.hostname);
+}
+
+/** The links each built-in tile rendered, by tile id: such a tile opens those only. Ordinary widgets are absent. */
+export function tileLinks(widgets: ShownWidget[]): Map<string, Set<string>> {
+  return new Map(widgets.flatMap((w) => ("journee" in w && w.journee ? [[w.id, new Set(w.journee.links)] as const] : [])));
 }

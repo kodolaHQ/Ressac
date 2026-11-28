@@ -53,6 +53,7 @@ describe("toShownWidgets", () => {
         hasHarvest: false,
         hours: [],
         minutes: null,
+        showData: false,
       },
     ]);
   });

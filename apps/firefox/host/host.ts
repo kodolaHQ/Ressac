@@ -76,7 +76,7 @@ const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
-const { executionWidget, executionsWidget, placeWidgets, removeWidget, validatePlacements, toShownWidgets } = await import("./widgets.ts");
+const { addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -114,6 +114,12 @@ const root = join(dataDir, "workspace");
 const paths = spacePaths(root);
 // Widgets' data, states and grants: outside the space.
 const widgetsFolder = join(dataDir, "widgets");
+// The home's clock (« Votre journée »'s day and period); an e2e fixes it.
+const homeNow = () => new Date(process.env.RESSAC_TEST_HOME_NOW ?? Date.now());
+/** A home write from the UI: the home re-reads once it lands (or failed, to drop the gesture's preview). */
+function homeChange(what: string, write: Promise<unknown>): void {
+  void write.catch((e) => console.error(`[ressac] home ${what} not written:`, e)).finally(() => rpc.notify("home.change"));
+}
 // Outside the agent's kernel: the history works even when the kernel does not start.
 const MEMORY_LOOP = process.env.RESSAC_MEMORY_LOOP === "1";
 // The pages whose text the history keeps for the agent's memory: http(s), never the machine (unless RESSAC_MEMORY_LOOP).
@@ -1369,7 +1375,7 @@ const rpc = createRpc({
         const [placements, theme] = await Promise.all([readFreeLayout(n.paths), readTheme(n.paths)]);
         // An invalid theme keeps the default: it is reported, never rewritten.
         if (theme.error) console.warn(`[ressac] ${theme.error}`);
-        return toShownWidgets({ state: state, placements, theme: theme.theme, mtimes });
+        return toShownWidgets({ state: state, placements, theme: theme.theme, mtimes, now: homeNow() });
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
         return { widgets: [], theme: null };
@@ -1394,6 +1400,11 @@ const rpc = createRpc({
         (e) => console.error(`[ressac] widget ${id} not removed:`, e),
       );
     },
+    // The tile's own state and the widgets' « Montrer les données à l'agent »: outside the space, no kernel needed.
+    "home.journee.period": (p: { id?: unknown; period?: unknown }) => homeChange("period", setJourneePeriod(paths, widgetsFolder, p?.id, p?.period, homeNow())),
+    "home.journee.pin": (p: { id?: unknown; source?: unknown }) => homeChange("pin", pinJournee(paths, widgetsFolder, p?.id, p?.source)),
+    "home.journee.add": () => homeChange("add", addJournee(paths)),
+    "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {
       const n = await ready;
       if (!n) return { ok: false as const, error: AGENT_STOPPED_MESSAGE() };
