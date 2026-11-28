@@ -36,7 +36,7 @@ const { createInterface } = await import("node:readline");
 const { appendFileSync, readFileSync } = await import("node:fs");
 const { rm, stat } = await import("node:fs/promises");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
-const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, watchActions, createRecaps, ID_RECAP, removeReads, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
+const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
 const { Chats, ResumeError, SignedOutError } = await import("../core/agent/chats.ts");
 const { ChatStore } = await import("../core/agent/chat-store.ts");
@@ -570,6 +570,7 @@ const denyWidget = async (w: string) => {
   await removeGrant(widgetsFolder, w);
   await removeReads(widgetsFolder, w);
   await deleteData(widgetsFolder, w);
+  await dropShowData(widgetsFolder, w);
 };
 
 // Settings: « browser » takes the agent's shell away at its next session (the panel relaunches it on a change).

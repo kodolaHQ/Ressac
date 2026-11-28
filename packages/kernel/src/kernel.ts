@@ -9,7 +9,7 @@ import { BrowsingNotes } from "./search/notes.js";
 import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, type InstructionChange } from "./workspace/instructions.js";
 import { readHome, readOneWidget } from "./home/read.js";
 import type { HomeState, WidgetState, WidgetRead } from "./home/schemas.js";
-import { writeWidgetState, readData, readWidgetState, deleteData, changeWidgetState } from "./home/data.js";
+import { writeWidgetState, readData, readWidgetState, deleteData, changeWidgetState, dropShowData, showsData, sourcesKey } from "./home/data.js";
 import { watchHome } from "./home/watch.js";
 import { loadProfiles, buildCommand, SHIPPED_PROFILES } from "./profiles/profile.js";
 import { writeMcpConfig, writeSessionConfig, mcpArgument, MCP_TOKEN_VARIABLE } from "./profiles/config-mcp.js";
@@ -489,11 +489,19 @@ export async function createKernel(o: {
       // the agent (v1); a data.json found in their folder is not shown either.
       const connection = id === "agenda" || id === "mails";
       const grant = (await readGrants(widgetsFolder))[id] !== undefined || connection;
-      if ("error" in w) return { name: id, account: true, data: connection ? null : await readData(widgetsFolder, id), showData: (await readWidgetState(widgetsFolder, id)).showData === true };
-      return { name: w.declaration.name, account: grant || w.declaration.sources.account.length > 0, data: connection ? null : w.data, example: w.example, resume: w.resume, showData: w.state.showData === true };
+      if ("error" in w) return { name: id, account: true, data: connection ? null : await readData(widgetsFolder, id), showData: false };
+      return {
+        name: w.declaration.name,
+        account: grant || w.declaration.sources.account.length > 0,
+        data: connection ? null : w.data,
+        example: w.example,
+        resume: w.resume,
+        showData: showsData(w),
+        sources: sourcesKey(w.declaration.sources),
+      };
     },
-    showDataAlways: async (id) => {
-      await changeWidgetState(widgetsFolder, id, (s) => ({ ...s, showData: true }));
+    showDataAlways: async (id, sources) => {
+      await changeWidgetState(widgetsFolder, id, (s) => ({ ...s, showData: true, showDataFor: sources }));
       report();
     },
     harvest: (id) => scheduler.harvestNow(id, "agent"),
@@ -1128,6 +1136,7 @@ export async function createKernel(o: {
     async denyGrant(id) {
       // The data read with this account goes with the grant, and first: without the grant, nothing protects it any more (account removed…).
       await deleteData(widgetsFolder, id);
+      await dropShowData(widgetsFolder, id);
       await removeGrant(widgetsFolder, id);
       await removeReads(widgetsFolder, id);
       const w = await widget(id);

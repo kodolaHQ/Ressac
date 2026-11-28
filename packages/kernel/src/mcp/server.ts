@@ -320,6 +320,8 @@ export interface AgentWidget {
   example?: unknown | null;
   /** Its resume.json, parsed (`check_resume`); null: none; absent: widget.json invalid, nothing read. */
   resume?: WidgetResume;
+  /** Its declared sources (`sourcesKey`), which a « Toujours » is tied to; absent: widget.json invalid. */
+  sources?: string;
 }
 
 /** What the kernel provides for the widgets' tools. */
@@ -332,8 +334,11 @@ export interface WidgetsTools {
   runs(id: string): Promise<ResumeExecution[]>;
   /** null: unknown run. */
   run(id: string, execution: string): Promise<Execution | null>;
-  /** Ticks « Montrer les données à l'agent » (the card's « Toujours pour ce widget »). Absent: that answer counts for the conversation only. */
-  showDataAlways?(id: string): Promise<void>;
+  /**
+   * Ticks « Montrer les données à l'agent » (the card's « Toujours pour ce widget ») for `sources`, those the card was
+   * put up for. Absent: that answer counts for the conversation only.
+   */
+  showDataAlways?(id: string, sources: string): Promise<void>;
 }
 
 /** What the browser provides for the site apps' tools. */
@@ -2493,8 +2498,9 @@ function registerWidgetsTools(
       async (always) => {
         // « Toujours » grants through the setting only, so unticking it stops this conversation too; a failed write
         // (or no setting) still lets this conversation see the data (logged without its text).
-        if (always && w.tools.showDataAlways) {
-          saved = await w.tools.showDataAlways(id).then(
+        const sources = widget.sources;
+        if (always && w.tools.showDataAlways && sources !== undefined) {
+          saved = await w.tools.showDataAlways(id, sources).then(
             () => true,
             (e) => (console.error(`[ressac] showData of widget ${id} not saved:`, (e as NodeJS.ErrnoException).code ?? (e as Error).name), false),
           );
@@ -2569,14 +2575,18 @@ function registerWidgetsTools(
     "widget_shape",
     {
       description:
-        "Forme des dernières données récoltées d'un widget (ou de son example.json s'il n'a rien récolté) : clés, genres, tailles, " +
-        "jamais une valeur, sans carte. Une clé absente d'example.json est montrée « <clé> » (table). Pour écrire un affichage.",
+        "Forme des dernières données récoltées d'un widget si l'utilisateur les montre à l'agent (widget_data), sinon de son " +
+        "example.json : clés, genres, tailles, jamais une valeur, sans carte. Une clé absente d'example.json est montrée « <clé> » " +
+        "(table). Pour écrire un affichage.",
       inputSchema: { id: ID_WIDGET },
     },
     protect(async ({ id }) => {
       const widget = await read(id);
-      // Always an example (`{}` without one): with none, every identifier key would show, content keys included.
-      return text(dataShape(widget.data ?? widget.example ?? null, widget.example ?? {}));
+      // Without consent, example.json only: the agent writes both the harvest and the example, so the live shape could
+      // spell out a value (one declared key per character). Always an example (`{}` without one): with none, every
+      // identifier key would show, content keys included.
+      const live = allowed(id, widget) ? widget.data : null;
+      return text(dataShape(live ?? widget.example ?? null, widget.example ?? {}));
     }),
   );
 
@@ -2597,16 +2607,15 @@ function registerWidgetsTools(
       const resume = widget.resume;
       if (resume === null) return text(`Pas de resume.json pour le widget ${id} : il n'apparaît pas dans « Votre journée ».`);
       if ("errors" in resume) return text(json({ ok: false, errors: resume.errors }));
-      // Without consent, counts come from example.json only: on live data, filters (si, =, >) would let the agent bisect
-      // any value. Structural errors (missing path, list expected) name the resume's paths, never a value: live data is fine.
+      // Without consent, everything comes from example.json only, errors included: on live data, filters (si, =, >) would
+      // let the agent bisect any value, and errors (missing path, list expected) tell content keys, list lengths, nulls.
       const live = allowed(id, widget) && widget.data !== null;
       const basis = live ? "données" : "exemple";
       const example = widget.example ?? null;
       // A hole on a closed-set field without `si`, judged on the counted sample.
       const closed = [...new Set([example, live ? widget.data : null].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
       const now = new Date();
-      const structure = resolveResume(resume, widget.data ?? example, { now });
-      const items = live || "errors" in structure ? structure : resolveResume(resume, example, { now });
+      const items = resolveResume(resume, live ? widget.data : example, { now });
       if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed], basis }));
       const source = [{ id, name: widget.name, order: 0, items }];
       const count = (period: JourneePeriod) => {

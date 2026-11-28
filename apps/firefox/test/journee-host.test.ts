@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_WIDGET_STATE, Resume, readFreeLayout, readHome, readWidgetState, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
+import { DEFAULT_WIDGET_STATE, Resume, readFreeLayout, readHome, readWidgetState, showsData, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
 import { addJournee, pinJournee, setJourneePeriod, setOnHome, setShowData, toShownWidgets } from "../host/widgets";
 import { GMAIL_SIGN_IN, LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
 import { createApi } from "../ui/api";
@@ -261,6 +261,17 @@ describe("the tile's state, outside the workspace", () => {
     expect((await readWidgetState(widgetsFolder, "meteo")).showData).toBe(false);
     await expect(setShowData(paths, widgetsFolder, "absent", true)).rejects.toThrow();
     await expect(setShowData(paths, widgetsFolder, "meteo", "oui")).rejects.toThrow();
+  });
+
+  it("showData counts only for the sources it was ticked for: the agent adding an account unticks it", async () => {
+    const { paths, widgetsFolder } = await space();
+    await mkdir(join(paths.widgets, "meteo"));
+    await writeFile(join(paths.widgets, "meteo", "widget.json"), JSON.stringify(declaration()));
+    await setShowData(paths, widgetsFolder, "meteo", true);
+    const read = async () => (await readHome(paths, widgetsFolder)).widgets.find((w) => w.id === "meteo")!;
+    expect(showsData(await read())).toBe(true);
+    await writeFile(join(paths.widgets, "meteo", "widget.json"), JSON.stringify(declaration({ sources: { account: ["mail.google.com"], public: [], web: false } })));
+    expect(showsData(await read())).toBe(false);
   });
 
   it("shown again, a widget drops its old place and lands at its default size in the first free spot", async () => {

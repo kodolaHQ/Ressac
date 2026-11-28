@@ -384,6 +384,19 @@ test("kernel: a public widget's data needs consent; « Toujours pour ce widget �
     await kernel.harvestNow("plage").catch(() => {});
     await vi.waitFor(async () => expect((await readWidgetState(widgetsFolder, "plage")).status).toBe("workshop-stopped"));
     expect((await readWidgetState(widgetsFolder, "plage")).showData).toBe(true);
+    const cards = () => bridge.calls.filter((c) => c.method === "askWidgetData").length;
+    // The agent adds an account source: the « Toujours » was given for the public sources, so the card comes back.
+    const files = { "harvest.mjs": "export default () => 1", "example.json": JSON.stringify({ spot: "x" }) };
+    await writeWidget(kernel.paths, "plage", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { account: ["mail.google.com"], public: [] } }), files);
+    expect(await call("widget_data")).toContain("Arcachon");
+    expect(cards()).toBe(2);
+    // Its grant denied (also what removing it does): a widget recreated under the same id asks again.
+    await kernel.denyGrant("plage");
+    expect((await readWidgetState(widgetsFolder, "plage")).showData).toBe(false);
+    await writeWidget(kernel.paths, "plage", declarationWidget(undefined, { harvest: { minutes: 60 } }), files);
+    await writeData(widgetsFolder, "plage", { spot: "Arcachon" });
+    expect(await call("widget_data")).toContain("Arcachon");
+    expect(cards()).toBe(3);
   } finally {
     await client.close();
   }
