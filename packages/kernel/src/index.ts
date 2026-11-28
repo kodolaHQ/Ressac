@@ -71,6 +71,7 @@ export * from "./actions/run.js";
 export * from "./actions/file.js";
 export { NO_RESULT, chainsOf, resolvePage, FALLBACK_MENTION, type RenderedBlock, type Image as ImageRef, type Link as LinkRef, type RenderedPage } from "./pages/resolve.js";
 export { COMPONENT_HTML_MAX } from "./pages/agent-components.js";
+export { dataShape } from "./pages/shape.js";
 export { validatePlan } from "./pages/validate.js";
 export { BUILTIN_COMPONENTS } from "./pages/catalog.js";
 export { createRecaps, ID_RECAP } from "./recaps/recaps.js";
