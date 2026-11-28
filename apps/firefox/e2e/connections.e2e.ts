@@ -184,6 +184,9 @@ async function launch(o: { builtins?: boolean } = {}): Promise<void> {
       "security.cert_pinning.enforcement_level": 0,
       // The read guard resolves hosts itself: never through DNS over HTTPS.
       "network.trr.mode": 5,
+      // An HSTS-preloaded host's certificate error is never overridable (measured: SELF_SIGNED_CERT despite the
+      // override above): the preload list is off for the run.
+      "network.stricttransportsecurity.preloadlist": false,
     },
   });
   m = w.marionette;
@@ -259,7 +262,8 @@ describe("Agenda and Mails in Votre journée", () => {
     expect(await addCalendar("default", TOKEN, "Perso")).toContain("3 événements trouvés");
     await shows(`${group("default")} ${tid("connections-calendar")}`, "Perso");
     expect(await inUi(m, `return doc.querySelector(arguments[0]).textContent;`, [`${group("default")} ${tid("connections-calendar")}`])).toContain("calendar.google.com");
-    // Neither in the markup nor in a field's value.
+    // Neither in the markup nor in a field's value, once the form's fade-out has removed it.
+    await gone(tid("connections-calendar-form"));
     expect(await inUi(m, "return doc.documentElement.outerHTML.includes(arguments[0]) || [...doc.querySelectorAll('input')].some((i) => i.value.includes(arguments[0]));", [TOKEN])).toBe(false);
     // Agenda is not on the home yet: « Afficher sur l'accueil » writes the built-in widget.
     await click(m, tid("connections-show-agenda"));
