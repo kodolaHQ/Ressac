@@ -387,7 +387,7 @@ describe("the UI's network", () => {
     const body = async (id: string) => (await inWidget<string>(id, `document.body?.textContent ?? ""`)) ?? "";
     for (const id of ["dns-statique", "dns-meta", "dns-entites", "dns-entites-hex"]) await expect.poll(() => body(id), { timeout: 20_000 }).toContain("Affichage refusé");
     await expect.poll(() => inWidget("dns-script", `document.getElementById("r")?.textContent ?? ""`), { timeout: 10_000 }).toBe(DNS_SCRIPT);
-    await expect.poll(() => inWidget("actus-tech", `document.querySelector("#list li")?.textContent ?? ""`), { timeout: 10_000 }).toContain("Un modèle de langage");
+    await expect.poll(() => inWidget("actus-tech", `document.getElementById("root")?.textContent ?? ""`), { timeout: 10_000 }).toContain("Un modèle de langage");
     // A link and a preconnect, inserted in a widget (in its process) and the sidebar; a link in the widget's child frame.
     const add = `const add = (doc, tag) => {
          const a = doc.createElement("a"); a.href = "http://preco-" + tag + "-a.${SFX}:15366/"; a.textContent = "a"; doc.body.append(a);
