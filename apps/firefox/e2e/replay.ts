@@ -328,6 +328,7 @@ export function answerCards(world: World, policy: { card: "grant" | "deny"; addr
     const [t, by] = k.testid === "permission-request" ? ["card-tab", "card"] as const
       : k.testid === "devtools-request" ? ["card-devtools", "card"] as const
       : k.testid === "widget-data-request" && k.history ? ["card-history", "card"] as const
+      : k.testid === "widget-data-request" && !k.kind ? ["card-widget-data", "card"] as const
       : k.testid === "address-request" ? ["card-address", "address"] as const
       : mask ? [mask.t, mask.by] as const : [null, null];
     if (!t) return void (failure = `unknown card: ${k.testid}${k.kind ? `/${k.kind}` : ""}`);

@@ -1,12 +1,13 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatch, state, waitReady } from "./firefox";
 import { FIXTURES, HOME_NOW, SEVEN, WIDGET_DATA, WIDGET_FOLDER, resetHome, texts, tileText, writeFixture, writeLayout, writeTile } from "./journee";
 import { launchRessac, type LaunchedRessac } from "./launch";
+import { callTool } from "./mcp";
 import type { Marionette } from "./marionette";
-import { click, inFrame, inUi, pressKeys, waitUi } from "./ui";
+import { agentPanelReady, click, inFrame, inUi, pressKeys, waitUi } from "./ui";
 
 // « Votre journée », the built-in home tile, on a fixed clock (Saturday 28 November 2026, 07:40): empty, one source, the
 // seven fixtures (title, line of hours, reads, later), the data turning to « Non », an invalid summary, the detail and the
@@ -97,6 +98,8 @@ describe("Votre journée, with seven widgets", () => {
 
   it("seven widgets: title, timeline items, reads, later", async () => {
     expect(await texts(m, '[data-testid="journee-title"]')).toEqual([TODAY_TITLE]);
+    // Every source renders from the same model, but wait on the last list rather than read it once.
+    await waitUi(m, `return doc.querySelectorAll('[data-testid="journee-read"]').length === 5;`, [], 15_000);
     // The other verdict of the day, and the day's figures in home order.
     const summary = await inUi<string>(m, `return doc.querySelector('[data-testid="journee"] .summary').textContent;`);
     expect(summary).toContain("France – Japon à 21h10.");
@@ -187,9 +190,11 @@ describe("Votre journée, with seven widgets", () => {
     await tabSelected("week");
     // The leaving period fades out over the arriving one: wait until it is gone.
     await waitUi(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]').length === 7 && doc.querySelectorAll('[data-testid="journee-title"]').length === 1;`, [], 15_000);
-    const title = await inUi<string>(m, `return doc.querySelector('[data-testid="journee-title"]').textContent;`);
-    expect(title).toContain("Votre semaine.");
-    expect(title).toContain("Meilleur jour pour pêche : aujourd'hui.");
+    const title = await inUi<string>(m, `return doc.querySelector('[data-testid="journee-title"]').textContent.trim();`);
+    expect(title).toBe("Pêche : meilleur jour aujourd'hui.");
+    // The column head: the weather's max and min only (the curve's source), not the fishing index.
+    const head = await inUi<string>(m, `return doc.querySelector('[data-testid="journee-week-day"] .figures')?.textContent ?? "";`);
+    expect(head.replace(/\s+/g, "")).toBe("max11°min4°");
     const days = await inUi<string[]>(m, `return [...doc.querySelectorAll('[data-testid="journee-week-day"]')].map((e) => e.getAttribute("aria-label"));`);
     expect(days).toEqual(["Aujourd'hui", "Demain", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"]);
     const tuesday = await inUi<string>(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]')[3].textContent;`);
@@ -250,7 +255,7 @@ describe("Votre journée, with seven widgets", () => {
 
   it("a read link opens a tab; a forged link is refused", async () => {
     const forged = "https://forge.exemple.invalid/x";
-    // The UI's own call, gesture included, with a link the tile never rendered: refused in the chrome.
+    // The UI's own call, gesture included, with a link the tile never rendered: refused by ui/api.ts (home.open).
     await inUi(m, `ui.ressac.home.gesture("journee"); ui.ressac.home.open(arguments[0], "journee");`, [forged]);
     await click(m, '[data-testid="journee-read"]', { text: "Un navigateur qui range" });
     await expect.poll(openedUrls).toContain("https://code.exemple.invalid/onglets");
@@ -278,5 +283,55 @@ describe("Votre journée, with seven widgets", () => {
     await click(m, OPTIONS("journee"));
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="widget-journee"] [data-testid="widget-show-data"]');`)).toBe(false);
     await click(m, OPTIONS("journee"));
+  });
+});
+
+describe("Votre journée, « Toujours pour ce widget » on the data card", () => {
+  let dataDir: string;
+  let w: LaunchedRessac | undefined;
+  let m: Marionette;
+  const CARD = '[data-testid="widget-data-request"]';
+  const DATA = { actuel: { temperature: 6 }, jours: [{ date: "2026-11-28", min: 4, max: 11 }] };
+
+  /** Launched with the agent's session up: its start takes back every grant, so a call before it could lose one. */
+  async function start() {
+    w = await launch(dataDir);
+    m = w.marionette;
+    await agentPanelReady(m);
+  }
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-toujours-"));
+    await writeTile(dataDir);
+    await writeFixture(dataDir, "meteo");
+    await writeLayout(dataDir, ["meteo"]);
+    await mkdir(WIDGET_DATA(dataDir, "meteo"), { recursive: true });
+    await writeFile(path.join(WIDGET_DATA(dataDir, "meteo"), "data.json"), JSON.stringify(DATA));
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("ticks showData; a new conversation reads the data with no card", { timeout: 120_000 }, async () => {
+    await start();
+    const first = callTool(dataDir, "widget_data", { id: "meteo" });
+    await waitUi(m, `return !!doc.querySelector(arguments[0]);`, [`${CARD} [data-testid="widget-data-always"]`], 15_000);
+    await click(m, `${CARD} [data-testid="widget-data-always"]`);
+    expect((await first).text).toContain('"max": 11');
+    const stateFile = path.join(WIDGET_DATA(dataDir, "meteo"), "state.json");
+    await expect.poll(() => readFile(stateFile, "utf8").then((t) => JSON.parse(t).showData, () => null), { timeout: 15_000 }).toBe(true);
+
+    // A relaunch is a new conversation: no grant carried over, only the setting.
+    await w!.close();
+    w = undefined;
+    await start();
+    let done = false;
+    const second = callTool(dataDir, "widget_data", { id: "meteo" }).finally(() => (done = true));
+    // A card would hold the call: watch for one until the call answers.
+    let card = false;
+    while (!done && !card) card = await inUi<boolean>(m, `return !!doc.querySelector(arguments[0]);`, [CARD]);
+    expect(card).toBe(false);
+    expect((await second).text).toContain('"max": 11');
   });
 });

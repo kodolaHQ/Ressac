@@ -181,7 +181,7 @@ export async function writeTile(dataDir: string): Promise<void> {
   await mkdir(folder, { recursive: true });
   await writeFile(
     path.join(folder, "widget.json"),
-    JSON.stringify({ name: "Votre journée", builtin: "journee", sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 7 } }, sources: { account: [], public: [], web: false } }),
+    JSON.stringify({ name: "Votre journée", builtin: "journee", sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } }, sources: { account: [], public: [], web: false } }),
   );
 }
 
