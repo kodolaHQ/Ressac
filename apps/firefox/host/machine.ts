@@ -212,19 +212,25 @@ export function createMachine(o: {
   const home = o.home ?? MACHINE_HOME;
   const run = o.run ?? createRunner(hostLocale);
   const image = o.image ?? VM_IMAGE;
-  const pausable = !!o.driver && (o.arch ?? process.arch) === "arm64" && (o.darwinMajor ?? Number(release().split(".")[0])) >= 23 && existsSync(o.driver);
+  const dir = join(home, NAME);
+  // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer than
+  // Podman's: a home too long for it only runs plain vz.
+  const pausable =
+    !!o.driver &&
+    (o.arch ?? process.arch) === "arm64" &&
+    (o.darwinMajor ?? Number(release().split(".")[0])) >= 23 &&
+    existsSync(o.driver) &&
+    Buffer.byteLength(join(dir, "ressac-vz.drv.sock")) <= SOCKET_MAX;
   const idleOption = pausable ? PAUSE_IDLE_MS : (o.idleMs ?? 5 * 60_000); // short: the VM never gives back memory it touched until it stops
   const idleMs = typeof idleOption === "function" ? idleOption : () => idleOption;
   const pollMs = o.pollMs ?? (pausable ? PAUSE_POLL_MS : 60_000);
   const brokenWaitMs = o.brokenWaitMs ?? BROKEN_WAIT_MS;
   const memoryGiB = smallMac(o.totalMemory) ? 1.5 : 3;
-  const dir = join(home, NAME);
   const socket = join(dir, "sock", "podman.sock");
   const { limactl, podman } = o;
   const tar = join(home, `${VOLUME_HOME}.tar`);
   const raw = join(home, `ressac-vm-${image.version}.raw`);
-  // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer.
-  const longSocket = [socket, ...(pausable ? [join(dir, "ressac-vz.drv.sock")] : [])].find((p) => Buffer.byteLength(p) > SOCKET_MAX);
+  const longSocket = Buffer.byteLength(socket) > SOCKET_MAX ? socket : undefined;
   const tooLong = longSocket !== undefined;
   /** Written by a removal, deleted by the user's « Installer »: until then nothing installs the machine on its own. */
   const removedMark = join(home, "removed");
@@ -512,12 +518,15 @@ export function createMachine(o: {
     timer = undefined;
   };
 
-  /** Saves the machine (lima-driver-ressac-vz) instead of shutting it down; no fstrim. On failure the poll tries again. */
+  /** Saves the machine (lima-driver-ressac-vz) instead of shutting it down. On failure the poll tries again. */
   async function pauseInner(): Promise<void> {
     const seen = wakes;
     const go = (await o.beforePause?.()) ?? true;
     if (!go || wakes !== seen) return; // in use again, or a wake during beforePause: the poll tries later
     if ((await instance()) === "Running") {
+      // Real stops hardly happen any more here: freed blocks go back to the Mac's disk at each pause (a failure is ignored).
+      await shell(["sudo", "fstrim", "-a"], { delayMs: 60_000 });
+      if (wakes !== seen) return; // a wake during the trim: in use again, the poll tries later
       const request = join(dir, SAVE_REQUEST);
       await writeFile(request, "");
       try {

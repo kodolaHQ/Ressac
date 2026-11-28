@@ -132,6 +132,19 @@ func TestFailedSaveLeavesNothing(t *testing.T) {
 	}
 }
 
+func TestCommitWithoutDiskLeavesNothing(t *testing.T) {
+	dir, fp := fixture(t)
+	part, _ := PrepareSave(dir)
+	os.WriteFile(part, []byte("x"), 0o600)
+	os.Remove(filepath.Join(dir, "disk"))
+	if err := CommitSave(dir, fp); err == nil {
+		t.Fatal("want an error: the disk cannot be synced")
+	}
+	if exists(dir, metaName) || exists(dir, stateName) {
+		t.Fatal("a save committed without its disk synced")
+	}
+}
+
 func TestSaveRequestedConsumes(t *testing.T) {
 	dir := t.TempDir()
 	if SaveRequested(dir) {
