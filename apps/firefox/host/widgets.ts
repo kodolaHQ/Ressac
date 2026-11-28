@@ -44,7 +44,7 @@ const UNREADABLE_WIDGET_SIZE = { w: 4, h: 2 };
 
 /**
  * What the UI displays: each widget in its place, with its data, its example and its state. `placements`: what
- * layout.json says; absent widgets are placed in the first gap. `mtimes`: date of display.html per widget,
+ * layout.json says; absent widgets are placed in the first gap; hidden ones (`hiddenIds`) come last, never laid out. `mtimes`: date of display.html per widget,
  * to force the frame to reload when the agent rewrites it.
  */
 export function toShownWidgets(o: {
@@ -59,13 +59,16 @@ export function toShownWidgets(o: {
 }): { widgets: ShownWidget[]; theme: HomeTheme | null } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
+  const hidden = hiddenIds(o.state);
+  // A hidden widget gets no place, and its stale layout entry reserves none.
   const placements = placeMissingFree(
-    o.state.widgets.map((w) => w.id),
-    o.placements,
+    o.state.widgets.map((w) => w.id).filter((id) => !hidden.has(id)),
+    o.placements.filter((p) => !hidden.has(p.id)),
     defaults,
   );
-  const { sources, resumeErrors, declared } = journeeSources(o.state, placements, now);
-  const widgets = placements.flatMap((placement): ShownWidget[] => {
+  const hiddenPlacements = [...hidden].sort().map((id) => ({ id, x: 0, y: 0, ...defaults.get(id)! }));
+  const { sources, resumeErrors, declared } = journeeSources(o.state, placements, [...hidden].sort(), now);
+  const widgets = [...placements, ...hiddenPlacements].flatMap((placement): ShownWidget[] => {
     const w = o.state.widgets.find((x) => x.id === placement.id);
     if (!w) return [];
     if ("error" in w) return [{ id: w.id, error: w.error, placement }];
@@ -76,6 +79,8 @@ export function toShownWidgets(o: {
         id: w.id,
         name: w.declaration.name,
         placement,
+        ...(hidden.has(w.id) ? { hidden: true as const } : {}),
+        canHide: feedsTile(o.state, w),
         sizes: w.declaration.sizes,
         // The tile is drawn by Ressac: a display.html the agent put in its folder is never served.
         src: w.hasDisplay && !builtin ? displayUrl(w.id, o.mtimes[w.id] ?? 0) : null,
@@ -98,12 +103,29 @@ export function toShownWidgets(o: {
   return { widgets, theme: o.theme };
 }
 
+/** The widget feeds « Votre journée »: a valid resume.json, not the tile, and the tile is on this home. */
+function feedsTile(state: HomeState, w: HomeState["widgets"][number]): boolean {
+  return (
+    !("error" in w) &&
+    !w.declaration.builtin &&
+    !!w.resume &&
+    !("errors" in w.resume) &&
+    state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")
+  );
+}
+
+/** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
+export function hiddenIds(state: HomeState): Set<string> {
+  return new Set(state.widgets.filter((w) => feedsTile(state, w) && !("error" in w) && w.state.onHome !== true).map((w) => w.id));
+}
+
 /**
- * Every visible widget's resolved summary, in home order (top to bottom, then left to right), on its data or else its
- * example. The tile is never a source; an unreadable or invalid summary drops its widget only, its errors kept apart.
+ * Every widget's resolved summary: shown ones in home order (top to bottom, then left to right), then hidden ones by id,
+ * on its data or else its example. The tile is never a source; an unreadable or invalid summary drops its widget only,
+ * its errors kept apart.
  */
-function journeeSources(state: HomeState, placements: FreePlacement[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
-  const order = [...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id);
+function journeeSources(state: HomeState, placements: FreePlacement[], hidden: string[], now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
+  const order = [...[...placements].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.id), ...hidden];
   const sources: JourneeSource[] = [];
   const resumeErrors = new Map<string, string>();
   // Widgets with a resume.json, valid or not: the tile is « empty » only without any.
@@ -146,8 +168,15 @@ export async function addJournee(c: SpacePaths): Promise<boolean> {
  * « Afficher sur l'accueil » for Agenda or Mails: the shipped template's files in the space's language, through the
  * confined write. False when its folder already exists.
  */
-export async function addConnectionWidget(c: SpacePaths, kind: unknown, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
+export async function addConnectionWidget(c: SpacePaths, widgetsFolder: string, kind: unknown, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
   if (kind !== "agenda" && kind !== "mails") throw new Error(`widget inconnu : ${String(kind)}`);
+  const added = await copyConnectionWidget(c, kind, locale, models);
+  // The user asked to see it on the home, even if it was already there hidden.
+  await changeWidgetState(widgetsFolder, kind, (s) => ({ ...s, onHome: true }));
+  return added;
+}
+
+async function copyConnectionWidget(c: SpacePaths, kind: "agenda" | "mails", locale: string, models: string): Promise<boolean> {
   if (await lstat(join(c.widgets, kind)).then(() => true, () => false)) return false;
   const lang = (await languagesOf(models)).includes(locale) ? locale : "en";
   const source = join(models, lang, "widgets", kind);
@@ -193,6 +222,14 @@ export async function setShowData(c: SpacePaths, widgetsFolder: string, id: unkn
   const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
   if (!w) throw new Error(`widget inconnu : ${String(id)}`);
   await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, showData: on }));
+}
+
+/** « Afficher sur l'accueil » / « Masquer de l'accueil »: the browser's own setting, outside the agent's workspace. */
+export async function setOnHome(c: SpacePaths, widgetsFolder: string, id: unknown, on: unknown): Promise<void> {
+  if (typeof on !== "boolean") throw new Error("onHome : booléen attendu");
+  const w = typeof id === "string" ? await readOneWidget(c, widgetsFolder, id) : undefined;
+  if (!w) throw new Error(`widget inconnu : ${String(id)}`);
+  await changeWidgetState(widgetsFolder, w.id, (s) => ({ ...s, onHome: on }));
 }
 
 /**

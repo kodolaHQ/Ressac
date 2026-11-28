@@ -48,7 +48,7 @@ const journeeOf = (ws: ShownWidget[]) => ws.find((w) => w.id === "journee" && "j
 describe("the « Votre journée » tile", () => {
   it("home.read gives the builtin a journee built from visible widgets in layout order", () => {
     const ws = show(
-      [tile(), widget({ id: "a", resume: verdict("Phrase de A."), data: { jour: {} } }), widget({ id: "b", resume: verdict("Phrase de B."), data: { jour: {} } })],
+      [tile(), widget({ id: "a", resume: verdict("Phrase de A."), data: { jour: {} }, state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), widget({ id: "b", resume: verdict("Phrase de B."), data: { jour: {} }, state: { ...DEFAULT_WIDGET_STATE, onHome: true } })],
       // b above a: b comes first (y then x).
       [{ id: "journee", x: 0, y: 400 }, { id: "a", x: 0, y: 100 }, { id: "b", x: 500, y: 0 }],
     );

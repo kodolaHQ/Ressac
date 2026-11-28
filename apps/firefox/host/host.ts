@@ -77,7 +77,7 @@ const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
-const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setShowData, validatePlacements, toShownWidgets } = await import("./widgets.ts");
+const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -1393,7 +1393,10 @@ const rpc = createRpc({
     "home.place": async (p: { placements?: unknown }) => {
       try {
         // A placement needs no kernel: the space's folders are enough.
-        const ids = (await readHome(paths, widgetsFolder)).widgets.map((w) => w.id);
+        // A hidden widget has no place: a layout that places one is refused.
+        const home = await readHome(paths, widgetsFolder);
+        const hidden = hiddenIds(home);
+        const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
         await placeWidgets(paths, validatePlacements(p?.placements, ids));
       } catch (e) {
         console.error("[ressac] layout not written:", e);
@@ -1435,12 +1438,13 @@ const rpc = createRpc({
       return harvester().forgetOutlook(p.profile, p.kind);
     },
     "connections.showOnHome": (p: { kind?: unknown }) => {
-      const added = addConnectionWidget(paths, p?.kind, hostLocale());
+      const added = addConnectionWidget(paths, widgetsFolder, p?.kind, hostLocale());
       homeChange("connections", added);
       // Without its tile the kind was not read: its data starts now.
       void added.then(() => harvester().refresh(), () => {});
     },
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
+    "home.widget.onHome": (p: { id?: unknown; on?: unknown }) => homeChange("onHome", setOnHome(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {
       const n = await ready;
       if (!n) return { ok: false as const, error: AGENT_STOPPED_MESSAGE() };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WIDGET_STATE, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
-import { validatePlacements, toShownWidgets } from "../host/widgets";
+import { DEFAULT_WIDGET_STATE, Resume, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
+import type { ShownWidget } from "../shared/api";
+import { hiddenIds, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -54,6 +55,7 @@ describe("toShownWidgets", () => {
         hours: [],
         minutes: null,
         showData: false,
+        canHide: false,
       },
     ]);
   });
@@ -79,6 +81,67 @@ describe("toShownWidgets", () => {
     expect(parsed.widgets).toEqual([
       { id: "casse", error: "widget.json invalide", placement: { id: "casse", x: 0, y: 0, w: 333, h: 180 } },
     ]);
+  });
+});
+
+describe("widgets that feed « Votre journée »", () => {
+  const verdict = Resume.parse({ verdict: { elements: "jour", phrase: "Belle mer.", trous: {}, ton: "bon" } });
+  const tile = widget({ id: "journee", declaration: declaration({ name: "Votre journée", builtin: "journee", sizes: { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } } }) });
+  const peche = (o: Partial<Extract<WidgetRead, { declaration: DeclarationWidget }>> = {}) => widget({ id: "peche", resume: verdict, data: { jour: {} }, ...o });
+  const notes = widget({ id: "notes" });
+  const named = (ws: ShownWidget[], id: string) => ws.find((w) => w.id === id) as Extract<ShownWidget, { name: string }>;
+  const overlap = (a: ShownWidget["placement"], b: ShownWidget["placement"]) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const show = (widgets: WidgetRead[], placements: ShownWidget["placement"][] = []) =>
+    toShownWidgets({ state: state(widgets), placements, theme: null, mtimes: {} }).widgets;
+
+  it("a widget with a resume is hidden while the tile exists", () => {
+    const ws = show([tile, peche(), notes]);
+    expect(named(ws, "peche").hidden).toBe(true);
+    expect(named(ws, "notes").hidden).toBeUndefined();
+    expect(named(ws, "peche").canHide).toBe(true);
+    expect(named(ws, "notes").canHide).toBe(false);
+    // Hidden: at its default size, never laid out; the shown ones come first.
+    expect(named(ws, "peche").placement).toEqual({ id: "peche", x: 0, y: 0, w: 333, h: 180 });
+    expect(ws.map((w) => w.id)).toEqual(["journee", "notes", "peche"]);
+  });
+
+  it("onHome true shows it, at the first free spot", () => {
+    const ws = show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: true } }), notes]);
+    expect(named(ws, "peche").hidden).toBeUndefined();
+    const placed = ws.map((w) => w.placement);
+    for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) expect(overlap(placed[i]!, placed[j]!)).toBe(false);
+  });
+
+  it("no tile: everything is shown", () => {
+    const ws = show([peche({ state: { ...DEFAULT_WIDGET_STATE, onHome: false } }), notes]);
+    expect(ws.every((w) => !("hidden" in w))).toBe(true);
+    expect(named(ws, "peche").canHide).toBe(false);
+  });
+
+  it("an invalid resume keeps the widget on the grid", () => {
+    const ws = show([tile, peche({ resume: { errors: ["x"] }, state: { ...DEFAULT_WIDGET_STATE, onHome: false } })]);
+    expect(named(ws, "peche").hidden).toBeUndefined();
+  });
+
+  it("a stale layout entry of a hidden widget reserves no space", () => {
+    const ws = show([peche(), notes, tile], [{ id: "peche", x: 0, y: 0, w: 333, h: 180 }, { id: "journee", x: 400, y: 0, w: 600, h: 810 }]);
+    expect(named(ws, "notes").placement).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it("hidden widgets still feed the tile, after the shown ones", () => {
+    const sailing = peche({ id: "voile", state: { ...DEFAULT_WIDGET_STATE, onHome: true } });
+    const ws = show([tile, peche(), sailing]);
+    const journee = named(ws, "journee").journee!;
+    // sailing (id voile) is shown: it comes first, so it holds the title; peche, hidden, follows.
+    expect(journee.title).toMatchObject({ widget: "voile" });
+    expect(journee.summary).toEqual([{ text: "Belle mer.", widget: "peche" }]);
+  });
+
+  it("a layout with a hidden widget is refused", () => {
+    const home = state([tile, peche(), notes]);
+    const hidden = hiddenIds(home);
+    const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
+    expect(() => validatePlacements([{ id: "peche", x: 0, y: 0, w: 333, h: 180 }], ids)).toThrow(/inconnu/);
   });
 });
 

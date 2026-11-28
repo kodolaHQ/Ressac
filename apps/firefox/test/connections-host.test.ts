@@ -13,6 +13,7 @@ import {
   readHome,
   resolveResume,
   readData,
+  readWidgetState,
   writeData,
   spacePaths,
   type BrowserBridge,
@@ -146,11 +147,21 @@ describe("built-in widgets", () => {
 
   it("« Afficher sur l'accueil » copies the shipped files, which stay the built-in", async () => {
     await mkdir(c.root, { recursive: true });
-    expect(await addConnectionWidget(c, "mails", "fr")).toBe(true);
-    expect(await addConnectionWidget(c, "mails", "fr")).toBe(false);
-    await expect(addConnectionWidget(c, "../x", "fr")).rejects.toThrow();
+    expect(await addConnectionWidget(c, widgetsFolder, "mails", "fr")).toBe(true);
+    expect(await addConnectionWidget(c, widgetsFolder, "mails", "fr")).toBe(false);
+    await expect(addConnectionWidget(c, widgetsFolder, "../x", "fr")).rejects.toThrow();
     const [w] = (await homeOf()).widgets;
     expect(await builtinFor(w!)).toBe("mails");
+  });
+
+  it("Afficher sur l'accueil of Agenda sets onHome", async () => {
+    await mkdir(c.root, { recursive: true });
+    await addConnectionWidget(c, widgetsFolder, "agenda", "fr");
+    expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
+    // Already there and hidden again: asking once more shows it.
+    await writeFile(join(widgetsFolder, "agenda", "state.json"), JSON.stringify({ ...(await readWidgetState(widgetsFolder, "agenda")), onHome: false }));
+    expect(await addConnectionWidget(c, widgetsFolder, "agenda", "fr")).toBe(false);
+    expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
   });
 
   it("an agent widget in folder mails (or agenda, journee) without its builtin is a declaration error", async () => {

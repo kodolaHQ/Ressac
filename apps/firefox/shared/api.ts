@@ -467,6 +467,8 @@ export interface ApiRessac {
     showConnection(kind: "agenda" | "mails"): void;
     /** « Montrer les données à l'agent », from the widget's menu. */
     showData(id: string, on: boolean): void;
+    /** « Afficher sur l'accueil » (true) / « Masquer de l'accueil » (false) for a widget that feeds « Votre journée ». */
+    onHome(id: string, on: boolean): void;
     /** Login profiles a grant can use (never a private space's). */
     profilesForGrant(): Promise<ProfileForGrant[]>;
     /**
@@ -999,7 +1001,12 @@ export type ShownWidget =
   | {
       id: string;
       name: string;
+      /** Hidden: `{ x: 0, y: 0 }` at its default size, never laid out (the grid skips it). */
       placement: Placement;
+      /** Kept off the grid: it feeds « Votre journée » and the user has not asked to see it. */
+      hidden?: true;
+      /** It feeds « Votre journée », so it can be hidden (« Masquer de l'accueil »). */
+      canHide: boolean;
       sizes: DeclarationWidget["sizes"];
       /** `ressac-widget://<id>/display.html?v=<mtime>`, or null until the agent has written the display. */
       src: string | null;
