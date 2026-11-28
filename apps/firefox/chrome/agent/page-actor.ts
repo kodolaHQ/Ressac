@@ -385,11 +385,12 @@ function outlookSnapshot(maxConversations: number, maxPreview: number): string {
     }
   }
   return JSON.stringify({
-    // An empty view is final only for an empty inbox: else its rows are still on their way.
-    ready: conversations !== undefined && (rowKeys.length > 0 || inbox.UnreadCount === 0),
+    // An empty view is final only for an empty inbox: else its rows are still on their way, and rows are final once one maps.
+    ready: conversations !== undefined && (rowKeys.length > 0 ? conversations.length > 0 : inbox.UnreadCount === 0),
     snapshot: {
       account: str(config?.SessionSettings?.UserEmailAddress),
       inboxUnread: typeof inbox.UnreadCount === "number" ? inbox.UnreadCount : undefined,
+      rowCount: conversations === undefined ? undefined : rowKeys.length,
       focused: view?.tableQuery?.focusedViewFilter === 0 && config?.UserOptions?.IsFocusedInboxEnabled === true,
       othersNew: typeof othersNew === "number" ? String(othersNew) : str(othersNew),
       conversations,

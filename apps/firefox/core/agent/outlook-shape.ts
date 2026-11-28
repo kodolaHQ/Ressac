@@ -19,6 +19,7 @@ export function shapeOutlook(raw: unknown): unknown {
   return {
     account: text(s.account, 300),
     inboxUnread: typeof s.inboxUnread === "number" ? s.inboxUnread : undefined,
+    rowCount: typeof s.rowCount === "number" ? s.rowCount : undefined,
     focused: s.focused === true,
     othersNew: text(s.othersNew, 20),
     conversations,

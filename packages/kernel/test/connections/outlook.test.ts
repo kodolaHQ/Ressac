@@ -32,6 +32,13 @@ describe("parseOutlook", () => {
     expect(parseOutlook({ ...perso, inboxUnread: "5" }, "perso")).toBeNull();
     expect(parseOutlook({ ...perso, conversations: {} }, "perso")).toBeNull();
   });
+  it("null when the shown view has rows and unread mail but none of its rows mapped (« Outlook a changé », never « 0 non lus »)", () => {
+    expect(parseOutlook({ ...perso, rowCount: 25, conversations: [] }, "perso")).toBeNull();
+    // An empty inbox, a view with no rows, or nothing unread is a real answer.
+    expect(parseOutlook({ ...perso, rowCount: 0, conversations: [] }, "perso")!.mails).toEqual([]);
+    expect(parseOutlook({ ...perso, inboxUnread: 0, rowCount: 25, conversations: [] }, "perso")!.unread).toBe(0);
+    expect(parseOutlook({ ...perso, rowCount: 25 }, "perso")!.mails).toHaveLength(2);
+  });
   it('address falls back to "" when the snapshot has none', () => {
     expect(parseOutlook({ ...perso, account: undefined }, "perso")!.address).toBe("");
   });

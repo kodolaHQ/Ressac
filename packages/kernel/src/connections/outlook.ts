@@ -1,7 +1,7 @@
 import type { GmailMail } from "./gmail.js";
 
 export type OutlookKind = "perso" | "pro";
-export type OutlookSnapshot = { account?: unknown; inboxUnread?: unknown; focused?: unknown; othersNew?: unknown; conversations?: unknown };
+export type OutlookSnapshot = { account?: unknown; inboxUnread?: unknown; rowCount?: unknown; focused?: unknown; othersNew?: unknown; conversations?: unknown };
 export type OutlookAccount = { kind: OutlookKind; address: string; unread: number; others: string | null; mails: GmailMail[] };
 
 const LINK_BASE: Record<OutlookKind, string> = { perso: "https://outlook.live.com/mail/0/inbox/id/", pro: "https://outlook.office.com/mail/inbox/id/" };
@@ -14,6 +14,8 @@ const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v
 export function parseOutlook(s: unknown, kind: OutlookKind): OutlookAccount | null {
   const snap = rec(s);
   if (typeof snap.inboxUnread !== "number" || !Number.isFinite(snap.inboxUnread) || !Array.isArray(snap.conversations)) return null;
+  // Unread mail and shown rows, yet no row read: Outlook's store changed, never « 0 non lus ».
+  if (snap.inboxUnread > 0 && typeof snap.rowCount === "number" && snap.rowCount > 0 && snap.conversations.length === 0) return null;
   const mails: (GmailMail & { t: number })[] = [];
   for (const raw of snap.conversations) {
     const c = rec(raw);
