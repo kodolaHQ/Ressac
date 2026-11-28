@@ -569,6 +569,13 @@ describe("Agenda and Mails in Votre journée", () => {
 
 const outlookRow = (kind: "perso" | "pro") => `${group("default")} ${tid("connections-outlook")}[data-kind="${kind}"]`;
 const mailsBody = () => inFrame<string>(m, `${tid("widget-mails")} browser`, "document.body.textContent").catch(() => "");
+/** An account's figure in the Mails display: its big count and its label (« Outlook · address »). */
+const accountFigure = (account: string) =>
+  inFrame<{ count: string; label: string } | null>(
+    m,
+    `${tid("widget-mails")} browser`,
+    `(() => { const f = document.querySelector('.r-fig[data-account=' + ${JSON.stringify(JSON.stringify(account))} + ']'); return f && { count: f.querySelector("b").textContent, label: f.querySelector("span").firstChild.textContent }; })()`,
+  ).catch(() => null);
 /** « Ajouter mes comptes Gmail », until its two accounts are listed. */
 async function addGmail(): Promise<void> {
   await click(m, `${group("default")} ${tid("connections-gmail-add")}`);
@@ -602,7 +609,8 @@ describe("Outlook in Mails", () => {
     await tileText(m, "5 Gmail · 14 Outlook", 30_000);
     await expect.poll(mailsBody, { timeout: 20_000 }).toContain("+ 7 nouveaux dans Autres");
     const body = await mailsBody();
-    for (const s of ["perso.ressac@outlook.fr · 14 non lus", "Facture EDF", "Réunion parents", "Revue du budget", "Dîner samedi"]) expect(body).toContain(s);
+    expect(await accountFigure("perso.ressac@outlook.fr")).toEqual({ count: "14", label: "Outlook · perso.ressac@outlook.fr" });
+    for (const s of ["Facture EDF", "Réunion parents", "Revue du budget", "Dîner samedi"]) expect(body).toContain(s);
     // Only unread conversations are mails.
     expect(body).not.toContain("Newsletter lue");
     // Outlook's banner senders are never read.
@@ -670,7 +678,7 @@ describe("Outlook in Mails", () => {
     await expect.poll(mailsBody, { timeout: 20_000 }).toContain("Outlook a changé : ces mails datent de la dernière lecture.");
     const body = await mailsBody();
     expect(body).toContain("Facture EDF");
-    expect(body).toContain("14 non lus");
+    expect(await accountFigure("perso.ressac@outlook.fr")).toEqual({ count: "14", label: "Outlook · perso.ressac@outlook.fr" });
   });
 
   it("a work account shows « Compte pro : pas encore essayé »", { timeout: 120_000 }, async () => {

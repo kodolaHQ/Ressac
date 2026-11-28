@@ -24,6 +24,7 @@
   /* A small card: the label already carries the count. */
   body.narrow .r-figures { gap: 2px 12px; }
   body.narrow .r-fig b { display: none; }
+  body.large .r-fig .count { display: none; }
   body.narrow .excerpt, body.narrow #title { display: none; }
   body.narrow .mail { padding-block: 7px; }
 </style>
@@ -107,7 +108,11 @@
       const provider = outlook ? "Outlook" : "Gmail";
       const n = Number(a.unread) || 0;
       const fig = el("div", "r-fig");
-      fig.append(el("b", "", n), el("span", "", `${a.address || (outlook ? T.outlook[a.kind] : "Gmail")} · ${T.unread(n)}`));
+      fig.dataset.account = a.address || part;
+      // Large: the count, then « Gmail · address ». Small card: no big count, the label ends with it.
+      const label = el("span", "", a.address ? `${provider} · ${a.address}` : outlook ? T.outlook[a.kind] : "Gmail");
+      label.append(el("span", "count", ` · ${T.unread(n)}`));
+      fig.append(el("b", "", n), label);
       figures.append(fig);
       if (a.signedOut) { notices.append(el("div", "notice", T.signedOut(provider))); signIn(part); }
       else if (a.changed) notices.append(el("div", "notice", T.changed));
