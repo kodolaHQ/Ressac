@@ -322,8 +322,13 @@ describe("Votre journée, a source under the tile only", () => {
     await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "Coup du matin à Andernos" });
     await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"] [data-testid="journee-show"]');`);
     expect(await inUi(m, `return doc.querySelector('[data-testid="journee-detail"] .crumb')?.textContent;`)).toMatch(/^Pêche · mis à jour à /);
+    // Svelte runs its transitions with element.animate: note every card that starts one.
+    await inUi(m, `ui.risen = []; const animate = ui.Element.prototype.animate;
+      ui.Element.prototype.animate = function (...a) { if (this.classList.contains("case")) ui.risen.push(this.querySelector("article")?.dataset.testid); return animate.apply(this, a); };`);
     await click(m, '[data-testid="journee-show"]');
     await expect.poll(cards, { timeout: 15_000 }).toEqual(["widget-journee", "widget-peche"]);
+    // The re-shown card rose in (Svelte may call animate more than once for one transition); the tile, kept, did not.
+    await expect.poll(() => inUi<string[]>(m, `return [...new Set(ui.risen)];`)).toEqual(["widget-peche"]);
     // The keyboard stays on the bar once the button has gone.
     await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"]') && !doc.querySelector('[data-testid="journee-show"]') && doc.activeElement?.dataset.testid === "journee-back";`);
     expect(await onHome()).toBe(true);

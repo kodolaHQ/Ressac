@@ -3,7 +3,8 @@
   import { JOURNEE_ID } from "../shared/journee";
   import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
   import type { HomeTheme } from "../../../packages/kernel/src/home/theme";
-  import { fade } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
+  import { backOut } from "svelte/easing";
   import { aiOn, api, currentWindow } from "./state.svelte";
   import AiAsleep from "./components/AiAsleep.svelte";
   import { t } from "./i18n.svelte";
@@ -18,6 +19,13 @@
   // An unreadable widget has no declared sizes: it may take whatever room it wants.
   const FREE_SIZES = { min: { w: 1, h: 1 }, max: { w: FREE_WIDTH, h: 1000 } };
 
+  /**
+   * A card shown again (« Afficher sur l'accueil ») or added rises in on the spring's duration (--spring-d, shortened
+   * under reduced motion); local, so the cards of the page's first render do not. The exit fades (DESIGN.md).
+   * shortcut: backOut stands in for theme.css's linear() spring curve (a JS easing is needed here), share it if more cards move.
+   */
+  const rise = (node: Element) => fly(node, { y: 8, duration: parseFloat(getComputedStyle(node).getPropertyValue("--spring-d")) || 460, easing: backOut });
+
   // Replaced as a whole on each read: no deep proxy (the data goes to the frames as is).
   let widgets = $state.raw<ShownWidget[]>([]);
   let theme = $state.raw<HomeTheme | null>(null);
@@ -25,8 +33,6 @@
   const shown = $derived(widgets.filter((w) => !("hidden" in w && w.hidden)));
   /** The first read is done: the empty screen does not flash before it. */
   let onLoaded = $state(false);
-  /** The cards of the first read: they are the page, not a change, so they do not rise in. */
-  let firstIds = $state.raw<Set<string> | null>(null);
   // Overlapping reads (burst of changes): only the last one counts.
   let last = 0;
   function load() {
@@ -34,7 +40,6 @@
     api.home.read().then(
       ({ widgets: reads, theme: parsed }) => {
         if (n !== last) return;
-        firstIds ??= new Set(reads.map((w) => w.id));
         widgets = reads;
         theme = parsed;
         onLoaded = true;
@@ -206,7 +211,7 @@
         {@const p = placements.get(widget.id) ?? widget.placement}
         <div
           class="case"
-          class:enter={!firstIds?.has(widget.id)}
+          in:rise
           out:fade={{ duration: 150 }}
           style:left="{p.x / 10}%"
           style:top="{p.y}px"
@@ -346,8 +351,6 @@
   .grid { position: relative; }
   .case { position: absolute; padding: calc(var(--home-spacing) / 2); box-sizing: border-box; }
   .grid.gesture { user-select: none; }
-  /* Shown again (« Afficher sur l'accueil ») or added: enter on the spring; the exit fades (DESIGN.md). */
-  .case.enter { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .guide { position: absolute; z-index: 4; pointer-events: none; background: var(--home-accent); opacity: 0.6; }
   .guide-x { top: 0; bottom: 0; width: 1px; }
   .guide-y { left: 0; right: 0; height: 1px; }
