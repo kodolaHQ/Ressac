@@ -11,7 +11,9 @@ import type { WindowRegistry } from "../store/windows";
 import type { AgentHost } from "./host";
 import { createFill } from "./fill";
 import { expectAgentLoad } from "./load-guard";
-import { readHtml, readPage } from "./invisible";
+import { readHtml, readPage, readRaw } from "./invisible";
+import { readConnections } from "../connections/read";
+import { calendars } from "../connections/store";
 import type { FillCard, Questions } from "./questions";
 import { testEnv } from "../test-env";
 import { format } from "../../shared/i18n";
@@ -328,6 +330,8 @@ export function bridgeHandlers(
     readPageInvisible: ([url, o]: [string, PageReadOptions & { pacedId?: string }], signal) =>
       readPage(store, url, o, signal, (reading, hostName, s) => host().request("read.changeHost", { read: reading, host: hostName }, s)),
     readHtmlInvisible: ([url, o]: [string, { localAddresses?: boolean }], signal) => readHtml(store, url, o ?? {}, signal),
+    readConnections: ([profile]: [string], signal) =>
+      readConnections(store, String(profile), { readRaw: (url, o, s) => readRaw(store, url, o, s), calendars: calendars() }, signal),
     // The kernel's dev tools (RemoteBridge.outilsDev): one owner per kernel start, its token on every call.
     "devtools.owner": () => devtools.owner(),
     "devtools.call": ([token, method, args]: Parameters<DevTools["call"]>, signal) => devtools.call(token, method, args, signal),

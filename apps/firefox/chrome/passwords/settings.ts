@@ -2,6 +2,9 @@ import type { PasswordResult, SavedLogin } from "../../shared/api";
 import { reauth } from "../agent/reauth";
 import { macScreenLocked, testTimes } from "../passport/settings";
 
+/** The origin of the calendar addresses kept in the login manager (chrome/connections/store.ts). */
+export const CONNECTIONS_ORIGIN = "chrome://ressac-connections";
+
 /** What is read of an nsILoginInfo. */
 export type LoginLike = { guid: string; origin: string; username: string; password: string };
 
@@ -87,8 +90,8 @@ export function createPasswordSettings(o: {
     poll = setTimeout(tick, SCREEN_POLL_MS);
   };
 
-  /** Every login, none while a primary password is set: reading them would show Firefox's prompt. */
-  const all = async (): Promise<LoginLike[]> => (o.logins.primaryPassword() ? [] : o.logins.all());
+  /** Every login, none while a primary password is set: reading them would show Firefox's prompt. Calendar addresses are not passwords to show. */
+  const all = async (): Promise<LoginLike[]> => (o.logins.primaryPassword() ? [] : (await o.logins.all()).filter((l) => l.origin !== CONNECTIONS_ORIGIN));
   const find = async (guid: unknown) => (typeof guid === "string" ? (await all()).find((l) => l.guid === guid) : undefined);
   const write = async (guid: string, f: () => Promise<unknown>): Promise<PasswordResult> => {
     try {
@@ -185,8 +188,8 @@ export function createPasswordSettings(o: {
 
 export type PasswordSettings = ReturnType<typeof createPasswordSettings>;
 
-/** Firefox's login manager behind the module's `logins`. */
-function firefoxLogins() {
+/** Firefox's login manager behind the module's `logins`; with `origin`, only that origin's logins are read (and decrypted). */
+export function firefoxLogins(origin?: string) {
   const { LoginHelper } = ChromeUtils.importESModule("resource://gre/modules/LoginHelper.sys.mjs");
   const byGuid = async (guid: string) => {
     const [l] = await Services.logins.searchLoginsAsync({ guid });
@@ -195,7 +198,7 @@ function firefoxLogins() {
   };
   return {
     all: async (): Promise<LoginLike[]> =>
-      (await Services.logins.getAllLogins()).map((l: any) => ({ guid: l.QueryInterface(Ci.nsILoginMetaInfo).guid, origin: l.origin, username: l.username, password: l.password })),
+      (await (origin ? Services.logins.searchLoginsAsync({ origin }) : Services.logins.getAllLogins())).map((l: any) => ({ guid: l.QueryInterface(Ci.nsILoginMetaInfo).guid, origin: l.origin, username: l.username, password: l.password })),
     async add(l: { origin: string; username: string; password: string }): Promise<string> {
       // As about:logins adds one by hand: no form action (any form of the origin), no field names.
       const info = LoginHelper.vanillaObjectToLogin({ origin: l.origin, formActionOrigin: "", httpRealm: null, username: l.username, password: l.password, usernameField: "", passwordField: "" });

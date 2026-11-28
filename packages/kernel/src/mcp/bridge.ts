@@ -16,6 +16,14 @@ export interface PageReadOptions {
   scroll?: number;
 }
 
+/** What the browser reads of a login profile's connections for Agenda and Mails: raw texts, parsed by the kernel. */
+export interface ConnectionsRead {
+  /** `error`: "unreachable", "not-calendar" or "address"; never the calendar's address, a secret. */
+  calendars: { id: string; name: string; ics?: string; error?: string }[];
+  /** The Gmail accounts of the profile's session, by `/u/<index>`. */
+  gmail: { index: number; xml?: string; error?: "signed-out" | "unreachable" }[];
+}
+
 /** Where a link sits on its page, best first for the agent. */
 export type Zone = "main" | "other" | "aside" | "header" | "nav" | "footer" | "lang";
 
@@ -277,6 +285,12 @@ export interface BrowserBridge {
    * address, which must remain allowed.
    */
   readHtmlInvisible?(url: string, o: { localAddresses?: boolean; signal?: AbortSignal }): Promise<{ url: string; html: string }>;
+  /**
+   * The profile's calendars (anonymous reads of their kept addresses) and its Gmail unread feeds (read with its
+   * session, on addresses fixed by the browser). Throws ProfileDenied if this profile is unknown or used by a private
+   * space. Absent: no connections.
+   */
+  readConnections?(profile: string, signal?: AbortSignal): Promise<ConnectionsRead>;
   /**
    * « donnees-widget » card: the agent asks to see a widget's collected data. True if they accept for the current
    * conversation, "always" for « Toujours pour ce widget » (widget cards only). `signal` raised: the card no longer has a subject (new conversation,
