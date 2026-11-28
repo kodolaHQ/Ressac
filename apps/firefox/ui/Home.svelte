@@ -7,6 +7,7 @@
   import { aiOn, api, currentWindow } from "./state.svelte";
   import AiAsleep from "./components/AiAsleep.svelte";
   import { t } from "./i18n.svelte";
+  import { createPending } from "./pending";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
   import HomeWidget from "./HomeWidget.svelte";
   import Icon from "./components/Icon.svelte";
@@ -69,52 +70,28 @@
     return () => ((stale = true), off(), (waiting = []));
   });
 
-  /**
-   * Actions sent with no possible reply (grant, update): a warning if THIS widget's state does not move. Only a change
-   * of this widget (state, data, or its removal) lifts the wait and the warning. A request still queued behind another
-   * harvest when the warning is due keeps its wait without a warning; if it leaves the queue without running, a new delay starts.
-   */
-  const waits = new Map<string, { signature: string; timer: ReturnType<typeof setTimeout>; queued: boolean }>();
   let warnings = $state<Record<string, string>>({});
   const signature = (id: string) => {
     const w = widgets.find((x) => x.id === id);
     return !w ? "absent" : "error" in w ? `illisible:${w.error}` : JSON.stringify([w.state, w.data !== null]);
   };
-  function withoutWarning(id: string) {
-    if (!(id in warnings)) return;
-    const { [id]: _, ...rest } = warnings;
-    warnings = rest;
-  }
-  // Every request goes through the queue for an instant: only being in it when the warning is due counts.
-  const arm = (id: string) =>
-    setTimeout(() => {
-      const a = waits.get(id);
-      if (!a) return;
-      if (waiting.includes(id)) a.queued = true;
-      else warnings = { ...warnings, [id]: t("home-no-effect") };
-    }, NO_EFFECT_DELAY_MS);
-  function act(id: string, action: () => void) {
-    clearTimeout(waits.get(id)?.timer);
-    withoutWarning(id);
-    action();
-    // The wait stays after the warning: it is the widget's change that lifts both.
-    waits.set(id, { signature: signature(id), timer: arm(id), queued: false });
-  }
-  function checkPending() {
-    for (const [id, a] of waits) {
-      if (signature(id) === a.signature) {
-        // Left the queue without running (lane change, error…): one more delay before the warning.
-        if (a.queued && !waiting.includes(id)) Object.assign(a, { queued: false, timer: arm(id) });
-        continue;
-      }
-      clearTimeout(a.timer);
-      waits.delete(id);
-      withoutWarning(id);
-    }
-  }
-  $effect(() => () => {
-    for (const a of waits.values()) clearTimeout(a.timer);
+  const pending = createPending({
+    delayMs: NO_EFFECT_DELAY_MS,
+    signature,
+    queued: (id) => waiting.includes(id),
+    warn: (id) => (warnings = { ...warnings, [id]: t("home-no-effect") }),
+    clear: (id) => {
+      if (!(id in warnings)) return;
+      const { [id]: _, ...rest } = warnings;
+      warnings = rest;
+    },
   });
+  const checkPending = () => pending.check();
+  function act(id: string, action: () => void) {
+    action();
+    pending.start(id);
+  }
+  $effect(() => () => pending.dispose());
 
   /** Widgets whose read with the user's account was refused, during this page session. */
   let refuses = $state<Record<string, true>>({});
@@ -261,8 +238,7 @@
               act(id, () =>
                 api.home.approveReads({ id, public: [...publics], web }).then((r) => {
                   if (r.ok) return;
-                  clearTimeout(waits.get(id)?.timer);
-                  waits.delete(id);
+                  pending.drop(id);
                   warnings = { ...warnings, [id]: t("home-grant-not-saved", { error: r.error }) };
                   load();
                 }),
@@ -316,8 +292,7 @@
           (r) => {
             if (r.ok) return;
             // Refused (the request changed meanwhile…): nothing is granted, the banner shows the new request.
-            clearTimeout(waits.get(id)?.timer);
-            waits.delete(id);
+            pending.drop(id);
             warnings = { ...warnings, [id]: t("home-grant-not-saved", { error: r.error }) };
             load();
           },
