@@ -99,7 +99,7 @@ process holding the instance's disk (the vz machine), RSS as `usage()` reports i
 | after `npm install` (react, react-dom, vite, @vitejs/plugin-react, typescript, eslint, typescript-eslint, vitest: 201 packages, 9 s) | 2,608 MB | 1,845 MB |
 | after the idle stop | 0 (no process) | 0 |
 
-The machine never gives memory back while it runs (no balloon): what a build touched stays held until the idle stop.
+The machine never gives memory back while it runs: what a build touched stays held until the idle stop. Only a restored ressac-vz machine holds a balloon (see `vm-driver/README.md`).
 
 Cold start (machine stopped) → `Workshop.ensureStarted()` + `exec true` answers (rules applied again): 6.1 s, 6.3 s,
 6.1 s. First start from the image (create + boot + Podman answers): 10.9 s.
