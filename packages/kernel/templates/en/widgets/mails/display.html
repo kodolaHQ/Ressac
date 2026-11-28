@@ -53,6 +53,7 @@
       box.append(el("div", "empty", T.connect));
       const b = el("button", "connect", T.connectButton);
       b.type = "button";
+      // Unreached for the shipped widget: Ressac draws the empty state itself (ui/HomeWidget.svelte).
       b.addEventListener("click", () => post({ type: "connect" }));
       box.append(b);
       root.append(box);
