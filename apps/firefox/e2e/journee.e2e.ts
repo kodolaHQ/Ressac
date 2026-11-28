@@ -202,6 +202,8 @@ describe("Votre journée, with seven widgets", () => {
     expect(tuesday).toContain("Sortie de Firefox 161.0.2");
     // Thursday: the weather has nothing for it, and says so.
     expect(await inUi<string>(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]')[5].textContent;`)).toContain("météo");
+    // Saturday to Wednesday sit inside every source's covered range (matches reach 6 December): nothing « missing ».
+    expect(await inUi<boolean>(m, `return [...doc.querySelectorAll('[data-testid="journee-week-day"]')].slice(0, 5).every((d) => !d.querySelector(".missing"));`)).toBe(true);
     const later = (await texts(m, '[data-testid="journee-later"]')).join("|");
     expect(later).toContain("Toulouse – Leinster");
     expect(later).toContain("Sortie de Firefox 162");

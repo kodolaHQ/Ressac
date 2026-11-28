@@ -24,7 +24,7 @@ export type Journee = {
   notes: Note[];
   /**
    * Week only, one column per day from today. `figures`: at most two dated figures from one source, the first with some
-   * that day (sources with a curve first, then home order). `missing`: names of day-bound sources (dated verdicts, figures or curve points on 2 days or more) with none that day.
+   * that day (sources with a curve first, then home order). `missing`: names of sources whose dated data (verdicts, figures, curve, moments) stops before that day.
    */
   days: Array<{ day: string; verdict?: { text: string; ton: Ton; widget: string }; figures: Figure[]; moments: Moment[]; notes: Note[]; missing: string[] }>;
   /** Week only: the day with the most `bon` verdicts (earliest on a tie); the UI builds the sentence. */
@@ -99,10 +99,15 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
   let bestDay: Journee["bestDay"] = null;
 
   if (period === "week") {
-    // Only dated verdicts, figures and curve points make a source day-bound: moments, reads and later may skip days.
-    const datedDays = (s: JourneeSource) =>
-      new Set([...s.items.verdicts.map((v) => v.day), ...s.items.figures.flatMap((f) => (f.day === null ? [] : [f.day])), ...s.items.curve.map((p) => localDay(p.at))]);
-    const bound = ordered.filter((s) => datedDays(s).size >= 2);
+    // The last day a source's dated data reaches: a day inside it with nothing is a day without events, not missing.
+    const lastDay = (s: JourneeSource) =>
+      [
+        ...s.items.verdicts.map((v) => v.day),
+        ...s.items.figures.flatMap((f) => (f.day === null ? [] : [f.day])),
+        ...s.items.curve.map((p) => localDay(p.at)),
+        ...s.items.moments.map((m) => localDay(m.end ?? m.start)),
+      ].reduce<string | null>((a, d) => (a === null || d > a ? d : a), null);
+    const reach = ordered.map((s) => ({ name: s.name, last: lastDay(s) }));
     // One source per column head: a curve's source first (the weather, in practice), then home order.
     const headOrder = [...ordered].sort((a, b) => Number(b.items.curve.length > 0) - Number(a.items.curve.length > 0));
     const headFigures = (day: string): Figure[] => {
@@ -123,8 +128,7 @@ export function composeJournee(sources: JourneeSource[], o: { now: Date; period:
       }
       const dayMoments = momentsOn(day);
       const dayFigures = headFigures(day);
-      const has = (s: JourneeSource) => datedDays(s).has(day) || dayMoments.some((x) => x.widget === s.id);
-      const missing = bound.filter((s) => !has(s)).map((s) => s.name);
+      const missing = reach.filter((s) => s.last !== null && day > s.last).map((s) => s.name);
       return { day, ...(v ? { verdict: { text: v.text, ton: v.ton, widget: v.widget } } : {}), figures: dayFigures, moments: dayMoments, notes: notesOn(day), missing };
     });
   } else {

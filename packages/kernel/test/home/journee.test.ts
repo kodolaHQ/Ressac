@@ -128,7 +128,7 @@ test("week: 7 days from today, one column each, verdict per day, missing lists s
   expect(j.days.map((d) => d.day)).toEqual(["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
   expect(j.days[1]!.verdict).toEqual({ text: "Non.", ton: "mauvais", widget: "peche" });
   expect(j.days[3]!.verdict).toBeUndefined();
-  // Reads and moments never make a source day-bound: only peche (verdicts on 3 days) can be « missing ».
+  // Peche's verdicts stop on the 30th; rugby's match on the 5th covers the week; reads are never dated data.
   expect(j.days[0]!.missing).toEqual([]);
   expect(j.days[3]!.missing).toEqual(["Peche"]);
   // The match on the 5th is after the week: « Plus tard ».
@@ -141,17 +141,19 @@ test("week: 7 days from today, one column each, verdict per day, missing lists s
   expect(inWeek.later).toEqual([]);
 });
 
-test("week missing: a source is day-bound only when its dated items cover 2 days or more", () => {
+test("week missing: only on days after the last day a source's dated data reaches", () => {
   const j = composeJournee(
     [
-      src("matchs", { moments: [{ start: at("2026-11-28T21:00:00"), allDay: false, title: "A" }, { start: at("2026-11-30T21:00:00"), allDay: false, title: "B" }] }),
-      src("peche", { figures: [{ day: "2026-11-28", value: "76", label: "Score" }, { day: "2026-11-29", value: "31", label: "Score" }] }),
-      src("meteo", { figures: [{ day: null, value: "12", label: "maintenant" }], verdicts: [{ day: "2026-11-28", text: "Doux.", ton: "neutre" }] }),
+      // Matches up to 6 December: a day without a match inside that range is just a day without events.
+      src("matchs", { moments: [{ start: at("2026-11-28T21:00:00"), allDay: false, title: "A" }, { start: at("2026-12-06T21:00:00"), allDay: false, title: "B" }] }),
+      // Weather up to Wednesday 2 December.
+      src("meteo", { figures: [{ day: "2026-11-28", value: "11", label: "max" }, { day: "2026-12-02", value: "9", label: "max" }], curve: [{ at: at("2026-11-29T09:00:00"), value: 5 }] }),
+      // No dated data at all: never missing.
+      src("actus", { reads: [{ title: "x", link: "https://example.com/x" }], figures: [{ day: null, value: "3", label: "non lus" }] }),
     ],
     { now, period: "week" },
   );
-  // Moments and undated items never count; one dated day is not enough either.
-  expect(j.days.map((d) => d.missing)).toEqual([[], [], ["Peche"], ["Peche"], ["Peche"], ["Peche"], ["Peche"]]);
+  expect(j.days.map((d) => d.missing)).toEqual([[], [], [], [], [], ["Meteo"], ["Meteo"]]);
 });
 
 test("week column head: at most two dated figures, from one source: a curve's source first, then home order", () => {
