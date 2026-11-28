@@ -29,17 +29,19 @@ async function readJsonIn(folder: string, name: string): Promise<unknown> {
   return JSON.parse(await readFile(await realIn(folder, name), "utf8"));
 }
 
-/** resume.json, parsed and checked; null when there is none. Its size is checked before it is read. */
+/** resume.json, parsed and checked; null when there is none. Only a regular file is read, and its size is checked first. */
 async function readResume(folder: string): Promise<WidgetResume> {
-  let real: string;
   try {
-    real = await realIn(folder, "resume.json");
+    const real = await realIn(folder, "resume.json");
+    // A directory, a FIFO (would hang) or a device is refused before reading.
+    const s = await stat(real);
+    if (!s.isFile()) return { errors: ["resume.json n'est pas un fichier"] };
+    if (s.size > RESUME_MAX_BYTES) return { errors: [`resume.json trop grand (plus de ${RESUME_MAX_BYTES} octets)`] };
+    return parseResume(await readFile(real, "utf8"));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    return { errors: [(e as Error).message] };
+    return { errors: [(e as NodeJS.ErrnoException).code ? "resume.json illisible" : (e as Error).message] };
   }
-  if ((await stat(real)).size > RESUME_MAX_BYTES) return { errors: [`resume.json trop grand (plus de ${RESUME_MAX_BYTES} octets)`] };
-  return parseResume(await readFile(real, "utf8"));
 }
 
 async function readWidget(c: SpacePaths, widgetsFolder: string, id: string, locale: string, withData = true): Promise<WidgetRead> {

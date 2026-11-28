@@ -318,7 +318,7 @@ export interface AgentWidget {
   showData?: boolean;
   /** Its example.json, written by the agent: the keys `widget_shape` may show. */
   example?: unknown | null;
-  /** Its resume.json, parsed (`check_resume`). */
+  /** Its resume.json, parsed (`check_resume`); null: none; absent: widget.json invalid, nothing read. */
   resume?: WidgetResume;
 }
 
@@ -2581,18 +2581,21 @@ function registerWidgetsTools(
     },
     protect(async ({ id }) => {
       const widget = await read(id);
-      const resume = widget.resume ?? null;
+      // An invalid widget.json has no resume read: say so rather than « no resume.json ».
+      if (widget.resume === undefined) return text(`widget.json invalide : résumé non lu (widget ${id}).`);
+      const resume = widget.resume;
       if (resume === null) return text(`Pas de resume.json pour le widget ${id} : il n'apparaît pas dans « Votre journée ».`);
       if ("errors" in resume) return text(json({ ok: false, errors: resume.errors }));
       const data = widget.data ?? widget.example ?? null;
       // A hole on a closed-set field without `si`, judged on the example and on the live data.
       const closed = [...new Set([widget.example, widget.data].flatMap((d) => (d == null ? [] : closedSetErrors(resume, d))))];
       // Errors name the resume's paths and operations, never a value of the data.
-      const items = resolveResume(resume, data, { now: new Date(), account: widget.account });
+      const now = new Date();
+      const items = resolveResume(resume, data, { now, account: widget.account });
       if ("errors" in items) return text(json({ ok: false, errors: [...items.errors, ...closed] }));
       const source = [{ id, name: widget.name, order: 0, items }];
       const count = (period: JourneePeriod) => {
-        const j = composeJournee(source, { now: new Date(), period });
+        const j = composeJournee(source, { now, period });
         const sum = (k: "figures" | "moments" | "notes") => (period === "week" ? j.days.reduce((n, d) => n + d[k].length, 0) : j[k].length);
         return {
           verdict: period === "week" ? j.days.filter((d) => d.verdict).length : (j.title ? 1 : 0) + j.summary.length,

@@ -128,3 +128,14 @@ test("resume.json is parsed; absent is null; a link outside the folder or an ove
   await symlink(join(outside, "resume.json"), join(c.widgets, "lien", "resume.json"));
   expect(await resume("lien")).toEqual({ errors: [expect.stringContaining("sort du dossier")] });
 });
+
+test("a resume.json that is not a file is an error for that widget only, the home still reads the others", async () => {
+  const { c, widgetsFolder } = await space();
+  await writeWidget(c, "dossier");
+  await mkdir(join(c.widgets, "dossier", "resume.json"));
+  await writeWidget(c, "autre");
+  const { widgets } = await readHome(c, widgetsFolder);
+  expect(widgets.map((w) => w.id)).toEqual(["autre", "dossier"]);
+  const w = widgets.find((x) => x.id === "dossier")!;
+  expect("declaration" in w && w.resume).toEqual({ errors: [expect.stringContaining("resume.json")] });
+});

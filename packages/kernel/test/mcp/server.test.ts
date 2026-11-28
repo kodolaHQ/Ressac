@@ -3816,9 +3816,9 @@ const FISHING_RESUME = {
   moments: { elements: "marees", debut: "heure", titre: "titre" },
 };
 
-function fishing(data: unknown, resume: unknown, example: unknown = FISHING): WidgetsTools {
+function fishing(data: unknown, resume: unknown | undefined, example: unknown = FISHING): WidgetsTools {
   const { tools } = fakeWidgets();
-  const parsed = resume === null ? null : parseResume(JSON.stringify(resume));
+  const parsed = resume === null || resume === undefined ? resume : parseResume(JSON.stringify(resume));
   return { ...tools, read: async (id) => (id === "peche" ? { name: "Pêche", account: true, data, example, resume: parsed } : tools.read(id)) };
 }
 
@@ -3858,8 +3858,11 @@ describe("check_resume", () => {
 
   test("check_resume on a widget without resume.json says so", async () => {
     await withWidgets(fishing(FISHING, null), { widgetData: false });
-    expect(await check()).toContain("resume.json");
+    expect(await check()).toContain("Pas de resume.json");
     expect(dataCards()).toHaveLength(0);
+    // An invalid widget.json: the kernel reads no resume (undefined).
+    await withWidgets(fishing(FISHING, undefined), { widgetData: false });
+    expect(await check()).toContain("widget.json invalide : résumé non lu");
   });
 
   test("check_resume reports an invalid resume.json and a closed-set hole without si, once", async () => {

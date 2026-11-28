@@ -455,7 +455,7 @@ period.
 - `plus_tard` starts at the end of the period (after tomorrow for « Demain », after the week for
   « Semaine ») and runs up to 30 days; an element dated inside the period shows on its day.
 
-Three examples, from the provided widgets:
+Three examples, two from the provided widgets, one an imagined fishing widget:
 
 Weather → `chiffres` + `courbe`:
 ```json

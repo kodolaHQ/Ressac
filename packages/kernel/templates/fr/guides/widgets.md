@@ -402,12 +402,12 @@ avec `count`, `sort`, `keep`, `filter`, `group`), des noms de champs et des text
 code ; 32 Ko au plus. Les valeurs sont relues à chaque affichage sur les données fraîches (sinon
 `example.json`).
 
-**Écrivez-le d'après `widget_shape` et `example.json`, vérifiez avec `check_resume`, ne demandez les
+**Écris-le d'après `widget_shape` et `example.json`, vérifie-le avec `check_resume`, ne demande les
 données qu'en dernier recours.** `check_resume(id)` résout le résumé sur les vraies données et ne
 rend que `{ ok, errors, placed, dropped }` : les éléments placés par case pour aujourd'hui, demain et
 la semaine, les éléments écartés par case (heure illisible, trou vide, lien refusé) et les erreurs
-(« chemin absent : jours » quand un champ a disparu). Jamais une valeur, sans carte. Quand vous changez
-la récolte, changez le résumé dans le même geste et relancez `check_resume`.
+(« chemin absent : jours » quand un champ a disparu). Jamais une valeur, sans carte. Quand tu changes
+la récolte, change le résumé dans le même geste et relance `check_resume`.
 
 Les cinq cases, toutes facultatives (une `ref` est une référence, un `champ` le nom d'un champ de
 chaque élément) :
@@ -425,7 +425,7 @@ chaque élément) :
   le champ à lire. La phrase ne s'affiche que si tous ses trous ont une valeur et que `si` est vrai ;
   si `si` est faux, c'est `sinon`, ou rien. Une heure lue dans un trou s'écrit « 8h ».
 - **`si` / `sinon` : une phrase par issue.** `phrase` est pour la valeur de `si.egal` (« Oui »),
-  `sinon` pour les autres (« Non ») : écrivez les deux quand les deux comptent. Un verdict sur un champ
+  `sinon` pour les autres (« Non ») : écris les deux quand les deux comptent. Un verdict sur un champ
   oui / non (ou à quelques valeurs) demande toujours un `si`, même sur un objet unique :
   `check_resume` refuse le cas sur une liste, mais ne peut pas le voir sur un seul objet.
 - **Le ton** vient d'une table, jamais d'un calcul : `"ton": { "champ": "reponse", "table": { "Oui": "bon", "Non": "mauvais" } }`,
@@ -440,10 +440,10 @@ chaque élément) :
   `AAAA-MM-JJ` (toute la journée) ou `HH:MM` (lu comme aujourd'hui). Un élément illisible est écarté
   sans bruit et compté dans `dropped`. Un lien n'est gardé que s'il est en http(s).
 - **`plus_tard.texte`** est une phrase à trous (`"Sortie de {nom}"`, trous = champs de l'élément) ou,
-  sans `{…}`, le nom d'un champ. Une phrase fixe sans trou serait lue comme un nom de champ : écrivez-la
+  sans `{…}`, le nom d'un champ. Une phrase fixe sans trou serait lue comme un nom de champ : écris-la
   avec des trous, ou pas du tout.
 
-**Datez les cases quand les données le permettent** (prévisions, calendriers, programmes) : la tuile
+**Date les cases quand les données le permettent** (prévisions, calendriers, programmes) : la tuile
 montre Aujourd'hui, Demain ou la Semaine, qui commence **aujourd'hui** (7 jours à partir du jour même),
 et garde ce qui tombe dans la période.
 - `verdict` avec `date` lit une liste et prend l'élément de chaque jour. Sans `date`, il vaut pour
@@ -457,7 +457,7 @@ et garde ce qui tombe dans la période.
 - `plus_tard` part de la fin de la période (après demain pour « Demain », après la semaine pour
   « Semaine ») et va jusqu'à 30 jours ; un élément daté dans la période s'affiche sur son jour.
 
-Trois exemples, tirés des widgets fournis :
+Trois exemples, deux tirés des widgets fournis, un widget de pêche imaginé :
 
 Météo → `chiffres` + `courbe` :
 ```json
