@@ -409,6 +409,31 @@ describe("Votre journée, a source under the tile only", () => {
     await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);
   });
 
+  it("a hidden source's detail updates it now and removes it (after the home's confirmation)", async () => {
+    await setOnHome(dataDir, "peche", undefined);
+    await writeLayout(dataDir, []);
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE], 15_000);
+    const data = path.join(WIDGET_DATA(dataDir, "peche"), "data.json");
+    try {
+      await click(m, '[data-testid="journee-timeline"] [data-testid="journee-moment"]', { text: "Coup du matin à Andernos" });
+      await click(m, '[data-testid="journee-update"]');
+      // The harvest writes data.json, whose today says « Non ».
+      await expect.poll(() => readFile(data, "utf8").then((t) => JSON.parse(t).jours[0].reponse, () => null), { timeout: 20_000 }).toBe("Non");
+      await click(m, '[data-testid="journee-back"]');
+      await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === "Ça ne mord pas à Andernos, restez au chaud.";`, [], 15_000);
+      await click(m, '[data-testid="journee-title"] button');
+      await click(m, '[data-testid="journee-remove"]');
+      await click(m, '[data-testid="removal-confirmation"] button.main');
+      // Gone from the space, its detail closed by itself: the tile has no source left.
+      await expect.poll(() => readFile(path.join(WIDGET_FOLDER(dataDir, "peche"), "widget.json")).then(() => true, () => false), { timeout: 15_000 }).toBe(false);
+      await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && !!doc.querySelector('[data-testid="journee-empty"]');`, [], 15_000);
+    } finally {
+      await rm(data, { force: true });
+      await writeFixture(dataDir, "peche");
+      await writeLayout(dataDir, []);
+    }
+  });
+
   it("Masquer de l'accueil puts it back in the tile only", async () => {
     await setOnHome(dataDir, "peche", true);
     await writeLayout(dataDir, []);

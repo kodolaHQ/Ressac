@@ -13,12 +13,17 @@
     size,
     locale,
     back,
+    harvest,
+    remove,
   }: {
     source: Extract<ShownWidget, { name: string }>;
     day: string;
     size: { w: number; h: number };
     locale: string;
     back: () => void;
+    harvest: () => void;
+    /** Asks first (the home's confirmation); once gone, the detail closes by itself. */
+    remove: () => void;
   } = $props();
 
   let button = $state<HTMLButtonElement>();
@@ -43,9 +48,15 @@
       <span class="crumb">{t("home-journee-detail-meta", { name: source.name, time: hourLabel(source.state.lastUpdate, locale) })}</span>
     {/if}
     <span class="spacer"></span>
+    {#if source.state.status === "running"}
+      <span class="crumb" data-testid="journee-updating">{t("home-widget-updating")}</span>
+    {:else}
+      <button class="pin" data-testid="journee-update" onclick={harvest}>{t("home-widget-update-now")}</button>
+    {/if}
     {#if source.hidden}
       <button class="pin" data-testid="journee-show" disabled={sentFor === source} out:fade={{ duration: 150 }} onclick={show}>{t("home-journee-show")}</button>
     {/if}
+    <button class="pin" data-testid="journee-remove" onclick={remove}>{t("home-remove")}</button>
   </nav>
   <WidgetFrame
     widget={source}

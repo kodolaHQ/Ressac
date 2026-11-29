@@ -252,6 +252,8 @@
               api.home.denyGrant(widget.id);
             }}
             harvest={() => act(widget.id, () => api.home.harvest(widget.id))}
+            harvestOf={(id) => act(id, () => api.home.harvest(id))}
+            removeOf={(id) => (toRemove = widgets.find((w) => w.id === id) ?? null)}
             viewWorkflow={() => "name" in widget && api.dispatch({ type: "openWorkflow", windowId: api.windowId, id: widget.id, name: widget.name })}
           />
 {/snippet}
