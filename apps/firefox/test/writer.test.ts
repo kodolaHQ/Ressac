@@ -186,10 +186,10 @@ describe("host writer", () => {
       const cli = vi.fn(() => async () => "ok");
       const w = createHostWriter({ preferred: () => "claude", engine: (a) => (a === "claude" ? DEFAULT_CLAUDE_ENGINE : DEFAULT_CODEX_ENGINE), readKey: async () => null, cli, cliUsable: choice.usable, locale: () => "fr" });
       if (expected) {
-        expect(await w.via()).toEqual({ agent: "claude", via: "subscription" });
+        expect((await w.shown()).path).toEqual({ agent: "claude", via: "subscription" });
         expect(await w({ prompt: "P" })).toBe("ok");
       } else {
-        expect(await w.via()).toBe("workshop-stopped");
+        expect((await w.shown()).path).toBe("workshop-stopped");
         await expect(w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-workshop-stopped"));
       }
       expect(calls.filter((c) => c !== "ensureStarted")).toEqual([]); // no status exec of a missing binary
@@ -199,7 +199,7 @@ describe("host writer", () => {
     const { choice } = setup("started", { claude: false }, "claude", true, ["claude"]);
     const cli = vi.fn(() => async () => "ok");
     const w = createHostWriter({ preferred: () => "claude", engine: (a) => (a === "claude" ? DEFAULT_CLAUDE_ENGINE : DEFAULT_CODEX_ENGINE), readKey: async () => null, cli, cliUsable: choice.usable, locale: () => "fr" });
-    expect(await w.via()).toBeNull();
+    expect((await w.shown()).path).toBeNull();
     await expect(w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-none"));
     expect(cli).not.toHaveBeenCalled();
   });
@@ -242,7 +242,7 @@ describe("host writer", () => {
     const s = hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, clis: { codex: "signed-in" } });
     expect(await s.w({ prompt: "P" })).toBe("from the codex cli");
     expect(s.requests).toEqual([]);
-    expect(await s.w.via()).toEqual({ agent: "codex", via: "subscription" });
+    expect((await s.w.shown()).path).toEqual({ agent: "codex", via: "subscription" });
     await expect(hostWriter({}).w({ prompt: "P" })).rejects.toThrow("Connectez Claude Code ou Codex");
   });
   it("429 reads as the limit", async () => {
@@ -270,19 +270,19 @@ describe("host writer", () => {
   });
   it("a CLI of unknown sign-in yields to the other agent's key, and is taken when nothing else works", async () => {
     const s = hostWriter({ clis: { claude: "wakeable" }, codex: { kind: "api", apiUrl: "https://api.openai.com/v1" }, keys: { codex: KEY } });
-    expect(await s.w.via()).toEqual({ agent: "codex", via: "api" });
+    expect((await s.w.shown()).path).toEqual({ agent: "codex", via: "api" });
     const t = hostWriter({ clis: { claude: "stopped", codex: "wakeable" } });
-    expect(await t.w.via()).toEqual({ agent: "codex", via: "subscription" });
+    expect((await t.w.shown()).path).toEqual({ agent: "codex", via: "subscription" });
     expect(await t.w({ prompt: "P" })).toBe("from the codex cli");
   });
   it("a workshop that cannot start, with no key, says so", async () => {
     const s = hostWriter({ clis: { claude: "stopped", codex: "stopped" } });
-    expect(await s.w.via()).toBe("workshop-stopped");
+    expect((await s.w.shown()).path).toBe("workshop-stopped");
     await expect(s.w({ prompt: "P" })).rejects.toThrow("L'atelier de l'agent n'est pas démarré");
   });
   it("an unparsable Ollama address is not configured", async () => {
     const s = hostWriter({ claude: { kind: "ollama", ollamaUrl: "pas une adresse", ollamaModel: "gemma" } });
-    expect(await s.w.via()).toBeNull();
+    expect((await s.w.shown()).path).toBeNull();
     await expect(s.w({ prompt: "P" })).rejects.toThrow("Connectez Claude Code ou Codex");
   });
   it("a timeout or a stop during the body read is not swallowed; a non-JSON body is a failure", async () => {
@@ -322,7 +322,7 @@ describe("host writer", () => {
     expect(await gone.w({ prompt: "P" })).toBe("from the claude cli");
     expect(await gone.w.shown()).toMatchObject({ path: { agent: "claude" }, choices: [{ agent: "claude" }], unavailable: "codex" });
     // A CLI whose machine can wake still counts as usable for the choice.
-    expect(await hostWriter({ clis: { claude: "signed-in", codex: "wakeable" }, chosen: "codex" }).w.via()).toEqual({ agent: "codex", via: "subscription" });
+    expect((await hostWriter({ clis: { claude: "signed-in", codex: "wakeable" }, chosen: "codex" }).w.shown()).path).toEqual({ agent: "codex", via: "subscription" });
   });
   it("« Votre modèle » writes when chosen (Ollama on this Mac, or its API with its key only toward its origin), and last in « Automatique »", async () => {
     const ollama = hostWriter({ ...{ clis: { claude: "signed-in" } as const }, chosen: "own", own: { kind: "ollama", ollamaUrl: "http://localhost:11434", ollamaModel: "qwen" }, answer: () => Response.json({ message: { content: '{"c":3}' } }) });
@@ -345,21 +345,51 @@ describe("host writer", () => {
     expect(JSON.stringify(elsewhere.requests[0]!.headers)).not.toContain(KEY);
     // « Automatique » takes « Votre modèle » last, and only on this Mac: an online one writes only when chosen.
     const local = { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" } as const;
-    expect(await hostWriter({ own: local }).w.via()).toEqual({ agent: "own", via: "ollama" });
-    expect(await hostWriter({ clis: { claude: "signed-in" }, own: local }).w.via()).toEqual({ agent: "claude", via: "subscription" });
-    expect(await hostWriter({ own: api, answer }).w.via()).toBeNull();
-    expect(await hostWriter({ own: { ...local, ollamaModel: "gpt-oss:120b-cloud" } }).w.via()).toBeNull();
-    expect(await hostWriter({ own: { kind: "api", apiUrl: "http://127.0.0.1:8080/v1", apiModel: "m" } }).w.via()).toEqual({ agent: "own", via: "api" });
+    expect((await hostWriter({ own: local }).w.shown()).path).toMatchObject({ agent: "own", via: "ollama" });
+    expect((await hostWriter({ clis: { claude: "signed-in" }, own: local }).w.shown()).path).toEqual({ agent: "claude", via: "subscription" });
+    expect((await hostWriter({ own: api, answer }).w.shown()).path).toBeNull();
+    expect((await hostWriter({ own: { ...local, ollamaModel: "gpt-oss:120b-cloud" } }).w.shown()).path).toBeNull();
+    expect((await hostWriter({ own: { kind: "api", apiUrl: "http://127.0.0.1:8080/v1", apiModel: "m" } }).w.shown()).path).toMatchObject({ agent: "own", via: "api" });
     // Chosen, the online one writes; Réglages marks it « en ligne ».
-    expect(await hostWriter({ chosen: "own", own: api, answer }).w.via()).toEqual({ agent: "own", via: "api" });
+    expect((await hostWriter({ chosen: "own", own: api, answer }).w.shown()).path).toMatchObject({ agent: "own", via: "api" });
     expect((await hostWriter({ own: api }).w.shown()).choices).toEqual([{ agent: "own", via: "api", model: "m", online: true }]);
-    expect(await hostWriter({ own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "" } }).w.via()).toBeNull();
+    expect((await hostWriter({ own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "" } }).w.shown()).path).toBeNull();
   });
-  it("via() names the path", async () => {
-    expect(await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.via()).toEqual({ agent: "claude", via: "api" });
-    expect(await hostWriter({ preferred: "codex", codex: { kind: "ollama", ollamaModel: "gemma" } }).w.via()).toEqual({ agent: "codex", via: "ollama" });
-    expect(await hostWriter({ clis: { claude: "signed-in" } }).w.via()).toEqual({ agent: "claude", via: "subscription" });
-    expect(await hostWriter({}).w.via()).toBeNull();
+  it("a chosen writer that does not answer (refused, timeout, 5xx) yields once to « Automatique », and Réglages says so until it answers", async () => {
+    let down: "refused" | 500 | 400 | null = "refused";
+    const answer = (url: string) => {
+      if (url.startsWith("https://llm.example.com")) {
+        if (down === "refused") throw new TypeError("fetch failed");
+        if (down) return new Response("busy", { status: down });
+        return Response.json({ choices: [{ message: { content: "en ligne" } }] });
+      }
+      return Response.json({ message: { content: "local" } });
+    };
+    const s = hostWriter({ chosen: "codex", clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, answer: (u) => (u.includes("/responses") ? answer("https://llm.example.com") : answer(u)) });
+    expect((await s.w.shown()).unavailable).toBeNull();
+    // Refused: Claude (« Automatique ») writes this one, the row says Codex is unavailable.
+    expect(await s.w({ prompt: "P" })).toBe("from the claude cli");
+    expect(await s.w.shown()).toMatchObject({ path: { agent: "claude" }, unavailable: "codex" });
+    // A 5xx too; a 4xx answer about the request stays its error, no fallback.
+    down = 500;
+    expect(await s.w({ prompt: "P" })).toBe("from the claude cli");
+    down = 400;
+    await expect(s.w({ prompt: "P" })).rejects.toThrow("L'IA n'a pas pu rédiger");
+    // Back: the chosen one writes again and the row forgets the failure.
+    down = null;
+    await s.w({ prompt: "P" }).catch(() => {});
+    expect((await s.w.shown()).unavailable).toBeNull();
+    expect(s.cli).toHaveBeenCalledTimes(2);
+    // « Automatique » never takes an online model on a fallback: nothing else, the chosen writer's error stays.
+    const alone = hostWriter({ chosen: "codex", codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, fetchFails: new TypeError("fetch failed") });
+    await expect(alone.w({ prompt: "P" })).rejects.toThrow("L'IA n'a pas pu rédiger");
+    expect(alone.requests).toHaveLength(1);
+  });
+  it("shown() names the path", async () => {
+    expect((await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.shown()).path).toEqual({ agent: "claude", via: "api" });
+    expect((await hostWriter({ preferred: "codex", codex: { kind: "ollama", ollamaModel: "gemma" } }).w.shown()).path).toEqual({ agent: "codex", via: "ollama" });
+    expect((await hostWriter({ clis: { claude: "signed-in" } }).w.shown()).path).toEqual({ agent: "claude", via: "subscription" });
+    expect((await hostWriter({}).w.shown()).path).toBeNull();
   });
   it("never follows a redirect: a 307 to another host does not carry the key", async () => {
     const seen: (string | undefined)[] = [];

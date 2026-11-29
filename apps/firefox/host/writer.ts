@@ -103,7 +103,6 @@ export function createHostWriter(o: {
   fetch?: typeof fetch;
   locale(): string;
 }): Writer & {
-  via(): Promise<{ agent: WriterAgent | "own"; via: Via } | "workshop-stopped" | null>;
   /** For Réglages: the path a write takes now, every usable writer (the choice), and the chosen one when it is unusable. */
   shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>;
 } {
@@ -156,10 +155,8 @@ export function createHostWriter(o: {
     const p = await pathOf(c);
     return p && typeof p === "object" ? p : p === "wakeable" ? { agent: c, via: "subscription", e: o.engine(c) } : null;
   };
-  const pick = async (): Promise<Path | "workshop-stopped" | null> => {
-    const c = o.chosen?.() ?? null;
-    return (c && (await chosenPath(c))) || automatic();
-  };
+  /** The chosen writer whose last write got no answer, until one through it succeeds: Réglages says it is unavailable. */
+  let unanswered: WriterChoice | null = null;
 
   const call = async (p: Path, prompt: string, json: boolean, caller?: AbortSignal): Promise<unknown> => {
     const { agent, via, e } = p;
@@ -192,11 +189,12 @@ export function createHostWriter(o: {
     } catch (err) {
       // A caller's stop stays a stop; a timeout, a network error or an unreadable body reads as a failure.
       if (caller?.aborted) throw caller.reason ?? err;
-      throw failed(err instanceof Error ? err.message : String(err));
+      // No answer at all (refused, timed out): the chosen writer may yield to « Automatique ».
+      throw Object.assign(failed(err instanceof Error ? err.message : String(err)), { unanswered: status === 0 });
     }
     if (status === 401 || status === 403) throw failed(say(o.locale(), "kernel-writer-key-refused"));
     if (status === 429) throw t("kernel-writer-limit-api");
-    if (status < 200 || status >= 300) throw failed(`HTTP ${status} ${raw}`);
+    if (status < 200 || status >= 300) throw Object.assign(failed(`HTTP ${status} ${raw}`), { unanswered: status >= 500 });
     const texts = (xs?: { text?: string }[]) => (xs ?? []).map((x) => x.text ?? "").join("");
     const text = (
       via === "ollama"
@@ -219,21 +217,36 @@ export function createHostWriter(o: {
       return "";
     }
   };
+  const write = (p: Path, r: Parameters<Writer>[0]) => (p.agent !== "own" && p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal));
   const writer = async (r: Parameters<Writer>[0]) => {
     if (r.images?.length) throw t("kernel-writer-images");
-    const p = await pick();
+    const c = o.chosen?.() ?? null;
+    const chosen = c ? await chosenPath(c) : null;
+    if (chosen) {
+      try {
+        const out = await write(chosen, r);
+        if (unanswered === c) unanswered = null;
+        return out;
+      } catch (err) {
+        // Configured but not answering (refused, timeout, 5xx): this write goes once through « Automatique » (never an
+        // online model), unless that is the same writer. An answer about the request (4xx, bad JSON) stays its error.
+        if (!(err as { unanswered?: boolean }).unanswered || r.signal?.aborted) throw err;
+        unanswered = c;
+        const a = await automatic();
+        if (!a || a === "workshop-stopped" || a.agent === chosen.agent) throw err;
+        return write(a, r);
+      }
+    }
+    const p = await automatic();
     if (p === "workshop-stopped") throw t("kernel-writer-workshop-stopped");
     if (!p) throw t("kernel-writer-none");
-    return p.agent !== "own" && p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal);
+    return write(p, r);
   };
   return Object.assign(writer, {
-    via: async () => {
-      const p = await pick();
-      return p && typeof p === "object" ? { agent: p.agent, via: p.via } : p;
-    },
     shown: async () => {
       const c = o.chosen?.() ?? null;
-      const chosen = c ? await chosenPath(c) : null;
+      const usable = c ? await chosenPath(c) : null;
+      const chosen = usable && unanswered !== c ? usable : null;
       const path = chosen ?? (await automatic());
       const choices: WriterShown[] = [];
       for (const agent of agentsInOrder()) {
