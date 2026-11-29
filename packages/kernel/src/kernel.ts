@@ -570,6 +570,8 @@ export async function createKernel(o: {
     loc,
   );
   const outflow = new Outflow();
+  // A harvest belongs to no window: what it fetches is checked against every window's reads.
+  const harvestOutflow = (address: string, own: string) => outflow.checkAll(address, true, undefined, own);
   const passport = o.passport ?? new PassportStore({ localAddresses: o.localAddresses === true });
   const masker = new Masker({ locale: loc, workspace: workspaceLock, passport });
   /** Every widget's and action's code as it is at the first lock: code changed after it stays paused while locked. */
@@ -706,6 +708,7 @@ export async function createKernel(o: {
     // read at a time per host, even during the 15 s when the old kernel stops at the profile change.
     pacing: DEFAULT_PACING,
     ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+    outflow: harvestOutflow,
     ...(o.notify ? { notify: o.notify } : {}),
     ...(o.calm ? { calm: o.calm } : {}),
     lab: o.lab,
@@ -728,6 +731,7 @@ export async function createKernel(o: {
     ...(o.localAddresses ? { localAddresses: true } : {}),
     pacing: DEFAULT_PACING,
     ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+    outflow: harvestOutflow,
     onLive(e) {
       for (const callback of actionSubscribers) {
         try {

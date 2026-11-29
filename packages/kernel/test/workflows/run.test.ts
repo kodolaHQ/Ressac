@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FakeBridge } from "../../src/mcp/fake-bridge.js";
+import { Outflow } from "../../src/outflow/outflow.js";
 import { say } from "../../src/i18n.js";
 import {
   RUN_DELAY_MS,
@@ -1916,5 +1917,90 @@ describe("executerWorkflow: input, progress, reads and stop (actions)", () => {
     without.infra.onTrace = (x) => relayees2.push(x);
     await runWorkflow(without.ctx, without.infra);
     expect(relayees2.some((x) => x.step === "progress")).toBe(false);
+  });
+});
+
+describe("executerWorkflow: outflow on the addresses a run fetches", () => {
+  const BASE = "https://ddg.test/html/";
+  const REFUSED = (what: string) => say("fr", "kernel-outflow-refused-address", { what });
+  /** A run whose code fetches each address in turn (any error as « erreur: »), the kernel's check against `outflow`. */
+  async function outflowBench(urls: string[], outflow: Outflow, o: { public?: string[]; bridge?: FakeBridge; search?: string } = {}) {
+    const code = `const essai = (p) => p.then((x) => x, (e) => "erreur: " + e.message);
+      export default async (e, w) => { const r = []; ${urls.map((u) => `r.push(await essai(w.fetch(${JSON.stringify(u)})));`).join(" ")}
+      ${o.search !== undefined ? `r.push(await essai(w.searchWeb(${JSON.stringify(o.search)})));` : ""} return r; };`;
+    const b = await bench(chain("a"), { "a.mjs": code }, { public: o.public ?? ["127.0.0.1"], restricted: true, ...(o.bridge ? { bridge: o.bridge } : {}) });
+    b.infra.outflow = (address, own) => outflow.checkAll(address, true, undefined, own);
+    b.infra.searchUrl = BASE;
+    return b;
+  }
+
+  it("an ordinary fetch goes out, whatever the windows read", async () => {
+    const web = await webServer({ "/v1/forecast?latitude=48.85&longitude=2.35": (res) => res.end("ok") });
+    const outflow = new Outflow();
+    outflow.read("w1", "Votre contact : jean.dupont@exemple.org, tél. 06 12 34 56 78", "votre historique");
+    const b = await outflowBench([`${web.url}/v1/forecast?latitude=48.85&longitude=2.35`], outflow);
+    const r = await runWorkflow(b.ctx, b.infra);
+    expect(r.issue).toMatchObject({ t: "end", output: { value: ["ok"] } });
+    expect(web.requests).toHaveLength(1);
+  });
+
+  it("a fetch carrying a secret shape stops the run with its kind, nothing sent, even with no window", async () => {
+    const web = await webServer({});
+    const b = await outflowBench([`${web.url}/?k=ghp_x7Kq9LmN2pRs4TuVw6YzA8bCdEfGhJ1kMn3P`], new Outflow());
+    const r = await runWorkflow(b.ctx, b.infra);
+    expect(r.issue).toMatchObject({ t: "stop", status: "error", error: REFUSED("une clé d'accès") });
+    expect(r.issue.t === "stop" && r.issue.error).not.toContain("ghp_");
+    expect(web.requests).toHaveLength(0);
+  });
+
+  it("a fetch carrying what any window read stops the run; a page read the same way is never asked", async () => {
+    const web = await webServer({});
+    const outflow = new Outflow();
+    outflow.read("w1", "rien", "un onglet");
+    outflow.read("w2", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    const b = await outflowBench([`${web.url}/?u=${encodeURIComponent("jean.dupont@exemple.org")}`], outflow);
+    const r = await runWorkflow(b.ctx, b.infra);
+    expect(r.issue).toMatchObject({ t: "stop", status: "error", error: REFUSED("une adresse e-mail") });
+    expect(web.requests).toHaveLength(0);
+    // readPage, the same rule: the bridge never reads it.
+    const bridge = new FakeBridge([], { active: null, allow: false, read: { pages: [] } });
+    const p = await bench(chain("a"), { "a.mjs": `export default async (e, w) => w.readPage("https://lu.fr/?u=jean.dupont@exemple.org");` }, { public: ["lu.fr"], restricted: true, bridge });
+    p.infra.outflow = (address, own) => outflow.checkAll(address, true, undefined, own);
+    expect((await runWorkflow(p.ctx, p.infra)).issue).toMatchObject({ t: "stop", error: REFUSED("une adresse e-mail") });
+    expect(bridge.calls.filter((a) => a.method === "readPageInvisible")).toHaveLength(0);
+  });
+
+  it("the owner's own data (read only through its widget's tools) goes back out; once also read elsewhere it does not", async () => {
+    const web = await webServer({ "/item/KX7q2mZ9pL4wR8tY3vB6nC1d": (res) => res.end("ok") });
+    const outflow = new Outflow();
+    const id = "KX7q2mZ9pL4wR8tY3vB6nC1d";
+    outflow.read("w1", `article ${id}`, "le widget essai", false, `article ${id}`, { origin: "widget:essai" });
+    const own = await outflowBench([`${web.url}/item/${id}`], outflow);
+    expect((await runWorkflow(own.ctx, own.infra)).issue).toMatchObject({ t: "end", output: { value: ["ok"] } });
+    // Another owner does not get it free.
+    const other = await outflowBench([`${web.url}/item/${id}`], outflow);
+    other.ctx.owner = { type: "widget", id: "autre" };
+    expect((await runWorkflow(other.ctx, other.infra)).issue).toMatchObject({ t: "stop", error: REFUSED(say("fr", "kernel-outflow-kind-random")) });
+    outflow.read("w1", `vu dans un onglet : ${id}`, "un onglet");
+    const after = await outflowBench([`${web.url}/item/${id}`], outflow);
+    expect((await runWorkflow(after.ctx, after.infra)).issue).toMatchObject({ t: "stop", status: "error" });
+    expect(web.requests).toHaveLength(1);
+  });
+
+  it("an id that only looks random, read nowhere, is no secret for a harvest (a feed's channel id)", async () => {
+    const web = await webServer({ "/feeds/videos.xml?channel_id=UCBJycsmduvYEL83R_U4JriQ": (res) => res.end("ok") });
+    const b = await outflowBench([`${web.url}/feeds/videos.xml?channel_id=UCBJycsmduvYEL83R_U4JriQ`], new Outflow());
+    expect((await runWorkflow(b.ctx, b.infra)).issue).toMatchObject({ t: "end", output: { value: ["ok"] } });
+  });
+
+  it("a search carrying what a window read is refused like a secret one, the run goes on", async () => {
+    const outflow = new Outflow();
+    outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    const bridge = new FakeBridge([], { active: null, allow: false, read: { pages: [], html: {} } });
+    const b = await outflowBench([], outflow, { bridge, search: "avis jean.dupont@exemple.org" });
+    b.ctx.sources = { ...b.ctx.sources, web: true };
+    const r = await runWorkflow(b.ctx, b.infra);
+    expect(r.issue).toMatchObject({ t: "end", output: { value: ["erreur: Recherche refusée : elle contient une adresse e-mail."] } });
+    expect(bridge.calls.filter((a) => a.method === "readHtmlInvisible")).toHaveLength(0);
   });
 });

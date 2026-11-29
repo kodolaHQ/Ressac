@@ -960,8 +960,13 @@ export function createToolsServer(
       ? async (...a: unknown[]) => {
           const r = (await run(...a)) as Result;
           const args = (a[0] ?? {}) as { id?: unknown };
-          // The dev tools' output on a tab is that tab's own (run_js leaves it out on that tab).
-          const place = OUTFLOW_SOURCES[name] === "devtools" && typeof args.id === "string" && outflow ? await tabPlace(args.id) : undefined;
+          // The dev tools' output on a tab is that tab's own (run_js leaves it out on that tab); a widget's or an action's
+          // output is its owner's own (its harvest's fetches leave it out, Outflow.check's `own`).
+          const kind = OUTFLOW_SOURCES[name];
+          const place =
+            kind === "devtools" && typeof args.id === "string" && outflow ? await tabPlace(args.id)
+            : (kind === "widget" || kind === "action") && typeof args.id === "string" ? { origin: `${kind}:${args.id}` }
+            : undefined;
           remember(r, source(args), (OUTFLOW_LINKS.has(name) && followed.get(r)) || [], place);
           return r;
         }

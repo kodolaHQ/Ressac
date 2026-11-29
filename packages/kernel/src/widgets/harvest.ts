@@ -20,6 +20,7 @@ import {
   type ProcessLauncher,
   type Publication,
   type DirectTrace,
+  type OutflowCheck,
 } from "../workflows/run.js";
 import { writeRun, attemptId, idExecution, readRun, listRuns, type Execution, type BlockTrace } from "../workflows/executions.js";
 import { readWorkflow } from "../workflows/read.js";
@@ -69,6 +70,8 @@ export interface HarvestOptions {
   pacing?: Pacing;
   /** Tests only: the base of the DuckDuckGo searches. */
   searchUrl?: string;
+  /** Outflow rules on the addresses the harvest fetches (see InfraWorkflow). */
+  outflow?: OutflowCheck;
 }
 
 /**
@@ -254,6 +257,7 @@ function infraOf(o: HarvestOptions, clock: () => Date): Parameters<typeof runWor
     ...(o.onTrace ? { onTrace: o.onTrace } : {}),
     ...(o.pacing ? { pacing: o.pacing } : {}),
     ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+    ...(o.outflow ? { outflow: o.outflow } : {}),
   };
 }
 
