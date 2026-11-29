@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dispatch, state, waitFor, waitReady, waitWindowCount } from "./firefox";
+import { codeHash } from "../../../packages/kernel/src/widgets/reads";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, framesPid, inFrame, inUi, killFrames, waitUi } from "./ui";
@@ -24,6 +25,7 @@ interface TestGrant {
   domains: string[];
   public: string[];
   profile: string;
+  code?: string;
 }
 
 type TestGrants = Record<string, TestGrant>;
@@ -454,10 +456,26 @@ describe("the home page", () => {
     await click(m, '[data-testid="grant-card"] button', { text: "Autoriser" });
     // The grant names the shown domains and the chosen profile; the harvest starts and its data reaches the frame.
     const grant = await wait(() => readGrants(dataDir), (a) => a.compte?.profile === "default", "l'écriture de l'accord");
-    expect(grant.compte).toEqual({ domains: ["exemple.invalid"], public: [], profile: "default" });
+    expect(grant.compte).toEqual({ domains: ["exemple.invalid"], public: [], profile: "default", code: await codeHash(path.join(HOME(dataDir), "widgets", "compte")) });
     await wait(() => (existsSync(DATA(dataDir, "compte")) ? readJson<unknown>(DATA(dataDir, "compte")) : Promise.resolve(null)), (d) => d !== null, "les données de la récolte");
     expect(await readJson(DATA(dataDir, "compte"))).toEqual({ vu: "compte" });
     await wait(() => dataText(m, "compte"), (t) => t === '{"vu":"compte"}', "les données dans le cadre");
+    expect(await waitUi(m, `return !doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-banner"]');`)).toBe(true);
+  });
+
+  it("the agent rewrites a granted widget's harvest: nothing runs with the account until the grant card is approved again", async () => {
+    const folder = path.join(HOME(dataDir), "widgets", "compte");
+    await writeJson(GRANTS(dataDir), { ...(await readGrants(dataDir)), compte: { domains: ["exemple.invalid"], public: [], profile: "default", code: await codeHash(folder) } });
+    await writeJson(DATA(dataDir, "compte"), { vu: "compte" });
+    // Reads with the account as before once `config.lire` is set (the next test's profile check).
+    await writeHarvest(dataDir, "compte", `export default async (w) => { if (w.config?.lire) await w.readPage(w.config.url, { account: true }); return { vu: "réécrit" }; };`);
+    await harvest(m, "compte");
+    await waitUi(m, `return !!doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-code-changed"]');`, [], 20_000);
+    expect(await readJson(DATA(dataDir, "compte"))).toEqual({ vu: "compte" });
+    await click(m, '[data-testid="widget-compte"] [data-testid="grant-banner"] button', { text: "Autoriser…" });
+    await click(m, '[data-testid="grant-card"] button', { text: "Autoriser" });
+    await wait(() => readJson<unknown>(DATA(dataDir, "compte")), (d) => JSON.stringify(d) === '{"vu":"réécrit"}', "la récolte du nouveau code");
+    expect((await readGrants(dataDir)).compte?.code).toBe(await codeHash(folder));
     expect(await waitUi(m, `return !doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-banner"]');`)).toBe(true);
   });
 
@@ -516,7 +534,7 @@ describe("the home page", () => {
     // becomes private only asks again at the widget's next scheduled harvest: see the README's limit.)
     const declaration = await readJson<Record<string, unknown>>(path.join(HOME(dataDir), "widgets", "compte", "widget.json"));
     await writeJson(path.join(HOME(dataDir), "widgets", "compte", "widget.json"), { ...declaration, config: { lire: true, url: "https://exemple.invalid/x" } });
-    await writeJson(GRANTS(dataDir), { ...(await readGrants(dataDir)), compte: { domains: ["exemple.invalid"], public: [], profile: "absent" } });
+    await writeJson(GRANTS(dataDir), { ...(await readGrants(dataDir)), compte: { domains: ["exemple.invalid"], public: [], profile: "absent", code: await codeHash(path.join(HOME(dataDir), "widgets", "compte")) } });
     await harvest(m, "compte");
     await waitUi(m, `return !!doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-banner"]');`, [], 20_000);
     expect((await readGrants(dataDir)).compte).toBeUndefined();

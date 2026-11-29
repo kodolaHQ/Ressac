@@ -778,7 +778,8 @@ export class Workshop {
     if (names.some((n) => n === "" || n === "..")) throw new Error(say(this.locale(), "kernel-harvest-folder-refused"));
     const listed = await inFolder<string[]>(this.paths.root, names, listFolder, []);
     if (!listed) throw new Error(say(this.locale(), "kernel-harvest-folder-refused"));
-    const wanted = listed.filter((n) => n !== "data.json");
+    // display.html is the host's to show, never the harvest's: left out, a restyle of it changes no code hash (codeHash).
+    const wanted = listed.filter((n) => n !== "data.json" && n !== "display.html");
     const r = await inFolder<ReadFiles>(this.paths.root, names, readFiles, [wanted, STAGED_FILE_MAX, STAGED_TOTAL_MAX, true, "base64"]);
     if (!r || !("files" in r)) throw new Error(say(this.locale(), "kernel-harvest-folder-refused"));
     // Never left out silently: the code would then fail on a missing file, a misleading error.

@@ -7,7 +7,7 @@ import type { Workshop } from "../container/workshop.js";
 import type { LocalAi } from "../ai/local-ai.js";
 import type { BrowserBridge } from "../mcp/bridge.js";
 import { grantValid, readGrants, removeGrant } from "./grants.js";
-import { codeCheck, readReads, readsApproved, readsUnrestricted } from "./reads.js";
+import { codeCheck, codeHash, readReads, readsApproved, readsUnrestricted } from "./reads.js";
 import { message, truncate } from "../workflows/access.js";
 import {
   MAX_ERROR,
@@ -179,10 +179,11 @@ async function validGrant(widgetsFolder: string, id: string, declaration: Declar
   }
   const reads = (await readReads(widgetsFolder))[id];
   // An approval from before the code hash (seeded, or older) is asked again once.
+  const grant = (await readGrants(widgetsFolder))[id];
   const can =
     declaration.sources.account.length === 0
       ? readsApproved(declaration, reads)
-      : grantValid(declaration, (await readGrants(widgetsFolder))[id]);
+      : grantValid(declaration, grant) && grant.code !== undefined;
   return { can: can, removed: removed };
 }
 
@@ -225,6 +226,12 @@ function grantContext(
     },
     grantRequiredMessage: grantRequired(declaration, locale),
   };
+}
+
+/** The staged code must be the one the reads (no account) or the grant (account) were given for. */
+function widgetCodeCheck(widgetsFolder: string, id: string, d: DeclarationWidget, locale: string, source: string): ReturnType<typeof codeCheck> {
+  if (!d.sources.account.length) return codeCheck(widgetsFolder, id, d, locale, source);
+  return { checkStaged: async (staged) => ((await readGrants(widgetsFolder))[id]?.code === (await codeHash(staged)) ? null : say(locale, "kernel-err-code-changed")) };
 }
 
 /** Has the grant been withdrawn (refuserAccord erases everything)? Always false for a widget without an account. */
@@ -411,7 +418,7 @@ export async function runHarvest(o: HarvestOptions): Promise<HarvestResult> {
       previous: dataBefore,
       memory: await readMemory(dataFolder),
       ...grantContext(widgetsFolder, id, declaration, loc(o)),
-      ...codeCheck(widgetsFolder, id, declaration, loc(o)),
+      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o), widget.folder),
       ...(o.lockedCode ? { lockedCode: o.lockedCode } : {}),
       ...(o.signal ? { signal: o.signal } : {}),
       unrestricted: await readsUnrestricted(widgetsFolder, id, declaration),
@@ -548,7 +555,7 @@ export async function runAttempt(o: HarvestOptions & { origin: string; start: st
       // A try neither receives nor keeps any memory.
       memory: {},
       ...grantContext(widgetsFolder, id, declaration, loc(o)),
-      ...codeCheck(widgetsFolder, id, declaration, loc(o)),
+      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o), widget.folder),
       ...(o.lockedCode ? { lockedCode: o.lockedCode } : {}),
       ...(o.signal ? { signal: o.signal } : {}),
       unrestricted: await readsUnrestricted(widgetsFolder, id, declaration),

@@ -8,7 +8,7 @@ import { waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, inFrame, inUi, missingApi, waitUi } from "./ui";
-import { writeWidget } from "./workflows";
+import { grantFixture, writeWidget } from "./workflows";
 
 // Action scenarios across launches, or beside widgets: each test has its
 // own data and profile folders, kept between its launches.
@@ -169,7 +169,7 @@ it("the Gmail widget (account, harvest.mjs) and a watch update as before while a
   // « Up to date, hour of the day done »: the watch does not harvest by itself.
   const now = new Date().toISOString();
   await writeFile(path.join(widgetsDir("veille"), "state.json"), JSON.stringify({ status: "ok", lastUpdate: now, lastAttempt: now, hours: { done: "9999-12-31T23:59", failures: null } }));
-  await writeFile(path.join(dirs.dataDir, "widgets", "grants.json"), JSON.stringify({ gmail: { domains: ["127.0.0.1"], public: [], profile: "default" } }));
+  await grantFixture(dirs.dataDir, "gmail", ["127.0.0.1"]);
   await writePagesAction(dirs.dataDir, site, "pages", "Pages", 1);
   const { m } = await launch(1400);
   await untilEqual(() => shown(m, "gmail"), '{"example":"gmail"}');

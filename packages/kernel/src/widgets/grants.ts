@@ -6,11 +6,13 @@ import { queued, writeAtomic } from "../workflows/executions.js";
 /**
  * The user's grant for a widget to read with its account: the `account` and `public` domains of the declaration at the
  * time of the grant, and the chosen login profile. Stored in `<widgetsFolder>/grants.json` (`<actionsFolder>/grants.json` for the actions), outside the workspace.
+ * `code` (widgets): the `codeHash` of the files the grant was given for; a harvest whose staged copy hashes otherwise does not run.
  */
 export const Grant = z.object({
   domains: z.array(z.string()),
   public: z.array(z.string()),
   profile: z.string().min(1),
+  code: z.string().optional(),
 });
 export type Grant = z.infer<typeof Grant>;
 
@@ -53,7 +55,7 @@ export async function giveGrant(widgetsFolder: string, id: string, grant: Grant)
   checkId(id);
   const a = Grant.parse(grant);
   return modify(widgetsFolder, (grants) => {
-    grants[id] = { domains: [...a.domains], public: [...a.public], profile: a.profile };
+    grants[id] = { domains: [...a.domains], public: [...a.public], profile: a.profile, ...(a.code !== undefined ? { code: a.code } : {}) };
   });
 }
 

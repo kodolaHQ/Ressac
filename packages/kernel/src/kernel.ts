@@ -43,7 +43,7 @@ import { WidgetsScheduler, type DirectState, type AttemptResult } from "./widget
 import type { NotificationWidget } from "./widgets/novelties.js";
 import { grantRequired } from "./widgets/harvest.js";
 import { giveGrant, readGrants, removeGrant } from "./widgets/grants.js";
-import { approveReads, codeHash, removeReads } from "./widgets/reads.js";
+import { approveReads, codeHash, removeReads, sameCode } from "./widgets/reads.js";
 import { readAction, readActions, type ReadAction } from "./actions/read.js";
 import { lastResult, readResult, forgetGoneActions, deleteDataAction } from "./actions/data.js";
 import { FileActions, type ActionsState, type ActionLaunch, type CodeCheck } from "./actions/file.js";
@@ -586,9 +586,12 @@ export async function createKernel(o: {
     ]);
     return Object.fromEntries(entries.filter((e) => e !== null));
   };
-  const codeChanged = async (key: string, folder: string | null) => {
+  // `source`: the widget's folder, for a lock stamped by 0.1.30 or older (its hash had display.html, the lock outlives a restart).
+  const codeChanged = async (key: string, folder: string | null, source?: string) => {
     const info = workspaceLock.info();
-    return info !== null && (folder === null || info.codes[key] !== (await codeHash(folder)));
+    if (info === null) return false;
+    if (folder === null) return true;
+    return !(await sameCode(info.codes[key], folder, source));
   };
   const server = await startMcpServer({
     masker: masker,
@@ -696,7 +699,7 @@ export async function createKernel(o: {
     },
     // Kept apart from `demarrage` (which ouvrirSessionAgent resets to null): the harvests wait for the first startup.
     ready: workshopReady,
-    paused: (w, folder) => codeChanged(`widget:${w.id}`, folder ?? w.folder),
+    paused: (w, folder) => codeChanged(`widget:${w.id}`, folder ?? w.folder, w.folder),
     ...(o.clock ? { clock: o.clock } : {}),
     ...(o.localAddresses ? { localAddresses: true } : {}),
     // A single pacing for the whole application (all kernels, tries included): one search at a time, one
@@ -1117,7 +1120,13 @@ export async function createKernel(o: {
       if (!sameLists(account, shown) || !sameLists(publics, shownPublic)) {
         throw new Error(say(loc(), "kernel-grant-widget-changed", { id }));
       }
-      await giveGrant(widgetsFolder, id, { domains: [...account].sort(), public: [...publics].sort(), profile: profileName });
+      // Tied to the code as it is now: a rewrite by the agent stops the harvests until a new grant, and drops « Toujours ».
+      const code = await codeHash(w.folder);
+      if ((await readGrants(widgetsFolder))[id]?.code !== code) {
+        await dropShowData(widgetsFolder, id);
+        policy.dropWidgetData(id);
+      }
+      await giveGrant(widgetsFolder, id, { domains: [...account].sort(), public: [...publics].sort(), profile: profileName, code });
       report();
       // The harvest takes time: it follows in the background and reports its own changes.
       scheduler.harvestNow(id).catch((e) => console.error("[ressac] harvest after grant:", e));

@@ -438,12 +438,13 @@ test("stageHarvest copies the code files into .ressac, and refuses a widget fold
   writeFileSync(join(widgets, "w", "harvest.mjs"), "export default () => 1;");
   writeFileSync(join(widgets, "w", "villes.csv"), "Lyon\nNantes\n");
   writeFileSync(join(widgets, "w", "data.json"), "{}");
+  writeFileSync(join(widgets, "w", "display.html"), "<p>vue</p>");
   mkdirSync(join(widgets, "w", "sub"));
   symlinkSync(join(outside, "secret.json"), join(widgets, "w", "link.json"));
   const workshop = new Workshop({ paths: spacePaths(root), docker: "docker" });
   const staged = await workshop.stageHarvest("w", join(widgets, "w"));
   expect(staged).toBe(join(root, ".ressac", "harvests", "ressac-harvest-w"));
-  // Every regular file, whatever its type; a link, a folder and the widget's data are left out.
+  // Every regular file, whatever its type; a link, a folder, the widget's data and its display (the host's) are left out.
   expect(readdirSync(staged).sort()).toEqual(["harvest.mjs", "villes.csv"]);
   expect(readFileSync(join(staged, "villes.csv"), "utf8")).toBe("Lyon\nNantes\n");
   // A file over the cap is named, never dropped silently.
