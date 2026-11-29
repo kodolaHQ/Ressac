@@ -746,10 +746,27 @@ it("text selected in the terminal by dragging is copied by ⌘C", async () => {
   await expect.poll(clipboardText, { timeout: 5_000 }).toContain("fake agent");
 });
 
-it("text the agent copies itself (OSC 52, Claude Code's mouse selection) reaches the clipboard", async () => {
+it("text the agent copies itself (OSC 52) reaches the clipboard only right after a mouse selection in the terminal", async () => {
   await launch();
   await homeAgent();
+  await m.execute(`Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("avant");`);
+  // No mouse: the product's 1 s window after homeAgent's click must be over before the agent writes.
+  await new Promise((r) => setTimeout(r, 1_500));
   await send("osc52");
+  // Output is in order: once "bracketed on" shows, the OSC 52 before it was handled.
+  await send("bracketed");
+  await terminalShows("bracketed on");
+  expect(await clipboardText()).toBe("avant");
+  // A press and release in the terminal, then the agent's copy, in one script: round trips would eat the 1 s window.
+  await inUi(
+    m,
+    `const r = doc.querySelector(".xterm-screen").getBoundingClientRect();
+     ui.synthesizeMouseEvent("mousedown", r.left + 20, r.top + 10, { button: 0, clickCount: 1 });
+     ui.synthesizeMouseEvent("mouseup", r.left + 20, r.top + 10, { button: 0, clickCount: 1 });
+     ui.ressac.agent.write("osc52\\r");`,
+    [],
+    "agent",
+  );
   await expect.poll(clipboardText, { timeout: 5_000 }).toBe("copié par l'agent ✓");
 });
 
