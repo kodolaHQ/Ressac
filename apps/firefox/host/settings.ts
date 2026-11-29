@@ -1,11 +1,12 @@
 import { listOllamaModels } from "./ollama-models.ts";
 import { listOwnModels, readOwnKey } from "./own-model.ts";
 import { readGrants, readSiteGrants, type LlamaModel, type LocalAi, type Workshop, type WriterAgent } from "../../../packages/kernel/src/index.ts";
-import type { LocalAiStateShown } from "../shared/api.ts";
+import type { LocalAiStateShown, WriterView } from "../shared/api.ts";
+import type { WriterShown } from "./writer.ts";
 import { startDeviceLogin } from "./device-login.ts";
 import { INVALID_KEY, type Keychain } from "./keychain.ts";
 import { deleteBackup, exportData, listBackups } from "./data-folder.ts";
-import { apiUrlProblem, DEFAULT_OWN_ENGINE, SEARCH_MODEL, type AgentAccount, type LoginResult, type WorkshopOperation, type GrantKind, type GrantRow, type MachineShown, type SettingsResult, type PullProgress } from "../shared/settings.ts";
+import { apiUrlProblem, DEFAULT_OWN_ENGINE, SEARCH_MODEL, type AgentAccount, type LoginResult, type WorkshopOperation, type GrantKind, type GrantRow, type MachineShown, type SettingsResult, type PullProgress, type WriterChoice } from "../shared/settings.ts";
 import type { DockerRuntime } from "./docker-runtime.ts";
 import type { createMachine } from "./machine.ts";
 import { hostSay } from "./locale.ts";
@@ -106,7 +107,7 @@ export interface SettingsOptions {
   /** The agents' CLIs, downloaded into the workshop's .ressac (host/agent-cli.ts). */
   cli: Pick<AgentCli, "installed" | "ensure">;
   /** Who writes and how (the account check is cached): reset whenever an account may have changed. */
-  writer: { via(): Promise<{ agent: WriterAgent; via: "subscription" | "api" | "ollama" } | "workshop-stopped" | null>; reset(): void };
+  writer: { shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>; reset(): void };
   ai: Pick<LocalAi, "check" | "cancelInstall"> & { embed: Pick<LlamaModel, "install" | "state"> };
   docker: DockerRuntime;
   /** The workshop machine (host/machine.ts); `install` also hands the workshop over to it once installed. */
@@ -463,10 +464,10 @@ export function createSettingsHandlers(o: SettingsOptions): Record<(typeof SETTI
     },
     "settings.pullProgress": () => pull,
     // The CLI path while the workshop is off (a machine that will wake for a write): say so.
-    "ai.writer": async () => {
-      const v = await o.writer.via();
-      if (v === "workshop-stopped" || (v?.via === "subscription" && (await o.workshop.state()) !== "started")) return { agent: "workshop-stopped" as const };
-      return v ?? { agent: null };
+    "ai.writer": async (): Promise<WriterView> => {
+      const { path, choices, unavailable } = await o.writer.shown();
+      const stopped = path === "workshop-stopped" || (path?.via === "subscription" && (await o.workshop.state()) !== "started");
+      return { ...(stopped ? { agent: "workshop-stopped" as const } : (path ?? { agent: null })), choices, unavailable };
     },
     "ai.state": async (): Promise<LocalAiStateShown> => {
       const v = await o.ai.check().catch(() => undefined);

@@ -384,6 +384,7 @@ export function trackState(store: Store, host: AgentHost, windows: WindowRegistr
     if (labOn(state.settings) !== labOn(previous.settings)) host.notify("lab.enabled", { on: labOn(state.settings) });
     if (changed(state.settings.codexEngine, previous.settings.codexEngine)) host.notify("agent.codexEngine", { engine: state.settings.codexEngine });
     if (changed(state.settings.agentDomains, previous.settings.agentDomains)) host.notify("settings.agentDomains", { domains: state.settings.agentDomains });
+    if (state.settings.writer !== previous.settings.writer) host.notify("settings.writer", { writer: state.settings.writer });
     if (state.settings.machineIdleMinutes !== previous.settings.machineIdleMinutes) host.notify("settings.machineIdle", { minutes: state.settings.machineIdleMinutes });
     if (state.settings.saveMemory !== previous.settings.saveMemory) host.notify("settings.saveMemory", { on: state.settings.saveMemory });
     if (state.locale !== previous.locale) host.notify("settings.locale", { locale: state.locale });

@@ -10,6 +10,8 @@
   import SettingsEngine from "./SettingsEngine.svelte";
   import SettingsOwnModel from "./SettingsOwnModel.svelte";
   import SettingsRow from "./SettingsRow.svelte";
+  import type { WriterShownWire, WriterView } from "../../shared/api";
+  import type { WriterChoice } from "../../shared/settings";
 
   // Styles come from Settings.svelte.
   const s = api.settings;
@@ -101,6 +103,19 @@
     if (!r.ok) restoreError = r.error;
     readLock();
   }
+  // « Rédaction »: read again when an engine, « Votre modèle » or the choice changes (the host re-checks the accounts then).
+  let writer = $state<WriterView | undefined>(undefined);
+  $effect(() => {
+    const st = appState.value?.settings;
+    void [st?.claudeEngine, st?.codexEngine, st?.ownEngine, st?.writer, agents];
+    if (aiOn()) void s.writer().then((r) => (writer = r));
+  });
+  const writerName = (w: WriterShownWire) =>
+    w.agent === "own" ? t("settings-ai-writer-via-own", { model: w.model ?? "" }) + (w.online ? ` · ${t("chat-engine-own-remote")}` : "") : t(`settings-ai-writer-via-${w.via}`, { agent: w.agent === "claude" ? "Claude" : "Codex" });
+  const writerText = (w: WriterView) => ("via" in w ? writerName(w) : t(`settings-ai-writer-${w.agent ?? "none"}`));
+  const chosenWriter = $derived(appState.value?.settings.writer ?? null);
+  /** « Connecter un compte »: the first account's sign-in on this page. */
+  const toSignIn = () => document.querySelector<HTMLElement>('[data-testid="agent-login"]')?.focus();
   /** The lab card, shown before the lab turns on (turning it off asks nothing). */
   let labCard = $state(false);
   // Claude on Ollama or an API starts without its subscription: no nudge to sign in.
@@ -208,6 +223,32 @@
       <p class="status"><span class="pill" data-tone="error">{t("settings-agent-silent-sentence")}</span></p>
     {/each}
     <SettingsOwnModel />
+    <div class="group">
+      <SettingsRow label={t("settings-ai-writer")} id="ai-writer-choice" testid="ai-writer" help={t("settings-ai-writer-help")}>
+        {#if writer && ((writer.choices?.length ?? 0) >= 2 || writer.choices?.some((c) => c.online))}
+          <!-- Two usable writers or more, or an online « Votre modèle » (Automatique never takes it): a choice. -->
+          <select
+            id="ai-writer-choice"
+            data-testid="ai-writer-choice"
+            aria-describedby="ai-writer-choice-help"
+            value={chosenWriter ?? ""}
+            onchange={(e) => api.dispatch({ type: "chooseWriter", writer: (e.currentTarget.value || null) as WriterChoice | null })}
+          >
+            <option value="">{t("settings-ai-writer-auto")}</option>
+            {#each writer.choices ?? [] as c (c.agent)}<option value={c.agent}>{writerName(c)}</option>{/each}
+          </select>
+        {:else}
+          <span class="muted" data-testid="ai-writer-path">{writer === undefined ? "" : writerText(writer)}</span>
+          {#if writer?.agent === null}<button data-testid="ai-writer-connect" onclick={toSignIn}>{t("settings-ai-writer-connect")}</button>{/if}
+        {/if}
+        {#snippet below()}
+          {#if writer?.unavailable}
+            {@const name = writer.unavailable === "own" ? t("settings-ai-writer-own") : writer.unavailable === "claude" ? "Claude" : "Codex"}
+            <span class="pill appear" data-tone="warn" data-testid="ai-writer-unavailable" out:fade={{ duration: 150 }}>{t("settings-ai-writer-unavailable", { writer: name })}</span>
+          {/if}
+        {/snippet}
+      </SettingsRow>
+    </div>
   {/if}
   {#if aiOn()}
     <div class="group">

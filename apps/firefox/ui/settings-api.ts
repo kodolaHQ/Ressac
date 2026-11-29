@@ -1,4 +1,4 @@
-import type { Action, SettingsApi } from "../shared/api";
+import type { Action, SettingsApi, WriterView } from "../shared/api";
 import { format } from "../shared/i18n";
 import type { WindowId } from "../shared/model";
 import type { AgentAccount, Backup, GrantKind, LoginResult, GrantRow, SettingsResult, WorkshopOperation, PullProgress, DockerStatus, MachineShown } from "../shared/settings";
@@ -216,7 +216,7 @@ export function createSettingsApi(o: {
     machineInstall: () => ask<SettingsResult>("settings.machineInstall", undefined, silent()),
     machineRemove: (force) => ask<SettingsResult>("settings.machineRemove", { force }, silent()),
     machineSwitchNow: () => ask<SettingsResult>("settings.machineSwitchNow", undefined, silent()),
-    writer: () => ask<{ agent: "claude" | "codex" | "workshop-stopped" | null; via?: "subscription" | "api" | "ollama" }>("ai.writer", undefined, { agent: null }),
+    writer: () => ask<WriterView>("ai.writer", undefined, { agent: null }),
     pullInBackground: (names) => ask<SettingsResult>("settings.pullInBackground", { names }, silent()),
     ollamaModels: (url) => ask("settings.ollamaModels", { url }, { ok: false as const, error: say("agent-ollama-silent") }),
     async grants() {

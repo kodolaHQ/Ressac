@@ -547,6 +547,15 @@ test("machineIdleMinutes: a valid delay kept; missing or other, 5", async () => 
   }
 });
 
+test("writer: a chosen writer kept; missing or unknown, null (Automatique)", async () => {
+  const d = folder();
+  const saved = initialState();
+  for (const [v, want] of [["own", "own"], ["codex", "codex"], ["gemma", null], [undefined, null]] as const) {
+    writeFileSync(join(d, "session.json"), JSON.stringify({ ...saved, settings: { ...saved.settings, writer: v } }));
+    expect((await loadSession(d)).settings.writer).toBe(want);
+  }
+});
+
 test("chatModels: a model name kept; missing or bad, the engine's default", async () => {
   const d = folder();
   const saved = initialState();

@@ -5,7 +5,7 @@ import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
 import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
 import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError, type OutlookKind } from "@ressac/kernel";
-import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
+import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, WriterChoiceSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
 import type { AskReply, ChatDraft, ChatModel, ChatSummary, ChatView } from "./chat";
 import type { PassportEntry, PassportField } from "../../../packages/kernel/src/mask/passport-fields.ts";
@@ -213,6 +213,7 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("setExtensionQuarantine"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
   z.object({ type: z.literal("chooseMachineIdle"), minutes: MachineIdleSchema }),
+  z.object({ type: z.literal("chooseWriter"), writer: WriterChoiceSchema.nullable() }),
   z.object({ type: z.literal("setSidebarSide"), side: z.enum(["left", "right"]) }),
   z.object({ type: z.literal("setStartOnHome"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentView"), view: z.enum(["chat", "terminal"]) }),
@@ -683,8 +684,8 @@ export interface SettingsApi {
   pullModel(name: string): Promise<SettingsResult>;
   /** The pull in progress (from any window), null when none. */
   pullProgress(): Promise<PullProgress | null>;
-  /** The agent that writes for the AI and its path (API key, Ollama, or its signed-in CLI), "workshop-stopped" (CLI path, workshop off), or null (none). */
-  writer(): Promise<{ agent: "claude" | "codex" | "workshop-stopped" | null; via?: "subscription" | "api" | "ollama" }>;
+  /** The writer a write takes now and its path, the usable ones to choose from, and the chosen one when unusable. */
+  writer(): Promise<WriterView>;
   /** Downloads the given models one after the other without waiting; a system notification says the end. */
   pullInBackground(names: string[]): Promise<SettingsResult>;
   ollamaModels(url: string): Promise<{ ok: true; models: { name: string; size?: string; cloud?: string }[] } | { ok: false; error: string }>;
@@ -1057,6 +1058,13 @@ export interface ProfileForGrant {
 }
 
 /** State of the local AI for the indicator; `verification`: what is in place (absent if not checked). */
+/** A writer as Réglages shows it: Claude, Codex or « Votre modèle » (`model`), and its path. */
+export type WriterShownWire = { agent: "claude" | "codex" | "own"; via: "subscription" | "api" | "ollama"; model?: string; online?: true };
+/**
+ * « Rédaction » (Réglages › Agent): the writer a write takes now ("workshop-stopped": a CLI path with the workshop off;
+ * null: none), every usable writer (a choice from two), and the chosen one when it is unusable (« Automatique » writes).
+ */
+export type WriterView = ({ agent: "workshop-stopped" | null } | WriterShownWire) & { choices?: WriterShownWire[]; unavailable?: "claude" | "codex" | "own" | null };
 export interface LocalAiStateShown {
   state: AiState;
   error?: string;

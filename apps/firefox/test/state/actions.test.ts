@@ -1308,6 +1308,17 @@ test("setSaveMemory notes the choice; an aura the user never set follows it", ()
   expect(e).toBe(before);
 });
 
+test("chooseWriter keeps Claude, Codex, « Votre modèle » or null (Automatique); the IPC schema refuses any other", () => {
+  e = initialState(genId);
+  expect(e.settings.writer).toBeNull();
+  ag({ type: "chooseWriter", writer: "own" });
+  expect(e.settings.writer).toBe("own");
+  ag({ type: "chooseWriter", writer: null });
+  expect(e.settings.writer).toBeNull();
+  for (const writer of ["claude", "codex", "own", null]) expect(SchemaAction.safeParse({ type: "chooseWriter", writer }).success).toBe(true);
+  for (const writer of ["gemma", "", undefined]) expect(SchemaAction.safeParse({ type: "chooseWriter", writer }).success).toBe(false);
+});
+
 test("chooseMachineIdle keeps one of the four delays; the IPC schema refuses any other", () => {
   e = initialState(genId);
   expect(e.settings.machineIdleMinutes).toBe(5);

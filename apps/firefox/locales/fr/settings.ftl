@@ -81,6 +81,11 @@ settings-ai-writer-connect = Connecter un compte
 settings-ai-writer-via-subscription = { $agent } (abonnement)
 settings-ai-writer-via-api = { $agent } (clé d'API)
 settings-ai-writer-via-ollama = { $agent } (Ollama)
+settings-ai-writer-via-own = Votre modèle ({ $model })
+settings-ai-writer-own = Votre modèle
+settings-ai-writer-auto = Automatique
+settings-ai-writer-unavailable = { $writer } indisponible, Automatique utilisé
+settings-ai-writer-help = L'IA qui trie et résume pour vos widgets et vos veilles.
 
 settings-pill-installed = installé
 settings-pill-absent = absent

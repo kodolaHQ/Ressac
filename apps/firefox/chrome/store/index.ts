@@ -631,6 +631,7 @@ async function start(): Promise<RessacStore> {
       notify("settings.locale", { locale: store.state.locale });
       notify("settings.agentDomains", { domains: store.state.settings.agentDomains });
       notify("settings.machineIdle", { minutes: store.state.settings.machineIdleMinutes });
+      notify("settings.writer", { writer: store.state.settings.writer });
       notify("settings.saveMemory", { on: store.state.settings.saveMemory });
       // A rendrePrive sent while no host ran was dropped: replayed (idempotent) so no private space stays searchable.
       for (const e of store.state.spaces) if (e.private) notify("history.makePrivate", { spaceId: e.id });

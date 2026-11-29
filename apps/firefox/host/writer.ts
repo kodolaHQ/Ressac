@@ -1,7 +1,8 @@
 import { CODEX_WRITER_MODEL, WRITER_TIMEOUT_MS, parseWriterJson, say, writerSystemPrompt, type Workshop, type WriterAgent } from "../../../packages/kernel/src/index.ts";
 import type { Writer } from "../../../packages/kernel/src/ai/writer.ts";
-import { apiUrlProblem, macSideUrl, type ClaudeEngine, type CodexEngine } from "../shared/settings.ts";
+import { apiUrlProblem, isOnMac, macSideUrl, remoteHost, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
 import { withoutV1 } from "./claude-engine.ts";
+import { ollamaBase, type OwnKey } from "./own-model.ts";
 import { AGENT_ACCOUNTS, startedWithin } from "./settings.ts";
 
 const TTL_MS = 5 * 60_000;
@@ -65,7 +66,11 @@ export function createWriterChoice(o: { workshop: Pick<Workshop, "state" | "exec
 /** A CLI's state for the writer: `wakeable` = sign-in unknown, the machine can start for a write; `stopped` = it cannot. */
 export type CliState = "signed-in" | "signed-out" | "wakeable" | "stopped";
 type Via = "subscription" | "api" | "ollama";
-type Path = { agent: WriterAgent; via: Via; e: ClaudeEngine | CodexEngine; key?: string };
+type Path = { agent: WriterAgent; via: Via; e: ClaudeEngine | CodexEngine; key?: string } | { agent: "own"; via: "api" | "ollama"; e: OwnEngine; key?: string };
+/** A writer as Réglages names it: `model` for « Votre modèle ». */
+export type WriterShown = { agent: WriterChoice; via: Via; model?: string; online?: true };
+/** « Votre modèle » off this Mac: an API elsewhere, or an Ollama cloud model (by its name when no check said so). */
+const ownOnlineByRule = (e: OwnEngine) => (e.kind === "api" ? remoteHost(e.apiUrl) !== null : /[-:]cloud$/.test(e.ollamaModel));
 const hostOf = (url: string) => {
   try {
     return new URL(url).hostname;
@@ -75,9 +80,11 @@ const hostOf = (url: string) => {
 };
 
 /**
- * The writer with the agents' engines (Réglages › Agent): first a path known to work on either agent (its API key,
- * its Ollama, its signed-in CLI), the preferred agent first; then a CLI whose machine can wake. The key goes in a
- * header only, and is cut out of any answer quoted in an error.
+ * The writer with the agents' engines (Réglages › Agent). « Automatique »: first a path known to work on either agent
+ * (its API key, its Ollama, its signed-in CLI), the preferred agent first; then a CLI whose machine can wake; then
+ * « Votre modèle » when it is set and runs on this Mac (an online one writes only when chosen). A writer chosen in Réglages (`chosen`) goes first while usable; unusable, the write
+ * goes on « Automatique » (never refused for the choice). The key goes in a header only, and is cut out of any answer
+ * quoted in an error; « Votre modèle »'s key only to the origin it was saved for.
  */
 export function createHostWriter(o: {
   preferred(): WriterAgent;
@@ -86,39 +93,83 @@ export function createHostWriter(o: {
   /** The subscription CLI writing as this agent only. */
   cli(a: WriterAgent): Writer;
   cliUsable(a: WriterAgent): Promise<CliState>;
+  /** The writer chosen in Réglages › Agent; null (or absent): « Automatique ». */
+  chosen?(): WriterChoice | null;
+  /** « Votre modèle » (Réglages › Agent) and its key with the origin it was saved for. */
+  own?(): OwnEngine;
+  readOwnKey?(): Promise<OwnKey | null>;
+  /** « Votre modèle » sends its messages off this Mac (the own agent's « en ligne »); default: by its address or cloud name. */
+  ownOnline?(e: OwnEngine): boolean;
   fetch?: typeof fetch;
   locale(): string;
-}): Writer & { via(): Promise<{ agent: WriterAgent; via: Via } | "workshop-stopped" | null> } {
+}): Writer & {
+  /** For Réglages: the path a write takes now, every usable writer (the choice), and the chosen one when it is unusable. */
+  shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>;
+} {
   const t = (id: string, args?: Record<string, string>) => new Error(say(o.locale(), id, args));
-  const pick = async (): Promise<Path | "workshop-stopped" | null> => {
+  const agentsInOrder = () => {
     const first = o.preferred();
-    const agents = [first, first === "claude" ? "codex" : "claude"] as const;
-    const clis = new Map<WriterAgent, CliState>();
-    for (const agent of agents) {
-      const e = o.engine(agent);
-      if (e.kind === "api") {
-        // Off Anthropic's and OpenAI's own hosts, the user's model is needed.
-        const known = !apiUrlProblem(e.apiUrl) && (e.apiModel || hostOf(e.apiUrl) === (agent === "claude" ? "api.anthropic.com" : "api.openai.com"));
-        const key = known ? await o.readKey(agent) : null;
-        if (key) return { agent, via: "api", e, key };
-      } else if (e.kind === "ollama") {
-        if (hostOf(e.ollamaUrl) && e.ollamaModel) return { agent, via: "ollama", e };
-      } else {
-        const s = await o.cliUsable(agent);
-        if (s === "signed-in") return { agent, via: "subscription", e };
-        clis.set(agent, s);
-      }
-    }
-    for (const agent of agents) if (clis.get(agent) === "wakeable") return { agent, via: "subscription", e: o.engine(agent) };
-    return [...clis.values()].includes("stopped") ? "workshop-stopped" : null;
+    return [first, first === "claude" ? "codex" : "claude"] as const;
   };
+  /** One agent's path when it works without waking anything, else its CLI's state (subscription) or null. */
+  const pathOf = async (agent: WriterAgent): Promise<Path | CliState | null> => {
+    const e = o.engine(agent);
+    if (e.kind === "api") {
+      // Off Anthropic's and OpenAI's own hosts, the user's model is needed.
+      const known = !apiUrlProblem(e.apiUrl) && (e.apiModel || hostOf(e.apiUrl) === (agent === "claude" ? "api.anthropic.com" : "api.openai.com"));
+      const key = known ? await o.readKey(agent) : null;
+      return key ? { agent, via: "api", e, key } : null;
+    }
+    if (e.kind === "ollama") return hostOf(e.ollamaUrl) && e.ollamaModel ? { agent, via: "ollama", e } : null;
+    const s = await o.cliUsable(agent);
+    return s === "signed-in" ? { agent, via: "subscription", e } : s;
+  };
+  /** « Votre modèle » when set: Ollama on this Mac (its own rule), or an API with a valid address and a model. */
+  const ownPath = (): Path | null => {
+    const e = o.own?.();
+    if (!e) return null;
+    if (e.kind === "ollama") return e.ollamaModel && isOnMac(e.ollamaUrl) ? { agent: "own", via: "ollama", e } : null;
+    return e.apiModel && !apiUrlProblem(e.apiUrl) ? { agent: "own", via: "api", e } : null;
+  };
+  const online = (e: OwnEngine) => (o.ownOnline ?? ownOnlineByRule)(e);
+  const shownOf = (p: Path): WriterShown =>
+    p.agent === "own" ? { agent: "own", via: p.via, model: p.via === "ollama" ? p.e.ollamaModel : p.e.apiModel, ...(online(p.e) ? { online: true as const } : {}) } : { agent: p.agent, via: p.via };
+  /** « Votre modèle » for « Automatique »: only on this Mac. */
+  const localOwn = (): Path | null => {
+    const p = ownPath();
+    return p?.agent === "own" && !online(p.e) ? p : null;
+  };
+  const automatic = async (): Promise<Path | "workshop-stopped" | null> => {
+    const clis = new Map<WriterAgent, CliState>();
+    for (const agent of agentsInOrder()) {
+      const p = await pathOf(agent);
+      if (p && typeof p === "object") return p;
+      if (p) clis.set(agent, p);
+    }
+    for (const agent of agentsInOrder()) if (clis.get(agent) === "wakeable") return { agent, via: "subscription", e: o.engine(agent) };
+    return localOwn() ?? ([...clis.values()].includes("stopped") ? "workshop-stopped" : null);
+  };
+  /** The chosen writer's path while usable (a CLI whose machine can wake counts), else null. */
+  const chosenPath = async (c: WriterChoice): Promise<Path | null> => {
+    if (c === "own") return ownPath();
+    const p = await pathOf(c);
+    return p && typeof p === "object" ? p : p === "wakeable" ? { agent: c, via: "subscription", e: o.engine(c) } : null;
+  };
+  /** The chosen writer whose last write got no answer, until one through it succeeds: Réglages says it is unavailable. */
+  let unanswered: WriterChoice | null = null;
 
   const call = async (p: Path, prompt: string, json: boolean, caller?: AbortSignal): Promise<unknown> => {
-    const { agent, via, e, key = "" } = p;
+    const { agent, via, e } = p;
+    const own = agent === "own" ? (via === "api" ? await ownKey(e.apiUrl) : "") : null;
+    const key = own ?? p.key ?? "";
     const system = writerSystemPrompt(json);
     const trim = (u: string) => u.replace(/\/$/, "");
     const [url, headers, body] =
-      via === "ollama"
+      own !== null
+        ? via === "ollama"
+          ? [`${ollamaBase(e.ollamaUrl)}/api/chat`, {}, { model: e.ollamaModel, stream: false, keep_alive: "1m", messages: [{ role: "system", content: system }, { role: "user", content: prompt }], ...(json ? { format: "json" } : {}) }]
+          : [`${trim(e.apiUrl)}/chat/completions`, own ? { authorization: `Bearer ${own}` } : {}, { model: e.apiModel, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }]
+        : via === "ollama"
         ? [`${trim(withoutV1(macSideUrl(e.ollamaUrl)))}/api/chat`, {}, { model: e.ollamaModel, stream: false, keep_alive: "1m", messages: [{ role: "system", content: system }, { role: "user", content: prompt }], ...(json ? { format: "json" } : {}) }]
         : agent === "claude"
           ? [`${trim(withoutV1(e.apiUrl))}/v1/messages`, { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: hostOf(e.apiUrl) === "api.anthropic.com" ? "claude-haiku-4-5" : e.apiModel, max_tokens: 4096, system, messages: [{ role: "user", content: prompt }] }]
@@ -128,7 +179,7 @@ export function createHostWriter(o: {
     const failed = (reason: string) => t("kernel-writer-failed", { reason: (key ? reason.split(key).join("…") : reason).trim().slice(-300) });
     let status = 0;
     let raw = "";
-    let out: { content?: { text?: string }[]; output_text?: string; output?: { content?: { text?: string }[] }[]; message?: { content?: string } } = {};
+    let out: { content?: { text?: string }[]; output_text?: string; output?: { content?: { text?: string }[] }[]; message?: { content?: string }; choices?: { message?: { content?: string } }[] } = {};
     try {
       // No redirect: fetch keeps a custom header (x-api-key) on a cross-origin hop.
       const res = await (o.fetch ?? fetch)(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "error", signal });
@@ -138,27 +189,73 @@ export function createHostWriter(o: {
     } catch (err) {
       // A caller's stop stays a stop; a timeout, a network error or an unreadable body reads as a failure.
       if (caller?.aborted) throw caller.reason ?? err;
-      throw failed(err instanceof Error ? err.message : String(err));
+      // No answer at all (refused, timed out): the chosen writer may yield to « Automatique ».
+      throw Object.assign(failed(err instanceof Error ? err.message : String(err)), { unanswered: status === 0 });
     }
     if (status === 401 || status === 403) throw failed(say(o.locale(), "kernel-writer-key-refused"));
     if (status === 429) throw t("kernel-writer-limit-api");
-    if (status < 200 || status >= 300) throw failed(`HTTP ${status} ${raw}`);
+    if (status < 200 || status >= 300) throw Object.assign(failed(`HTTP ${status} ${raw}`), { unanswered: status >= 500 });
     const texts = (xs?: { text?: string }[]) => (xs ?? []).map((x) => x.text ?? "").join("");
-    const text = (via === "ollama" ? (out.message?.content ?? "") : agent === "claude" ? texts(out.content) : (out.output_text ?? (out.output ?? []).map((x) => texts(x.content)).join(""))).trim();
+    const text = (
+      via === "ollama"
+        ? (out.message?.content ?? "")
+        : agent === "own"
+          ? (out.choices?.[0]?.message?.content ?? "")
+          : agent === "claude"
+            ? texts(out.content)
+            : (out.output_text ?? (out.output ?? []).map((x) => texts(x.content)).join(""))
+    ).trim();
     return json ? parseWriterJson(text) : text;
   };
 
+  /** « Votre modèle »'s key, only toward the origin it was saved for ("" otherwise: asked without it). */
+  const ownKey = async (url: string): Promise<string> => {
+    const k = await o.readOwnKey?.();
+    try {
+      return k && new URL(url).origin === k.origin ? k.secret : "";
+    } catch {
+      return "";
+    }
+  };
+  const write = (p: Path, r: Parameters<Writer>[0]) => (p.agent !== "own" && p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal));
   const writer = async (r: Parameters<Writer>[0]) => {
     if (r.images?.length) throw t("kernel-writer-images");
-    const p = await pick();
+    const c = o.chosen?.() ?? null;
+    const chosen = c ? await chosenPath(c) : null;
+    if (chosen) {
+      try {
+        const out = await write(chosen, r);
+        if (unanswered === c) unanswered = null;
+        return out;
+      } catch (err) {
+        // Configured but not answering (refused, timeout, 5xx): this write goes once through « Automatique » (never an
+        // online model), unless that is the same writer. An answer about the request (4xx, bad JSON) stays its error.
+        if (!(err as { unanswered?: boolean }).unanswered || r.signal?.aborted) throw err;
+        unanswered = c;
+        const a = await automatic();
+        if (!a || a === "workshop-stopped" || a.agent === chosen.agent) throw err;
+        return write(a, r);
+      }
+    }
+    const p = await automatic();
     if (p === "workshop-stopped") throw t("kernel-writer-workshop-stopped");
     if (!p) throw t("kernel-writer-none");
-    return p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal);
+    return write(p, r);
   };
   return Object.assign(writer, {
-    via: async () => {
-      const p = await pick();
-      return p && typeof p === "object" ? { agent: p.agent, via: p.via } : p;
+    shown: async () => {
+      const c = o.chosen?.() ?? null;
+      const usable = c ? await chosenPath(c) : null;
+      const chosen = usable && unanswered !== c ? usable : null;
+      const path = chosen ?? (await automatic());
+      const choices: WriterShown[] = [];
+      for (const agent of agentsInOrder()) {
+        const p = await chosenPath(agent);
+        if (p) choices.push(shownOf(p));
+      }
+      const own = ownPath();
+      if (own) choices.push(shownOf(own));
+      return { path: path && typeof path === "object" ? shownOf(path) : path, choices, unavailable: c && !chosen ? c : null };
     },
   });
 }

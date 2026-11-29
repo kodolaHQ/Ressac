@@ -848,6 +848,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       d.settings.chatModels[a.engine] = a.model;
       return true;
     }
+    case "chooseWriter": {
+      if (d.settings.writer === a.writer) return false;
+      d.settings.writer = a.writer;
+      return true;
+    }
     case "chooseMachineIdle": {
       if (d.settings.machineIdleMinutes === a.minutes) return false;
       d.settings.machineIdleMinutes = a.minutes;
