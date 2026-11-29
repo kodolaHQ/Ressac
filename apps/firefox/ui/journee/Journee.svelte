@@ -239,7 +239,8 @@
 {/snippet}
 
 <style>
-  .tile { container-type: inline-size; flex: 1; min-height: 0; overflow: auto; padding: 4px 20px 20px; }
+  /* Never scrolls: the home gives it its content's height (Home.svelte, fillTile) and scrolls itself. */
+  .tile { container-type: inline-size; flex: 1 0 auto; padding: 4px 20px 20px; }
   .tone-bon { color: var(--running); }
   .tone-mauvais { color: var(--in-error); }
   .hint { margin: 24px 0; text-align: center; color: var(--home-text-muted); }
@@ -249,7 +250,7 @@
   .rise { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .slide { animation: journee-slide var(--spring-d) var(--spring) backwards; }
   .period { animation: journee-slide var(--spring-d) var(--spring) backwards; }
-  /* A period's parts keep their height (the line of hours' labels are absolute): the tile scrolls rather than overlap. */
+  /* A period's parts keep their height (the line of hours' labels are absolute): the tile grows rather than overlap. */
   .period > :global(*) { flex-shrink: 0; }
   @keyframes journee-slide { from { opacity: 0; transform: translateX(24px); } }
   @media (prefers-reduced-motion: reduce) { @keyframes journee-slide { from { opacity: 0; } } }

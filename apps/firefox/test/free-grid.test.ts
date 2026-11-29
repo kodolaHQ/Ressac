@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
-import { moveFree, freeGuides, FREE_WIDTH, resizeFree } from "../ui/free-grid";
+import { moveFree, freeGuides, FREE_WIDTH, resizeFree, fillTile } from "../ui/free-grid";
 
 const place = (o: Partial<FreePlacement> = {}): FreePlacement => ({ id: "a", x: 0, y: 0, w: 200, h: 180, ...o });
 
@@ -125,5 +125,23 @@ describe("freeGuides", () => {
     // Neighbour at 333 ‰, preview snapped at 335 ‰: 2 px apart, under the 5 ‰ step (5 px for 1000 px).
     const r = freeGuides({ p: place({ x: 335 }), others: [place({ id: "b", x: 333, y: 300 })], widthPx: 1000 });
     expect(r.x).toContain(335);
+  });
+});
+
+describe("fillTile", () => {
+  const tile = place({ id: "journee", x: 300, y: 100, w: 400, h: 300 });
+  it("takes the full width and the given height; what is beside or below moves down as one block, what is above stays", () => {
+    const above = place({ id: "above", x: 500, y: 0, h: 80 });
+    const beside = place({ id: "beside", x: 0, y: 150, h: 200 });
+    const below = place({ id: "below", x: 600, y: 450, h: 100 });
+    const r = fillTile([above, tile, beside, below], "journee", 700);
+    expect(r).toEqual([above, { ...tile, x: 0, w: FREE_WIDTH, h: 700 }, { ...beside, y: 800 }, { ...below, y: 1100 }]);
+    // Nothing overlaps the tile.
+    for (const p of r.slice(2)) expect(p.y).toBeGreaterThanOrEqual(100 + 700);
+  });
+  it("moves nothing already far enough below, and no tile changes nothing", () => {
+    const far = place({ id: "far", y: 2000 });
+    expect(fillTile([tile, far], "journee", 500)[1]).toEqual(far);
+    expect(fillTile([far], "journee", 500)).toEqual([far]);
   });
 });

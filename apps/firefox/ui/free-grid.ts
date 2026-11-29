@@ -141,3 +141,16 @@ export function freeGuides(o: { p: FreePlacement; others: readonly FreePlacement
     y: aligned([p.y, p.y + p.h / 2, p.y + p.h], targetYs, STEP_Y),
   };
 }
+
+/**
+ * The placements as shown when « Votre journée » (`id`) fills the home: full width and `h` pixels tall (its content, or
+ * at least the room left below its top). Every widget not wholly above it moves down as one block, so none is covered and
+ * their own arrangement stays. Display only: the layout on disk keeps the tile's saved size.
+ */
+export function fillTile(ps: readonly FreePlacement[], id: string, h: number): FreePlacement[] {
+  const tile = ps.find((p) => p.id === id);
+  if (!tile) return [...ps];
+  const rest = ps.filter((p) => p.id !== id && p.y + p.h > tile.y);
+  const shift = rest.length ? Math.max(0, tile.y + h - Math.min(...rest.map((p) => p.y))) : 0;
+  return ps.map((p) => (p === tile ? { ...p, x: 0, w: FREE_WIDTH, h } : rest.includes(p) ? { ...p, y: p.y + shift } : p));
+}

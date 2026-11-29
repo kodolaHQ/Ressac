@@ -228,6 +228,11 @@ describe("Votre journée, with seven widgets", () => {
     expect(await inUi<string>(m, `return doc.querySelectorAll('[data-testid="journee-week-day"]')[5].textContent;`)).toContain("météo");
     // Saturday to Wednesday sit inside every source's covered range (matches reach 6 December): nothing « missing ».
     expect(await inUi<boolean>(m, `return [...doc.querySelectorAll('[data-testid="journee-week-day"]')].slice(0, 5).every((d) => !d.querySelector(".missing"));`)).toBe(true);
+    // The tile never scrolls inside: it grows with the week, full width, and no widget sits on it (the home scrolls).
+    const fits = `const t = doc.querySelector('[data-testid="journee"]'), c = doc.querySelector('[data-testid="widget-journee"]').getBoundingClientRect(), g = doc.querySelector('[data-testid="home"] .grid').getBoundingClientRect();
+      const others = [...doc.querySelectorAll('.case > article:not([data-testid="widget-journee"])')].map((e) => e.getBoundingClientRect());
+      return t.scrollHeight <= t.clientHeight && c.width >= g.width - 20 && others.length > 0 && others.every((r) => r.top >= c.bottom - 1);`;
+    expect(await waitUi(m, fits)).toBe(true);
     const later = (await texts(m, '[data-testid="journee-later"]')).join("|");
     expect(later).toContain("Toulouse – Leinster");
     expect(later).toContain("Sortie de Firefox 162");
@@ -247,13 +252,18 @@ describe("Votre journée, with seven widgets", () => {
   });
 
   it("a narrow tile shows the vertical list", async () => {
-    await writeLayout(dataDir, SEVEN, { w: 450, h: 630 });
-    await waitUi(m, `return !!doc.querySelector('[data-testid="journee-list"]') && !doc.querySelector('[data-testid="journee-timeline"]');`, [], 15_000);
-    expect(await inUi<number>(m, `return doc.querySelector('[data-testid="journee"]').clientWidth;`)).toBeLessThan(720);
-    const items = await texts(m, '[data-testid="journee-list"] [data-testid="journee-moment"]');
-    expect(items).toHaveLength(2);
-    expect(items[0]).toContain("Coup du matin à Andernos");
-    expect(items[1]).toContain("France – Japon");
+    // The tile takes the home's full width: a narrow window makes it narrow.
+    await m.execute("window.resizeTo(760, 800)");
+    try {
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-list"]') && !doc.querySelector('[data-testid="journee-timeline"]');`, [], 15_000);
+      expect(await inUi<number>(m, `return doc.querySelector('[data-testid="journee"]').clientWidth;`)).toBeLessThan(720);
+      const items = await texts(m, '[data-testid="journee-list"] [data-testid="journee-moment"]');
+      expect(items).toHaveLength(2);
+      expect(items[0]).toContain("Coup du matin à Andernos");
+      expect(items[1]).toContain("France – Japon");
+    } finally {
+      await m.execute("window.resizeTo(1280, 800)");
+    }
   });
 
   it("pin keeps the title on the pinned widget", async () => {
