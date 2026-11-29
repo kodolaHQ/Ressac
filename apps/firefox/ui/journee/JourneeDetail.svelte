@@ -49,9 +49,9 @@
     {/if}
     <span class="spacer"></span>
     {#if source.state.status === "running"}
-      <span class="crumb" data-testid="journee-updating">{t("home-widget-updating")}</span>
+      <span class="crumb" data-testid="journee-updating" in:fade={{ duration: 150 }} out:fade={{ duration: 150 }}>{t("home-widget-updating")}</span>
     {:else}
-      <button class="pin" data-testid="journee-update" onclick={harvest}>{t("home-widget-update-now")}</button>
+      <button class="pin" data-testid="journee-update" out:fade={{ duration: 150 }} onclick={harvest}>{t("home-widget-update-now")}</button>
     {/if}
     {#if source.hidden}
       <button class="pin" data-testid="journee-show" disabled={sentFor === source} out:fade={{ duration: 150 }} onclick={show}>{t("home-journee-show")}</button>

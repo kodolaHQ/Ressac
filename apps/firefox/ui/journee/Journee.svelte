@@ -51,9 +51,10 @@
   /** The open detail: the source widget and the clicked item's day. Gone if the widget left the home. */
   let opened = $state<{ widget: string; day: string } | null>(null);
   const detail = $derived(opened ? byId.get(opened.widget) : undefined);
-  // A source removed (or gone) closes its detail for good: one recreated under the same id does not reopen it.
+  // A source removed closes its detail for good (one recreated under the same id does not reopen it); a source briefly
+  // unreadable while the agent rewrites it keeps it.
   $effect(() => {
-    if (opened && !byId.has(opened.widget)) opened = null;
+    if (opened && !widgets.some((w) => w.id === opened!.widget)) void back();
   });
   let tile = $state<HTMLElement>();
   /** The clicked item's `data-key`: its element goes with its layer, the key finds the new one on the way back. */
@@ -66,9 +67,14 @@
     opened = { widget, day };
   }
   async function back() {
+    // Only a keyboard left in the tile (or nowhere, after a confirmation closed) comes back to it.
+    const ours = document.activeElement === document.body || !!tile?.contains(document.activeElement);
     opened = null;
     await tick();
-    if (openerKey) tile?.querySelector<HTMLElement>(`[data-key="${CSS.escape(openerKey)}"]`)?.focus();
+    if (!ours) return;
+    const opener = openerKey ? tile?.querySelector<HTMLElement>(`[data-key="${CSS.escape(openerKey)}"]`) : null;
+    // The opener went with its source: the selected period tab.
+    (opener ?? tile?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
   }
   /** An article: through the home's real-click guard, and only a link this model rendered (checked in the chrome). */
   function link(url: string) {

@@ -432,6 +432,8 @@ describe("Votre journée, a source under the tile only", () => {
       await writeFixture(dataDir, "peche");
       await writeLayout(dataDir, []);
     }
+    // Recreated under the same id, it comes back in the tile with its detail closed.
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0] && !doc.querySelector('[data-testid="journee-detail"]');`, [TODAY_TITLE], 15_000);
   });
 
   it("Masquer de l'accueil puts it back in the tile only", async () => {
