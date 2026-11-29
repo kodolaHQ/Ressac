@@ -1,4 +1,5 @@
 import { say } from "../i18n.js";
+import { LABELS } from "../mask/table.js";
 import { digitWord, rewrite, spelled } from "./spelled.js";
 import { findSecrets, mask, opaque, plain, urlDecoded, variants, type SecretKind } from "./detect.js";
 
@@ -241,6 +242,9 @@ function* indexed(item: Pick<Item, "kind" | "norm">) {
 export class Outflow {
   private wins = new Map<string, Win>();
 
+  /** `locale`: the language a paste's source is named in, in a pause. */
+  constructor(private locale: () => string = () => "en") {}
+
   private win(id: string): Win {
     let w = this.wins.get(id);
     if (!w) {
@@ -414,7 +418,12 @@ export class Outflow {
       } else if (c === "\x03" || c === "\x15") w.buffer = w.origin = "";
       else if (c >= " " || c === "\t") add(c);
     }
-    if (o?.pasted) Object.assign(w, before);
+    // A paste is a private read too (rule 2): a value that reaches the agent only through it is caught by more than its
+    // shape. Labels blanked: what masking hid is no item.
+    if (o?.pasted) {
+      Object.assign(w, before);
+      this.read(win, data.replace(/\x1b\[20[01]~/g, "").replace(LABELS, " "), say(this.locale(), "kernel-outflow-source-paste"));
+    }
     w.buffer = w.buffer.slice(-TYPED_MAX);
     w.origin = w.origin.slice(-TYPED_MAX);
   }
