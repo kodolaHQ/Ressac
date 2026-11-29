@@ -13,7 +13,7 @@ import { say } from "../i18n.js";
 import { readGrants, removeGrant } from "./grants.js";
 import { readReads, removeReads } from "./reads.js";
 import { currentSlot, dueHour, trackingAfter, type HourOutcome, type HoursTracking } from "./hours.js";
-import type { DirectTrace } from "../workflows/run.js";
+import type { DirectTrace, OutflowCheck } from "../workflows/run.js";
 import { readRun, type Execution } from "../workflows/executions.js";
 import type { Pacing } from "../workflows/pacing.js";
 import { notificationText, type NotificationWidget } from "./novelties.js";
@@ -120,6 +120,8 @@ export interface SchedulerOptions {
   pacing?: Pacing;
   /** Tests only: the base of the DuckDuckGo searches (see HarvestOptions). */
   searchUrl?: string;
+  /** Outflow rules on the addresses a harvest fetches (see InfraWorkflow). */
+  outflow?: OutflowCheck;
   /**
    * Workshop startup: no check or harvest before its end (otherwise each launch would show a brief
    * « atelier arrêté » while the container starts).
@@ -580,6 +582,7 @@ export class WidgetsScheduler {
       ...(this.o.localAddresses ? { localAddresses: true } : {}),
       ...(this.o.pacing ? { pacing: this.o.pacing } : {}),
       ...(this.o.searchUrl !== undefined ? { searchUrl: this.o.searchUrl } : {}),
+      ...(this.o.outflow ? { outflow: this.o.outflow } : {}),
       interrupted: () => this.stopped || this.labCut.has(w.id),
       onTrace: onTrace,
       // Checked again on the copy that runs: a shell could swap the files between the first check and the staging.

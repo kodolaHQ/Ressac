@@ -448,10 +448,14 @@ export class Outflow {
   /**
    * `address`: `out` is an address the agent opens, not a search query. `except`: a script's tab and its origin now; an
    * item read on that origin is left out (the page already has it). Not the tab: it may have left the page it was read on.
+   * `own`: the owner a harvest fetches for (`widget:<id>`, `action:<id>`, the place its tools' output is read under): an
+   * item read only there is its own data, left out of rule 2; a random-looking string counts only as read elsewhere (feed
+   * ids look random, and a harvest has no card to ask). The secret shapes of rule 1 are never left out.
    */
-  check(win: string, out: string, address = false, except?: { tab: string; origin: string | null }): OutflowHit | undefined {
+  check(win: string, out: string, address = false, except?: { tab: string; origin: string | null }, own?: string): OutflowHit | undefined {
     const w = this.wins.get(win);
     const foreign = (item: Item) => !except?.origin || ![...item.from].some((k) => k.split("\n")[1] === except.origin);
+    const mine = (item: Item) => own !== undefined && [...item.from].every((k) => k === placeKey({ origin: own }));
     const typedNow = w ? w.typedText + "\n" + normLines(this.own(w)) : "";
     const typed = (n: string) => !!w && (w.typedItems.has(n) || typedNow.includes(n));
 
@@ -460,6 +464,7 @@ export class Outflow {
       if (typed(n)) continue;
       const read = w?.read.get(n);
       if (read && !foreign(read)) continue;
+      if (own !== undefined && s.kind === "random" && (!read || mine(read))) continue;
       const source = read?.source;
       return { kind: s.kind, masked: mask(s.value), ...(source ? { source } : {}) };
     }
@@ -473,7 +478,7 @@ export class Outflow {
       const at = w.shingles.get(p);
       // The index first: scanning the typed text for every piece of a long query is quadratic.
       if (!at || typedNow.includes(p)) return undefined;
-      for (const item of at instanceof Set ? at : at ? [at] : []) if (keep(item) && foreign(item) && !typed(item.norm)) return item;
+      for (const item of at instanceof Set ? at : at ? [at] : []) if (keep(item) && foreign(item) && !mine(item) && !typed(item.norm)) return item;
     };
     const sizes = new Set([DIGIT_CHUNK, TEXT_CHUNK, ...w.shortLengths.keys()]);
     const scan = (out: string): OutflowHit | undefined => {
@@ -629,10 +634,10 @@ export class Outflow {
 
   /** `check` against what every window read: for a caller tied to no window (the main token), which could otherwise
    *  send what a window read. */
-  checkAll(out: string, address = false, except?: { tab: string; origin: string | null }): OutflowHit | undefined {
+  checkAll(out: string, address = false, except?: { tab: string; origin: string | null }, own?: string): OutflowHit | undefined {
     // No window yet: still one pass, for the secret shapes (rule 1).
     for (const win of this.wins.size ? this.wins.keys() : [""]) {
-      const hit = this.check(win, out, address, except);
+      const hit = this.check(win, out, address, except, own);
       if (hit) return hit;
     }
     return undefined;

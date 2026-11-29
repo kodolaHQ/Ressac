@@ -4,7 +4,7 @@ import type { Workshop } from "../container/workshop.js";
 import type { AiDispatcher } from "../ai/dispatcher.js";
 import type { BrowserBridge } from "../mcp/bridge.js";
 import { WORKSHOP_STOPPED_ERROR, INTERRUPTED_ERROR } from "../widgets/harvest.js";
-import type { ProcessLauncher } from "../workflows/run.js";
+import type { OutflowCheck, ProcessLauncher } from "../workflows/run.js";
 import { ACTION_STOPPED, type Execution } from "../workflows/executions.js";
 import { say } from "../i18n.js";
 import type { Pacing } from "../workflows/pacing.js";
@@ -49,6 +49,7 @@ export interface OptionsFileActions {
   localAddresses?: boolean;
   pacing?: Pacing;
   searchUrl?: string;
+  outflow?: OutflowCheck;
   layoutDelayMs?: number;
   /** Bounded wait for running actions at shutdown (15 s by default). */
   stopWaitMs?: number;
@@ -284,6 +285,7 @@ export class FileActions {
         ...(this.o.localAddresses ? { localAddresses: true } : {}),
         ...(this.o.pacing ? { pacing: this.o.pacing } : {}),
         ...(this.o.searchUrl !== undefined ? { searchUrl: this.o.searchUrl } : {}),
+        ...(this.o.outflow ? { outflow: this.o.outflow } : {}),
         ...(this.o.layoutDelayMs !== undefined ? { layoutDelayMs: this.o.layoutDelayMs } : {}),
       });
     } finally {

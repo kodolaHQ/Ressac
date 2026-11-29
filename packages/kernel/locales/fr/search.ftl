@@ -22,6 +22,7 @@ kernel-outflow-pause-series = Le surveillant a mis en pause : cette suite de rec
 kernel-outflow-danger = Contient { $what } : { $masked }
 kernel-outflow-danger-source-word = Adresse construite avec un nom lu dans { $source } : { $masked }
 kernel-outflow-refused = Recherche refusée : elle contient { $what }.
+kernel-outflow-refused-address = Lecture refusée : son adresse contient { $what }. Rien n'a été envoyé. Si l'agent a lu cette valeur, le refus dure jusqu'à ce que vous fermiez la fenêtre où il l'a lue (ou que Ressac redémarre).
 kernel-outflow-refused-sent = Envoi refusé par l'utilisateur : il contient { $what }.
 kernel-outflow-read-in = { $what }, lu dans { $source }
 kernel-outflow-kind-api-key = une clé d'accès

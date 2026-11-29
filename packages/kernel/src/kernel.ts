@@ -43,7 +43,7 @@ import { WidgetsScheduler, type DirectState, type AttemptResult } from "./widget
 import type { NotificationWidget } from "./widgets/novelties.js";
 import { grantRequired } from "./widgets/harvest.js";
 import { giveGrant, readGrants, removeGrant } from "./widgets/grants.js";
-import { approveReads, codeHash, removeReads, sameCode } from "./widgets/reads.js";
+import { approveReads, codeHash, readReads, removeReads, sameCode } from "./widgets/reads.js";
 import { readAction, readActions, type ReadAction } from "./actions/read.js";
 import { lastResult, readResult, forgetGoneActions, deleteDataAction } from "./actions/data.js";
 import { FileActions, type ActionsState, type ActionLaunch, type CodeCheck } from "./actions/file.js";
@@ -570,6 +570,8 @@ export async function createKernel(o: {
     loc,
   );
   const outflow = new Outflow();
+  // A harvest belongs to no window: what it fetches is checked against every window's reads.
+  const harvestOutflow = (address: string, own: string) => outflow.checkAll(address, true, undefined, own);
   const passport = o.passport ?? new PassportStore({ localAddresses: o.localAddresses === true });
   const masker = new Masker({ locale: loc, workspace: workspaceLock, passport });
   /** Every widget's and action's code as it is at the first lock: code changed after it stays paused while locked. */
@@ -706,6 +708,7 @@ export async function createKernel(o: {
     // read at a time per host, even during the 15 s when the old kernel stops at the profile change.
     pacing: DEFAULT_PACING,
     ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+    outflow: harvestOutflow,
     ...(o.notify ? { notify: o.notify } : {}),
     ...(o.calm ? { calm: o.calm } : {}),
     lab: o.lab,
@@ -728,6 +731,7 @@ export async function createKernel(o: {
     ...(o.localAddresses ? { localAddresses: true } : {}),
     pacing: DEFAULT_PACING,
     ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+    outflow: harvestOutflow,
     onLive(e) {
       for (const callback of actionSubscribers) {
         try {
@@ -1137,8 +1141,14 @@ export async function createKernel(o: {
       if ("error" in w) throw new Error(say(loc(), "kernel-grant-widget-unreadable", { error: w.error }));
       const { account, public: publics, web } = w.declaration.sources;
       if (account.length || !sameLists(publics, shownPublic) || web !== shownWeb) throw new Error(say(loc(), "kernel-grant-widget-changed", { id }));
-      // Tied to the code as it is now: a rewrite by the agent stops the harvests until a new approval.
-      await approveReads(widgetsFolder, id, { public: publics, web, code: await codeHash(w.folder) });
+      // Tied to the code as it is now: a rewrite by the agent stops the harvests until a new approval, which drops
+      // « Toujours » and this conversation's « oui » (an approval stored by 0.1.30, display.html hashed, is the same code).
+      const code = await codeHash(w.folder);
+      if (!(await sameCode((await readReads(widgetsFolder))[id]?.code, w.folder, w.folder))) {
+        await dropShowData(widgetsFolder, id);
+        policy.dropWidgetData(id);
+      }
+      await approveReads(widgetsFolder, id, { public: publics, web, code });
       report();
       scheduler.harvestNow(id).catch((e) => console.error("[ressac] harvest after reads approval:", e));
     },

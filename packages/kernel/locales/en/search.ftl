@@ -19,6 +19,7 @@ kernel-outflow-pause-series = The watcher paused: this series of searches seems 
 kernel-outflow-danger = Contains { $what }: { $masked }
 kernel-outflow-danger-source-word = Address built with a name read in { $source }: { $masked }
 kernel-outflow-refused = Search refused: it contains { $what }.
+kernel-outflow-refused-address = Read refused: its address contains { $what }. Nothing was sent. If the agent read this value, the refusal lasts until you close the window where it read it (or Ressac restarts).
 kernel-outflow-refused-sent = Sending refused by the user: it contains { $what }.
 kernel-outflow-read-in = { $what }, from { $source }
 kernel-outflow-kind-api-key = an access key

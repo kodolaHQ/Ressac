@@ -46,7 +46,7 @@ import type { OutputKind, Owner } from "./schema.js";
 import { WEB_REQUIRED, type ValidWorkflow } from "./validate.js";
 import { workflowBytesHash } from "./read.js";
 import { findSecrets } from "../outflow/detect.js";
-import { outflowLabel } from "../outflow/outflow.js";
+import { outflowLabel, type OutflowHit } from "../outflow/outflow.js";
 
 /** The run's process (the `docker run -i` client): its only channel with the kernel is stdin / stdout. */
 export interface HarvestProcess {
@@ -200,7 +200,14 @@ export interface InfraWorkflow {
   onPublish?: (p: Publication) => Promise<void>;
   /** Progressive run only: the memory received along the way, at most every MEMORY_GAP_MS. */
   onMemory?: (m: BlocksMemory) => Promise<void>;
+  /**
+   * Outflow rules 1 and 2 on an address the run fetches, against every window's read memory (`Outflow.checkAll`); `own`
+   * is the owner (`widget:<id>`, `action:<id>`), whose own data is left out. Absent: rule 1 on searches only.
+   */
+  outflow?: OutflowCheck;
 }
+
+export type OutflowCheck = (address: string, own: string) => OutflowHit | undefined;
 
 export type WorkflowOutcome =
   | { t: "end"; output: { to: OutputKind; value: unknown }; memory: BlocksMemory | null }
@@ -470,6 +477,17 @@ export async function runWorkflow(
     return pacing.read(u.hostname, f, runEnd.signal);
   };
 
+  const own = `${ctx.owner.type}:${ctx.owner.id}`;
+  /**
+   * An address carrying a secret or what a window read never goes out: no card mid-run, so the run stops, its error
+   * (the kind, no part of the value) in the owner's state. Stopped rather than thrown: the code cannot swallow it.
+   */
+  const leaks = (address: string): boolean => {
+    const hit = infra.outflow?.(address, own);
+    if (hit) stopRun({ status: "error", error: say(locale(), "kernel-outflow-refused-address", { what: outflowLabel(locale(), hit.kind) }) });
+    return hit !== undefined;
+  };
+
   const readPage = async (a: unknown): Promise<unknown> => {
     const { url, account, scroll } = args(ReadPageArgs, a, "readPage");
     const scrolling = scroll ? { scroll: scroll } : {};
@@ -477,12 +495,14 @@ export async function runWorkflow(
     if (!read) throw new Error("Lecture de pages indisponible");
     if (!account) {
       const u = checkUrl(url, publicDomains, localUrls);
+      if (leaks(u.href)) return NO_RESPONSE;
       reportRead(u);
       const page = await openRead(u, (changeHost) => read(u.href, { ...withDomains(null, publicDomains), ...scrolling, ...(changeHost ? { changeHost: changeHost } : {}) }));
       return checkPage(page, publicDomains, localUrls);
     }
     // The domain must be declared in `account`; the grant is re-read at each read (it may have been withdrawn).
     const u = checkUrl(url, ctx.sources.account, localUrls);
+    if (leaks(u.href)) return NO_RESPONSE;
     const grant = await ctx.grant();
     if (!grant) {
       stopRun({ status: "grant-required", error: ctx.grantRequiredMessage });
@@ -513,8 +533,9 @@ export async function runWorkflow(
     if (!web) throw new Error(WEB_REQUIRED(locale()));
     if (searchDenied) throw new Error(SEARCHES_STOPPED);
     if (searches >= MAX_SEARCHES) throw new Error(SEARCHES_CAP);
-    // Rule 1 of the outflow: a secret never leaves in a query. No pause card in a workflow, so the search is refused.
-    const secret = findSecrets(request)[0];
+    // Rules 1 and 2 of the outflow: a secret, or what a window read, never leaves in a query. No pause card in a workflow,
+    // so the search is refused (thrown: the query never left, the run goes on).
+    const secret = findSecrets(request)[0] ?? infra.outflow?.(searchUrl(request, infra.searchUrl ?? URL_DUCKDUCKGO), own);
     // No part of the value: the run log reaches the agent, and its answer would differ with the value (spec § 9).
     if (secret) throw new Error(say(locale(), "kernel-outflow-refused", { what: outflowLabel(locale(), secret.kind) }));
     const readHtml = infra.bridge.readHtmlInvisible?.bind(infra.bridge);
@@ -551,6 +572,7 @@ export async function runWorkflow(
       case "fetch": {
         const { url, format } = args(FetchArgs, a, "fetch");
         const u = checkUrl(url, publicDomains, localUrls);
+        if (leaks(u.href)) return NO_RESPONSE;
         reportRead(u);
         return openRead(u, (changeHost) => fetch(u.href, format ?? "text", publicDomains, localUrls, runEnd.signal, changeHost));
       }

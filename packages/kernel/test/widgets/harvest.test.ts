@@ -13,6 +13,8 @@ import { DeclarationWidget, type WidgetRead } from "../../src/home/schemas.js";
 import { writeData, writeWidgetState, readWidgetState, deleteData } from "../../src/home/data.js";
 import { LocalAi } from "../../src/ai/local-ai.js";
 import { FakeBridge } from "../../src/mcp/fake-bridge.js";
+import { Outflow } from "../../src/outflow/outflow.js";
+import { say } from "../../src/i18n.js";
 import { giveGrant, readGrants, removeGrant } from "../../src/widgets/grants.js";
 import { approveReads, codeHash, readReads, sameCode } from "../../src/widgets/reads.js";
 import { initSpace } from "../../src/workspace/initialize.js";
@@ -277,6 +279,18 @@ describe("runHarvest", () => {
     await writeFile(join(folder, "harvest.mjs"), "export default () => 2;");
     expect(await sameCode(legacy, folder, folder)).toBe(false);
     expect(await sameCode(undefined, folder, folder)).toBe(false);
+  });
+
+  it("a fetch carrying what a window read stops the harvest: the widget shows why, its data stays, nothing is sent", async () => {
+    const web = await webServer({ "/ok": (res) => res.end("ok") });
+    const ctx = await prepare("pub", `export default async (w) => [await w.fetch("${web.url}/ok"), await w.fetch("${web.url}/?u=jean.dupont@exemple.org")];`, { account: [], public: ["127.0.0.1"] });
+    await writeData(ctx.widgetsFolder, "pub", { old: true });
+    const outflow = new Outflow();
+    outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    const r = await runHarvest({ ...optionsOf(ctx), outflow: (address, own) => outflow.checkAll(address, true, undefined, own) });
+    expect(r.state).toMatchObject({ status: "error", error: say("fr", "kernel-outflow-refused-address", { what: "une adresse e-mail" }), kernelError: true });
+    expect(web.requests.map((q) => q.url)).toEqual(["/ok"]);
+    expect(await readJson(join(ctx.widgetsFolder, "pub", "data.json"))).toEqual({ old: true });
   });
 
   it("a successful harvest writes data.json and the ok state in widgetsFolder", async () => {

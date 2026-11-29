@@ -532,12 +532,12 @@ function fakeWidgets() {
   return { tools: tools, harvests: harvests, shown: shown };
 }
 
-async function withWidgets(widgets: WidgetsTools, o: { widgetData?: boolean | "always" } = {}) {
+async function withWidgets(widgets: WidgetsTools, o: { widgetData?: boolean | "always" } = {}, outflow?: Outflow) {
   await client.close();
   await server.stop();
   bridge = new FakeBridge([], { active: null, allow: false, ...o });
   policy = new AccessPolicy();
-  server = await startMcpServer({ lab: () => true, locale: () => "fr", bridge: bridge, policy: policy, token: token, widgets, agent: "Claude" });
+  server = await startMcpServer({ lab: () => true, locale: () => "fr", bridge: bridge, policy: policy, token: token, widgets, agent: "Claude", ...(outflow ? { outflow } : {}) });
   client = new Client({ name: "test", version: "0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`), {
@@ -581,6 +581,22 @@ test("harvest_widget on a public widget returns status and data", async () => {
   expect(t).toContain('"t": 12');
   expect(t).toContain("journal de meteo");
   expect(dataCards()).toHaveLength(0);
+});
+
+test("a widget's data the agent was shown is that widget's own: its harvest may fetch it back, another owner may not", async () => {
+  const { tools } = fakeWidgets();
+  const read = tools.read.bind(tools);
+  tools.read = async (id) => {
+    const r = await read(id);
+    return r && id === "meteo" ? { ...r, data: { contact: "jean.dupont@exemple.org" } } : r;
+  };
+  const outflow = new Outflow();
+  await withWidgets(tools, {}, outflow);
+  expect(text(await client.callTool({ name: "widget_data", arguments: { id: "meteo" } }))).toContain("jean.dupont@exemple.org");
+  const address = "https://api.example/?u=jean.dupont@exemple.org";
+  expect(outflow.checkAll(address, true, undefined, "widget:meteo")).toBeUndefined();
+  expect(outflow.checkAll(address, true, undefined, "widget:plage")).toMatchObject({ kind: "email" });
+  expect(outflow.checkAll(address, true, undefined, "action:meteo")).toMatchObject({ kind: "email" });
 });
 
 test("harvest_widget on a widget with an account asks the card before running: refused → no run, no data", async () => {

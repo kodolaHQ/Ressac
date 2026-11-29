@@ -20,6 +20,7 @@ import {
   type WorkflowOutcome,
   type ProcessLauncher,
   type DirectTrace,
+  type OutflowCheck,
 } from "../workflows/run.js";
 import { ID_EXECUTION, writeRun, attemptId, type Execution } from "../workflows/executions.js";
 import type { Pacing } from "../workflows/pacing.js";
@@ -76,6 +77,7 @@ export interface OptionsAction {
   localAddresses?: boolean;
   pacing?: Pacing;
   searchUrl?: string;
+  outflow?: OutflowCheck;
   layoutDelayMs?: number;
 }
 
@@ -201,6 +203,7 @@ export async function runAction(o: OptionsAction): Promise<LaunchResult> {
       ...(o.localAddresses ? { localAddresses: true } : {}),
       ...(o.pacing ? { pacing: o.pacing } : {}),
       ...(o.searchUrl !== undefined ? { searchUrl: o.searchUrl } : {}),
+      ...(o.outflow ? { outflow: o.outflow } : {}),
     },
   );
   if (outcome.t === "stop" && outcome.error === REPLAY_TOO_BIG(loc())) return denial(REPLAY_TOO_BIG(loc()));

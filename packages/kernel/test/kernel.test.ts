@@ -11,7 +11,7 @@ import type { LocalAi } from "../src/ai/local-ai.js";
 import { WidgetsScheduler } from "../src/widgets/scheduler.js";
 import { FileActions } from "../src/actions/file.js";
 import { giveGrant, readGrants } from "../src/widgets/grants.js";
-import { codeHash, readReads, readsCovered } from "../src/widgets/reads.js";
+import { approveReads, codeHash, readReads, readsCovered } from "../src/widgets/reads.js";
 import { writeRun, idExecution, type Execution } from "../src/workflows/executions.js";
 import { writeResult } from "../src/actions/data.js";
 import { writeData, readData, readWidgetState, changeWidgetState } from "../src/home/data.js";
@@ -352,6 +352,65 @@ test("kernel: a grant is tied to the widget's code, and a grant for new code dro
   expect((await readGrants(widgetsFolder)).gmail!.code).toBe(await codeHash(folder));
   expect((await readWidgetState(widgetsFolder, "gmail")).showData).toBe(false);
   expect(kernel.policy.widgetDataGranted("gmail")).toBe(false);
+});
+
+test("kernel: the widgets' harvests and the actions' runs get the kernel's outflow check, against every window's reads", async () => {
+  const root = await tempFolder();
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  const started = vi.spyOn(WidgetsScheduler.prototype, "start");
+  const stopped = vi.spyOn(FileActions.prototype, "stopAll");
+  try {
+    kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: `${root}-widgets`, actionsFolder: `${root}-actions`, bridge: new FakeBridge([], { active: null, allow: false }), root: root, run: run });
+    kernel.outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    await kernel.stop();
+    kernel = undefined;
+    // The options each was built with (private): the check the runs receive (InfraWorkflow.outflow).
+    const checks = [started.mock.contexts[0], stopped.mock.contexts[0]].map((x) => (x as unknown as { o: { outflow?: (a: string, own: string) => unknown } }).o.outflow);
+    for (const check of checks) {
+      expect(check?.("https://api.example/?u=jean.dupont@exemple.org", "widget:meteo")).toMatchObject({ kind: "email" });
+      expect(check?.("https://api.example/?q=lyon", "widget:meteo")).toBeUndefined();
+    }
+  } finally {
+    started.mockRestore();
+    stopped.mockRestore();
+  }
+});
+
+test("kernel: a public widget's reads approval for new code drops « Toujours » and the conversation's « oui »; same or 0.1.30-hashed code keeps them", async () => {
+  const root = await tempFolder();
+  const widgetsFolder = `${root}-widgets`;
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: widgetsFolder, actionsFolder: `${root}-actions`, bridge: new FakeBridge([], { active: null, allow: false }), root: root, run: run });
+  await writeWidget(kernel.paths, "meteo", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { account: [], public: ["api.example"] } }), { "harvest.mjs": "export default () => 1", "display.html": "<p>vue</p>" });
+  const folder = join(kernel.paths.widgets, "meteo");
+  const shown = { id: "meteo", public: ["api.example"], web: false };
+  const always = async () => {
+    await changeWidgetState(widgetsFolder, "meteo", (s) => ({ ...s, showData: true, showDataFor: JSON.stringify([[], ["api.example"], undefined]) }));
+    kernel!.policy.grantWidgetData("meteo");
+  };
+  const kept = async () => (await readWidgetState(widgetsFolder, "meteo")).showData === true && kernel!.policy.widgetDataGranted("meteo");
+  await kernel.approveReads(shown);
+  expect((await readReads(widgetsFolder)).meteo!.code).toBe(await codeHash(folder));
+  await always();
+  // Same code: both stay.
+  await kernel.approveReads(shown);
+  expect(await kept()).toBe(true);
+  // An approval stored by 0.1.30 (display.html in its hash) is the same code: no false « Le code a changé ».
+  await approveReads(widgetsFolder, "meteo", { public: ["api.example"], web: false, code: await codeHash(folder, folder) });
+  await kernel.approveReads(shown);
+  expect(await kept()).toBe(true);
+  // The agent rewrites the harvest: the approval for it asks « Toujours » again.
+  await writeFile(join(folder, "harvest.mjs"), "export default () => 2");
+  await kernel.approveReads(shown);
+  expect((await readReads(widgetsFolder)).meteo!.code).toBe(await codeHash(folder));
+  expect((await readWidgetState(widgetsFolder, "meteo")).showData).toBe(false);
+  expect(kernel.policy.widgetDataGranted("meteo")).toBe(false);
+  // Deleted and recreated under the same id and sources, with other code: the same.
+  await always();
+  await rm(folder, { recursive: true });
+  await writeWidget(kernel.paths, "meteo", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { account: [], public: ["api.example"] } }), { "harvest.mjs": "export default () => 3" });
+  await kernel.approveReads(shown);
+  expect(await kept()).toBe(false);
 });
 
 test("kernel: refuserAccord erases the data; account removed afterwards → widget_data returns nothing of the account", async () => {
