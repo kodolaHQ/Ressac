@@ -1,6 +1,6 @@
 import type { DevRight, PageBlock, PageField, PageLink, TabInfo, TabRead, Zone } from "@ressac/kernel";
 import { CARRIER_TEXT_MAX, FIELDS_MAX } from "../../../../packages/kernel/src/mcp/bridge";
-import { AGENT_PROFILE, privateTab, tabProfile, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
+import { AGENT_PROFILE, URL_SETTINGS, privateTab, tabProfile, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
 
 const activeOf = (state: BrowserState, o: Tab): { activeProfile?: string } => {
   if (tabProfile(state, o) !== AGENT_PROFILE) return {};
@@ -43,6 +43,25 @@ function shownTab(state: BrowserState, windowId: WindowId | undefined): Tab | un
 export function activeTabOf(state: BrowserState, windowId: WindowId | undefined): TabInfo | null {
   const o = shownTab(state, windowId);
   return o && visible(state, o) ? info(state, o) : null;
+}
+
+/** Keeps, per window, the last tab on screen the agent may see (`readActiveTab`). */
+export function noteShownTabs(state: BrowserState, last: Map<WindowId, string>): void {
+  for (const f of state.windows) {
+    const o = shownTab(state, f.id);
+    if (o && visible(state, o)) last.set(f.id, o.id);
+  }
+}
+
+/**
+ * The tab the agent's reads of « the page on screen » answer for (current_page, active_tab): while Réglages is on
+ * screen, the window's last tab the agent may see, so opening Réglages (« Ouvrir le passeport ») tells it nothing. Never
+ * for a grant: the tab given by talking is the one on screen (`activeTabOf`).
+ */
+export function readActiveTab(state: BrowserState, windowId: WindowId | undefined, last: ReadonlyMap<WindowId, string>): TabInfo | null {
+  if (shownTab(state, windowId)?.url !== URL_SETTINGS) return activeTabOf(state, windowId);
+  const o = state.tabs[last.get(windowId!) ?? ""];
+  return o && o.windowId === windowId && visible(state, o) ? info(state, o) : null;
 }
 
 /** The space requested by the agent: by id, then by name (case-insensitive), otherwise the active space. A private space counts as unknown. */

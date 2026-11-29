@@ -3,7 +3,7 @@ import { apply } from "../../core/state/actions";
 import { initialState } from "../../core/state/initial-state";
 import type { Action } from "../../shared/api";
 import { siteOf, urlRecap, type BrowserState } from "../../shared/model";
-import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, siteTab, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
+import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, noteShownTabs, readActiveTab, siteTab, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
 
 /** Sets a space's private flag, leaving the rest untouched. */
 function setPrivate(e: BrowserState, ag: (a: Action) => unknown, id: string, isPrivate: boolean) {
@@ -86,6 +86,26 @@ test("activeTabOf: null on an empty page, the active space's active tab otherwis
   expect(activeTabOf(e(), undefined)).toBeNull();
   ag({ type: "showBlankPage", windowId: F });
   expect(activeTabOf(e(), F)).toBeNull();
+});
+
+test("readActiveTab: while Réglages is on screen, the window's last tab the agent may see; grants keep the tab on screen", () => {
+  const { e, ag, F } = prepare();
+  const last = new Map<string, string>();
+  noteShownTabs(e(), last);
+  const before = activeTabOf(e(), F)!;
+  ag({ type: "openSettings", windowId: F });
+  noteShownTabs(e(), last);
+  expect(activeTabOf(e(), F)).toBeNull();
+  expect(readActiveTab(e(), F, last)?.id).toBe(before.id);
+  // Another window's last tab never answers for this one.
+  expect(readActiveTab(e(), F, new Map([[F, readActiveTab(e(), "F2", last)!.id]]))).toBeNull();
+  // Any other page the agent cannot see (an empty page) still answers nothing.
+  ag({ type: "showBlankPage", windowId: F });
+  expect(readActiveTab(e(), F, last)).toBeNull();
+  // The remembered tab closed: nothing.
+  ag({ type: "openSettings", windowId: F });
+  ag({ type: "closeTab", id: before.id });
+  expect(readActiveTab(e(), F, last)).toBeNull();
 });
 
 test("resolveSpace: by id, by name ignoring case, otherwise the active space", () => {
