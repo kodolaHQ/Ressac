@@ -13,7 +13,7 @@ import { inFolder, listFolder, readFiles, type ReadFiles } from "../workspace/co
 import { realInternal } from "../workspace/initialize.js";
 import type { Snapshot } from "../workspace/instructions.js";
 import type { StoreId } from "../mask/inventory.js";
-import { LIMITS, readInstructionFiles, writeInstructionFiles } from "./instruction-files.js";
+import { LIMITS, listClaudeSessions, readInstructionFiles, writeInstructionFiles } from "./instruction-files.js";
 
 export const CONTAINER_NAME = "ressac-workshop";
 // Read on every call so a second app (Firefox build) can run its own container.
@@ -443,7 +443,9 @@ export class Workshop {
 
   /**
    * One-shot command with `input` on standard input, in a fresh temp dir (its cwd, removed afterwards). On abort the process is killed in the container, not only the client.
-   * shortcut: a killed run leaves its temp dir in /tmp, cleared with the container.
+   * Codex gets a throwaway CODEX_HOME and HOME too, holding only a link to the real auth.json (Codex writes a refreshed
+   * token through the link, keeping it): none of the agent's instruction, skill or config files is read.
+   * shortcut: a killed run leaves its temp dirs in /tmp, cleared with the container.
    */
   async execWrite(argv: string[], o: { input: string; signal: AbortSignal; delayMs: number }): Promise<RunResult> {
     if (!this.docker) return { code: 1, stdout: "", stderr: say(this.locale(), "kernel-workshop-no-engine") };
@@ -453,9 +455,10 @@ export class Workshop {
     const script = [
       `id=$1; shift`,
       `d=$(mktemp -d) && cd "$d" || exit 1`,
+      `h=; if [ "$1" = codex ]; then h=$(mktemp -d) && ln -s /home/node/.codex/auth.json "$h/auth.json" && export CODEX_HOME="$h" HOME="$h" || exit 1; fi`,
       `echo $$ > ${f}`,
       `"$@"; c=$?`,
-      `cd /; rm -rf "$d" ${f}; exit $c`,
+      `cd /; rm -rf "$d" \${h:+"$h"} ${f}; exit $c`,
     ].join("\n");
     const r = await this.launch(["exec", "-i", "-u", "node", "-w", "/", "-e", `${VARIABLE_SESSION}=${id}`, containerName(), "sh", "-c", script, "ressac-write", id, ...argv], o.delayMs, o.input, o.signal);
     if (o.signal.aborted || r.code === CODE_TIMEOUT_EXCEEDED) await this.launch(["exec", containerName(), "sh", "-c", sessionStopScript(f, id)], PROBE_DELAY_MS);
@@ -476,6 +479,11 @@ export class Workshop {
   /** The agent's instruction files as they are in the container, links never followed (InstructionIo.read). */
   readInstructions(files: string[], trees: string[]): Promise<Snapshot> {
     return this.instructionScript("reading", readInstructionFiles, { files, trees }, LIMITS);
+  }
+
+  /** Claude's saved sessions with a folder in the agent's home, newest first, at most `max` (uuids only). */
+  async claudeSessions(max: number): Promise<string[]> {
+    return (await this.instructionScript("reading", listClaudeSessions, {}, max)).ids;
   }
 
   /** The home volume's creation instant, by the engine (InstructionIo.home): the agent can write in the home, not change this. */

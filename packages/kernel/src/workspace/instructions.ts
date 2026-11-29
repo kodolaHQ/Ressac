@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SpacePaths } from "../paths.js";
+import { CODEX_SYSTEM_SKILLS } from "./codex-system-skills.js";
 import { shippedHashes } from "./initialize.js";
 
 export type InstructionKind = "claude" | "codex";
@@ -10,7 +11,8 @@ export type InstructionKind = "claude" | "codex";
 export type Snapshot = Record<string, string>;
 export type DiffLine = { kind: " " | "+" | "-"; text: string };
 /** `marker`: what stands in for unshown content ("too-long", "binary", "other", "unreadable", "too-many" or "link:" + target). */
-export type InstructionChange = { path: string; status: "changed" | "created" | "deleted"; lines: DiffLine[] | null; marker?: string };
+/** `size`: a too-long file's size in bytes. */
+export type InstructionChange = { path: string; status: "changed" | "created" | "deleted"; lines: DiffLine[] | null; marker?: string; size?: number };
 export interface InstructionIo {
   /** The agent's home as the engine knows it (its volume's creation): another value is another home. Never read from inside the home. */
   home(): Promise<string>;
@@ -32,19 +34,33 @@ export const WATCHED: Record<InstructionKind, { files: string[]; trees: string[]
   },
 };
 
-export const ACCEPTED_AGENTS_IN_CONTAINER = "/workspace/.ressac/instructions/AGENTS.md";
+const ACCEPTED_IN_CONTAINER = "/workspace/.ressac/instructions";
+export const ACCEPTED_AGENTS_IN_CONTAINER = `${ACCEPTED_IN_CONTAINER}/AGENTS.md`;
+/** A guide named in AGENTS.md, absolute or relative to the workspace (not one already under another folder). */
+const GUIDE_PATH = /(?:\/workspace\/|(?<![\w./-]))guides\/(widgets|actions|site-apps)\.md/g;
 export const DIFF_LINES_MAX = 2000;
 /** Codex installs its own system skills here, and reinstalls them on an update or when they go missing. */
-const CODEX_SYSTEM_SKILLS = "/home/node/.codex/skills/.system/";
-/** Reference key (no path, so no kind owns it and keep() never drops it): Codex's first install was taken in once. */
-const CODEX_SYSTEM_SEEN = "\u0000codex-system-seen";
-const CODEX_SYSTEM_MARKER = `${CODEX_SYSTEM_SKILLS}.codex-system-skills.marker`;
+const CODEX_SYSTEM_SKILLS_DIR = "/home/node/.codex/skills/.system/";
+const CODEX_SYSTEM_MARKER = ".codex-system-skills.marker";
+
+/** The SHA-256 of the bytes a snapshot entry stands for: its text, or the hash a binary or too-long marker carries; else undefined. */
+export function entrySha256(content: string): string | undefined {
+  if (!isMarker(content)) return createHash("sha256").update(content).digest("hex");
+  return /^\u0000(?:binary|too-long:\d+):([0-9a-f]{64})$/.exec(content)?.[1];
+}
+
 /**
- * The marker (a fingerprint of its bundled skills) the Codex Ressac pins writes when it installs them: update with the pin
- * (shared/downloads.ts). One value only: with two, an agent switching the marker from one to the other would get its tree taken in.
+ * The snapshot's .system tree is exactly what the pinned Codex installs (codex-system-skills.ts): its marker and every file,
+ * byte for byte, nothing more. Anything else there (a planted skill, an edit, a link, another Codex's install) is a change.
  */
-const CODEX_SYSTEM_PIN = "e2e416a9532c044f"; // Codex 0.169.0
-const CODEX_FINGERPRINT = /^[0-9a-f]{16}$/;
+function pinnedSystemSkills(snapshot: Snapshot): boolean {
+  const entries = Object.entries(snapshot).filter(([p]) => p.startsWith(CODEX_SYSTEM_SKILLS_DIR));
+  if (entries.length !== Object.keys(CODEX_SYSTEM_SKILLS.files).length + 1) return false;
+  return entries.every(([p, c]) => {
+    const rel = p.slice(CODEX_SYSTEM_SKILLS_DIR.length);
+    return rel === CODEX_SYSTEM_MARKER ? c === `${CODEX_SYSTEM_SKILLS.marker}\n` : Object.hasOwn(CODEX_SYSTEM_SKILLS.files, rel) && entrySha256(c) === CODEX_SYSTEM_SKILLS.files[rel];
+  });
+}
 
 /** Reference key: the home the reference's /home/node entries were taken in. */
 const HOME_ID = "\u0000home";
@@ -148,30 +164,18 @@ export class InstructionReview {
       if (newHome) {
         const now = await this.io.read(HOME_WATCHED.files, HOME_WATCHED.trees);
         for (const p of Object.keys(ref)) if (inHome(p) && !(p in now)) delete ref[p];
-        // A home with no Codex system skills yet takes Codex's first install there in silently, once.
-        if (!Object.keys(now).some((p) => p.startsWith(CODEX_SYSTEM_SKILLS))) delete ref[CODEX_SYSTEM_SEEN];
       }
       ref[HOME_ID] = home;
       moved = true;
     }
     const snapshot = await this.io.read(WATCHED[kind].files, WATCHED[kind].trees);
-    // Codex's first install of its system skills is no change anyone made: taken in silently, watched from then on.
-    // Once only: a card that drops the .system keys (deleted, link, too-many) must not re-arm it for a planted skill.
-    // The .system tree is Codex's own, whole, when it carries the pinned marker and either the home is new in this pass (Codex
-    // installed there before any review) or the reference holds an older Codex fingerprint (an upgrade; never the reverse).
-    // In the same home a marker missing from the reference stays a change: a kept deletion must not re-arm it.
-    // shortcut: a skill planted in the same round as that install passes with it; a per-file manifest of the pinned version would close it.
-    const now = snapshot[CODEX_SYSTEM_MARKER];
-    const before = ref[CODEX_SYSTEM_MARKER];
-    const fingerprint = (m: string | undefined) => (m === undefined || isMarker(m) ? undefined : m.trim());
-    if (fingerprint(now) === CODEX_SYSTEM_PIN && fingerprint(before) !== CODEX_SYSTEM_PIN && (newHome || CODEX_FINGERPRINT.test(fingerprint(before) ?? ""))) {
-      for (const p of Object.keys(ref)) if (p.startsWith(CODEX_SYSTEM_SKILLS)) delete ref[p];
-      for (const [p, c] of Object.entries(snapshot)) if (p.startsWith(CODEX_SYSTEM_SKILLS)) ref[p] = c;
-      ref[CODEX_SYSTEM_SEEN] = "1";
+    // Codex's own install of its system skills is no change anyone made: taken in silently when it is exactly the pinned one.
+    const system = (o: Snapshot) => JSON.stringify(Object.entries(o).filter(([p]) => p.startsWith(CODEX_SYSTEM_SKILLS_DIR)).sort());
+    if (pinnedSystemSkills(snapshot) && system(ref) !== system(snapshot)) {
+      for (const p of Object.keys(ref)) if (p.startsWith(CODEX_SYSTEM_SKILLS_DIR)) delete ref[p];
+      for (const [p, c] of Object.entries(snapshot)) if (p.startsWith(CODEX_SYSTEM_SKILLS_DIR)) ref[p] = c;
       moved = true;
     }
-    if (!(CODEX_SYSTEM_SEEN in ref))
-      for (const [p, c] of Object.entries(snapshot)) if (p.startsWith(CODEX_SYSTEM_SKILLS)) (ref[p] = c), (ref[CODEX_SYSTEM_SEEN] = "1"), (moved = true);
     for (const path of new Set([...Object.keys(snapshot), ...Object.keys(ref).filter((p) => this.inKind(kind, p))])) {
       const now = snapshot[path];
       const before = ref[path];
@@ -187,9 +191,11 @@ export class InstructionReview {
         moved = true;
         continue;
       }
-      const marker = [now, before].find(isMarker)?.slice(1).replace(/^(too-long|binary|too-many|unreadable):.*$/s, "$1");
+      const raw = [now, before].find(isMarker);
+      const marker = raw?.slice(1).replace(/^(too-long|binary|too-many|unreadable):.*$/s, "$1");
+      const size = raw === undefined ? undefined : /^\u0000too-long:(\d+):/.exec(raw)?.[1];
       const status = before === undefined ? "created" : now === undefined ? "deleted" : "changed";
-      changes.push(marker === undefined ? { path, status, lines: lineDiff(before ?? "", now ?? "") } : { path, status, lines: null, marker });
+      changes.push(marker === undefined ? { path, status, lines: lineDiff(before ?? "", now ?? "") } : { path, status, lines: null, marker, ...(size ? { size: Number(size) } : {}) });
     }
     if (moved) await this.save(ref);
     return { snapshot, changes };
@@ -223,14 +229,25 @@ export class InstructionReview {
     await this.io.write(Object.fromEntries(Object.entries(entries).sort(([, a], [, b]) => Number(a !== null) - Number(b !== null))));
   }
 
+  /**
+   * The accepted AGENTS.md and guides, for Claude: what it reads is what the user accepted, even if a session of another
+   * window rewrites the live files after the card. The copy's guide paths point at the accepted guides beside it.
+   */
   async acceptedAgents(): Promise<string> {
-    const file = join(this.dir, "AGENTS.md");
-    const accepted = (await this.load())["/workspace/AGENTS.md"];
-    await mkdir(this.dir, { recursive: true });
-    const tmp = join(this.dir, `AGENTS.${randomUUID()}.tmp`);
-    // A marker (link, too long, binary) is no text the user read: Claude gets no AGENTS.md at all.
-    await writeFile(tmp, accepted === undefined || isMarker(accepted) ? "" : accepted);
-    await rename(tmp, file);
-    return file;
+    const ref = await this.load();
+    const text = (rel: string) => {
+      const accepted = ref[`/workspace/${rel}`];
+      // A marker (link, too long, binary) is no text the user read: Claude gets an empty file.
+      return accepted === undefined || isMarker(accepted) ? "" : accepted;
+    };
+    await mkdir(join(this.dir, "guides"), { recursive: true });
+    const put = async (rel: string, content: string) => {
+      const tmp = join(this.dir, `${rel}.${randomUUID()}.tmp`);
+      await writeFile(tmp, content);
+      await rename(tmp, join(this.dir, rel));
+    };
+    for (const rel of TEXTS.filter((t) => t !== "AGENTS.md")) await put(rel, text(rel));
+    await put("AGENTS.md", text("AGENTS.md").replace(GUIDE_PATH, (_, name: string) => `${ACCEPTED_IN_CONTAINER}/guides/${name}.md`));
+    return join(this.dir, "AGENTS.md");
   }
 }

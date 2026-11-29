@@ -32,6 +32,8 @@ describe("argv", () => {
     expect(a).toContain("--ignore-rules");
     expect(a[a.indexOf("-c") + 1]).toBe('web_search="disabled"');
     for (const f of CODEX_DISABLED_FEATURES) expect(a[a.indexOf(f) - 1]).toBe("--disable");
+    // No project root: a .git and an AGENTS.md planted in /tmp, above the cwd, are never looked for.
+    expect(a[a.indexOf("project_root_markers=[]") - 1]).toBe("-c");
   });
 });
 

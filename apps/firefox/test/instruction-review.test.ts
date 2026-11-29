@@ -29,3 +29,9 @@ test("fileName gives each watched file a plain name, the skill its folder name",
   expect(fileName("/workspace/.agents/skills")).toEqual({ id: "agent-review-name-skills" });
   expect(fileName("/workspace/.codex/hooks.json")).toEqual({ id: "agent-review-name-other" });
 });
+
+test("a too-long file's marker says its size in MB, one decimal", async () => {
+  const { format } = await import("../shared/i18n");
+  expect(format("fr", "agent-review-too-long-size", { mb: 300000 / 1048576 }).replace(/[⁨⁩]/g, "")).toBe("Fichier trop long pour être affiché (0,3 Mo)");
+  expect(format("en", "agent-review-too-long-size", { mb: 9000000000 / 1048576 }).replace(/[⁨⁩]/g, "")).toMatch(/^File too long to show \(8,583\.1 MB\)$/);
+});

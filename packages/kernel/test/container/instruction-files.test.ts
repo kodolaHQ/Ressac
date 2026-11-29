@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, truncateSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, truncateSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { FILE_MAX, TOTAL_MAX, TREE_FILES_MAX, readInstructionFiles, writeInstructionFiles } from "../../src/container/instruction-files.js";
+import { FILE_MAX, TOTAL_MAX, TREE_FILES_MAX, listClaudeSessions, readInstructionFiles, writeInstructionFiles } from "../../src/container/instruction-files.js";
 
 // realpath: macOS's tmpdir sits under /var, a link, which the walk refuses.
 const root = () => realpathSync(mkdtempSync(join(tmpdir(), "ressac-instr-")));
@@ -52,26 +52,51 @@ test("a linked parent folder is refused, never walked", () => {
   expect(readFileSync(join(other, "s/SKILL.md"), "utf8")).toBe("outside");
 });
 
-test("a file over FILE_MAX is read as a too-long marker", () => {
+test("a file over FILE_MAX is a too-long marker with its size and the hash of the whole file", () => {
   const r = root();
   const big = Buffer.alloc(FILE_MAX + 1, "a");
   writeFileSync(join(r, "big.md"), big);
   expect(readInstructionFiles({ files: [join(r, "big.md")], trees: [] })).toEqual({
-    [join(r, "big.md")]: `\u0000too-long:${createHash("sha256").update(big).update(String(big.length)).digest("hex")}`,
+    [join(r, "big.md")]: `\u0000too-long:${big.length}:${createHash("sha256").update(big).digest("hex")}`,
   });
 });
 
-test("a huge sparse file is hashed over its first MiB and its size, never read whole", () => {
+test("a change past the first MiB of a too-long file changes its marker", () => {
+  const r = root();
+  const file = join(r, "big.md");
+  const bytes = Buffer.alloc(3 * 1024 * 1024, "a");
+  writeFileSync(file, bytes);
+  const before = readInstructionFiles({ files: [file], trees: [] })[file];
+  bytes[bytes.length - 1] = 0x62;
+  writeFileSync(file, bytes);
+  const after = readInstructionFiles({ files: [file], trees: [] })[file];
+  expect(after).toMatch(/^\u0000too-long:3145728:[0-9a-f]{64}$/);
+  expect(after).not.toBe(before);
+});
+
+test("a huge sparse file is never read: its size, ctime and inode stand for it", () => {
   const r = root();
   const huge = join(r, "huge.md");
   writeFileSync(huge, "head");
   const size = 64 * 1024 * 1024 * 1024;
   truncateSync(huge, size);
-  const head = Buffer.alloc(1024 * 1024);
-  head.write("head");
-  const started = Date.now();
-  expect(readInstructionFiles({ files: [huge], trees: [] })).toEqual({ [huge]: `\u0000too-long:${createHash("sha256").update(head).update(String(size)).digest("hex")}` });
-  expect(Date.now() - started).toBeLessThan(5000);
+  const st = lstatSync(huge);
+  // A read of 64 GiB would take minutes: the marker comes from the stat alone.
+  expect(readInstructionFiles({ files: [huge], trees: [] })).toEqual({ [huge]: `\u0000too-long:${size}:${st.ctimeMs}:${st.ino}` });
+});
+
+test("revert removes a folder planted at a watched file path, never following a link inside", () => {
+  const r = root();
+  const outside = join(r, "outside");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "keep"), "keep");
+  const agents = join(r, "AGENTS.md");
+  mkdirSync(join(agents, "deep"), { recursive: true });
+  writeFileSync(join(agents, "deep/x"), "x");
+  symlinkSync(outside, join(agents, "link"));
+  expect(writeInstructionFiles({ [agents]: "accepted" })).toBe("done");
+  expect(readFileSync(agents, "utf8")).toBe("accepted");
+  expect(readFileSync(join(outside, "keep"), "utf8")).toBe("keep");
 });
 
 test("folders count toward the tree limit", () => {
@@ -156,4 +181,19 @@ test("a file that is not UTF-8 text is read as a binary marker", () => {
     [join(r, "a.png")]: `\u0000binary:${sha(png)}`,
     [join(r, "nul.md")]: `\u0000binary:${sha("a\u0000b")}`,
   });
+});
+
+test("listClaudeSessions lists uuid session folders, newest first, capped; never a file or another name", () => {
+  // The child hardcodes the container's path: run on a copy of the function with the root swapped.
+  const r = root();
+  const fn = new Function("return " + listClaudeSessions.toString().replace('"/home/node/.claude/projects"', JSON.stringify(r)))() as typeof listClaudeSessions;
+  const a = "11111111-1111-4111-8111-111111111111";
+  const b = "22222222-2222-4222-8222-222222222222";
+  mkdirSync(join(r, "-workspace", a), { recursive: true });
+  mkdirSync(join(r, "-other", b), { recursive: true });
+  mkdirSync(join(r, "-workspace", "memory"));
+  writeFileSync(join(r, "-workspace", "33333333-3333-4333-8333-333333333333"), "a file");
+  utimesSync(join(r, "-workspace", a), 1, 1);
+  expect(fn({}, 10)).toEqual({ ids: [b, a] });
+  expect(fn({}, 1)).toEqual({ ids: [b] });
 });

@@ -11,7 +11,8 @@ export const LIMITS: InstructionLimits = { file: FILE_MAX, total: TOTAL_MAX, tre
 /**
  * Child side: the `files` and every file under the `trees` (absolute paths), each path walked from `/` with lstat. A link
  * anywhere is recorded as `"\u0000link:" + target` at its own path and nothing under it is read; an absent file has no
- * key; a file over `limits.file` is `"\u0000too-long:" + sha256(first MiB + size)`, one not UTF-8 text (or with a NUL) `"\u0000binary:" + sha256`; a fifo, socket… is `"\u0000other"`;
+ * key; a file over `limits.file` is `"\u0000too-long:" + size + ":" + sha256` of the whole file (past HASH_MAX bytes hashed in
+ * this read, `size:ctimeMs:ino` instead), one not UTF-8 text (or with a NUL) `"\u0000binary:" + sha256`; a fifo, socket… is `"\u0000other"`;
  * an entry fs refuses (EACCES…) is `"\u0000unreadable:" + size:ctimeMs` (bare when even lstat fails). A tree past
  * `limits.tree` entries (folders count) or reads past `limits.total` bytes is `"\u0000too-many:" + sha256` of its
  * listing at its root: agent-shaped content never makes the read fail, and any change in the tree changes the marker.
@@ -22,6 +23,9 @@ export function readInstructionFiles(input: { files: string[]; trees: string[] }
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   const out: Snapshot = {};
   let total = 0;
+  let hashed = 0;
+  // Bytes one read hashes at most, over all its files: a sparse 64 GiB file must not stall the session start.
+  const HASH_MAX = 256 * 1024 * 1024;
   let treeEntries = 0;
   const tooMany = new Error("too many");
   // A marker stands for the whole entry: nothing read beneath it is kept.
@@ -63,19 +67,28 @@ export function readInstructionFiles(input: { files: string[]; trees: string[] }
     try {
       const stat = fs.fstatSync(fd);
       if (!stat.isFile()) return "\u0000other";
-      // At most 1 MiB read: a huge or sparse file must not stall the read; past the limit, its head and size identify it.
-      const head = 1024 * 1024;
+      // Past the hash budget (a huge or sparse file), size, ctime and inode stand for it: the read never stalls, and any
+      // write changes the ctime (`node` cannot set it back).
+      const budget = HASH_MAX - hashed;
+      const unread = (size: number) => `\u0000too-long:${size}:${stat.ctimeMs}:${stat.ino}`;
+      if (stat.size > budget) return unread(stat.size);
+      // The whole file goes through the hash, so a change anywhere in a kept too-long file is seen; only its text is kept.
+      const hash = createHash("sha256");
       const chunks: Buffer[] = [];
       let size = 0;
       const buffer = Buffer.alloc(64 * 1024);
-      for (let n; size < head && (n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, head - size), null)) > 0; size += n) chunks.push(Buffer.from(buffer.subarray(0, n)));
-      const bytes = Buffer.concat(chunks);
-      // shortcut: same first MiB and size give the same marker, so an edit past the head goes unseen; accepting a too-long file already accepts content nobody read. Upgrade if too-long files become reviewable.
-      if (size > limits.file || stat.size > limits.file) return `\u0000too-long:${createHash("sha256").update(bytes).update(String(Math.max(size, stat.size))).digest("hex")}`;
+      for (let n; size <= budget && (n = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0; size += n) {
+        hash.update(buffer.subarray(0, n));
+        if (size <= limits.file) chunks.push(Buffer.from(buffer.subarray(0, n)));
+      }
+      hashed += size;
+      if (size > budget) return unread(size);
+      if (size > limits.file) return `\u0000too-long:${size}:${hash.digest("hex")}`;
       if ((total += size) > limits.total) throw tooMany;
+      const bytes = Buffer.concat(chunks);
       const text = bytes.toString("utf8");
       // Not text: never restored, so a revert cannot write a lossy decoding back.
-      if (bytes.includes(0) || !Buffer.from(text, "utf8").equals(bytes)) return `\u0000binary:${createHash("sha256").update(bytes).digest("hex")}`;
+      if (bytes.includes(0) || !Buffer.from(text, "utf8").equals(bytes)) return `\u0000binary:${hash.digest("hex")}`;
       return text;
     } finally {
       fs.closeSync(fd);
@@ -181,6 +194,8 @@ export function writeInstructionFiles(entries: Record<string, string | null>): "
         fs.closeSync(fd);
       }
       try {
+        // A folder the agent planted at a file's path is not the user's: it goes, whole (rm never follows a link inside).
+        if (fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) fs.rmSync(target, { recursive: true, force: true });
         fs.renameSync(temp, target);
       } catch (e) {
         fs.rmSync(temp, { force: true });
@@ -191,4 +206,28 @@ export function writeInstructionFiles(entries: Record<string, string | null>): "
     }
   }
   return failed ? "failed" : "done";
+}
+
+/**
+ * Child side: the ids of Claude's saved sessions that hold a folder (`~/.claude/projects/<project>/<uuid>/`, where its
+ * oversized tool results go), newest first, at most `max`. Names that are not a uuid are skipped: they never reach a rule.
+ */
+export function listClaudeSessions(_input: unknown, max: number): { ids: string[] } {
+  const fs = process.getBuiltinModule("node:fs");
+  const root = "/home/node/.claude/projects";
+  const found = new Map<string, number>();
+  const list = (dir: string) => {
+    try {
+      return fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  for (const project of list(root))
+    for (const name of list(`${root}/${project}`)) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(name)) continue;
+      const l = fs.lstatSync(`${root}/${project}/${name}`, { throwIfNoEntry: false });
+      if (l?.isDirectory()) found.set(name, Math.max(found.get(name) ?? 0, l.mtimeMs));
+    }
+  return { ids: [...found].sort((a, b) => b[1] - a[1]).slice(0, max).map(([id]) => id) };
 }

@@ -7,6 +7,7 @@ import { CONTAINER_PATH, sessionConfigPath, pathInContainer, spacePaths, type Sp
 import { DEFAULT_TEMPLATES, initSpace } from "./workspace/initialize.js";
 import { BrowsingNotes } from "./search/notes.js";
 import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, type InstructionChange } from "./workspace/instructions.js";
+import { CODEX_DISABLED_FEATURES } from "./ai/agent-writer.js";
 import { readHome, readOneWidget } from "./home/read.js";
 import type { HomeState, WidgetState, WidgetRead } from "./home/schemas.js";
 import { writeWidgetState, readData, readWidgetState, deleteData, changeWidgetState, dropShowData, showsData, sourcesKey } from "./home/data.js";
@@ -58,6 +59,27 @@ export class WorkshopError extends Error {
     this.name = "WorkshopError";
   }
 }
+
+/**
+ * The pinned CLI versions (apps/firefox/shared/downloads.ts) on which the Navigateur tool lists below were last measured:
+ * the tools sent to the model, and the others called through a fake model (bench/security). A pin bump fails
+ * apps/firefox/test/agent-pins.test.ts until they are measured again on the new version and this is updated.
+ */
+export const TOOLS_MEASURED_ON = { claude: "2.1.325", codex: "0.169.0" } as const;
+
+/** Claude's Navigateur deny rules (see openAgentSession), before the other conversations' session folders. */
+const CLAUDE_DENY = [
+  "Read(//home/node/.claude/.credentials.json)", "Read(//home/node/.codex/auth.json)", "Edit(//home/node/.claude/.credentials.json)", "Edit(//home/node/.codex/auth.json)",
+  "Read(//home/node/.codex/**)", "Edit(//home/node/.codex/**)", "Read(//workspace/.ressac/browsing-notes.md)",
+  "Read(//home/node/.claude/**/*.jsonl)", "Read(//home/node/.claude/paste-cache/**)", "Read(//home/node/.claude/file-history/**)", "Read(//home/node/.claude/sessions/**)",
+  "Read(//home/node/.claude/projects/*/memory/**)", "Read(//home/node/.claude/shell-snapshots/**)", "Read(//home/node/.claude/todos/**)", "Read(//home/node/.claude/plans/**)",
+  "Read(//home/node/.claude/backups/**)", "Read(//home/node/.claude.json)", "Edit(//home/node/.claude/**)", "Edit(//home/node/.claude.json)",
+];
+/** Other sessions' folders denied at most, newest first: about 70 bytes each in one argv string. */
+const CLAUDE_SESSIONS_MAX = 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Codex's Navigateur disables after `--disable apps --disable plugins`: the writer's inert set but what Navigateur uses. */
+const CODEX_BROWSER_DISABLED = CODEX_DISABLED_FEATURES.filter((f) => !["apps", "plugins", "view_image", "sleep_tool"].includes(f));
 
 /** A single path segment, no climbing up: a file or project folder name. */
 const safeSegment = (s: string): boolean => s !== "" && s !== "." && s !== ".." && basename(s) === s && !s.includes("\\");
@@ -934,6 +956,9 @@ export async function createKernel(o: {
         const browser = mode === "browser";
         // Navigateur: the CLI starts only on instruction files the user accepted (a card per change, at most three rounds).
         const kind = browser && (program === "claude" || program === "codex") ? program : null;
+        // Claude's saved sessions (see claudeDeny below), listed alongside the review: no added wait before the start.
+        const sessionsListed = kind === "claude" ? workshop.claudeSessions(CLAUDE_SESSIONS_MAX) : undefined;
+        sessionsListed?.catch(() => {}); // awaited below, unless the review throws first
         for (let round = 0; kind; round++) {
           const { snapshot, changes } = await instructions.pending(kind);
           if (changes.length === 0) break;
@@ -999,17 +1024,26 @@ export async function createKernel(o: {
         // backups, live session keys, auto-memory, shell snapshots, todos, plans, config backups and ~/.claude.json. No Edit anywhere in
         // ~/.claude (a planted transcript line would load on an Atelier resume); Claude Code writes its own files outside the tools.
         // Read rules also cover Grep and Glob, Edit rules Write (measured on 2.1.332, which warns on Grep(…)/Write(…)).
-        // shortcut: other conversations' tool-results/ stay readable (deny always beats allow, so no "all but this session"); per-session homes if it matters.
+        // Other conversations' session folders (their saved tool results) are denied one by one, listed at this launch: a deny
+        // rule cannot spare one session, so the current one is left out of the list (a new conversation has no folder yet).
+        // A resume without an id (`--continue`, only a dev CLI: Ressac always names Claude's conversation) cannot tell its own.
+        // shortcut: the newest CLAUDE_SESSIONS_MAX only (one argv string stays under Linux's 128 KiB); a settings file if that is ever short.
+        const otherSessions =
+          sessionsListed && (byId || !resumeMode) ? (await sessionsListed.catch(instructionsIo)).filter((s) => UUID.test(s) && s !== conversation) : [];
+        const claudeDeny = [...CLAUDE_DENY, ...otherSessions.map((s) => `Read(//home/node/.claude/projects/*/${s}/**)`)];
         const claudeNoShell =
           browser && program === "claude"
-            ? ["--tools", "Read,Glob,Grep,Write,Edit,AskUserQuestion", "--disallowedTools", "Bash,mcp__ressac__launch_app", "--strict-mcp-config", "--setting-sources", "", "--settings", '{"skipDangerousModePermissionPrompt":true,"permissions":{"deny":["Read(//home/node/.claude/.credentials.json)","Read(//home/node/.codex/auth.json)","Edit(//home/node/.claude/.credentials.json)","Edit(//home/node/.codex/auth.json)","Read(//home/node/.codex/**)","Edit(//home/node/.codex/**)","Read(//workspace/.ressac/browsing-notes.md)","Read(//home/node/.claude/**/*.jsonl)","Read(//home/node/.claude/paste-cache/**)","Read(//home/node/.claude/file-history/**)","Read(//home/node/.claude/sessions/**)","Read(//home/node/.claude/projects/*/memory/**)","Read(//home/node/.claude/shell-snapshots/**)","Read(//home/node/.claude/todos/**)","Read(//home/node/.claude/plans/**)","Read(//home/node/.claude/backups/**)","Read(//home/node/.claude.json)","Edit(//home/node/.claude/**)","Edit(//home/node/.claude.json)"]}}', "--append-system-prompt-file", ACCEPTED_AGENTS_IN_CONTAINER]
+            ? ["--tools", "Read,Glob,Grep,Write,Edit,AskUserQuestion", "--disallowedTools", "Bash,mcp__ressac__launch_app", "--strict-mcp-config", "--setting-sources", "", "--settings", JSON.stringify({ skipDangerousModePermissionPrompt: true, permissions: { deny: claudeDeny } }), "--append-system-prompt-file", ACCEPTED_AGENTS_IN_CONTAINER]
             : [];
         // Claude's auto-memory (~/.claude/projects/*/memory) loads as instructions the gate never sees and the agent can write.
         if (browser && program === "claude") env = { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
         // Every Codex session, both modes: no ChatGPT apps (the codex_apps MCP, OpenAI's server-side search among them) and no
         // plugins (they bring their own MCP servers and hosted connectors). Browsing goes through Ressac only.
         const codexNoApps = program === "codex" ? ["--disable", "apps", "--disable", "plugins"] : [];
-        const codexNoShell = browser && program === "codex" ? ["--disable", "shell_tool", "-c", 'mcp_servers.ressac.disabled_tools=["launch_app"]', "-c", "notify=[]", "-c", 'model_provider="openai"'] : [];
+        // Navigateur: the writer's inert set too (a denylist still: a tool a later release adds is on until the pin bump re-measures,
+        // TOOLS_MEASURED_ON), but `view_image` (a design-mode remark's capture) and `sleep` (waits, runs nothing). The code-mode
+        // host stays: with a ChatGPT account every tool, Ressac's included, goes through `exec`.
+        const codexNoShell = browser && program === "codex" ? [...CODEX_BROWSER_DISABLED.flatMap((f) => ["--disable", f]), "-c", 'mcp_servers.ressac.disabled_tools=["launch_app"]', "-c", "notify=[]", "-c", 'model_provider="openai"'] : [];
         // Pipe, Claude: the SDK's `canUseTool` stands in for `--dangerously-skip-permissions` (the `--settings` deny rules still win first).
         const profileArgs = pipe && program === "claude" ? built.slice(1).filter((a) => a !== "--dangerously-skip-permissions") : built.slice(1);
         const command = [built[0]!, ...language, ...conversationArgs, ...claudeNoShell, ...profileArgs, ...codexNoApps, ...codexNoShell, ...(extra?.args ?? [])];

@@ -3,9 +3,9 @@ import { SessionAgent } from "../src/pty/session.js";
 import { Workshop } from "../src/container/workshop.js";
 import type { Runner } from "../src/container/runner.js";
 import { spacePaths } from "../src/paths.js";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createKernel, WorkshopError, type Kernel } from "../src/kernel.js";
 import type { LocalAi } from "../src/ai/local-ai.js";
 import { WidgetsScheduler } from "../src/widgets/scheduler.js";
@@ -533,6 +533,11 @@ test("kernel: rejouer goes through the scheduler queue; surDirect follows the qu
 /** The instruction script run on the host: /workspace is the space folder, /home/node a sibling folder (trees are not walked). */
 async function instructionScript(root: string, args: string[], input: string) {
   const host = (p: string) => (p.startsWith("/workspace/") ? join(root, p.slice("/workspace/".length)) : join(`${root}-home`, p.slice("/home/node/".length)));
+  if (args.some((a) => a.includes("listClaudeSessions"))) {
+    const projects = join(`${root}-home`, ".claude/projects");
+    const ids = existsSync(projects) ? (await readdir(projects)).flatMap((p) => readdirSync(join(projects, p))) : [];
+    return JSON.stringify({ ids });
+  }
   if (args.some((a) => a.includes("readInstructionFiles"))) {
     const { files } = (JSON.parse(input) as { input: { files: string[] } }).input;
     const out: Record<string, string> = {};
@@ -1047,15 +1052,41 @@ describe("openAgentSession with a profile", () => {
       expect(claudeArgs.at(-2)).toBe("--mcp-config");
       expect(workshop).not.toMatch(/--tools|Bash|launch_app|strict-mcp-config|setting-sources|AGENTS/);
       expect(none).toContain("--tools Read,Glob,Grep,Write,Edit,AskUserQuestion --disallowedTools Bash,mcp__ressac__launch_app");
-      expect(codex).toContain(`--disable shell_tool -c mcp_servers.ressac.disabled_tools=["launch_app"] -c notify=[] -c model_provider="openai" -m x`);
+      // The writer's inert set too, but view_image (a remark's capture) and sleep (runs nothing); the code-mode host stays.
+      const inert = "shell_tool unified_exec browser_use browser_use_external in_app_browser image_generation tool_suggest skill_search".split(" ");
+      expect(codex).toContain(`${inert.map((f) => `--disable ${f}`).join(" ")} -c mcp_servers.ressac.disabled_tools=["launch_app"] -c notify=[] -c model_provider="openai" -m x`);
+      expect(codex).not.toMatch(/view_image|sleep_tool|code_mode/);
       // Codex's interactive TUI (0.169) refuses --ignore-user-config: only `codex exec` takes it.
       expect(codex).not.toContain("--ignore-user-config");
-      expect(codexWorkshop).not.toMatch(/shell_tool|launch_app|notify|model_provider/);
+      expect(codexWorkshop).not.toMatch(/shell_tool|unified_exec|browser_use|launch_app|notify|model_provider/);
       // ChatGPT apps and plugins are off in both modes.
       expect(codex).toContain("--disable apps --disable plugins --disable shell_tool");
       expect(codexWorkshop).toContain("--disable apps --disable plugins");
       for (const s of opened) await s.stop();
     });
+  });
+
+  test("Navigateur Claude: every other conversation's session folder is denied, never its own; Atelier gets no rule", async () => {
+    const n = await createReady();
+    const start = vi.spyOn(SessionAgent, "start");
+    try {
+      const own = "11111111-1111-4111-8111-111111111111";
+      const other = "22222222-2222-4222-8222-222222222222";
+      const projects = join(`${dirname(n.paths.root)}/${basename(n.paths.root)}-home`, ".claude/projects");
+      for (const d of [`-workspace/${own}/tool-results`, `-workspace/${other}/tool-results`, "-workspace/memory", "-workspace/not-a-uuid"]) await mkdir(join(projects, d), { recursive: true });
+      const deny = (i: number) => JSON.parse(start.mock.calls[i]![0][start.mock.calls[i]![0].indexOf("--settings") + 1]!).permissions.deny as string[];
+      const a = await n.openAgentSession({ cols: 80, rows: 24, window: "f1", profile: "claude", conversation: own });
+      expect(deny(0)).toContain(`Read(//home/node/.claude/projects/*/${other}/**)`);
+      expect(deny(0).filter((r) => r.includes(own) || r.includes("not-a-uuid"))).toEqual([]);
+      // A new conversation: no folder of its own yet, every listed one is another's.
+      const b = await n.openAgentSession({ cols: 80, rows: 24, window: "f2", profile: "claude" });
+      expect(deny(1).filter((r) => r.startsWith("Read(//home/node/.claude/projects/*/") && !r.includes("memory")).sort()).toEqual([`Read(//home/node/.claude/projects/*/${other}/**)`, `Read(//home/node/.claude/projects/*/${own}/**)`].sort());
+      const c = await n.openAgentSession({ cols: 80, rows: 24, window: "f3", profile: "claude", mode: "workshop" });
+      expect(start.mock.calls[2]![0]).not.toContain("--settings");
+      for (const s of [a, b, c]) await s.stop();
+    } finally {
+      start.mockRestore();
+    }
   });
 
   test("reply language: claude and codex get it at session open, an open session keeps its own, a custom command is untouched", async () => {
