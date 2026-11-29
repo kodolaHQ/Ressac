@@ -229,8 +229,8 @@ function grantContext(
 }
 
 /** The staged code must be the one the reads (no account) or the grant (account) were given for. */
-function widgetCodeCheck(widgetsFolder: string, id: string, d: DeclarationWidget, locale: string): ReturnType<typeof codeCheck> {
-  if (!d.sources.account.length) return codeCheck(widgetsFolder, id, d, locale);
+function widgetCodeCheck(widgetsFolder: string, id: string, d: DeclarationWidget, locale: string, source: string): ReturnType<typeof codeCheck> {
+  if (!d.sources.account.length) return codeCheck(widgetsFolder, id, d, locale, source);
   return { checkStaged: async (staged) => ((await readGrants(widgetsFolder))[id]?.code === (await codeHash(staged)) ? null : say(locale, "kernel-err-code-changed")) };
 }
 
@@ -418,7 +418,7 @@ export async function runHarvest(o: HarvestOptions): Promise<HarvestResult> {
       previous: dataBefore,
       memory: await readMemory(dataFolder),
       ...grantContext(widgetsFolder, id, declaration, loc(o)),
-      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o)),
+      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o), widget.folder),
       ...(o.lockedCode ? { lockedCode: o.lockedCode } : {}),
       ...(o.signal ? { signal: o.signal } : {}),
       unrestricted: await readsUnrestricted(widgetsFolder, id, declaration),
@@ -555,7 +555,7 @@ export async function runAttempt(o: HarvestOptions & { origin: string; start: st
       // A try neither receives nor keeps any memory.
       memory: {},
       ...grantContext(widgetsFolder, id, declaration, loc(o)),
-      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o)),
+      ...widgetCodeCheck(widgetsFolder, id, declaration, loc(o), widget.folder),
       ...(o.lockedCode ? { lockedCode: o.lockedCode } : {}),
       ...(o.signal ? { signal: o.signal } : {}),
       unrestricted: await readsUnrestricted(widgetsFolder, id, declaration),

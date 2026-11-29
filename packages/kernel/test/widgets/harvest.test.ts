@@ -14,7 +14,7 @@ import { writeData, writeWidgetState, readWidgetState, deleteData } from "../../
 import { LocalAi } from "../../src/ai/local-ai.js";
 import { FakeBridge } from "../../src/mcp/fake-bridge.js";
 import { giveGrant, readGrants, removeGrant } from "../../src/widgets/grants.js";
-import { approveReads, codeHash, readReads } from "../../src/widgets/reads.js";
+import { approveReads, codeHash, readReads, sameCode } from "../../src/widgets/reads.js";
 import { initSpace } from "../../src/workspace/initialize.js";
 import { kernelError, runAttempt, runHarvest, WORKSHOP_STOPPED_ERROR, INTERRUPTED_ERROR, type ProcessLauncher } from "../../src/widgets/harvest.js";
 import { PROFILE_DENIED } from "../../src/workflows/run.js";
@@ -246,6 +246,37 @@ describe("runHarvest", () => {
     expect((await runHarvest(optionsOf(ctx))).state.status).toBe("grant-required");
     ctx.widget.declaration.sources.public = ["b.example"];
     expect((await runHarvest(optionsOf(ctx))).state.status).toBe("ok");
+  });
+
+  it("an approval stored by 0.1.30 (its hash had display.html) still runs, moved to the new hash; a changed harvest still asks", async () => {
+    const ctx = await prepare("pub", `export default async () => [1];`, { account: [], public: ["a.example"] }, undefined, { unapproved: true });
+    await writeFile(join(ctx.widget.folder, "display.html"), "<p>vue</p>");
+    const legacy = await codeHash(ctx.widget.folder, ctx.widget.folder);
+    expect(legacy).not.toBe(await codeHash(ctx.widget.folder));
+    await approveReads(ctx.widgetsFolder, "pub", { public: ["a.example"], web: false, code: legacy });
+    expect((await runHarvest(optionsOf(ctx))).state.status).toBe("ok");
+    expect((await readReads(ctx.widgetsFolder)).pub?.code).toBe(await codeHash(ctx.widget.folder));
+    // Stored with the old hash, but the harvest was rewritten since: « Le code a changé ».
+    await approveReads(ctx.widgetsFolder, "pub", { public: ["a.example"], web: false, code: legacy });
+    await writeFile(join(ctx.widget.folder, "harvest.mjs"), `export default async () => [2];`);
+    expect((await runHarvest(optionsOf(ctx))).state).toMatchObject({ status: "grant-required", codeChanged: true });
+    expect((await readReads(ctx.widgetsFolder)).pub?.code).toBe(legacy);
+  });
+
+  it("sameCode: a lock stamp from 0.1.30 (display.html hashed) is the same code; a changed file, or no stamp, is not", async () => {
+    const folder = await tempFolder();
+    await writeFile(join(folder, "harvest.mjs"), "export default () => 1;");
+    await writeFile(join(folder, "display.html"), "<p>vue</p>");
+    const legacy = await codeHash(folder, folder);
+    expect(await sameCode(legacy, folder, folder)).toBe(true);
+    expect(await sameCode(legacy, folder)).toBe(false);
+    expect(await sameCode(await codeHash(folder), folder)).toBe(true);
+    // A restyle after the stamp: the new hash leaves display.html out, the same code still.
+    await writeFile(join(folder, "display.html"), "<p>restylé</p>");
+    expect(await sameCode(await codeHash(folder), folder, folder)).toBe(true);
+    await writeFile(join(folder, "harvest.mjs"), "export default () => 2;");
+    expect(await sameCode(legacy, folder, folder)).toBe(false);
+    expect(await sameCode(undefined, folder, folder)).toBe(false);
   });
 
   it("a successful harvest writes data.json and the ok state in widgetsFolder", async () => {
