@@ -165,6 +165,8 @@ describe("Votre journée, with seven widgets", () => {
     const frame = '[data-testid="journee-detail"] browser';
     await expect.poll(() => inFrame<string>(m, frame, `document.getElementById("day")?.textContent ?? ""`).catch(() => "")).toBe("2026-11-28");
     expect(await inFrame<string>(m, frame, `document.getElementById("data").textContent`)).toContain("France – Japon");
+    // The frame takes the tile's room: the tile has no height of its own since it grows with its content.
+    expect(await inUi<number>(m, `return doc.querySelector(arguments[0]).getBoundingClientRect().height;`, [frame])).toBeGreaterThan(200);
     await click(m, '[data-testid="journee-back"]');
     await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE]);
   });

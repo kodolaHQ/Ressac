@@ -262,12 +262,13 @@
 
 <style>
   /* Never scrolls: the home gives it its content's height (Home.svelte, fillTile) and scrolls itself. */
-  .tile { container-type: inline-size; flex: 1 0 auto; padding: 4px 20px 20px; }
+  .tile { container-type: inline-size; flex: 1 0 auto; display: flex; flex-direction: column; padding: 4px 20px 20px; }
   .tone-bon { color: var(--running); }
   .tone-mauvais { color: var(--in-error); }
   .hint { margin: 24px 0; text-align: center; color: var(--home-text-muted); }
   /* Views stacked in one cell: the leaving one fades over the arriving one. */
-  .stage { display: grid; min-height: 0; height: 100%; }
+  /* Fills the tile (its height comes from the home): the detail's frame takes that room. */
+  .stage { display: grid; flex: 1; min-height: 0; }
   .layer { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
   .rise { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .slide { animation: journee-slide var(--spring-d) var(--spring) backwards; }
