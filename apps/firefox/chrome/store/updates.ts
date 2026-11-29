@@ -73,13 +73,27 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
       );
     else decide(phase, version, progress, null);
   };
+  // A downloaded update that decide() has not passed yet. Firefox applies a pending update at the next launch, before
+  // this code runs, so one still unjudged at quit is dropped then (it downloads again at the next check).
+  let unjudged = false;
+  Services.obs.addObserver(() => (unjudged = true), "update-downloaded");
+  Services.obs.addObserver(() => {
+    if (!unjudged) return;
+    // The ready update goes synchronously, before profile-before-change; the blocker waits for a download's cancel.
+    const done = um.cleanupActiveUpdates().catch((e: unknown) => console.error("[update] unchecked update not dropped:", e));
+    const { AsyncShutdown } = ChromeUtils.importESModule("resource://gre/modules/AsyncShutdown.sys.mjs");
+    AsyncShutdown.profileBeforeChange.addBlocker("Ressac: drop an unchecked update", () => done);
+  }, "quit-application");
   const decide = (phase: UpdatePhase, version: string | null, progress: number | null, staged: string | null): void => {
     if (dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b))) {
       // shortcut: Firefox's timer offers it again every app.update.interval and it is dropped again; fine for test builds.
       dispatch({ type: "setUpdate", update: { phase: "idle", version: null, progress: null } });
       updater.stop();
       discard();
-    } else dispatch({ type: "setUpdate", update: { phase, version, progress } });
+    } else {
+      if (phase === "ready") unjudged = false;
+      dispatch({ type: "setUpdate", update: { phase, version, progress } });
+    }
   };
   updater.addListener((status: number, progress?: number, progressMax?: number) => {
     const phase = updatePhase(AppUpdater.STATUS.debugStringFor(status) ?? "");
