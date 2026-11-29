@@ -57,6 +57,9 @@
     onkeydown={(e) => e.key === "Escape" && (e.preventDefault(), answer(null))}
   >
     <p data-testid="mask-paste-text">{b.names ? t("agent-mask-paste-names", { names: b.names.slice(0, 10).join(", ") }) : t("agent-mask-paste-unchecked")}</p>
+    {#if b.early}
+      <p data-testid="mask-paste-early">{t("agent-mask-paste-early")}</p>
+    {/if}
     <div class="actions">
       {#if b.masked !== null}
         <button bind:this={preferred} data-testid="mask-paste-masked" onclick={() => answer(true)}>{t("agent-mask-paste-masked")}</button>

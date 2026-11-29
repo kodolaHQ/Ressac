@@ -20,7 +20,7 @@ export const agent = $state<{ state: AgentPanelState; busy: boolean }>({ state: 
  */
 export type Bubble =
   | { kind: "reveal"; host: HTMLElement; value: string | null }
-  | { kind: "paste"; host: HTMLElement; names: string[] | null; masked: string | null; original: string };
+  | { kind: "paste"; host: HTMLElement; names: string[] | null; masked: string | null; original: string; early: boolean };
 export const bubble = $state<{ current: Bubble | null }>({ current: null });
 /** Each click supersedes the previous one still waiting on the host; a dismissal drops it too. */
 let asked = 0;
@@ -62,7 +62,7 @@ async function holdPaste(original: string): Promise<void> {
   asked++;
   if (r && !r.names.length) return paste(original);
   // The host could not check it (r null): nothing goes until « Coller en clair ».
-  bubble.current = { kind: "paste", host, names: r?.names ?? null, masked: r?.text ?? null, original };
+  bubble.current = { kind: "paste", host, names: r?.names ?? null, masked: r?.text ?? null, original, early: r?.early ?? false };
 }
 
 /** The bubble's answer: the masked text or the original goes to the agent as a paste. */

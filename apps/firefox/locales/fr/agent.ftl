@@ -286,6 +286,7 @@ agent-mask-passport-no-space = Sans espace
 agent-mask-typed-reminder = Ce que vous tapez ici, l'agent le voit
 agent-mask-paste-names = Ce collage contient { $names }.
 agent-mask-paste-unchecked = Ressac n'a pas pu vérifier ce collage : rien n'est envoyé tant que vous ne choisissez pas.
+agent-mask-paste-early = La session de l'agent n'est pas encore ouverte : masqué maintenant, il ne pourra pas se servir de ces valeurs.
 agent-mask-paste-masked = Coller masqué
 agent-mask-paste-clear = Coller en clair
 agent-mask-paste-cancel = Annuler

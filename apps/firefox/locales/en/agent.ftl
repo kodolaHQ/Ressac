@@ -286,6 +286,7 @@ agent-mask-passport-no-space = No space
 agent-mask-typed-reminder = What you type here, the agent sees
 agent-mask-paste-names = This paste contains { $names }.
 agent-mask-paste-unchecked = Ressac could not check this paste: nothing is sent until you choose.
+agent-mask-paste-early = The agent's session has not opened yet: masked now, it cannot use these values.
 agent-mask-paste-masked = Paste masked
 agent-mask-paste-clear = Paste in clear
 agent-mask-paste-cancel = Cancel
