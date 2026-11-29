@@ -231,7 +231,7 @@ export class InstructionReview {
 
   /**
    * The accepted AGENTS.md and guides, for Claude: what it reads is what the user accepted, even if a session of another
-   * window rewrites the live files after the card. The copy's guide paths point at the accepted guides beside it.
+   * window rewrites the live files after the card. The copies' guide paths point at the accepted guides.
    */
   async acceptedAgents(): Promise<string> {
     const ref = await this.load();
@@ -246,8 +246,9 @@ export class InstructionReview {
       await writeFile(tmp, content);
       await rename(tmp, join(this.dir, rel));
     };
-    for (const rel of TEXTS.filter((t) => t !== "AGENTS.md")) await put(rel, text(rel));
-    await put("AGENTS.md", text("AGENTS.md").replace(GUIDE_PATH, (_, name: string) => `${ACCEPTED_IN_CONTAINER}/guides/${name}.md`));
+    // The guides name each other too: every copy points at the accepted ones.
+    const accepted = (rel: string) => text(rel).replace(GUIDE_PATH, (_, name: string) => `${ACCEPTED_IN_CONTAINER}/guides/${name}.md`);
+    for (const rel of TEXTS) await put(rel, accepted(rel));
     return join(this.dir, "AGENTS.md");
   }
 }

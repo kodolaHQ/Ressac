@@ -209,8 +209,8 @@ export function writeInstructionFiles(entries: Record<string, string | null>): "
 }
 
 /**
- * Child side: the ids of Claude's saved sessions that hold a folder (`~/.claude/projects/<project>/<uuid>/`, where its
- * oversized tool results go), newest first, at most `max`. Names that are not a uuid are skipped: they never reach a rule.
+ * Child side: the ids of Claude's saved sessions, from their folder (`~/.claude/projects/<project>/<uuid>/`, where its
+ * oversized tool results go) or their transcript (`<uuid>.jsonl`), newest first, at most `max`. Names that are not a uuid are skipped: they never reach a rule.
  */
 export function listClaudeSessions(_input: unknown, max: number): { ids: string[] } {
   const fs = process.getBuiltinModule("node:fs");
@@ -225,9 +225,11 @@ export function listClaudeSessions(_input: unknown, max: number): { ids: string[
   };
   for (const project of list(root))
     for (const name of list(`${root}/${project}`)) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(name)) continue;
+      // A live conversation may have only its transcript yet: its folder (tool results) can appear after this listing.
+      const id = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\.jsonl)?$/.exec(name);
+      if (!id) continue;
       const l = fs.lstatSync(`${root}/${project}/${name}`, { throwIfNoEntry: false });
-      if (l?.isDirectory()) found.set(name, Math.max(found.get(name) ?? 0, l.mtimeMs));
+      if (id[2] ? l?.isFile() : l?.isDirectory()) found.set(id[1]!, Math.max(found.get(id[1]!) ?? 0, l!.mtimeMs));
     }
   return { ids: [...found].sort((a, b) => b[1] - a[1]).slice(0, max).map(([id]) => id) };
 }

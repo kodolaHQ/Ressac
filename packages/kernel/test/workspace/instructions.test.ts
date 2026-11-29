@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
 import { DEFAULT_TEMPLATES } from "../../src/workspace/initialize.js";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { readInstructionFiles } from "../../src/container/instruction-files.js";
 import { CODEX_SYSTEM_SKILLS } from "../../src/workspace/codex-system-skills.js";
 import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, WATCHED, entrySha256, lineDiff, type InstructionIo, type Snapshot } from "../../src/workspace/instructions.js";
 import { tempFolder } from "../helpers/temp.js";
@@ -150,8 +152,12 @@ test("Claude gets the accepted guides, not the live ones: a guide rewritten afte
   disk.set("/workspace/guides/widgets.md", "planted");
   const agents = await readFile(await review.acceptedAgents(), "utf8");
   expect(agents).toBe("Read `/workspace/.ressac/instructions/guides/widgets.md`, see `/workspace/.ressac/instructions/guides/actions.md`, not `x/guides/site-apps.md`.\n");
-  expect(await readFile(join(paths.internal, "instructions", "guides", "widgets.md"), "utf8")).toBe(await template("en", "guides/widgets.md"));
-  expect(await readFile(join(paths.internal, "instructions", "guides", "site-apps.md"), "utf8")).toBe(await template("en", "guides/site-apps.md"));
+  expect(await readFile(join(paths.internal, "instructions", "guides", "widgets.md"), "utf8")).toBe(accepted(await template("en", "guides/widgets.md")));
+  expect(await readFile(join(paths.internal, "instructions", "guides", "site-apps.md"), "utf8")).toBe(accepted(await template("en", "guides/site-apps.md")));
+  // The guides name each other: the accepted actions.md sends Claude to the accepted widgets.md, never the live one.
+  const actions = await readFile(join(paths.internal, "instructions", "guides", "actions.md"), "utf8");
+  expect(actions).toContain("/workspace/.ressac/instructions/guides/widgets.md");
+  expect(actions).not.toMatch(/(?<!instructions\/)guides\/widgets\.md/);
 });
 
 test("acceptedAgents writes nothing for a marker: no unread text reaches Claude", async () => {
@@ -233,6 +239,16 @@ test("the pinned Codex's .system install passes silently, in any home, on first 
   for (const p of Object.keys(pinned())) disk.delete(p);
   await review.keep("codex", (await review.pending("codex")).snapshot);
   for (const [p, c] of Object.entries(pinned())) disk.set(p, c);
+  expect((await review.pending("codex")).changes).toEqual([]);
+});
+
+test("the real files of Codex 0.169.0's .system install, read by the real reader, match the manifest", async () => {
+  // test/fixtures: the source tag's files, proven to be the pinned binary's (scripts/codex-system-skills.mjs), plus the marker Codex writes.
+  const fixture = realpathSync(join(import.meta.dirname, "../fixtures/codex-system-skills-0.169.0"));
+  const read = readInstructionFiles({ files: [], trees: [fixture] });
+  const real = Object.fromEntries(Object.entries(read).map(([p, c]) => [`${SYSTEM}${p.slice(fixture.length)}`, c]));
+  expect(Object.keys(real)).toHaveLength(Object.keys(CODEX_SYSTEM_SKILLS.files).length + 1);
+  const { review } = await setup(real);
   expect((await review.pending("codex")).changes).toEqual([]);
 });
 

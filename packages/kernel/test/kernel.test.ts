@@ -535,8 +535,8 @@ async function instructionScript(root: string, args: string[], input: string) {
   const host = (p: string) => (p.startsWith("/workspace/") ? join(root, p.slice("/workspace/".length)) : join(`${root}-home`, p.slice("/home/node/".length)));
   if (args.some((a) => a.includes("listClaudeSessions"))) {
     const projects = join(`${root}-home`, ".claude/projects");
-    const ids = existsSync(projects) ? (await readdir(projects)).flatMap((p) => readdirSync(join(projects, p))) : [];
-    return JSON.stringify({ ids });
+    const ids = existsSync(projects) ? (await readdir(projects)).flatMap((p) => readdirSync(join(projects, p)).map((n) => n.replace(/\.jsonl$/, ""))) : [];
+    return JSON.stringify({ ids: ids.slice(0, (JSON.parse(input) as { extra: number }).extra) });
   }
   if (args.some((a) => a.includes("readInstructionFiles"))) {
     const { files } = (JSON.parse(input) as { input: { files: string[] } }).input;
@@ -1074,16 +1074,40 @@ describe("openAgentSession with a profile", () => {
       const other = "22222222-2222-4222-8222-222222222222";
       const projects = join(`${dirname(n.paths.root)}/${basename(n.paths.root)}-home`, ".claude/projects");
       for (const d of [`-workspace/${own}/tool-results`, `-workspace/${other}/tool-results`, "-workspace/memory", "-workspace/not-a-uuid"]) await mkdir(join(projects, d), { recursive: true });
+      // Another window's live conversation with only its transcript yet: denied too, before its folder exists.
+      const live = "33333333-3333-4333-8333-333333333333";
+      await writeFile(join(projects, "-workspace", `${live}.jsonl`), "{}");
       const deny = (i: number) => JSON.parse(start.mock.calls[i]![0][start.mock.calls[i]![0].indexOf("--settings") + 1]!).permissions.deny as string[];
       const a = await n.openAgentSession({ cols: 80, rows: 24, window: "f1", profile: "claude", conversation: own });
       expect(deny(0)).toContain(`Read(//home/node/.claude/projects/*/${other}/**)`);
+      expect(deny(0)).toContain(`Read(//home/node/.claude/projects/*/${live}/**)`);
       expect(deny(0).filter((r) => r.includes(own) || r.includes("not-a-uuid"))).toEqual([]);
       // A new conversation: no folder of its own yet, every listed one is another's.
       const b = await n.openAgentSession({ cols: 80, rows: 24, window: "f2", profile: "claude" });
-      expect(deny(1).filter((r) => r.startsWith("Read(//home/node/.claude/projects/*/") && !r.includes("memory")).sort()).toEqual([`Read(//home/node/.claude/projects/*/${other}/**)`, `Read(//home/node/.claude/projects/*/${own}/**)`].sort());
+      expect(deny(1).filter((r) => r.startsWith("Read(//home/node/.claude/projects/*/") && !r.includes("memory")).sort()).toEqual([`Read(//home/node/.claude/projects/*/${other}/**)`, `Read(//home/node/.claude/projects/*/${own}/**)`, `Read(//home/node/.claude/projects/*/${live}/**)`].sort());
       const c = await n.openAgentSession({ cols: 80, rows: 24, window: "f3", profile: "claude", mode: "workshop" });
       expect(start.mock.calls[2]![0]).not.toContain("--settings");
       for (const s of [a, b, c]) await s.stop();
+    } finally {
+      start.mockRestore();
+    }
+  });
+
+  test("Navigateur Claude with more saved conversations than the cap: the newest 1000 are denied, --settings stays under Linux's 128 KiB per argument", async () => {
+    const n = await createReady();
+    const start = vi.spyOn(SessionAgent, "start");
+    try {
+      const projects = join(`${dirname(n.paths.root)}/${basename(n.paths.root)}-home`, ".claude/projects/-workspace");
+      await mkdir(projects, { recursive: true });
+      const ids = Array.from({ length: 1100 }, (_, i) => `${i.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`);
+      for (const id of ids) await writeFile(join(projects, `${id}.jsonl`), "{}");
+      const s = await n.openAgentSession({ cols: 80, rows: 24, window: "f1", profile: "claude" });
+      const argv = start.mock.calls[0]![0];
+      const settings = argv[argv.indexOf("--settings") + 1]!;
+      expect((JSON.parse(settings).permissions.deny as string[]).filter((r) => /projects\/\*\/[0-9a-f]{8}-/.test(r))).toHaveLength(1000);
+      // MAX_ARG_STRLEN: the container's execve refuses one longer argument (E2BIG), whatever the engine's client passes.
+      expect(Buffer.byteLength(settings)).toBeLessThan(128 * 1024);
+      await s.stop();
     } finally {
       start.mockRestore();
     }

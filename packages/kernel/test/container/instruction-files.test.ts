@@ -194,6 +194,11 @@ test("listClaudeSessions lists uuid session folders, newest first, capped; never
   mkdirSync(join(r, "-workspace", "memory"));
   writeFileSync(join(r, "-workspace", "33333333-3333-4333-8333-333333333333"), "a file");
   utimesSync(join(r, "-workspace", a), 1, 1);
-  expect(fn({}, 10)).toEqual({ ids: [b, a] });
+  // A conversation with only its transcript yet: listed, its folder may appear later.
+  const c = "44444444-4444-4444-8444-444444444444";
+  writeFileSync(join(r, "-other", `${c}.jsonl`), "{}");
+  utimesSync(join(r, "-other", `${c}.jsonl`), 2, 2);
+  mkdirSync(join(r, "-other", "55555555-5555-4555-8555-555555555555.jsonl"));
+  expect(fn({}, 10)).toEqual({ ids: [b, c, a] });
   expect(fn({}, 1)).toEqual({ ids: [b] });
 });
