@@ -162,6 +162,19 @@ describe("fillTile", () => {
         expectApart(fillTile(unfillTile(saved, "journee", H, p), "journee", H));
       }
     }
+    // A widget beside the tile that starts above its top (shift 1300): a short widget dropped low would be saved wholly
+    // above the tile's top; a widget above the tile in the other column could then be covered.
+    const tile2 = place({ id: "journee", x: 500, y: 500, w: 500, h: 300 });
+    const saved = [tile2, place({ id: "x", x: 0, y: 100, w: 250, h: 600 }), place({ id: "w", x: 500, y: 0, w: 500, h: 180 }), place({ id: "a", x: 600, y: 900, w: 250 })];
+    const shown = fillTile(saved, "journee", H);
+    const others = shown.filter((q) => q.id !== "a");
+    for (const x of [0, 250, 500, 750]) for (let y = 1400; y <= 2400; y += 50) {
+      const p = moveFree({ p: shown[3]!, x, y, others, widthPx: 1000 });
+      const after = fillTile(unfillTile(saved, "journee", H, p), "journee", H);
+      expectApart(after);
+      // Never back above the tile.
+      expect(after[3]!.y).toBeGreaterThanOrEqual(500 + H);
+    }
   });
   it("a drag on the shown layout follows the pointer 1:1, stops at the tile's shown rectangle and stays where dropped", () => {
     const H = 700;

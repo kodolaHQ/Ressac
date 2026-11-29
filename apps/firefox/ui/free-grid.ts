@@ -168,5 +168,6 @@ export function unfillTile(saved: readonly FreePlacement[], id: string, h: numbe
   if (p.y + p.h <= tile.y) return put(p);
   const rest = saved.filter((q) => q !== tile && q.y + q.h > tile.y);
   const shift = rest.length ? Math.max(0, tile.y + h - Math.min(...rest.map((q) => q.y))) : 0;
-  return put({ ...p, y: Math.max(0, p.y - shift) });
+  // Its saved bottom stays past the tile's top: ending above it, fillTile would count it « above » and leave it there.
+  return put({ ...p, y: Math.max(0, p.y - shift, tile.y - p.h + 1) });
 }
