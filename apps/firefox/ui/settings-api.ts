@@ -143,12 +143,12 @@ export function createSettingsApi(o: {
         async profiles() {
           const [files, spaces] = [await passport.passports(), o.spaces()];
           const named = [...new Set(spaces.filter((s) => !s.private).map((s) => s.profile))];
-          // A profile used only by private spaces has no passport of its own (design § 3.2, ruling F25).
-          const hidden = new Set(spaces.map((s) => s.profile));
+          // A profile used only by private spaces has no passport of its own (design § 3.2, ruling F25): one kept from
+          // before shows as kept, so it can be seen, moved or deleted (and the space's deletion asks about it).
           const of = (id: string) => files.find((f) => f.profile === id);
           return [
             ...named.map((id) => ({ id, name: nameOf(id), count: of(id)?.count ?? 0, state: of(id)?.state ?? ("ok" as const), kept: false })),
-            ...files.filter((f) => !hidden.has(f.profile)).map((f) => ({ id: f.profile, name: nameOf(f.profile), count: f.count, state: f.state, kept: true })),
+            ...files.filter((f) => !named.includes(f.profile)).map((f) => ({ id: f.profile, name: nameOf(f.profile), count: f.count, state: f.state, kept: true })),
           ];
         },
         async unlock(profile, purpose = "open") {
