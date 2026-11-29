@@ -134,6 +134,7 @@ agent-panel-mode-workshop-lab-title = Needs the lab: Settings › Agent
 agent-review-title = The agent's settings changed
 agent-review-intro = These files tell the agent how to behave. If you did not ask for this change, undo it: a page it read may have tried to hijack it.
 agent-review-too-long = File too long to show
+agent-review-too-long-size = File too long to show ({ NUMBER($mb, maximumFractionDigits: 1) } MB)
 agent-review-too-many = Too many files to show
 agent-review-unreadable = Unreadable file
 agent-review-binary = Binary file, not shown

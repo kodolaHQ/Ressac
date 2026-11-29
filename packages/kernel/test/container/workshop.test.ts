@@ -976,6 +976,32 @@ describe("execWrite", () => {
     expect(readdirSync(ROOT).filter((n) => n.startsWith("pid-"))).toEqual([]);
   });
 
+  test("codex runs with a throwaway CODEX_HOME and HOME holding only a link to auth.json, in an empty cwd; both removed after", async () => {
+    const { run, calls } = fakeRunner([]);
+    const workshop = new Workshop({ paths: paths, docker: "docker", run });
+    await workshop.execWrite(["codex"], { input: "", signal: ac().signal, delayMs: 1 });
+    const script = scriptOf(calls.find((c) => c.args.includes("ressac-write"))!.args).replace(/\/tmp\/ressac-write-/g, `${ROOT}/pid-`);
+    const bin = join(ROOT, "fake-bin");
+    mkdirSync(bin, { recursive: true });
+    // The fake codex reports what it sees: its homes, the link, its cwd's content.
+    writeFileSync(join(bin, "codex"), '#!/bin/sh\necho "$CODEX_HOME|$HOME|$(readlink "$CODEX_HOME/auth.json")|$(ls -A "$CODEX_HOME" | tr "\\n" " ")|$(ls -A)|$(pwd)"\n', { mode: 0o755 });
+    const out = await new Promise<string>((res) => {
+      const p = spawn("sh", ["-c", script, "ressac-write", "T", "codex", "exec"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      let stdout = "";
+      p.stdout.on("data", (d) => (stdout += d));
+      p.stdin.end();
+      p.on("close", () => res(stdout.trim()));
+    });
+    const [codexHome, home, link, inHome, inCwd, cwd] = out.split("|");
+    expect(home).toBe(codexHome);
+    expect(link).toBe("/home/node/.codex/auth.json");
+    expect(inHome).toBe("auth.json ");
+    expect(inCwd).toBe("");
+    expect(cwd).not.toBe(codexHome);
+    expect(existsSync(codexHome!)).toBe(false);
+    expect(existsSync(cwd!)).toBe(false);
+  });
+
   test("abort kills the process in the container and resolves cancelled", async () => {
     const controller = ac();
     const { run, calls } = fakeRunner([[/ressac-write/, () => (controller.abort(), { code: 143 })]]);

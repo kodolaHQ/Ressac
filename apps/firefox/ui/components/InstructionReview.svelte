@@ -72,7 +72,7 @@
           <div class="file">
             <p class="path">{shownPath(f.path)}<span class="badge">{t(kindText[f.status])}</span></p>
             {#if f.lines === null}
-              <p class="too-long">{f.marker?.startsWith("link:") ? t("agent-review-link", { target: f.marker.slice("link:".length) }) : t(markerText[f.marker ?? ""] ?? "agent-review-too-long")}</p>
+              <p class="too-long">{f.marker?.startsWith("link:") ? t("agent-review-link", { target: f.marker.slice("link:".length) }) : f.marker === "too-long" && f.size !== undefined ? t("agent-review-too-long-size", { mb: f.size / 1048576 }) : t(markerText[f.marker ?? ""] ?? "agent-review-too-long")}</p>
             {:else}
               <div class="code-diff">
                 {#each foldLines(f.lines) as l, i (i)}

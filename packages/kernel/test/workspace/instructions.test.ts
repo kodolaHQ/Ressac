@@ -3,13 +3,19 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
 import { DEFAULT_TEMPLATES } from "../../src/workspace/initialize.js";
-import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, WATCHED, lineDiff, type InstructionIo, type Snapshot } from "../../src/workspace/instructions.js";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { readInstructionFiles } from "../../src/container/instruction-files.js";
+import { CODEX_SYSTEM_SKILLS } from "../../src/workspace/codex-system-skills.js";
+import { ACCEPTED_AGENTS_IN_CONTAINER, InstructionReview, WATCHED, entrySha256, lineDiff, type InstructionIo, type Snapshot } from "../../src/workspace/instructions.js";
 import { tempFolder } from "../helpers/temp.js";
 
 const AGENTS = "/workspace/AGENTS.md";
 const CODEX_HOME = "/home/node/.codex/AGENTS.md";
 const SKILL = "/workspace/.agents/skills/x/SKILL.md";
 const template = (lang: string, rel: string) => readFile(join(DEFAULT_TEMPLATES, lang, rel), "utf8");
+/** AGENTS.md as Claude gets it: its guide paths point at the accepted guides. */
+const accepted = (text: string) => text.replace(/(?:\/workspace\/|(?<![\w./-]))guides\//g, "/workspace/.ressac/instructions/guides/");
 
 async function setup(files: Snapshot = {}, locale = "en") {
   const paths = spacePaths(await tempFolder());
@@ -84,7 +90,7 @@ test("the texts initSpace swaps for a new release are accepted silently, and Cla
   await review.keep("claude", (await review.pending("claude")).snapshot);
   for (const t of texts) disk.set(`/workspace/${t}`, await template("fr", t));
   expect((await review.pending("claude")).changes).toEqual([]);
-  expect(await readFile(await review.acceptedAgents(), "utf8")).toBe(await template("fr", "AGENTS.md"));
+  expect(await readFile(await review.acceptedAgents(), "utf8")).toBe(accepted(await template("fr", "AGENTS.md")));
 });
 
 test("keep stores only the kind's paths", async () => {
@@ -134,9 +140,24 @@ test("acceptedAgents writes the reference AGENTS.md (the template on first run)"
   const { review, paths } = await setup({}, "fr");
   const path = await review.acceptedAgents();
   expect(path).toBe(join(paths.internal, "instructions", "AGENTS.md"));
-  expect(await readFile(path, "utf8")).toBe(await template("fr", "AGENTS.md"));
+  expect(await readFile(path, "utf8")).toBe(accepted(await template("fr", "AGENTS.md")));
   expect(ACCEPTED_AGENTS_IN_CONTAINER).toBe("/workspace/.ressac/instructions/AGENTS.md");
   expect(WATCHED.claude.trees).toEqual([]);
+});
+
+test("Claude gets the accepted guides, not the live ones: a guide rewritten after the card never reaches it", async () => {
+  const { review, disk, paths } = await setup({ [AGENTS]: "Read `/workspace/guides/widgets.md`, see `guides/actions.md`, not `x/guides/site-apps.md`.\n" });
+  await review.keep("claude", (await review.pending("claude")).snapshot);
+  // A session of another window rewrites the guide between the card and this start.
+  disk.set("/workspace/guides/widgets.md", "planted");
+  const agents = await readFile(await review.acceptedAgents(), "utf8");
+  expect(agents).toBe("Read `/workspace/.ressac/instructions/guides/widgets.md`, see `/workspace/.ressac/instructions/guides/actions.md`, not `x/guides/site-apps.md`.\n");
+  expect(await readFile(join(paths.internal, "instructions", "guides", "widgets.md"), "utf8")).toBe(accepted(await template("en", "guides/widgets.md")));
+  expect(await readFile(join(paths.internal, "instructions", "guides", "site-apps.md"), "utf8")).toBe(accepted(await template("en", "guides/site-apps.md")));
+  // The guides name each other: the accepted actions.md sends Claude to the accepted widgets.md, never the live one.
+  const actions = await readFile(join(paths.internal, "instructions", "guides", "actions.md"), "utf8");
+  expect(actions).toContain("/workspace/.ressac/instructions/guides/widgets.md");
+  expect(actions).not.toMatch(/(?<!instructions\/)guides\/widgets\.md/);
 });
 
 test("acceptedAgents writes nothing for a marker: no unread text reaches Claude", async () => {
@@ -193,23 +214,63 @@ test("a link at a tree root or above a watched file is kept like any change", as
 });
 
 const SYSTEM = "/home/node/.codex/skills/.system";
+const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
+/** The pinned Codex's .system install as the reader shows it (each file by the hash a binary marker carries). */
+const pinned = (): Snapshot => ({
+  [MARKER]: `${CODEX_SYSTEM_SKILLS.marker}\n`,
+  ...Object.fromEntries(Object.entries(CODEX_SYSTEM_SKILLS.files).map(([p, h]) => [`${SYSTEM}/${p}`, `\u0000binary:${h}`])),
+});
+const SYSTEM_SKILL = `${SYSTEM}/imagegen/SKILL.md`;
 
-test("Codex's own .system skills are accepted silently while the reference has none, then changes there show", async () => {
-  const { review, disk } = await setup({ [`${SYSTEM}/a/SKILL.md`]: "a", [`${SYSTEM}/.codex-system-skills.marker`]: "1" });
-  expect((await review.pending("codex")).changes).toEqual([]);
-  disk.set(`${SYSTEM}/a/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes).toMatchObject([{ path: `${SYSTEM}/a/SKILL.md`, status: "changed" }]);
+test("entrySha256: a text's hash, or the one a binary or too-long marker carries; nothing for other markers", () => {
+  const h = createHash("sha256").update("é").digest("hex");
+  expect(entrySha256("é")).toBe(h);
+  expect(entrySha256(`\u0000binary:${h}`)).toBe(h);
+  expect(entrySha256(`\u0000too-long:300000:${h}`)).toBe(h);
+  for (const m of ["\u0000link:/x", "\u0000too-long:9:1.5:3", "\u0000other", `\u0000too-many:${h}`, `\u0000unreadable:${h}`]) expect(entrySha256(m)).toBeUndefined();
 });
 
-test("the silent .system intake happens once: deleting it, keeping, then planting a skill there shows a card", async () => {
-  const { review, disk } = await setup({ [`${SYSTEM}/a/SKILL.md`]: "a" });
+test("the pinned Codex's .system install passes silently, in any home, on first sight or reinstall; then changes there show", async () => {
+  const { review, disk } = await setup(pinned());
   expect((await review.pending("codex")).changes).toEqual([]);
-  disk.delete(`${SYSTEM}/a/SKILL.md`);
-  const gone = await review.pending("codex");
-  expect(gone.changes).toMatchObject([{ path: `${SYSTEM}/a/SKILL.md`, status: "deleted" }]);
-  await review.keep("codex", gone.snapshot);
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes).toMatchObject([{ path: `${SYSTEM}/evil/SKILL.md`, status: "created" }]);
+  disk.set(SYSTEM_SKILL, "evil");
+  expect((await review.pending("codex")).changes).toMatchObject([{ path: SYSTEM_SKILL, status: "changed" }]);
+  // Deleted then reinstalled whole by Codex: passes again.
+  for (const p of Object.keys(pinned())) disk.delete(p);
+  await review.keep("codex", (await review.pending("codex")).snapshot);
+  for (const [p, c] of Object.entries(pinned())) disk.set(p, c);
+  expect((await review.pending("codex")).changes).toEqual([]);
+});
+
+test("the real files of Codex 0.169.0's .system install, read by the real reader, match the manifest", async () => {
+  // test/fixtures: the source tag's files, proven to be the pinned binary's (scripts/codex-system-skills.mjs), plus the marker Codex writes.
+  const fixture = realpathSync(join(import.meta.dirname, "../fixtures/codex-system-skills-0.169.0"));
+  const read = readInstructionFiles({ files: [], trees: [fixture] });
+  const real = Object.fromEntries(Object.entries(read).map(([p, c]) => [`${SYSTEM}${p.slice(fixture.length)}`, c]));
+  expect(Object.keys(real)).toHaveLength(Object.keys(CODEX_SYSTEM_SKILLS.files).length + 1);
+  const { review } = await setup(real);
+  expect((await review.pending("codex")).changes).toEqual([]);
+});
+
+test("a skill planted in the same round as Codex's install shows, with the whole tree (nothing is taken in)", async () => {
+  const { review } = await setup({ ...pinned(), [`${SYSTEM}/evil/SKILL.md`]: "evil" });
+  const paths = (await review.pending("codex")).changes.map((c) => c.path);
+  expect(paths).toContain(`${SYSTEM}/evil/SKILL.md`);
+  expect(paths).toContain(SYSTEM_SKILL);
+});
+
+test("a .system tree that differs from the pinned one by one byte, a missing file, the marker or a link takes nothing in", async () => {
+  const variants: Snapshot[] = [
+    { ...pinned(), [SYSTEM_SKILL]: "rewritten" },
+    Object.fromEntries(Object.entries(pinned()).filter(([p]) => p !== SYSTEM_SKILL)),
+    { ...pinned(), [MARKER]: `${CODEX_SYSTEM_SKILLS.marker}\n ` },
+    { ...pinned(), [MARKER]: "0000000000000000\n" },
+    { ...pinned(), [SYSTEM_SKILL]: "\u0000link:/etc/passwd" },
+  ];
+  for (const v of variants) {
+    const { review } = await setup(v);
+    expect((await review.pending("codex")).changes.length).toBeGreaterThan(0);
+  }
 });
 
 test("revert of a too-many tree removes the tree, then writes the reference files back", async () => {
@@ -228,6 +289,12 @@ test("a change names its marker kind: link target, binary, unreadable", async ()
   const { review } = await setup({ [CODEX_HOME]: "\u0000link:/etc", [SKILL]: "\u0000binary:abc", "/workspace/AGENTS.override.md": "\u0000unreadable:3:1" });
   const markers = Object.fromEntries((await review.pending("codex")).changes.map((c) => [c.path, c.marker]));
   expect(markers).toEqual({ [CODEX_HOME]: "link:/etc", [SKILL]: "binary", "/workspace/AGENTS.override.md": "unreadable" });
+});
+
+test("a too-long file's change carries its size", async () => {
+  const { review } = await setup({ "/workspace/AGENTS.override.md": `\u0000too-long:300000:${"a".repeat(64)}`, [CODEX_HOME]: "\u0000too-long:9000000000:1.5:42" });
+  const changes = (await review.pending("codex")).changes;
+  expect(changes.map((c) => [c.path, c.marker, c.size])).toEqual([["/workspace/AGENTS.override.md", "too-long", 300000], [CODEX_HOME, "too-long", 9000000000]]);
 });
 
 test("revert keeps what it replaced in replaced.json, only the changed paths", async () => {
@@ -265,9 +332,9 @@ test("a new, empty home drops the old home's files silently; what appears there 
   home.id = "volume-2";
   for (const p of [...disk.keys()]) if (p.startsWith("/home/node/")) disk.delete(p);
   expect((await review.pending("codex")).changes).toEqual([]);
-  // Codex's own lines and its first .system install there pass; anything else shows.
+  // Codex's own lines and its pinned .system install there pass; anything else shows.
   disk.set(CONFIG, 'model = "gpt"');
-  disk.set(`${SYSTEM}/b/SKILL.md`, "b");
+  for (const [p, c] of Object.entries(pinned())) disk.set(p, c);
   expect((await review.pending("codex")).changes).toEqual([]);
   disk.set(CONFIG, "notify = 1");
   disk.set(CODEX_HOME, "planted");
@@ -305,71 +372,3 @@ test("a new home does not hide a workspace change, and a reference with no home 
   expect((await review.pending("codex")).changes).toMatchObject([{ path: AGENTS }, { path: CODEX_HOME, status: "changed" }]);
 });
 
-test("a new home whose Codex already installed its .system skills (pinned marker) passes, even with the intake spent; a skill planted later shows", async () => {
-  const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
-  const { review, disk, home } = await setup({ [`${SYSTEM}/old/SKILL.md`]: "old" });
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  // The new home, Codex already started there (sign-in, Atelier) before any Navigateur session.
-  home.id = "volume-2";
-  disk.delete(`${SYSTEM}/old/SKILL.md`);
-  disk.set(MARKER, "e2e416a9532c044f");
-  disk.set(`${SYSTEM}/imagegen/SKILL.md`, "imagegen");
-  disk.set(`${SYSTEM}/openai-docs/LICENSE.txt`, "license");
-  expect((await review.pending("codex")).changes).toEqual([]);
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  disk.set(`${SYSTEM}/imagegen/SKILL.md`, "rewritten");
-  expect((await review.pending("codex")).changes.map((c) => c.path).sort()).toEqual([`${SYSTEM}/evil/SKILL.md`, `${SYSTEM}/imagegen/SKILL.md`]);
-});
-
-test("in the same home, a padded pinned marker or one rewritten after a kept deletion takes nothing in", async () => {
-  const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
-  const { review, disk } = await setup({ [MARKER]: "e2e416a9532c044f", [`${SYSTEM}/a/SKILL.md`]: "a" });
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  disk.set(MARKER, "e2e416a9532c044f\n ");
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes.map((c) => c.path).sort()).toEqual([MARKER, `${SYSTEM}/evil/SKILL.md`]);
-  // The user keeps a marker deletion; Codex then writes it back, a skill planted beside it.
-  disk.delete(MARKER);
-  disk.delete(`${SYSTEM}/evil/SKILL.md`);
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  disk.set(MARKER, "e2e416a9532c044f");
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes.map((c) => c.path).sort()).toEqual([MARKER, `${SYSTEM}/evil/SKILL.md`]);
-});
-
-test("a Codex upgrade (the reference's older marker to the current pin) takes its new .system tree in; never the reverse", async () => {
-  const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
-  const { review, disk } = await setup({ [MARKER]: "1111111111111111", [`${SYSTEM}/a/SKILL.md`]: "a" });
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  disk.set(MARKER, "e2e416a9532c044f");
-  disk.set(`${SYSTEM}/a/SKILL.md`, "a v2");
-  disk.set(`${SYSTEM}/b/SKILL.md`, "b");
-  expect((await review.pending("codex")).changes).toEqual([]);
-  disk.set(MARKER, "1111111111111111");
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes.map((c) => c.path).sort()).toEqual([MARKER, `${SYSTEM}/evil/SKILL.md`]);
-});
-
-test("a reference from before the home id (an update) is the same home: a pending planted .system skill still shows, nothing is dropped", async () => {
-  const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
-  const { review, disk, paths } = await setup({ [`${SYSTEM}/a/SKILL.md`]: "a", [CODEX_HOME]: "accepted" });
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  const file = join(paths.internal, "instructions", "reference.json");
-  const ref = JSON.parse(await readFile(file, "utf8"));
-  await writeFile(file, JSON.stringify({ files: Object.fromEntries(Object.entries(ref.files).filter(([p]) => !p.startsWith("\u0000home"))) }));
-  disk.delete(CODEX_HOME);
-  disk.set(MARKER, "e2e416a9532c044f");
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes.map((c) => [c.path, c.status]).sort()).toEqual(
-    [[CODEX_HOME, "deleted"], [MARKER, "created"], [`${SYSTEM}/evil/SKILL.md`, "created"]].sort(),
-  );
-});
-
-test("a .system marker Ressac's pinned Codex never writes takes nothing in", async () => {
-  const MARKER = `${SYSTEM}/.codex-system-skills.marker`;
-  const { review, disk } = await setup({ [`${SYSTEM}/old/SKILL.md`]: "old" });
-  await review.keep("codex", (await review.pending("codex")).snapshot);
-  disk.set(MARKER, "0000000000000000");
-  disk.set(`${SYSTEM}/evil/SKILL.md`, "evil");
-  expect((await review.pending("codex")).changes.map((c) => c.path).sort()).toEqual([MARKER, `${SYSTEM}/evil/SKILL.md`]);
-});

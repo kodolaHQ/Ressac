@@ -38,10 +38,12 @@ export const CODEX_DISABLED_FEATURES = [
 ];
 
 // shortcut: inertness and the model are unverified without a ChatGPT account, run it with a tester's account
+// No project root: the instruction and skill files are looked for in the (empty) cwd only, never in a /tmp an agent planted
+// a `.git` and an AGENTS.md in. Workshop.execWrite gives Codex a throwaway CODEX_HOME and HOME holding only auth.json.
 export function codexWriterArgv(_json: boolean): string[] {
   return [
     "codex", "exec", "-m", CODEX_WRITER_MODEL, "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
-    "--ignore-user-config", "--ignore-rules", "-c", 'web_search="disabled"',
+    "--ignore-user-config", "--ignore-rules", "-c", 'web_search="disabled"', "-c", "project_root_markers=[]",
     ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f]), "-",
   ];
 }
