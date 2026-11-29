@@ -2,15 +2,15 @@
 // typed here (passport/typed-fields.ts). The child's word only narrows what Firefox captured (the gate is the frozen bar
 // and Touch ID), so a compromised process gains nothing by lying. Packaged: a change here needs build:ui.
 
-import { bounded, typedFields } from "../passport/typed-fields";
+import { bounded, typedFields, type Typed } from "../passport/typed-fields";
 
 /** A list waits this long for the submissions Firefox notes after it (the page may be gone, or its fields cleared). */
 const KEEP_MS = 60_000;
 const KEEP_DOCS = 32;
 
 /** Per document (innerWindowId): its last non-empty list, for every section of a submission noted after a send. */
-const kept = new Map<number, { at: number; values: string[] }>();
-const keep = (id: number, values: string[]) => {
+const kept = new Map<number, { at: number; values: Typed[] }>();
+const keep = (id: number, values: Typed[]) => {
   kept.delete(id);
   kept.set(id, { at: Date.now(), values });
   // The oldest first: a page sending in a loop holds at most KEEP_DOCS lists.
@@ -19,7 +19,7 @@ const keep = (id: number, values: string[]) => {
 
 export class RessacTypedParent extends JSWindowActorParent {
   /** What the user typed in document `wgp`: its live answer, else its fresh kept list. */
-  static async typedOf(wgp: any): Promise<string[]> {
+  static async typedOf(wgp: any): Promise<Typed[]> {
     const id = wgp.innerWindowId;
     try {
       const live = bounded(await wgp.getActor("RessacTyped").sendQuery("typedValues"));
@@ -46,6 +46,9 @@ const field = (t: EventTarget | undefined): Field | null => {
   return el?.tagName === "TEXTAREA" || (el?.tagName === "INPUT" && (el as HTMLInputElement).type !== "password") ? (el as Field) : null;
 };
 
+/** A field's id as Firefox's form autofill names it (FormAutofillUtils.getElementIdentifier), so the parent binds a value to its field. */
+const idOf = (el: Field): string => JSON.stringify(ChromeUtils.importESModule("resource://gre/modules/ContentDOMReference.sys.mjs").ContentDOMReference.get(el));
+
 export class RessacTypedChild extends JSWindowActorChild {
   private typed = typedFields<Field>();
 
@@ -55,12 +58,12 @@ export class RessacTypedChild extends JSWindowActorChild {
     if (e.type === "keyup" || e.type === "focusout") return void (el && this.typed.disarm(el));
     if (e.type === "input") return void (el && this.typed.input(el, e.isTrusted, (e as InputEvent).inputType));
     // submit, beforeunload, pagehide: the parent keeps the list for a submission it notes after the page is gone.
-    const v = this.typed.take();
+    const v = this.typed.take(idOf);
     if (v.length) this.sendAsyncMessage("typed", v);
   }
 
   receiveMessage(m: { name: string }): unknown {
-    return m.name === "typedValues" ? this.typed.take() : null;
+    return m.name === "typedValues" ? this.typed.take(idOf) : null;
   }
 
   didDestroy(): void {

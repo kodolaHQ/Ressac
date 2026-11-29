@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { doneText, suggestion } from "../chrome/passport/form-capture";
 import { parseAddress } from "../../../packages/kernel/src/mask/passport-fields";
 import type { Draft } from "../chrome/passport/import-choice";
-import { typedFields } from "../chrome/passport/typed-fields";
+import { bounded, typedFields, typedRecord } from "../chrome/passport/typed-fields";
 
 const record = { "given-name": "Camille", "family-name": "Aubrac", "street-address": "14 rue des Tanneurs", "postal-code": "69001", "address-level2": "Lyon", tel: "06 12 34 56 78", email: "camille@example.fr", country: "FR" };
 const all = new Set(Object.values(record));
@@ -93,17 +93,49 @@ describe("suggestion validation", () => {
   });
 });
 
+describe("typedRecord", () => {
+  const kinds: Record<string, string> = { a: "tel", b: "street-address", c: "email" };
+  const kindOf = (id: string) => kinds[id];
+
+  it("a value counts only in a field of the kind it was typed in: a script's copy into another kind is left out", () => {
+    // Typed in the phone field; the page copied it into the street field too.
+    const rec = { tel: "06 12 34 56 78", "street-address": "06 12 34 56 78", email: " camille@example.fr " };
+    expect(typedRecord(rec, [["a", "06 12 34 56 78"], ["c", "camille@example.fr"]], kindOf)).toEqual({ tel: "06 12 34 56 78", email: " camille@example.fr " });
+    // Moved there (the phone field rewritten): typed in a phone field, so not offered as a street.
+    expect(typedRecord({ "street-address": "06 12 34 56 78" }, [["a", "06 12 34 56 78"]], kindOf)).toEqual({});
+    // An unknown field (not in the submitted sections) binds nothing.
+    expect(typedRecord({ tel: "06 12 34 56 78" }, [["z", "06 12 34 56 78"]], kindOf)).toEqual({});
+  });
+
+  it("a content process's list is bounded: pairs of strings only, trimmed, deduplicated", () => {
+    expect(bounded([["a", " x "], ["a", "x"], ["b", ""], ["", "y"], ["c", 3], "x", ["d", "z".repeat(301)], ["i".repeat(201), "v"]])).toEqual([["a", "x"]]);
+    expect(bounded("x")).toEqual([]);
+    expect(bounded(Array.from({ length: 100 }, (_, i) => ["a", `v${i}`]))).toHaveLength(64);
+  });
+});
+
 describe("typedFields", () => {
   const field = (value = "") => ({ value });
+  const vals = (t: ReturnType<typeof typedFields<{ value: string }>>) => t.take(() => "id").map(([, v]) => v);
+
+  it("each value comes with its own field's id", () => {
+    const t = typedFields<{ value: string; id: string }>(), a = { value: "", id: "A" }, b = { value: "", id: "B" };
+    for (const [el, v] of [[a, "Lyon"], [b, "69001"]] as const) {
+      t.arm(el, true);
+      el.value = v;
+      t.input(el, true, "insertText");
+    }
+    expect(t.take((el) => el.id)).toEqual([["A", "Lyon"], ["B", "69001"]]);
+  });
 
   it("a keydown then its input counts", () => {
     const t = typedFields<{ value: string }>(), el = field();
     t.arm(el, true);
     el.value = "Camille";
     t.input(el, true, "insertText");
-    expect(t.take()).toEqual(["Camille"]);
+    expect(vals(t)).toEqual(["Camille"]);
     // Read once: a form detected again offers nothing more.
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("a paste or a drop arms too, a keydown arms one input only", () => {
@@ -114,13 +146,13 @@ describe("typedFields", () => {
     t.arm(b, true);
     b.value = "Lyon";
     t.input(b, true, "insertFromDrop");
-    expect(t.take()).toEqual(["14 rue des Tanneurs", "Lyon"]);
+    expect(vals(t)).toEqual(["14 rue des Tanneurs", "Lyon"]);
     t.arm(a, true);
     a.value = "x";
     t.input(a, true, "insertText");
     a.value = "xy";
     t.input(a, true, "insertText");
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("an input alone, an execCommand, an autofill or an untrusted key never counts", () => {
@@ -134,7 +166,7 @@ describe("typedFields", () => {
     t.input(el, false, "insertText");
     t.arm(el, true);
     t.input(el, true, undefined); // a plain Event("input") from privileged code (fill_field)
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("a dead key, the accent menu or an IME (a composition) keeps the field typed, even when no key comes just before", () => {
@@ -148,7 +180,7 @@ describe("typedFields", () => {
     t.input(el, true, "insertCompositionText");
     el.value = "Franê";
     t.input(el, true, "insertCompositionText");
-    expect(t.take()).toEqual(["Franê"]);
+    expect(vals(t)).toEqual(["Franê"]);
     // The long-press menu: an accent picked with the mouse, no keydown at all.
     const b = field();
     t.arm(b, true);
@@ -157,7 +189,7 @@ describe("typedFields", () => {
     t.disarm(b);
     b.value = "Léo";
     t.input(b, true, "insertCompositionText");
-    expect(t.take()).toEqual(["Léo"]);
+    expect(vals(t)).toEqual(["Léo"]);
   });
 
   it("a replacement (autofill, a spelling fix) never counts, and a page's composition-looking event neither", () => {
@@ -167,11 +199,11 @@ describe("typedFields", () => {
     t.input(el, true, "insertText");
     el.value = "Lyon";
     t.input(el, true, "insertReplacementText");
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
     const s = field();
     s.value = "Piège";
     t.input(s, false, "insertCompositionText");
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("keydown, focusout, then input does not count", () => {
@@ -180,7 +212,7 @@ describe("typedFields", () => {
     t.disarm(el);
     el.value = "Piège";
     t.input(el, true, "insertText"); // the page's execCommand later
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("keydown, keyup, then input does not count", () => {
@@ -189,7 +221,7 @@ describe("typedFields", () => {
     t.disarm(el);
     el.value = "Piège";
     t.input(el, true, "insertText");
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 
   it("keydown, input, keyup counts", () => {
@@ -198,7 +230,7 @@ describe("typedFields", () => {
     el.value = "C";
     t.input(el, true, "insertCompositionText");
     t.disarm(el);
-    expect(t.take()).toEqual(["C"]);
+    expect(vals(t)).toEqual(["C"]);
   });
 
   it("a later change removes the value", () => {
@@ -210,6 +242,6 @@ describe("typedFields", () => {
     }
     a.value = "Autre"; // a script, without any event
     t.input(b, false, "insertText"); // an untrusted input
-    expect(t.take()).toEqual([]);
+    expect(vals(t)).toEqual([]);
   });
 });

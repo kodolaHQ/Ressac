@@ -6,6 +6,7 @@ import { twinOf, type AddManyResult, type PassportSettings } from "./settings";
 import type { LoadResult } from "./store";
 import type { PassportSuggestApi } from "../../shared/api";
 import { cutFrameNetwork } from "../window/frame-network";
+import { typedRecord, type Typed } from "./typed-fields";
 
 export type SuggestionContext = {
   agentReached: boolean | undefined;
@@ -72,8 +73,8 @@ type Entry = { profile: string; host: string; docId: number; landing?: number; f
 export function installFormCapture(o: {
   /** The tab facts of a <browser>: null when it is no tab of a Ressac window. */
   about(browser: any): { profile: string; agentReached: boolean | undefined; privateSpace: boolean; siteApp: boolean } | null;
-  /** What the user typed in a document (typed-actor.ts), from its WindowGlobalParent. */
-  typedOf(wgp: any): Promise<string[]>;
+  /** What the user typed in a document, by field (typed-actor.ts), from its WindowGlobalParent. */
+  typedOf(wgp: any): Promise<Typed[]>;
   load(profile: string): Promise<LoadResult>;
   addMany: PassportSettings["addMany"];
   locale(): Locale;
@@ -93,7 +94,10 @@ export function installFormCapture(o: {
   proto[PATCHED] = true;
   proto._onAddressSubmit = async function (this: any, address: any, browser: any) {
     try {
-      await offer(this.manager, address?.record, browser);
+      // Each field's kind as the submitted sections read it (createRecord keys the record by these), taken before any await.
+      const kinds = new Map<string, string>();
+      for (const sections of this.sectionsByRootId?.values() ?? []) for (const s of sections) for (const d of s.fieldDetails ?? []) kinds.set(d.elementId, d.fieldName);
+      await offer(this.manager, address?.record, browser, kinds);
     } catch (e) {
       console.error("[passport] form suggestion failed:", (e as Error)?.name);
     }
@@ -109,18 +113,19 @@ export function installFormCapture(o: {
     for (const k of declined) if (declined.size > 256) declined.delete(k);
   };
 
-  async function offer(wgp: any, raw: unknown, browser: any) {
+  async function offer(wgp: any, raw: unknown, browser: any, kinds: Map<string, string>) {
     // shortcut: a form in a frame is never offered (the site would be the frame's); upgrade if address forms in frames matter.
     if (!wgp || wgp.browsingContext?.parent || !browser || !raw || typeof raw !== "object" || declined.has(wgp.innerWindowId)) return;
     const facts = o.about(browser);
     if (!facts) return;
-    const record = Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === "string"));
+    const strings = Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === "string"));
     // The submitting document's own principal: the tab may have moved on since.
     const p = wgp.documentPrincipal;
     const origin: string | null = p?.isContentPrincipal && p.schemeIs("https") ? p.originNoSuffix : null;
     const host = origin === null ? null : cleanOrigin(origin);
     const muted = Services.prefs.getCharPref(MUTED, "").split(",").map((h: string) => h.trim());
-    const typed = new Set(await o.typedOf(wgp));
+    const record = typedRecord(strings, await o.typedOf(wgp), (id) => kinds.get(id));
+    const typed = new Set(Object.values(record).map((v) => v.trim()));
     const ctx = { ...facts, https: host !== null, suggest: Services.prefs.getBoolPref("ressac.passport.suggest", true), siteMuted: !!host && muted.includes(host) };
     // The cheap gates first: no passport is read for an agent's, a private or a muted page.
     if (!suggestion(record, typed, { ...ctx, passportReadable: true, known: () => false })) return;
