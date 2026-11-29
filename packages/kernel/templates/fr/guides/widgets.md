@@ -33,6 +33,11 @@ Un widget est un dossier `home/widgets/<id>/` (`<id>` : minuscules, chiffres et 
     déclaré »), redirections comprises, liste vide = aucune lecture publique. Sans `account`,
     l'utilisateur les accepte une fois sur l'accueil (et de nouveau si la liste s'allonge) ;
     d'ici là le widget attend (`grant-required`).
+  - Chaque adresse que lit une récolte (`fetch`, `readPage`, recherches) passe par les règles de
+    sortie : une adresse qui contient une clé d'accès (clé Google `AIza…`, `sk-…`, jeton…) ou ce
+    que tu as lu dans les onglets, l'historique ou les favoris de l'utilisateur est refusée, et la
+    récolte s'arrête. N'écris donc jamais de clé d'API dans une adresse : prends une autre source
+    (flux RSS, page publique).
   - `sources.web: true` : permet le bloc `web.search` et `ressac.searchWeb` (recherche sur
     DuckDuckGo), laisse le widget lire n'importe quel site public, et ménage les lectures (voir
     « Veilles » plus bas) : elles sont espacées et comptées. L'utilisateur l'accepte une fois,

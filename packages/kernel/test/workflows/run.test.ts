@@ -1970,6 +1970,16 @@ describe("executerWorkflow: outflow on the addresses a run fetches", () => {
     expect(bridge.calls.filter((a) => a.method === "readPageInvisible")).toHaveLength(0);
   });
 
+  it("a page read with the account carrying what a window read stops the run before the grant or the bridge", async () => {
+    const outflow = new Outflow();
+    outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    const bridge = new FakeBridge([], { active: null, allow: false, read: { pages: [{ url: "https://app.daily.dev/", title: "Fil", text: "", links: [] }] } });
+    const b = await bench(chain("a"), { "a.mjs": `export default async (e, w) => w.readPage("https://app.daily.dev/?u=jean.dupont@exemple.org", { account: true });` }, { account: ["app.daily.dev"], grant: { profile: "perso" }, bridge });
+    b.infra.outflow = (address, own) => outflow.checkAll(address, true, undefined, own);
+    expect((await runWorkflow(b.ctx, b.infra)).issue).toMatchObject({ t: "stop", status: "error", error: REFUSED("une adresse e-mail") });
+    expect(bridge.calls.filter((a) => a.method === "readPageInvisible")).toHaveLength(0);
+  });
+
   it("the owner's own data (read only through its widget's tools) goes back out; once also read elsewhere it does not", async () => {
     const web = await webServer({ "/item/KX7q2mZ9pL4wR8tY3vB6nC1d": (res) => res.end("ok") });
     const outflow = new Outflow();

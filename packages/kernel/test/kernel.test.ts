@@ -354,6 +354,28 @@ test("kernel: a grant is tied to the widget's code, and a grant for new code dro
   expect(kernel.policy.widgetDataGranted("gmail")).toBe(false);
 });
 
+test("kernel: the widgets' harvests and the actions' runs get the kernel's outflow check, against every window's reads", async () => {
+  const root = await tempFolder();
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  const started = vi.spyOn(WidgetsScheduler.prototype, "start");
+  const stopped = vi.spyOn(FileActions.prototype, "stopAll");
+  try {
+    kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: `${root}-widgets`, actionsFolder: `${root}-actions`, bridge: new FakeBridge([], { active: null, allow: false }), root: root, run: run });
+    kernel.outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
+    await kernel.stop();
+    kernel = undefined;
+    // The options each was built with (private): the check the runs receive (InfraWorkflow.outflow).
+    const checks = [started.mock.contexts[0], stopped.mock.contexts[0]].map((x) => (x as unknown as { o: { outflow?: (a: string, own: string) => unknown } }).o.outflow);
+    for (const check of checks) {
+      expect(check?.("https://api.example/?u=jean.dupont@exemple.org", "widget:meteo")).toMatchObject({ kind: "email" });
+      expect(check?.("https://api.example/?q=lyon", "widget:meteo")).toBeUndefined();
+    }
+  } finally {
+    started.mockRestore();
+    stopped.mockRestore();
+  }
+});
+
 test("kernel: a public widget's reads approval for new code drops « Toujours » and the conversation's « oui »; same or 0.1.30-hashed code keeps them", async () => {
   const root = await tempFolder();
   const widgetsFolder = `${root}-widgets`;

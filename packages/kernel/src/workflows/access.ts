@@ -11,6 +11,7 @@ import type { ReadPage } from "./protocol.js";
 const FETCH_MAX_BYTES = 5 * 1024 * 1024;
 const FETCH_DELAY_MS = 20_000;
 const MAX_REDIRECTIONS = 5;
+export const URL_MAX = 8192;
 
 /** Web searches and open reads (without `domaines`) of a run, at most. */
 export const MAX_SEARCHES = 30;
@@ -71,6 +72,8 @@ export function onOwnNetwork(address: string, interfaces: NodeJS.Dict<NetworkInt
  * given, a host name exactly in this list. Returns the normalized URL, the one that will be read.
  */
 export function checkUrl(raw: string, domains: readonly string[] | null, localUrls: boolean): URL {
+  // Servers refuse longer ones anyway, and the outflow scan of a megabyte address would hold the kernel for seconds.
+  if (raw.length > URL_MAX) throw new Error(`URL trop longue (${URL_MAX} caractères au plus)`);
   let u: URL;
   try {
     u = new URL(raw);

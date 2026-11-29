@@ -14,6 +14,7 @@ import { writeData, writeWidgetState, readWidgetState, deleteData } from "../../
 import { LocalAi } from "../../src/ai/local-ai.js";
 import { FakeBridge } from "../../src/mcp/fake-bridge.js";
 import { Outflow } from "../../src/outflow/outflow.js";
+import { say } from "../../src/i18n.js";
 import { giveGrant, readGrants, removeGrant } from "../../src/widgets/grants.js";
 import { approveReads, codeHash, readReads, sameCode } from "../../src/widgets/reads.js";
 import { initSpace } from "../../src/workspace/initialize.js";
@@ -287,7 +288,7 @@ describe("runHarvest", () => {
     const outflow = new Outflow();
     outflow.read("w1", "Votre contact : jean.dupont@exemple.org", "votre historique");
     const r = await runHarvest({ ...optionsOf(ctx), outflow: (address, own) => outflow.checkAll(address, true, undefined, own) });
-    expect(r.state).toMatchObject({ status: "error", error: "Lecture refusée : son adresse contient une adresse e-mail. Rien n'a été envoyé.", kernelError: true });
+    expect(r.state).toMatchObject({ status: "error", error: say("fr", "kernel-outflow-refused-address", { what: "une adresse e-mail" }), kernelError: true });
     expect(web.requests.map((q) => q.url)).toEqual(["/ok"]);
     expect(await readJson(join(ctx.widgetsFolder, "pub", "data.json"))).toEqual({ old: true });
   });

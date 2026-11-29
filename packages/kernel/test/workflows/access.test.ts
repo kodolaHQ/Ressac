@@ -3,7 +3,7 @@ import dns from "node:dns";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { checkUrl, fetch, localUrl, lookupWithoutLocal, onOwnNetwork } from "../../src/workflows/access.js";
+import { URL_MAX, checkUrl, fetch, localUrl, lookupWithoutLocal, onOwnNetwork } from "../../src/workflows/access.js";
 
 test.each([
   "198.18.0.1", "198.19.249.3", // benchmarking range, OrbStack's machines
@@ -126,4 +126,10 @@ test("a body over 5 MB is refused, streamed without content-length or announced 
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("checkUrl refuses an address over 8 KB, before any outflow scan", () => {
+  const base = "https://a.example/?q=";
+  expect(() => checkUrl(base + "x".repeat(URL_MAX - base.length), null, false)).not.toThrow();
+  expect(() => checkUrl(base + "x".repeat(URL_MAX - base.length + 1), null, false)).toThrow("URL trop longue");
 });

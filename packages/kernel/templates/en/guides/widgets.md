@@ -33,6 +33,10 @@ A widget is a `home/widgets/<id>/` folder (`<id>`: lowercase letters, digits and
     déclaré »), redirects included, empty list = no public reading. Without `account`, the user
     approves them once on the home page (and again when the list grows); until then the widget
     waits (`grant-required`).
+  - Every address a harvest reads (`fetch`, `readPage`, searches) goes through the outflow
+    rules: an address holding an access key (a Google `AIza…` key, `sk-…`, a token…) or what you
+    read in the user's tabs, history or bookmarks is refused, and the harvest stops. So never put
+    an API key in an address: pick another source (an RSS feed, a public page).
   - `sources.web: true`: allows the `web.search` block and `ressac.searchWeb` (search on
     DuckDuckGo), lets the widget read any public site, and paces the reads (see « Watches »
     below): they are spaced out and counted. The user approves it once, like the domains. **Impossible with an account**: the widget is then
