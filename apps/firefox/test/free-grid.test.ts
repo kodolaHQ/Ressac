@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FreePlacement } from "../../../packages/kernel/src/home/schemas";
-import { moveFree, freeGuides, FREE_WIDTH, resizeFree, fillTile } from "../ui/free-grid";
+import { moveFree, freeGuides, FREE_WIDTH, resizeFree, fillTile, unfillTile } from "../ui/free-grid";
 
 const place = (o: Partial<FreePlacement> = {}): FreePlacement => ({ id: "a", x: 0, y: 0, w: 200, h: 180, ...o });
 
@@ -143,5 +143,32 @@ describe("fillTile", () => {
     const far = place({ id: "far", y: 2000 });
     expect(fillTile([tile, far], "journee", 500)[1]).toEqual(far);
     expect(fillTile([far], "journee", 500)).toEqual([far]);
+  });
+  it("a drag on the shown layout follows the pointer 1:1, stops at the tile's shown rectangle and stays where dropped", () => {
+    const H = 700;
+    const a = place({ id: "a", x: 0, y: 150, h: 200 });
+    const b = place({ id: "b", x: 600, y: 450, h: 100 });
+    const above = place({ id: "above", x: 500, y: 0, h: 80 });
+    const saved = [above, tile, a, b];
+    const shown = fillTile(saved, "journee", H);
+    const drag = (id: string, dx: number, dy: number) => {
+      const p0 = shown.find((q) => q.id === id)!;
+      const others = shown.filter((q) => q.id !== id);
+      const p = moveFree({ p: p0, x: p0.x + dx, y: p0.y + dy, others, widthPx: 1000 });
+      return { p, after: fillTile(unfillTile(saved, "journee", H, p), "journee", H) };
+    };
+    // Under the tile: the dragged widget is at its shown start plus the pointer's move, during the drag and once dropped.
+    for (const [id, dx, dy] of [["b", 0, 60], ["a", 200, 400], ["a", 0, 1000]] as const) {
+      const p0 = shown.find((q) => q.id === id)!;
+      const { p, after } = drag(id, dx, dy);
+      expect(p).toEqual({ ...p0, x: p0.x + dx, y: p0.y + dy });
+      expect(after.find((q) => q.id === id)).toEqual(p);
+    }
+    // Up against the tile: stopped at its shown bottom (full width), not at its saved one.
+    expect(drag("a", 0, -300).p.y).toBe(100 + H);
+    // From above the tile, down past it: stopped at the tile's shown top.
+    expect(drag("above", 0, 200).p.y).toBe(100 - 80);
+    // The tile itself: only its y is saved, its saved size and x kept.
+    expect(unfillTile(saved, "journee", H, { ...shown[1]!, y: 40 })[1]).toEqual({ ...tile, y: 40 });
   });
 });

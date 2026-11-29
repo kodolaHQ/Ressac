@@ -7,6 +7,7 @@
   import Timeline from "./Timeline.svelte";
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
+  import Icon from "../components/Icon.svelte";
   import { localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
@@ -68,6 +69,14 @@
     tabs[k]?.focus();
     choose(PERIODS[k]!);
   }
+
+  const mails = $derived(j.reads.filter((r) => r.widget === "mails"));
+  /** The other reads by source widget, in the order they come: each group's heading opens its widget. */
+  const readGroups = $derived.by(() => {
+    const groups = new Map<string, JourneeView["reads"]>();
+    for (const r of j.reads) if (r.widget !== "mails") groups.set(r.widget, [...(groups.get(r.widget) ?? []), r]);
+    return [...groups];
+  });
 
   const figuresText = $derived(j.figures.map((f) => `${f.value}${f.unit ?? ""} ${f.label}`.trim()).join(" · "));
   const range = $derived(rangeLabel(j, locale));
@@ -147,6 +156,14 @@
   {/if}
 </div>
 
+{#snippet heading(widget: string, label: string)}
+  <h3>
+    <button class="go heading" data-key="{widget}:heading" data-testid="journee-heading" onclick={() => open(widget, j.range.from)}
+      >{label}<Icon name="chevron" size={12} /></button
+    >
+  </h3>
+{/snippet}
+
 {#snippet body()}
   {#if j.period === "week"}
     <h2 class="title" data-testid="journee-title">
@@ -189,15 +206,13 @@
     <Timeline moments={j.moments} curve={j.curve} day={j.range.from} now={nowOnLine} {narrow} {locale} {nameOf} {open} {link} />
   {/if}
 
-  {@const mails = j.reads.filter((r) => r.widget === "mails")}
-  {@const reads = j.reads.filter((r) => r.widget !== "mails")}
   {#if j.reads.length || j.later.length || j.notes.length}
     <div class="bottom">
       {#if j.reads.length}
       <div class="main">
       {#if mails.length}
         <section aria-label={t("home-journee-mails")} data-testid="journee-mails">
-          <h3>{t("home-journee-mails")}</h3>
+          {@render heading("mails", t("home-journee-mails"))}
           <div class="reads">
             {#each mails as r, i (i)}
               <button class="go read" data-testid="journee-mail" onclick={() => link(r.link)}>
@@ -207,16 +222,19 @@
           </div>
         </section>
       {/if}
-      {#if reads.length}
+      {#if readGroups.length}
         <section aria-label={t("home-journee-reads")}>
-          <h3>{t("home-journee-reads")}</h3>
-          <div class="reads">
-            {#each reads as r, i (i)}
-              <button class="go read" class:lead={i === 0} data-testid="journee-read" onclick={() => link(r.link)}>
-                <span class="what">{r.title}</span><span class="from">{r.source ?? (host(r.link) || nameOf(r.widget))}</span>
-              </button>
-            {/each}
-          </div>
+          {#each readGroups as [widget, reads], g (widget)}
+            <!-- One source: the section's own title; several: each group under its widget's name. -->
+            {@render heading(widget, readGroups.length === 1 ? t("home-journee-reads") : nameOf(widget))}
+            <div class="reads">
+              {#each reads as r, i (i)}
+                <button class="go read" class:lead={g === 0 && i === 0} data-testid="journee-read" onclick={() => link(r.link)}>
+                  <span class="what">{r.title}</span><span class="from">{r.source ?? (host(r.link) || nameOf(r.widget))}</span>
+                </button>
+              {/each}
+            </div>
+          {/each}
         </section>
       {/if}
       </div>
@@ -279,6 +297,8 @@
   .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .bottom section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--home-text-muted); }
+  .heading { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; margin: 0 -4px; }
+  .reads + h3 { margin-top: 12px; }
   .reads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 24px; }
   .narrow .reads { grid-template-columns: minmax(0, 1fr); }
   .read { display: flex; flex-direction: column; padding: 6px 10px; margin: 0 -10px; min-width: 0; }

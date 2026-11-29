@@ -11,7 +11,7 @@
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
   import HomeWidget from "./HomeWidget.svelte";
   import Icon from "./components/Icon.svelte";
-  import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes, fillTile } from "./free-grid";
+  import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes, fillTile, unfillTile } from "./free-grid";
 
   /** How long an action may leave the page unchanged before a warning shows (widget service missing…). */
   const NO_EFFECT_DELAY_MS = 6000;
@@ -115,29 +115,54 @@
 
   // Drag and resize: a live free preview, then the layout sent on release.
   let widthPx = $state(0);
-  let gesture: { id: string; mode: "move" | "resize"; x0: number; y0: number; start: FreePlacement[]; p0: FreePlacement; sizes: { min: { w: number; h: number }; max: { w: number; h: number } } } | null =
+  // `start` is the saved layout, `shown` the one on screen (fillTile's): the gesture runs on the latter, 1:1 under the pointer.
+  let gesture: { id: string; mode: "move" | "resize"; x0: number; y0: number; start: FreePlacement[]; shown: FreePlacement[]; tileH: number; p0: FreePlacement; sizes: { min: { w: number; h: number }; max: { w: number; h: number } } } | null =
     null;
   let inGesture = $state(false);
   let preview = $state.raw<FreePlacement[] | null>(null);
+  let shownPreview = $state.raw<FreePlacement[] | null>(null);
   let guides = $state.raw<{ x: number[]; y: number[] }>({ x: [], y: [] });
   // « Votre journée » never scrolls inside: it takes the full width and at least the room left below its top, grows with its
   // content, and the widgets under or beside it move below it (the home page scrolls instead).
   let grid = $state<HTMLElement>();
   let innerHeight = $state(0);
-  const caseHeights = $state<Record<string, number>>({});
-  const tileContent = $derived(caseHeights[JOURNEE_ID] ?? 0);
-  const laid = $derived(preview ?? shown.map((w) => w.placement));
-  const tileAt = $derived(laid.find((p) => p.id === JOURNEE_ID));
+  // The grid's top in the page, measured again whenever what is above it (a banner) changes the home's size.
+  let gridTop = $state(0);
+  $effect(() => {
+    const g = grid;
+    const home = g?.parentElement;
+    if (!g || !home) return;
+    const observer = new ResizeObserver(() => (gridTop = g.getBoundingClientRect().top + scrollY));
+    observer.observe(home);
+    return () => observer.disconnect();
+  });
+  let tileContent = $state(0);
+  function measureTile(node: HTMLElement) {
+    const observer = new ResizeObserver(() => (tileContent = node.offsetHeight));
+    observer.observe(node, { box: "border-box" });
+    return () => observer.disconnect();
+  }
+  const saved = $derived(shown.map((w) => w.placement));
+  const tileAt = $derived(saved.find((p) => p.id === JOURNEE_ID));
   // The room the window shows below the tile's top, the home's bottom padding (16 px) kept.
-  const tileMin = $derived(tileAt && grid ? Math.max(tileAt.h, innerHeight - (grid.getBoundingClientRect().top + scrollY) - tileAt.y - 16) : 0);
-  const placements = $derived(new Map((tileAt ? fillTile(laid, JOURNEE_ID, Math.max(tileMin, tileContent)) : laid).map((p) => [p.id, p])));
+  const tileMin = $derived(tileAt && gridTop ? Math.max(tileAt.h, innerHeight - gridTop - tileAt.y - 16) : 0);
+  const tileH = $derived(Math.max(tileMin, tileContent));
+  const filled = $derived(tileAt ? fillTile(saved, JOURNEE_ID, tileH) : saved);
+  const placements = $derived(new Map((shownPreview ?? filled).map((p) => [p.id, p])));
+  // Widgets slide when the tile grows, not into their first place: the transition waits for the tile's first measure.
+  let settled = $state(false);
+  $effect(() => {
+    if (settled || !grid || (tileAt && (!tileContent || !gridTop))) return;
+    void grid.offsetHeight; // the first places are laid out before the transition exists
+    settled = true;
+  });
   const height = $derived(Math.max(0, ...[...placements.values()].map((p) => p.y + p.h)));
 
   function beginGesture(w: ShownWidget, mode: "move" | "resize", e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
-    const start = shown.map((x) => x.placement);
-    const p0 = start.find((p) => p.id === w.id);
+    const start = saved;
+    const p0 = filled.find((p) => p.id === w.id);
     if (!p0) return;
     gesture = {
       id: w.id,
@@ -145,24 +170,29 @@
       x0: e.clientX,
       y0: e.clientY,
       start: start,
+      shown: filled,
+      tileH,
       p0,
       sizes: "sizes" in w ? { min: freeSizes(w.sizes.min), max: freeSizes(w.sizes.max) } : FREE_SIZES,
     };
     inGesture = true;
     preview = start;
+    shownPreview = filled;
     guides = { x: [], y: [] };
   }
   function move(e: PointerEvent) {
     const g = gesture;
     if (!g) return;
     // Thousandths of the width for x/w, pixels for y/h.
-    const dx = widthPx > 0 ? ((e.clientX - g.x0) / widthPx) * FREE_WIDTH : 0;
+    // The tile is always full width: moving it sideways would only write an x nobody sees.
+    const dx = widthPx > 0 && g.id !== JOURNEE_ID ? ((e.clientX - g.x0) / widthPx) * FREE_WIDTH : 0;
     const dy = e.clientY - g.y0;
-    const others = g.start.filter((q) => q.id !== g.id);
+    const others = g.shown.filter((q) => q.id !== g.id);
     const p = g.mode === "move"
       ? moveFree({ p: g.p0, x: g.p0.x + dx, y: g.p0.y + dy, others: others, widthPx: widthPx })
       : resizeFree({ p: g.p0, w: g.p0.w + dx, h: g.p0.h + dy, min: g.sizes.min, max: g.sizes.max, others: others });
-    preview = g.start.map((q) => (q.id === g.id ? p : q));
+    shownPreview = g.shown.map((q) => (q.id === g.id ? p : q));
+    preview = unfillTile(g.start, JOURNEE_ID, g.tileH, p);
     guides = freeGuides({ p, others: others, widthPx: widthPx });
   }
   function finish(cancelled: boolean) {
@@ -172,6 +202,7 @@
     gesture = null;
     inGesture = false;
     preview = null;
+    shownPreview = null;
     guides = { x: [], y: [] };
     if (cancelled || !final) return;
     const change = final.some((p, i) => {
@@ -253,7 +284,7 @@
         {/if}
       </div>
     {/if}
-    <div class="grid" class:gesture={inGesture} bind:this={grid} bind:clientWidth={widthPx} style:height="{height}px">
+    <div class="grid" class:gesture={inGesture} class:settled bind:this={grid} bind:clientWidth={widthPx} style:height="{height}px">
       {#each shown as widget (widget.id)}
         {@const p = placements.get(widget.id) ?? widget.placement}
         {@const fills = widget.id === JOURNEE_ID}
@@ -269,7 +300,7 @@
           style:width="{p.w / 10}%"
           style:height={fills ? undefined : `${p.h}px`}
           style:min-height={fills ? `${tileMin}px` : undefined}
-          bind:offsetHeight={caseHeights[widget.id]}
+          {@attach fills && measureTile}
         >
           {@render card(widget, p)}
         </div>
@@ -371,7 +402,7 @@
   /* « Votre journée »: as tall as its content, at least its min-height; the widgets it pushes down slide (not during a gesture). */
   .case.fills { display: flex; flex-direction: column; }
   .case.fills > :global(*) { flex: 1 0 auto; height: auto; }
-  .grid:not(.gesture) .case { transition: top var(--spring-d) var(--spring); }
+  .grid.settled:not(.gesture) .case { transition: top var(--spring-d) var(--spring); }
   .grid.gesture { user-select: none; }
   .guide { position: absolute; z-index: 4; pointer-events: none; background: var(--home-accent); opacity: 0.6; }
   .guide-x { top: 0; bottom: 0; width: 1px; }

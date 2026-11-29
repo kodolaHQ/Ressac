@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -201,6 +201,37 @@ describe("Votre journée, with seven widgets", () => {
     expect(key).toMatch(/^matchs:later:/);
   });
 
+  it("the Mails heading and each read group's heading open their widget's detail; Esc gives the focus back to the heading", async () => {
+    const mails = WIDGET_FOLDER(dataDir, "mails");
+    const template = path.join(import.meta.dirname, "../../../packages/kernel/templates/fr/widgets/mails");
+    const connection = path.join(dataDir, "connections", "mails.json");
+    await cp(template, mails, { recursive: true });
+    // The connection's data, as a Gmail read leaves it for the default profile: the template's own example.
+    await mkdir(path.dirname(connection), { recursive: true });
+    await writeFile(connection, JSON.stringify({ profiles: { default: JSON.parse(await readFile(path.join(template, "example.json"), "utf8")) } }));
+    try {
+      await writeLayout(dataDir, [...SEVEN, "mails"]);
+      await waitUi(m, `return doc.querySelectorAll('[data-testid="journee-mail"]').length > 0;`, [], 15_000);
+      // Two read sources: one heading each, by the widget's name, in the order their reads come.
+      const headings = await texts(m, '[data-testid="journee-heading"]');
+      expect(headings).toEqual(["Mails", "Actus tech", "daily.dev"]);
+      await inUi(m, `ui.focus();`);
+      await waitUi(m, `return Services.focus.focusedWindow === ui;`);
+      const frame = '[data-testid="journee-detail"] browser';
+      for (const [name, key, shows] of [["Mails", "mails:heading", "Votre billet de train"], ["daily.dev", "daily-dev:heading", "Svelte 6"]] as const) {
+        await click(m, '[data-testid="journee-heading"]', { text: name });
+        await waitUi(m, `return doc.activeElement?.dataset.testid === "journee-back";`);
+        await expect.poll(() => inFrame<string>(m, frame, `document.body.textContent`).catch(() => "")).toContain(shows);
+        await pressKeys(m, "Escape");
+        await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]') && doc.activeElement?.dataset.key === arguments[0];`, [key]);
+      }
+    } finally {
+      await rm(mails, { recursive: true, force: true });
+      await rm(connection, { force: true });
+      await rm(WIDGET_DATA(dataDir, "mails"), { recursive: true, force: true });
+    }
+  });
+
   it("Demain and Semaine tabs show the next day and 7 columns", async () => {
     await click(m, '[data-testid="journee-tab-tomorrow"]');
     await tabSelected("tomorrow");
@@ -233,6 +264,14 @@ describe("Votre journée, with seven widgets", () => {
       const others = [...doc.querySelectorAll('.case > article:not([data-testid="widget-journee"])')].map((e) => e.getBoundingClientRect());
       return t.scrollHeight <= t.clientHeight && c.width >= g.width - 20 && others.length > 0 && others.every((r) => r.top >= c.bottom - 1);`;
     expect(await waitUi(m, fits)).toBe(true);
+    // A week item's detail fills the tile: its frame reaches the tile's bottom, the tile at least its min height.
+    await click(m, '[data-testid="journee-week"] [data-testid="journee-moment"]', { text: "France – Afrique du Sud" });
+    const filled = `const d = doc.querySelector('[data-testid="journee-detail"]'); if (!d) return null;
+      const c = d.closest(".case"), card = d.closest("article").getBoundingClientRect(), f = d.querySelector("browser").getBoundingClientRect();
+      return { frame: f.height, gap: card.bottom - f.bottom, card: card.height, min: parseFloat(c.style.minHeight) - 12 };`;
+    await expect.poll(() => inUi<{ frame: number; gap: number; card: number; min: number } | null>(m, filled).then((r) => r && r.frame > 0 && r.gap <= 40 && r.card >= r.min)).toBe(true);
+    await click(m, '[data-testid="journee-back"]');
+    await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);
     const later = (await texts(m, '[data-testid="journee-later"]')).join("|");
     expect(later).toContain("Toulouse – Leinster");
     expect(later).toContain("Sortie de Firefox 162");
