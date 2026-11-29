@@ -115,6 +115,10 @@ export const CodexEngineSchema: z.ZodType<CodexEngine> = z.object({
   apiModel: modelField,
 });
 
+/** The writer chosen in Réglages › Agent (« Rédaction »); null in the settings: « Automatique ». */
+export const WriterChoiceSchema = z.enum(["claude", "codex", "own"]);
+export type WriterChoice = z.infer<typeof WriterChoiceSchema>;
+
 /** « Votre modèle »: the user's own model, driven by a loop in the host. Ollama is loopback only (host/own-model.ts). */
 export interface OwnEngine {
   kind: "ollama" | "api";

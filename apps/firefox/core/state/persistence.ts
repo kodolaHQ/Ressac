@@ -4,7 +4,7 @@ import { z } from "zod";
 import { APPEARANCES, FAVICON_MAX, LANGUAGE_SETTING, type BrowserState } from "../../shared/model";
 import { AURA_IDS, DEFAULT_AURA } from "../../shared/aura";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "../../shared/search";
-import { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, MachineIdleSchema, cleanAgentDomains, modelField } from "../../shared/settings";
+import { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, MachineIdleSchema, WriterChoiceSchema, cleanAgentDomains, modelField } from "../../shared/settings";
 import { FIRST_TIME, HINT_IDS, type HintId } from "../../shared/hints";
 import { SHORTCUTS, SHORTCUT_IDS, bindingProblem, effectiveBindings, isBinding, pickBinding, type Binding, type ShortcutId } from "../../shared/shortcuts";
 import { initialState } from "./initial-state";
@@ -79,6 +79,7 @@ const SchemaSession = z.object({
     extensionQuarantine: z.boolean().catch(true),
     agentDomains: z.array(z.unknown()).transform(cleanAgentDomains).catch([]),
     machineIdleMinutes: MachineIdleSchema.catch(5),
+    writer: WriterChoiceSchema.nullable().catch(null),
     chatModels: z.object({ claude: modelField.catch(""), codex: modelField.catch("") }).catch(() => ({ claude: "", codex: "" })),
     // A session saved before the setting existed already had AI: it stays on.
     aiEnabled: z.boolean().catch(true),

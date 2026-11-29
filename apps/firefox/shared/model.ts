@@ -2,7 +2,7 @@ import type { AuraId } from "./aura";
 import type { HintId } from "./hints";
 import type { DevRight, TabAccessState, Owner } from "@ressac/kernel";
 import type { Binding, ShortcutId } from "./shortcuts";
-import type { ClaudeEngine, CodexEngine, MachineIdleMinutes, OwnEngine } from "./settings";
+import type { ClaudeEngine, CodexEngine, MachineIdleMinutes, OwnEngine, WriterChoice } from "./settings";
 
 /** The look: the Mac's, light or dark (Réglages and the welcome, in this order). */
 export const APPEARANCES = ["system", "light", "dark"] as const;
@@ -331,6 +331,8 @@ export interface BrowserState {
     agentDomains: string[];
     /** Minutes the idle workshop machine keeps running before it stops (shared/settings.ts MACHINE_IDLE_MINUTES). */
     machineIdleMinutes: MachineIdleMinutes;
+    /** « Rédaction » (Réglages › Agent): the writer chosen; null, « Automatique » (host/writer.ts). */
+    writer: WriterChoice | null;
   };
   /** The app update, as Firefox's updater reports it; null until known. Volatile, never saved. */
   update: UpdateShown | null;

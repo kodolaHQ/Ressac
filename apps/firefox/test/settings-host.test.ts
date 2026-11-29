@@ -59,7 +59,7 @@ function setup(over: { state?: string; started?: string; exec?: (argv: string[])
     claudeKeychain: { read: vi.fn(async () => null), has: vi.fn(async () => false), write: vi.fn(async () => {}), remove: vi.fn(async () => {}), origin: vi.fn(async () => null) },
     ownKeychain: keychain({ ...OWN_KEY, env: { RESSAC_TEST_KEYCHAIN: join(dataDir, "kc") } }),
     forgetKey: vi.fn(),
-    writer: { via: vi.fn(async () => ({ agent: "claude" as const, via: "subscription" as const })), reset: vi.fn() },
+    writer: { shown: vi.fn(async () => ({ path: { agent: "claude" as const, via: "subscription" as const }, choices: [], unavailable: null })), reset: vi.fn() },
     cli: { installed: vi.fn(async (a: string) => (over.installed ?? ["claude", "codex"]).includes(a)), ensure: vi.fn(async (_a: string) => {}) },
     notify: vi.fn(),
   };

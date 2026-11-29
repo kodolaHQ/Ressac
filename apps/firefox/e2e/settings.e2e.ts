@@ -345,7 +345,7 @@ describe("Settings page", () => {
     });
   });
 
-  it("Rédaction: Claude when signed in, Codex with only Codex, none otherwise", async () => {
+  it("Rédaction, in Agent (no longer in IA locale): Claude when signed in, Codex with only Codex, none otherwise", async () => {
     for (const [files, wanted] of [
       [{ "fake-claude-auth.json": JSON.stringify({ loggedIn: true, email: "ami@example.com" }) }, "Claude (abonnement)"],
       [{ "fake-codex-auth": "" }, "Codex (abonnement)"],
@@ -353,11 +353,44 @@ describe("Settings page", () => {
     ] as const) {
       await launch({}, files);
       await openPage();
-      await go("ai");
+      await go("agent");
       await shows("ai-writer", wanted);
+      // One writer or none: the line, no choice.
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="ai-writer-choice"]')`)).toBe(false);
+      if (!Object.keys(files).length) {
+        await click(m, '[data-testid="ai-writer-connect"]');
+        await waitUi(m, `return doc.activeElement?.dataset.testid === "agent-login";`);
+      }
+      await go("ai");
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="settings-ai"] [data-testid="ai-writer"]')`)).toBe(false);
       await w!.close();
       w = undefined;
     }
+  });
+
+  it("Rédaction: with two writers, Automatique or one by name, kept; the chosen one gone, Automatique writes and says so", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "ressac-writer-"));
+    onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
+    const claude = { "fake-claude-auth.json": JSON.stringify({ loggedIn: true, email: "ami@example.com" }) };
+    await launch({}, { ...claude, "fake-codex-auth": "" }, dataDir);
+    await openPage();
+    await go("agent");
+    await waitUi(m, `return doc.querySelector('[data-testid="ai-writer-choice"]')?.options.length === 3;`, [], 15_000);
+    const options = await inUi<string[]>(m, `return [...doc.querySelector('[data-testid="ai-writer-choice"]').options].map((o) => o.textContent.trim());`);
+    expect(options).toEqual(["Automatique", "Claude (abonnement)", "Codex (abonnement)"]);
+    expect(await inUi(m, `return doc.querySelector('[data-testid="ai-writer-choice"]').value;`)).toBe("");
+    await inUi(m, `const s = doc.querySelector('[data-testid="ai-writer-choice"]'); s.value = "codex"; s.dispatchEvent(new Event("change", { bubbles: true }));`);
+    await waitFor(m, "return window.ressacWindow.store.state.settings.writer", (v) => v === "codex");
+    await w!.close();
+    w = undefined;
+    // Codex signed out since: the choice stays, Claude writes, the row says so.
+    rmSync(join(dataDir, "workspace", "fake-codex-auth"), { force: true });
+    await launch({}, {}, dataDir);
+    await openPage();
+    await go("agent");
+    await shows("ai-writer-unavailable", "Codex indisponible, Automatique utilisé", 15_000);
+    await shows("ai-writer", "Claude (abonnement)");
+    expect((await state(m)).settings.writer).toBe("codex");
   });
 
   it("local AI: only the search model, no decision, Ollama nor Gemma row; its failed download shows", async () => {

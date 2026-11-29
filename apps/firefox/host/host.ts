@@ -3,7 +3,7 @@ import type { OpenOptions } from "../core/agent/chats.ts";
 import type { AskReply, ChatModel, ChatView } from "../shared/chat.ts";
 import type { EngineModel } from "../core/agent/chat/engine.ts";
 import type { FrameBounds } from "../shared/model.ts";
-import type { AgentAccount, ClaudeEngine, CodexEngine, DockerStatus, OwnEngine } from "../shared/settings.ts";
+import type { AgentAccount, ClaudeEngine, CodexEngine, DockerStatus, OwnEngine, WriterChoice } from "../shared/settings.ts";
 import type { BuilderSelection, TerminalSize } from "../shared/api.ts";
 import { hostLocale, hostSay, setHostLocale } from "./locale.ts";
 import type { OwnKey } from "./own-model.ts";
@@ -75,7 +75,7 @@ const { startRelay } = await import("./relay.ts");
 const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
-const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
+const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
 const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
@@ -362,6 +362,8 @@ const readOwn = () => cachedKey("own", () => readOwnKey(keys.own));
 // The profile of windows that have not chosen their agent. One kernel serves every profile: it starts once.
 let defaultProfile = "claude";
 const preferredWriter = (): "claude" | "codex" => profileAgents.get(defaultProfile) ?? (defaultProfile === "codex" ? "codex" : "claude");
+/** « Rédaction » chosen in Réglages › Agent; null: « Automatique ». */
+let writerSetting: WriterChoice | null = null;
 const writerChoice = createWriterChoice({ workshop, preferred: preferredWriter, installed: cli.installed });
 // Each agent's engine (Réglages › Agent): its API key or its Ollama first, its CLI only on its subscription.
 const engineOf = (a: "claude" | "codex"): ClaudeEngine | CodexEngine => (a === "claude" ? claudeEngine : engine);
@@ -387,6 +389,9 @@ const hostWriter = createHostWriter({
       locale: () => hostLocale(),
     }),
   cliUsable: writerChoice.usable,
+  chosen: () => writerSetting,
+  own: () => ownSetting,
+  readOwnKey: readOwn,
   locale: () => hostLocale(),
 });
 const ai = new LocalAi({
@@ -1319,6 +1324,10 @@ const rpc = createRpc({
     "settings.saveMemory": (p: { on?: unknown }) => {
       saveMemory = p?.on === true;
     },
+    "settings.writer": (p: { writer: unknown }) => {
+      const r = WriterChoiceSchema.nullable().safeParse(p?.writer);
+      writerSetting = r.success ? r.data : null;
+    },
     "settings.machineIdle": (p: { minutes: unknown }) => {
       const r = MachineIdleSchema.safeParse(p?.minutes);
       if (r.success) machineIdleMinutes = r.data;
@@ -2169,7 +2178,7 @@ let fakeSwitched = false;
 const settings = createSettingsHandlers({
   workshop,
   cli,
-  writer: { via: hostWriter.via, reset: writerChoice.reset },
+  writer: { shown: hostWriter.shown, reset: writerChoice.reset },
   ai,
   docker,
   machine: {

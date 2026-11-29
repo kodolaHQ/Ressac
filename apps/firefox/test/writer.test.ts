@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { createHostWriter, createWriterChoice, type CliState } from "../host/writer";
 import { CODEX_WRITER_MODEL, SYSTEM_PROMPT, say } from "../../../packages/kernel/src/index.ts";
-import { DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, type ClaudeEngine, type CodexEngine } from "../shared/settings";
+import { DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, type ClaudeEngine, type CodexEngine, type OwnEngine } from "../shared/settings";
 
 const setup = (state: string, loggedIn: Record<string, boolean>, preferred: "claude" | "codex" = "claude", harvestReady = true, installed = ["claude", "codex"]) => {
   const calls: string[] = [];
@@ -154,6 +154,9 @@ const hostWriter = (o: {
   preferred?: "claude" | "codex";
   answer?: (url: string, init: RequestInit) => Response | Promise<Response>;
   fetchFails?: Error;
+  chosen?: "claude" | "codex" | "own" | null;
+  own?: Partial<OwnEngine>;
+  ownKey?: { secret: string; origin: string };
 }) => {
   const requests: { url: string; headers: Record<string, string>; body: any }[] = [];
   const cli = vi.fn((a: "claude" | "codex") => async () => `from the ${a} cli`);
@@ -163,6 +166,9 @@ const hostWriter = (o: {
     readKey: async (a) => o.keys?.[a] ?? null,
     cli,
     cliUsable: async (a) => o.clis?.[a] ?? "signed-out",
+    chosen: () => o.chosen ?? null,
+    own: () => ({ ...DEFAULT_OWN_ENGINE, ...o.own }),
+    readOwnKey: async () => o.ownKey ?? null,
     fetch: (async (url: string, init: RequestInit) => {
       requests.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
       if (o.fetchFails) throw o.fetchFails;
@@ -301,6 +307,45 @@ describe("host writer", () => {
     await expect(q).rejects.toThrow("stopped by the caller");
     const n = hostWriter({ claude: { kind: "ollama", ollamaModel: "gemma" }, answer: () => new Response("pas du json") });
     await expect(n.w({ prompt: "P" })).rejects.toThrow("L'IA n'a pas pu rédiger");
+  });
+  it("a chosen writer goes first; unusable, « Automatique » writes and says which one is unavailable", async () => {
+    const both = { clis: { claude: "signed-in", codex: "signed-in" } as const };
+    const codex = hostWriter({ ...both, chosen: "codex" });
+    expect(await codex.w({ prompt: "P" })).toBe("from the codex cli");
+    expect(await codex.w.shown()).toEqual({
+      path: { agent: "codex", via: "subscription" },
+      choices: [{ agent: "claude", via: "subscription" }, { agent: "codex", via: "subscription" }],
+      unavailable: null,
+    });
+    // Codex chosen, then signed out: Claude writes, the write is not refused.
+    const gone = hostWriter({ clis: { claude: "signed-in" }, chosen: "codex" });
+    expect(await gone.w({ prompt: "P" })).toBe("from the claude cli");
+    expect(await gone.w.shown()).toMatchObject({ path: { agent: "claude" }, choices: [{ agent: "claude" }], unavailable: "codex" });
+    // A CLI whose machine can wake still counts as usable for the choice.
+    expect(await hostWriter({ clis: { claude: "signed-in", codex: "wakeable" }, chosen: "codex" }).w.via()).toEqual({ agent: "codex", via: "subscription" });
+  });
+  it("« Votre modèle » writes when chosen (Ollama on this Mac, or its API with its key only toward its origin), and last in « Automatique »", async () => {
+    const ollama = hostWriter({ ...{ clis: { claude: "signed-in" } as const }, chosen: "own", own: { kind: "ollama", ollamaUrl: "http://localhost:11434", ollamaModel: "qwen" }, answer: () => Response.json({ message: { content: '{"c":3}' } }) });
+    expect(await ollama.w({ prompt: "P", json: true })).toEqual({ c: 3 });
+    expect(ollama.requests[0]!.url).toBe("http://127.0.0.1:11434/api/chat");
+    expect(ollama.requests[0]!.body).toMatchObject({ model: "qwen", format: "json", messages: [{ role: "system" }, { role: "user", content: "P" }] });
+    expect(ollama.requests[0]!.body.messages[0].content.startsWith(SYSTEM_PROMPT)).toBe(true);
+    expect((await ollama.w.shown()).choices).toEqual([{ agent: "claude", via: "subscription" }, { agent: "own", via: "ollama", model: "qwen" }]);
+    // An Ollama off this Mac is not « Votre modèle »'s (its own rule): not usable, « Automatique » writes.
+    expect((await hostWriter({ clis: { claude: "signed-in" }, chosen: "own", own: { kind: "ollama", ollamaUrl: "http://192.168.1.9:11434", ollamaModel: "qwen" } }).w.shown()).unavailable).toBe("own");
+    const api = { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" } as const;
+    const answer = () => Response.json({ choices: [{ message: { content: "Résumé" } }] });
+    const a = hostWriter({ chosen: "own", own: api, ownKey: { secret: KEY, origin: "https://llm.example.com" }, answer });
+    expect(await a.w({ prompt: "P" })).toBe("Résumé");
+    expect(a.requests[0]!.url).toBe("https://llm.example.com/v1/chat/completions");
+    expect(a.requests[0]!.headers).toMatchObject({ authorization: `Bearer ${KEY}` });
+    expect(a.requests[0]!.body).toMatchObject({ model: "m", messages: [{ role: "system" }, { role: "user", content: "P" }] });
+    const elsewhere = hostWriter({ chosen: "own", own: api, ownKey: { secret: KEY, origin: "https://other.example.com" }, answer });
+    await elsewhere.w({ prompt: "P" });
+    expect(JSON.stringify(elsewhere.requests[0]!.headers)).not.toContain(KEY);
+    // Nothing else signed in: « Automatique » takes it.
+    expect(await hostWriter({ own: api, answer }).w.via()).toEqual({ agent: "own", via: "api" });
+    expect(await hostWriter({ own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "" } }).w.via()).toBeNull();
   });
   it("via() names the path", async () => {
     expect(await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.via()).toEqual({ agent: "claude", via: "api" });
