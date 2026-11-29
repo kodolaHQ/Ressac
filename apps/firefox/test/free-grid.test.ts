@@ -144,6 +144,25 @@ describe("fillTile", () => {
     expect(fillTile([tile, far], "journee", 500)[1]).toEqual(far);
     expect(fillTile([far], "journee", 500)).toEqual([far]);
   });
+  const apart = (a: FreePlacement, b: FreePlacement) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+  const expectApart = (ps: FreePlacement[]) => {
+    for (const a of ps) for (const b of ps) if (a !== b) expect(apart(a, b), `${a.id} over ${b.id}`).toBe(true);
+  };
+  it("a drop under the tile never makes two widgets overlap once the tile pushes them again", () => {
+    const top = place({ id: "journee", x: 0, y: 0, w: FREE_WIDTH, h: 300 });
+    const H = 900;
+    // A above B in one column; A above C in another column.
+    for (const second of [place({ id: "b", x: 0, y: 700 }), place({ id: "c", x: 500, y: 700 })]) {
+      const saved = [top, place({ id: "a", x: 0, y: 400 }), second];
+      const shown = fillTile(saved, "journee", H);
+      const others = shown.filter((q) => q.id !== "a");
+      // The reported drop (A to shown 1000), then a sweep of drops over both columns.
+      for (const x of [0, 250, 500, 800]) for (let y = 900; y <= 1600; y += 50) {
+        const p = moveFree({ p: shown[1]!, x, y, others, widthPx: 1000 });
+        expectApart(fillTile(unfillTile(saved, "journee", H, p), "journee", H));
+      }
+    }
+  });
   it("a drag on the shown layout follows the pointer 1:1, stops at the tile's shown rectangle and stays where dropped", () => {
     const H = 700;
     const a = place({ id: "a", x: 0, y: 150, h: 200 });
@@ -157,12 +176,12 @@ describe("fillTile", () => {
       const p = moveFree({ p: p0, x: p0.x + dx, y: p0.y + dy, others, widthPx: 1000 });
       return { p, after: fillTile(unfillTile(saved, "journee", H, p), "journee", H) };
     };
-    // Under the tile: the dragged widget is at its shown start plus the pointer's move, during the drag and once dropped.
+    // Under the tile: the dragged widget is at its shown start plus the pointer's move, and nothing overlaps once dropped.
     for (const [id, dx, dy] of [["b", 0, 60], ["a", 200, 400], ["a", 0, 1000]] as const) {
       const p0 = shown.find((q) => q.id === id)!;
       const { p, after } = drag(id, dx, dy);
       expect(p).toEqual({ ...p0, x: p0.x + dx, y: p0.y + dy });
-      expect(after.find((q) => q.id === id)).toEqual(p);
+      expectApart(after);
     }
     // Up against the tile: stopped at its shown bottom (full width), not at its saved one.
     expect(drag("a", 0, -300).p.y).toBe(100 + H);

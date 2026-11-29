@@ -156,9 +156,9 @@ export function fillTile(ps: readonly FreePlacement[], id: string, h: number): F
 }
 
 /**
- * A gesture's result `p`, made on the shown layout (fillTile's, tile height `h`), put back in the saved one so the next
- * fillTile shows it exactly where it was dropped: the tile keeps its saved x, w and h (only its y moves); a widget left
- * under the tile's top loses the push the others under it will get.
+ * A gesture's result `p`, made on the shown layout (fillTile's, tile height `h`), put back in the saved one: the tile keeps
+ * its saved x, w and h (only its y moves); a widget dropped under the tile's top loses the push the layout had before the
+ * gesture, the one every other pushed widget had on screen, so the block stays as it was drawn and nothing overlaps.
  */
 export function unfillTile(saved: readonly FreePlacement[], id: string, h: number, p: FreePlacement): FreePlacement[] {
   const tile = saved.find((q) => q.id === id);
@@ -166,8 +166,7 @@ export function unfillTile(saved: readonly FreePlacement[], id: string, h: numbe
   if (!tile) return put(p);
   if (p.id === id) return put({ ...tile, y: p.y });
   if (p.y + p.h <= tile.y) return put(p);
-  // Below the tile it stays below the others' top, so this push is the one fillTile gives them all once it is back.
-  const others = saved.filter((q) => q !== tile && q.id !== p.id && q.y + q.h > tile.y);
-  const shift = others.length ? Math.max(0, tile.y + h - Math.min(...others.map((q) => q.y))) : 0;
-  return put({ ...p, y: p.y - shift });
+  const rest = saved.filter((q) => q !== tile && q.y + q.h > tile.y);
+  const shift = rest.length ? Math.max(0, tile.y + h - Math.min(...rest.map((q) => q.y))) : 0;
+  return put({ ...p, y: Math.max(0, p.y - shift) });
 }

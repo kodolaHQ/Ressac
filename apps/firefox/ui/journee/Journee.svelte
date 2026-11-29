@@ -158,9 +158,13 @@
 
 {#snippet heading(widget: string, label: string)}
   <h3>
-    <button class="go heading" data-key="{widget}:heading" data-testid="journee-heading" onclick={() => open(widget, j.range.from)}
-      >{label}<Icon name="chevron" size={12} /></button
-    >
+    {#if byId.has(widget)}
+      <button class="go heading" data-key="{widget}:heading" data-testid="journee-heading" onclick={() => open(widget, j.range.from)}
+        >{label}<Icon name="chevron" size={12} /></button
+      >
+    {:else}
+      {label}
+    {/if}
   </h3>
 {/snippet}
 
