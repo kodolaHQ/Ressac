@@ -11,6 +11,8 @@ export type LoginLike = { guid: string; origin: string; username: string; passwo
 const UNLOCK_MS = 5 * 60_000;
 const SHOW_MS = 20_000;
 const SCREEN_POLL_MS = 2_000;
+/** A copied password leaves the clipboard after this, unless something else was copied since. */
+const CLEAR_MS = 60_000;
 
 /** An http(s) origin with a host (a bare « exemple.fr » is taken as https), else null. */
 function cleanLoginOrigin(raw: unknown): string | null {
@@ -48,6 +50,8 @@ export function createPasswordSettings(o: {
   };
   reauth(reason: string): Promise<boolean>;
   copy(text: string, concealed: boolean): void;
+  /** Reads and empties the clipboard, to clear a copied password later. */
+  clipboard?: { read(): string | null; clear(): void };
   now?: () => number;
   times?: { unlockMs: number; showMs: number };
   /** Polled while a token lives; the platform has no screen-lock notification. */
@@ -139,6 +143,8 @@ export function createPasswordSettings(o: {
       const l = live(token) ? await find(guid) : undefined;
       if (!l) return false;
       o.copy(l.password, true);
+      // Compared first, so a later copy of something else is never wiped.
+      if (o.clipboard) setTimeout(() => o.clipboard!.read() === l.password && o.clipboard!.clear(), CLEAR_MS);
       return true;
     },
     /** No token: the username is listed already. */
@@ -224,6 +230,22 @@ export function passwordSettings(): PasswordSettings {
     reauth: (reason) => reauth(reason),
     // Sensitive: private data on the transferable, macOS's concealed type (clipboard managers skip it).
     copy: (text, concealed) => clipboard.copyString(text, null, concealed ? Ci.nsIClipboardHelper.Sensitive : Ci.nsIClipboardHelper.NotSensitive),
+    clipboard: {
+      read() {
+        const t = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+        t.init(null);
+        t.addDataFlavor("text/plain");
+        try {
+          Services.clipboard.getData(t, Ci.nsIClipboard.kGlobalClipboard);
+          const out: { value?: any } = {};
+          t.getTransferData("text/plain", out);
+          return out.value.QueryInterface(Ci.nsISupportsString).data;
+        } catch {
+          return null;
+        }
+      },
+      clear: () => Services.clipboard.emptyClipboard(Ci.nsIClipboard.kGlobalClipboard),
+    },
     times: testTimes() ?? { unlockMs: UNLOCK_MS, showMs: SHOW_MS },
     screenLocked: macScreenLocked(),
   }));

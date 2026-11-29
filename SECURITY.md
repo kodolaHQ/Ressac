@@ -126,7 +126,7 @@ Step 1 masks what has a shape. Your name, your address and your relatives' names
 
 ### Mots de passe in Réglages
 
-Réglages › Mots de passe lists, shows, copies, adds, edits and deletes Firefox's saved logins (`Services.logins`, the store Firefox and the agent's `saved_login` fill read). Only the settings page's document gets this API: no agent tool, MCP path, web page or other Ressac page reaches it. The list carries sites and usernames, never a password. Showing or copying a password, adding, editing and deleting need a Touch ID token (« gérer vos mots de passe ») held by that page, valid 5 minutes and revoked when you leave the section, hide or close the page, or the Mac sleeps or locks its screen; a shown password hides again after 20 s. A password crosses into the page only on « Afficher » or « Modifier », one login at a time. A copied password goes to the clipboard as concealed data (macOS's concealed type), which clipboard managers skip. An added login must be an http(s) site with a host, is stored as its origin, and is refused if that site already has the same username. Its limits are under « Tier 1: Navigateur » in « Known limits » below.
+Réglages › Mots de passe lists, shows, copies, adds, edits and deletes Firefox's saved logins (`Services.logins`, the store Firefox and the agent's `saved_login` fill read). Only the settings page's document gets this API: no agent tool, MCP path, web page or other Ressac page reaches it. The list carries sites and usernames, never a password. Showing or copying a password, adding, editing and deleting need a Touch ID token (« gérer vos mots de passe ») held by that page, valid 5 minutes and revoked when you leave the section, hide or close the page, or the Mac sleeps or locks its screen; a shown password hides again after 20 s. A password crosses into the page only on « Afficher » or « Modifier », one login at a time. A copied password goes to the clipboard as concealed data (macOS's concealed type), which clipboard managers skip, and leaves it after 60 s if the clipboard still holds it (a later copy of something else is kept). An added login must be an http(s) site with a host, is stored as its origin, and is refused if that site already has the same username. Its limits are under « Tier 1: Navigateur » in « Known limits » below.
 
 ### Pages and apps the agent builds
 
@@ -162,7 +162,7 @@ Known limits are marked with `shortcut:` comments in the code (for example custo
 
 #### Tier 1: Navigateur
 
-- The clipboard is not cleared after a copy (Firefox does not either): the password stays there until something else is copied.
+- A copied password stays on the clipboard for 60 s: any app that reads the clipboard in that time can read it.
 - Sites and usernames are listed without Touch ID, as Firefox's own `about:logins` shows them, and « Copier l'identifiant » needs none.
 - Saved logins belong to the Firefox profile: they are common to all your spaces.
 - A Firefox primary password is not supported: with one set, the section reads nothing and manages nothing (reading would bring up Firefox's prompt). Ressac never sets one.

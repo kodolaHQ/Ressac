@@ -124,6 +124,27 @@ describe("password settings (chrome)", () => {
     expect(await s.copyUsername("nope")).toBe(false);
   });
 
+  it("a copied password leaves the clipboard after 60 s, unless something else was copied since", async () => {
+    vi.useFakeTimers();
+    const x = setup();
+    let held: string | null = null;
+    const clear = vi.fn(() => void (held = null));
+    const s = createPasswordSettings({ logins: x.logins, reauth: x.reauth, copy: (t) => void (held = t), clipboard: { read: () => held, clear } });
+    const { token } = (await s.unlock("r"))!;
+    await s.copyPassword(token, "g2");
+    vi.advanceTimersByTime(59_000);
+    expect(held).toBe("mot-de-passe-test-2");
+    vi.advanceTimersByTime(1_000);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(held).toBeNull();
+    // Something else copied in between: kept.
+    await s.copyPassword(token, "g2");
+    held = "autre chose";
+    vi.advanceTimersByTime(60_000);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(held).toBe("autre chose");
+  });
+
   it("add: the origin normalised; bad origins, an empty password and a duplicate refused", async () => {
     const { s, store, snapshot } = setup();
     const { token } = (await s.unlock("r"))!;
