@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "vitest";
-import { dispatch, waitReady } from "./firefox";
-import { HOME_NOW, SEVEN, setOnHome, WIDGET_FOLDER, writeFixture, writeLayout, writeTile } from "./journee";
+import { dispatch, state, waitReady } from "./firefox";
+import { FIXTURES, HOME_NOW, SEVEN, setOnHome, WIDGET_FOLDER, writeFixture, writeLayout, writeTile } from "./journee";
 import { launchRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, waitUi } from "./ui";
@@ -53,7 +54,8 @@ describe.skipIf(!process.env.RESSAC_JOURNEE_SHOTS)("Votre journée shots", () =>
       await waitUi(m, `return !!doc.querySelector('[data-testid="journee-detail"] browser');`, [], 15_000);
       await shoot(m, "detail");
       await click(m, '[data-testid="journee-back"]');
-      await writeLayout(dataDir, SEVEN, { w: 450, h: 720 });
+      // The tile always takes the home's width: the window narrows.
+      await m.command("WebDriver:SetWindowRect", { width: 820, height: 1000 });
       await waitUi(m, `return !!doc.querySelector('[data-testid="journee-list"]');`, [], 15_000);
       await shoot(m, "etroite");
     } finally {
@@ -102,6 +104,63 @@ describe.skipIf(!process.env.RESSAC_JOURNEE_SHOTS)("Votre journée shots", () =>
       await writeLayout(dataDir, ["mails"], { w: 1000, h: 500 });
       await waitUi(m, `return !!doc.querySelector('[data-testid="widget-mails"]');`, [], 15_000);
       await shoot(m, "grille-mails");
+    } finally {
+      await w.close();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** The README's sample day in English: the fixtures' texts translated, their dates and numbers kept. */
+function english(): Record<string, (typeof FIXTURES)[string]> {
+  const tr = (o: unknown, words: Record<string, string>): unknown => JSON.parse(Object.entries(words).reduce((t, [fr, en]) => t.split(fr).join(en), JSON.stringify(o)));
+  const words: Record<string, string> = {
+    "Coup du matin à": "Morning bite at", "Marée du matin à": "Morning tide at", "Ça mord à {spot}, entre {debut} et {fin}.": "Fish are biting at {spot}, between {debut} and {fin}.",
+    "Ça ne mord pas à {spot}, restez au chaud.": "Nothing biting at {spot}, stay warm.", '"pêche"': '"fishing"', "{affiche} à {heure}.": "{affiche} at {heure}.",
+    "France – Japon": "France – Japan", "France – Afrique du Sud": "France – South Africa", '"TF1"': '"BBC One"', '"France 2"': '"ITV"',
+    "Un navigateur qui range ses onglets tout seul": "A browser that tidies its own tabs", "Les modèles locaux tiennent sur un portable": "Local models now fit on a laptop",
+    "Le web sans cookies tiers, un an après": "The web without third-party cookies, a year on", "Le Journal du Code": "The Code Journal", "Octets": "Bytes",
+    "Svelte 6 : ce qui change pour les runes": "Svelte 6: what changes for runes", "Écrire des tests e2e qui tiennent sous la charge": "Writing e2e tests that hold under load",
+    "Firefox {version} sort aujourd'hui.": "Firefox {version} ships today.", "Sortie de Firefox {version}": "Firefox {version} release", "Sortie de {jeu}": "{jeu} release",
+    '"maintenant"': '"now"', '"libelle":"max"': '"libelle":"high"', '"libelle":"min"': '"libelle":"low"', ".exemple.invalid": ".example.invalid",
+  };
+  const names: Record<string, string> = { matchs: "Matches", peche: "Fishing", "actus-tech": "Tech news", firefox: "Firefox releases", meteo: "Weather", jeux: "Game releases" };
+  return Object.fromEntries(SEVEN.map((id) => {
+    const f = FIXTURES[id]!;
+    return [id, { name: names[id] ?? f.name, example: tr(f.example, words), resume: tr(f.resume, words) }];
+  }));
+}
+
+describe.skipIf(!process.env.RESSAC_README_JOURNEE)("README: Votre journée", () => {
+  it.each(["fr", "en"] as const)("captures the tile in %s", { timeout: 300_000 }, async (lang) => {
+    mkdirSync(OUT, { recursive: true });
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-readme-journee-"));
+    await writeTile(dataDir);
+    if (lang === "en") await writeFile(join(WIDGET_FOLDER(dataDir, "journee"), "widget.json"), JSON.stringify({ ...JSON.parse(await readFile(join(WIDGET_FOLDER(dataDir, "journee"), "widget.json"), "utf8")), name: "Your day" }));
+    const en = english();
+    for (const id of SEVEN) await writeFixture(dataDir, id, lang === "en" ? en[id] : undefined);
+    await writeLayout(dataDir, SEVEN, { w: 1000, h: 720 });
+    // No « nouveau style » offer over the picture.
+    await writeFile(join(dataDir, "home-migration-dismissed"), "");
+    const w = await launchRessac({
+      dataDir,
+      width: 1440,
+      height: 900,
+      prefs: { "ui.systemUsesDarkTheme": 1, "ui.prefersReducedMotion": 0 },
+      env: { RESSAC_TEST_HOME_NOW: HOME_NOW, RESSAC_TEST_MAC_LANGUAGES: lang === "en" ? "en-US" : "fr-FR" },
+    });
+    try {
+      const m = w.marionette;
+      await m.setContext("chrome");
+      await waitReady(m);
+      await dispatch(m, { type: "chooseLanguage", language: lang });
+      await dispatch(m, { type: "setHintsEnabled", enabled: false });
+      // The first space was named in the profile's first language.
+      const space = (await state(m)).spaces[0]!;
+      await dispatch(m, { type: "updateSpace", id: space.id, name: lang === "en" ? "Personal" : "Perso", icon: space.icon, private: false, profile: space.profile, aura: space.aura });
+      await waitUi(m, `return !!doc.querySelector('[data-testid="journee-timeline"]');`, [], 15_000);
+      await sleep(2000);
+      await shoot(m, `readme-${lang}`);
     } finally {
       await w.close();
       await rm(dataDir, { recursive: true, force: true });

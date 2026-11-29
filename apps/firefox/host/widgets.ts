@@ -61,10 +61,12 @@ export function toShownWidgets(o: {
   connections?: Record<string, { profile: string | null; empty: boolean }>;
   /** Widgets written before the style kit (oldStyleIds). */
   oldStyle?: ReadonlySet<string>;
+  /** The UI's, for the times in the tile's sentences. */
+  locale?: string;
 }): { widgets: ShownWidget[] } {
   const now = o.now ?? new Date();
   const defaults = new Map(o.state.widgets.map((w) => [w.id, freeSizes("declaration" in w ? w.declaration.sizes.default : UNREADABLE_WIDGET_SIZE)] as const));
-  const { sources, resumeErrors, declared } = journeeSources(o.state, now);
+  const { sources, resumeErrors, declared } = journeeSources(o.state, now, o.locale);
   const feeding = feedingIds(o.state, sources);
   const hidden = hiddenAmong(o.state, feeding);
   // A hidden widget gets no place, and its stale layout entry reserves none.
@@ -189,7 +191,7 @@ function hiddenAmong(state: HomeState, feeding: Set<string>): Set<string> {
  * Every widget's resolved summary, on its data or else its example; `order` is set by the caller. The tile is never a
  * source; an unreadable or invalid summary drops its widget only, its errors kept apart.
  */
-function journeeSources(state: HomeState, now: Date): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
+function journeeSources(state: HomeState, now: Date, locale?: string): { sources: JourneeSource[]; resumeErrors: Map<string, string>; declared: number } {
   const sources: JourneeSource[] = [];
   const resumeErrors = new Map<string, string>();
   // Widgets with a resume.json, valid or not: the tile is « empty » only without any.
@@ -201,7 +203,7 @@ function journeeSources(state: HomeState, now: Date): { sources: JourneeSource[]
     if (!("errors" in w.resume) && data === null) continue;
     let items: ReturnType<typeof resolveResume>;
     try {
-      items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now });
+      items = "errors" in w.resume ? w.resume : resolveResume(w.resume, data, { now, locale });
     } catch (e) {
       // A resolver bug drops this widget only; logged by name, its message may quote the data.
       console.error(`[ressac] resume of widget ${w.id} unresolved:`, (e as Error).name);

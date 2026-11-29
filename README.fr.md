@@ -70,7 +70,7 @@ Le *ressac*, c'est la vague qui revient vers le rivage. Tu envoies l'agent sur l
     <td width="50%"><img src="docs/images/site-app.jpg" alt="Une appli de site dans sa fenêtre"><br><sub>Une appli de site dans sa fenêtre</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/home-fr.jpg" alt="L'accueil, ses widgets et les espaces en bas de la barre latérale"><br><sub>L'accueil, ses widgets et les espaces en bas de la barre latérale</sub></td>
+    <td width="50%"><img src="docs/images/home-fr.jpg" alt="Votre journée sur l'accueil : ce que vos widgets ont trouvé, d'un coup d'œil"><br><sub>Votre journée sur l'accueil : ce que vos widgets ont trouvé, d'un coup d'œil</sub></td>
     <td width="50%"><img src="docs/images/call-bar.jpg" alt="La barre d'appel en bas de la barre latérale"><br><sub>La barre d'appel en bas de la barre latérale</sub></td>
   </tr>
 </table>
