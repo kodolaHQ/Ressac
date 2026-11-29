@@ -75,8 +75,9 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
   };
   // A downloaded update that decide() has not passed yet. Firefox applies a pending update at the next launch, before
   // this code runs, so one still unjudged at quit is dropped then (it downloads again at the next check).
+  // update-downloaded only fires when staging is off; the default path stages and sends update-staged instead.
   let unjudged = false;
-  Services.obs.addObserver(() => (unjudged = true), "update-downloaded");
+  for (const topic of ["update-downloaded", "update-staged"]) Services.obs.addObserver(() => (unjudged = true), topic);
   Services.obs.addObserver(() => {
     if (!unjudged) return;
     // The ready update goes synchronously, before profile-before-change; the blocker waits for a download's cancel.
@@ -96,7 +97,10 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     }
   };
   updater.addListener((status: number, progress?: number, progressMax?: number) => {
-    const phase = updatePhase(AppUpdater.STATUS.debugStringFor(status) ?? "");
+    const key = AppUpdater.STATUS.debugStringFor(status) ?? "";
+    const phase = updatePhase(key);
+    // Staging starts once the download is complete: a quit during it must drop the update too.
+    if (key === "STAGING") unjudged = true;
     const update = updater.update as { displayVersion?: string; errorCode?: number } | null;
     const version = update?.displayVersion ?? null;
     const percent = phase === "downloading" && progress != null && progressMax ? Math.min(100, Math.round((progress / progressMax) * 100)) : null;

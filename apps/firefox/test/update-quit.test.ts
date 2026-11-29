@@ -84,3 +84,24 @@ it("touches nothing at quit when nothing was downloaded", () => {
   expect(cleanup).not.toHaveBeenCalled();
   expect(blockers).toEqual([]);
 });
+
+// Staging is on by default (app.update.staging.enabled): Firefox then sends update-staged, never update-downloaded.
+it("drops a staged update still unchecked at quit", () => {
+  notify("update-staged");
+  notify("quit-application");
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it("drops an update whose staging is still running at quit", () => {
+  listener("STAGING");
+  notify("quit-application");
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it("keeps a staged update decide() passed", async () => {
+  listener("STAGING");
+  notify("update-staged");
+  await ready("0.1.31");
+  notify("quit-application");
+  expect(cleanup).not.toHaveBeenCalled();
+});
