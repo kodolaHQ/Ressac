@@ -71,6 +71,12 @@ describe("the passport in the sources zone", () => {
     expect(sources("Livré au 14, r. des Tanneurs, 69005 Lyon")).toMatch(new RegExp(`^Livré au ⟨adresse-[a-z0-9]{8}⟩, 69005 Lyon$`));
   });
 
+  it("masks a foreign street line under its own abbreviations", () => {
+    const s = store(entry("adresse", { text: "10 Downing Street\nLondon SW1A 2AA" }), entry("adresse", { text: "Hauptstraße 5\n10115 Berlin" }));
+    expect(sources("Ship to 10 Downing St., London", s)).toMatch(new RegExp(`^Ship to ⟨adresse-[a-z0-9]{8}⟩\\., London$`));
+    expect(sources("Lieferung: Hauptstr. 5, Berlin", s)).toMatch(new RegExp(`^Lieferung: ⟨adresse-[a-z0-9]{8}⟩, Berlin$`));
+  });
+
   it("masks every profile's passport", () => {
     expect(sources("Signé : Lucie Ferrand")).toMatch(new RegExp(`^Signé : ⟨nom-[a-z0-9]{8}⟩$`));
   });
