@@ -11,7 +11,22 @@
   import { localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
-  let { id, journee: j, widgets, size }: { id: string; journee: JourneeView; widgets: ShownWidget[]; size: { w: number; h: number } } = $props();
+  let {
+    id,
+    journee: j,
+    widgets,
+    size,
+    harvest,
+    remove,
+  }: {
+    id: string;
+    journee: JourneeView;
+    widgets: ShownWidget[];
+    size: { w: number; h: number };
+    /** A source's « Mettre à jour maintenant » / « Retirer » (the home's own, with its wait and its confirmation). */
+    harvest: (id: string) => void;
+    remove: (id: string) => void;
+  } = $props();
 
   /** Below it, the line of hours becomes a list and the columns stack. */
   const NARROW_PX = 720;
@@ -36,6 +51,11 @@
   /** The open detail: the source widget and the clicked item's day. Gone if the widget left the home. */
   let opened = $state<{ widget: string; day: string } | null>(null);
   const detail = $derived(opened ? byId.get(opened.widget) : undefined);
+  // A source removed closes its detail for good (one recreated under the same id does not reopen it); a source briefly
+  // unreadable while the agent rewrites it keeps it.
+  $effect(() => {
+    if (opened && !widgets.some((w) => w.id === opened!.widget)) void back();
+  });
   let tile = $state<HTMLElement>();
   /** The clicked item's `data-key`: its element goes with its layer, the key finds the new one on the way back. */
   // From the click itself: a mouse click does not focus a button on macOS. Keyboard activation clicks too.
@@ -47,9 +67,14 @@
     opened = { widget, day };
   }
   async function back() {
+    // Only a keyboard left in the tile (or nowhere, after a confirmation closed) comes back to it.
+    const ours = document.activeElement === document.body || !!tile?.contains(document.activeElement);
     opened = null;
     await tick();
-    if (openerKey) tile?.querySelector<HTMLElement>(`[data-key="${CSS.escape(openerKey)}"]`)?.focus();
+    if (!ours) return;
+    const opener = openerKey ? tile?.querySelector<HTMLElement>(`[data-key="${CSS.escape(openerKey)}"]`) : null;
+    // The opener went with its source: the selected period tab.
+    (opener ?? tile?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
   }
   /** An article: through the home's real-click guard, and only a link this model rendered (checked in the chrome). */
   function link(url: string) {
@@ -121,7 +146,7 @@
     <div class="stage">
       {#if detail && opened}
         <div class="layer slide" out:fade={{ duration: 150 }}>
-          <JourneeDetail source={detail} day={opened.day} {size} {locale} {back} />
+          <JourneeDetail source={detail} day={opened.day} {size} {locale} {back} harvest={() => harvest(detail.id)} remove={() => remove(detail.id)} />
         </div>
       {:else}
         <div class="layer rise" out:fade={{ duration: 150 }}>

@@ -25,6 +25,8 @@
     allow,
     deny,
     harvest,
+    harvestOf,
+    removeOf,
     viewWorkflow: seeWorkflow,
   }: {
     widget: ShownWidget;
@@ -45,6 +47,9 @@
     allow: () => void;
     deny: () => void;
     harvest: () => void;
+    /** « Votre journée »: a source's « Mettre à jour maintenant » and « Retirer » from its detail (hidden sources have no menu). */
+    harvestOf: (id: string) => void;
+    removeOf: (id: string) => void;
     viewWorkflow: () => void;
   } = $props();
 
@@ -178,7 +183,7 @@
     </div>
   </header>
   {#if journee}
-    <Journee id={widget.id} {journee} {widgets} {size} />
+    <Journee id={widget.id} {journee} {widgets} {size} harvest={harvestOf} remove={removeOf} />
   {:else if !("error" in widget)}
     <!-- Approved, its harvest queued: the banner gives way, the state stays grant-required until the harvest runs. -->
     {#if widget.state.status === "grant-required" && !denied && queued}
