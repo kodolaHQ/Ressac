@@ -354,7 +354,8 @@ async function addCalendar(profile: string, token: string, name: string): Promis
 const momentRow = (title: string) =>
   inUi<{ join: boolean } | null>(
     m,
-    `const li = [...doc.querySelectorAll('[data-testid="journee-list"] li')].find((l) => l.querySelector('[data-testid="journee-moment"]')?.textContent.includes(arguments[0]));
+    // The tile is full width: the line of hours (.slot) on a wide window, the list (li) on a narrow one.
+    `const li = [...doc.querySelectorAll('[data-testid="journee-list"] li, [data-testid="journee-timeline"] .slot')].find((l) => l.querySelector('[data-testid="journee-moment"]')?.textContent.includes(arguments[0]));
      return li ? { join: !!li.querySelector('[data-testid="journee-join"]') } : null;`,
     [title],
   );

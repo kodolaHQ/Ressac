@@ -224,7 +224,10 @@
     <p class="warning">{warning}</p>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="resize-handle" data-testid="resize-handle" title={t("home-widget-resize")} onpointerdown={(e) => ((menuOpen = false), beginGesture("resize", e))}></div>
+  <!-- « Votre journée » takes the room the home gives it: no manual size. -->
+  {#if !journee}
+    <div class="resize-handle" data-testid="resize-handle" title={t("home-widget-resize")} onpointerdown={(e) => ((menuOpen = false), beginGesture("resize", e))}></div>
+  {/if}
 </article>
 
 <style>
