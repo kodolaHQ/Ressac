@@ -65,12 +65,16 @@ const waitAgent = <T>(body: string, args: unknown[] = [], ms = 20_000) => waitUi
 const textOf = (testid: string) => waitAgent<string>(`return [...doc.querySelectorAll('[data-testid="${testid}"]')].map((e) => e.textContent).join("\\n")`);
 /** The composer takes the keyboard, `text` is typed key by key (typed, not pasted). */
 async function type(text: string): Promise<void> {
+  // The discussion is open (its header shows it): before that, the composer has nowhere to send.
+  await waitAgent("return !!doc.querySelector('[data-testid=\"chat-mode-chip\"]')");
   await click(m, '[data-testid="chat-input"]', { frame: "agent" });
   await waitAgent("return doc.activeElement?.dataset.testid === 'chat-input'");
   await typeText(m, text);
 }
 async function send(text: string): Promise<void> {
   await type(text);
+  // Enter only once « Envoyer » takes it.
+  await waitAgent("return doc.querySelector('[data-testid=\"chat-send\"]')?.disabled === false");
   await pressKeys(m, "Enter");
   // Sent: the composer is empty again.
   await waitAgent("return doc.querySelector('[data-testid=\"chat-input\"]')?.value === ''");
@@ -563,7 +567,11 @@ const chipText = () => waitAgent<string>("return doc.querySelector('[data-testid
 async function command(typed: string, key: string): Promise<void> {
   await type(`/${typed}`);
   await expect.poll(menuKeys, { timeout: 10_000 }).toContain(key);
-  while ((await activeKey()) !== key) await pressKeys(m, "ArrowDown");
+  // Bounded: a menu that closed would take the arrows forever.
+  for (let i = 0; (await activeKey()) !== key; i++) {
+    if (i > 20) throw new Error(`/${typed}: « ${key} » never became the active entry`);
+    await pressKeys(m, "ArrowDown");
+  }
   await pressKeys(m, "Enter");
 }
 /** The ids of the menu's entries the UI shows as unavailable. */
@@ -620,7 +628,10 @@ it("/mode sans le labo : Atelier est proposé mais indisponible", async () => {
 });
 
 it("/agent passe à Codex dans une nouvelle discussion", async () => {
-  await launch({ writer: "codex" });
+  // Both accounts signed in: a Claude discussion found signed out swaps its composer for the login card, so typing
+  // « /agent » would race the account check.
+  await launch({ writer: "claude" });
+  writeFileSync(join(root(), "fake-codex-auth"), "");
   await command("agent", "agent");
   await inputIs("/agent ");
   await expect.poll(menuKeys, { timeout: 10_000 }).toEqual(expect.arrayContaining(["claude", "codex"]));

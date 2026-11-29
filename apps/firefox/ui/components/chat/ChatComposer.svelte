@@ -175,11 +175,13 @@
     fit();
   }
 
+  // Derived: only a change of discussion reruns the effects below, not each push of the same one (a state change would close the menu).
+  const viewId = $derived(chat.view?.summary.id);
   // The chips: the draft masked as it would be sent (never sent nor counted as typed), a moment after typing stops.
   let previews = 0;
   $effect(() => {
     const draft = text;
-    void chat.view?.summary.id;
+    void viewId;
     const n = ++previews;
     if (!draft.trim()) return void ((chips = []), (clear = []));
     const timer = setTimeout(async () => {
@@ -195,7 +197,7 @@
   // The references belong to the discussion they were picked in; the first view of the panel (none before it) keeps them.
   let shownId: string | undefined;
   $effect(() => {
-    const id = chat.view?.summary.id;
+    const id = viewId;
     untrack(() => {
       chips = [];
       clear = [];
@@ -233,7 +235,8 @@
     const cmd = command ?? (parsed?.id as ChatCommand | undefined);
     // A command that needs its text waits for it.
     if (cmd && COMMAND_WITH_TEXT.has(cmd) && !parsed?.rest.trim()) return;
-    if ((!text.trim() && !refs.length && !command) || sending) return;
+    // No discussion open yet (the panel's first open in flight): the text waits, the host would have none to send it to.
+    if ((!text.trim() && !refs.length && !command) || sending || !chat.view) return;
     sending = true;
     const sent = text;
     const cut = parsed?.restStart ?? 0;
@@ -371,7 +374,7 @@
       {#if running}
         <button type="button" class="secondary" data-testid="chat-stop" out:fade={{ duration: chat.visible ? 150 : 0 }} onclick={() => api.chat.cancel()}>{t("chat-stop")}</button>
       {/if}
-      <button type="submit" class="primary" data-testid="chat-send" disabled={(!text.trim() && !refs.length) || sending}>{t("chat-send")}</button>
+      <button type="submit" class="primary" data-testid="chat-send" disabled={(!text.trim() && !refs.length) || sending || !chat.view}>{t("chat-send")}</button>
     </div>
   </div>
   <!-- One small line for the notes: what is masked, what the own model may get wrong, where the text goes. -->
