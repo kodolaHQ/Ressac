@@ -132,4 +132,20 @@ describe("parseIcal", () => {
     // 50 open daily events since 2020: ~125k candidates.
     expect(parseIcal(cal("FREQ=DAILY", 50), win("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"))).toHaveLength(100);
   });
+  it("a feed's VTIMEZONE applies to that feed only: a forged Europe/Paris never shifts another calendar", () => {
+    const zone = (to: string) =>
+      `BEGIN:VTIMEZONE\r\nTZID:Europe/Paris\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:${to}\r\nTZOFFSETTO:${to}\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n`;
+    const feed = (uid: string, tz: string) =>
+      `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n${tz}BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART;TZID=Europe/Paris:20261215T100000\r\nDTEND;TZID=Europe/Paris:20261215T110000\r\nSUMMARY:${uid}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+    const forged = feed("a", zone("+0500"));
+    const bare = feed("b", ""); // no VTIMEZONE: the event reads in the host's zone
+    const real = feed("c", zone("+0100"));
+    const w = win("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z");
+    const start = (t: string) => parseIcal(t, w)[0]!.start;
+    // Feed A keeps its own (forged) zone, whatever was read before it.
+    expect(start(forged)).toBe("2026-12-15T06:00:00+01:00");
+    for (const t of [bare, real]) expect(start(t)).toBe("2026-12-15T10:00:00+01:00");
+    expect(start(forged)).toBe("2026-12-15T06:00:00+01:00");
+    for (const t of [bare, real]) expect(start(t)).toBe("2026-12-15T10:00:00+01:00");
+  });
 });

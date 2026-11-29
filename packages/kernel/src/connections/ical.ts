@@ -77,10 +77,9 @@ function parseBudgeted(text: string, o: { calendar: string; from: Date; to: Date
   try {
     root = new ICAL.Component(ICAL.parse(text));
     if (root.name !== "vcalendar") throw new Error("no VCALENDAR");
-    for (const tz of root.getAllSubcomponents("vtimezone")) {
-      const zone = new ICAL.Timezone(tz);
-      if (!ICAL.TimezoneService.has(zone.tzid)) ICAL.TimezoneService.register(zone);
-    }
+    // Never register the feed's VTIMEZONEs in ICAL.TimezoneService: it is process-wide, so a feed's forged
+    // Europe/Paris would shift every other calendar. ical.js resolves a TZID from this feed's own tree first;
+    // a TZID the feed does not define reads in the host's zone.
   } catch (e) {
     throw new IcalError(`unparseable calendar: ${(e as Error).message}`);
   }
