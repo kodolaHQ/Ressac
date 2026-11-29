@@ -179,9 +179,12 @@
   const viewId = $derived(chat.view?.summary.id);
   // The chips: the draft masked as it would be sent (never sent nor counted as typed), a moment after typing stops.
   let previews = 0;
+  // The host masks only once the discussion's session is up: text typed while it starts gets its chips when it is.
+  const live = $derived(chat.view?.summary.state === "ready");
   $effect(() => {
     const draft = text;
     void viewId;
+    void live;
     const n = ++previews;
     if (!draft.trim()) return void ((chips = []), (clear = []));
     const timer = setTimeout(async () => {
