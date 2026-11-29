@@ -568,6 +568,20 @@ export class Workshop {
     return entries(r.stdout);
   }
 
+  /**
+   * As root, under `dirs`: every entry whose name is not UTF-8 renamed to that name without its bad bytes plus `~illisible`
+   * (children first). No command can name it otherwise: its path reaches the kernel decoded with U+FFFD. `mv -n`: on a
+   * clash the name stays, and the lift's next scan stops on it.
+   */
+  async renameUnreadable(dirs: string[]): Promise<void> {
+    if (dirs.length === 0) return;
+    const fix = `for p; do b=\${p##*/}; printf %s "$b" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && continue; n=$(printf %s "$b" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null; printf x); mv -n -- "$p" "\${p%/*}/\${n%x}~illisible"; done`;
+    // C locale: the glob keeps only names with a byte outside printable ASCII, so iconv runs on few entries.
+    const script = `LC_ALL=C exec find "$@" -xdev -mindepth 1 -depth -name '*[! -~]*' -exec sh -c '${fix}' ressac-rename {} +`;
+    const r = await this.launch(["exec", "--privileged", "-u", "root", "-w", "/", containerName(), "sh", "-c", script, "ressac-rename", ...dirs], SCAN_DELAY_MS);
+    if (r.code !== 0) throw new Error(tail(r.stderr) || `code ${r.code}`);
+  }
+
   /** The first `bytes` (+1, to tell a longer file) of a container file, read as root: the lift card shows it. */
   async readStart(path: string, bytes: number): Promise<string> {
     const r = await this.launch(["exec", "--privileged", "-u", "root", "-w", "/", containerName(), "head", "-c", String(bytes + 1), "--", path], PROBE_DELAY_MS);

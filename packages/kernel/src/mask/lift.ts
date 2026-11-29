@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { CHANGED_ROOTS, type Workshop } from "../container/workshop.js";
@@ -16,7 +17,7 @@ export type LiftChoice = "quarantine" | "keep" | "delete";
 /** A file or link the lift moved out: `id` is its path under the quarantine folder (`<stamp>/<store>/<container path>`, or a `~n` variant). */
 export type QuarantinedFile = { id: string; store: StoreId; path: string; size: number; kind: "file" | "link" };
 
-type LiftWorkshop = Pick<Workshop, "changedSince" | "listUnder" | "stopAgentProcesses" | "copyOut" | "remove" | "removeEmptyFolders" | "clearRevealStamp">;
+type LiftWorkshop = Pick<Workshop, "changedSince" | "listUnder" | "renameUnreadable" | "stopAgentProcesses" | "copyOut" | "remove" | "removeEmptyFolders" | "clearRevealStamp">;
 type Entry = { type: string; size: number; path: string };
 
 const ROOTS = new Set(CHANGED_ROOTS.map(([root]) => root));
@@ -120,6 +121,28 @@ export function quarantinePlaces(items: { rel: string; dir: boolean }[]): string
   });
 }
 
+const UNREADABLE = "�";
+/** The deepest readable folder above each path holding an undecodable name (where `renameUnreadable` walks). */
+function unreadableParents(paths: string[]): string[] {
+  return [...new Set(paths.filter((p) => p.includes(UNREADABLE)).map((p) => p.slice(0, p.lastIndexOf("/", p.indexOf(UNREADABLE)))))];
+}
+/** A path after `renameUnreadable`: each undecodable name loses its bad bytes and gets `~illisible`. */
+const readablePath = (path: string) => path.split("/").map((c) => (c.includes(UNREADABLE) ? `${c.replaceAll(UNREADABLE, "")}~illisible` : c)).join("/");
+
+/** Under macOS's limits (1024 bytes a path, 255 a name), with room left. */
+const MAC_PATH = 1000;
+const MAC_NAME = 255;
+/**
+ * A quarantine place the Mac cannot write (its path or one name too long) goes in a short folder named by the container
+ * path's hash; `.renamed.json` keeps the real path, so « Rendre à l'atelier » still puts it back.
+ */
+export function fitted(quarantine: string, place: string, f: { store: StoreId; path: string }): string {
+  if (Buffer.byteLength(join(quarantine, place)) <= MAC_PATH && place.split("/").every((c) => Buffer.byteLength(c) <= MAC_NAME)) return place;
+  const name = place.slice(place.lastIndexOf("/") + 1);
+  const hash = createHash("sha256").update(f.path).digest("hex").slice(0, 16);
+  return `${f.store}/chemin-long-${hash}/${Buffer.byteLength(name) <= 200 ? name : hash}`;
+}
+
 /** The folders a removal may have left empty, deepest first, never a root nor above one. */
 function emptied(paths: string[]): string[] {
   const out = new Set<string>();
@@ -162,20 +185,36 @@ export async function liftWorkspace(o: {
   if ((await o.workshop.changedSince()) !== null) {
     const work = async () => {
       await o.workshop.stopAgentProcesses();
-      const items = await changedFiles(o.workshop);
-      const wanted = new Set(o.remove ?? []);
-      const gone = o.choice === "keep" ? items.filter((f) => wanted.has(f.path)) : items;
+      let wanted = new Set(o.remove ?? []);
+      const scan = async () => {
+        const items = await changedFiles(o.workshop);
+        const gone = o.choice === "keep" ? items.filter((f) => wanted.has(f.path)) : items;
+        const dirs = gone.filter((f) => f.kind === "dir").map((f) => f.path);
+        const inner =
+          o.choice !== "quarantine"
+            ? []
+            : (await o.workshop.listUnder(dirs)).map((e) => {
+                if (!dirs.some((d) => e.path === d || e.path.startsWith(`${d}/`))) throw new Error("changed files: unexpected scan output");
+                return checked(e);
+              });
+        return { gone, inner };
+      };
+      let { gone, inner } = await scan();
+      // A name that is not UTF-8 reaches the kernel with U+FFFD: no command can name it, so it is renamed in place first.
+      const parents = unreadableParents([...gone, ...inner].map((f) => f.path));
+      if (parents.length) {
+        await o.workshop.renameUnreadable(parents);
+        wanted = new Set([...wanted].map(readablePath));
+        ({ gone, inner } = await scan());
+        const left = [...gone, ...inner].find((f) => f.path.includes(UNREADABLE));
+        if (left) throw new Error(say(o.locale(), "kernel-mask-lift-unreadable", { path: left.path }));
+      }
       if (o.choice === "quarantine") {
         const quarantine = join(o.folder, "quarantine", quarantineStamp(info.since));
-        const dirs = gone.filter((f) => f.kind === "dir").map((f) => f.path);
-        const inner = (await o.workshop.listUnder(dirs)).map((e) => {
-          if (!dirs.some((d) => e.path === d || e.path.startsWith(`${d}/`))) throw new Error("changed files: unexpected scan output");
-          return checked(e);
-        });
         // A socket or a pipe holds nothing a copy keeps: removed only.
         const moves = [...gone.filter((f) => f.kind === "file" || f.kind === "link"), ...inner.filter((f) => f.kind !== "other")].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
         const rel = (f: ChangedFile) => `${f.store}/${f.path.slice(1)}`;
-        const places = quarantinePlaces(moves.map((f) => ({ rel: rel(f), dir: f.kind === "dir" })));
+        const places = quarantinePlaces(moves.map((f) => ({ rel: rel(f), dir: f.kind === "dir" }))).map((p, i) => fitted(quarantine, p, moves[i]!));
         const renamed = Object.fromEntries(moves.flatMap((f, i) => (places[i] !== rel(f) ? [[places[i]!, f.path]] : [])));
         await mkdir(quarantine, { recursive: true, mode: 0o700 });
         if (Object.keys(renamed).length) {

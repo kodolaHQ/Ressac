@@ -23,7 +23,7 @@ const SNAPSHOT = ["first", "/workspace", "/home/node", "/workspace/proj", "/home
 const UNDER = ["f 1 /workspace/new/deep/inside.txt", "e 0 /workspace/new/empty"].map((e) => `${e}\0`).join("");
 
 /** A started workshop whose scan answers `listing` and the reveal's folder list `snapshot` (null: none); `rules` come first. */
-async function setup(o: { listing?: string; snapshot?: string | null; under?: string; rules?: [RegExp, Response][]; absent?: boolean; docker?: string | null } = {}) {
+async function setup(o: { listing?: string; snapshot?: string | null; under?: string; rules?: [RegExp, Response | (() => Response)][]; absent?: boolean; docker?: string | null } = {}) {
   const root = await tempFolder();
   const { run, calls } = fakeRunner([
     ...(o.rules ?? []),
@@ -236,4 +236,51 @@ test("a changed file shows as added lines read as root; binary and long files sa
   expect((await changedFileDiff(s.workshop, "/workspace/b.bin")).displayable).toBe("binary");
   expect((await changedFileDiff(s.workshop, "/tmp/big")).displayable).toBe("too-big");
   await expect(changedFileDiff(s.workshop, "/etc/passwd")).rejects.toThrow();
+});
+
+/** A scan answering `before` until the in-container rename ran, `after` then. */
+function renaming(before: string, after: string): [RegExp, () => Response][] {
+  let done = false;
+  return [
+    [/ressac-rename/, () => ((done = true), { code: 0 })],
+    [/ exec .*exec find \$roots/, () => ({ code: 0, stdout: done ? after : before })],
+  ];
+}
+
+test("a name that is not UTF-8 is renamed in place as root, then moved under its new name; keep follows the rename", async () => {
+  const bad = "f 3 /tmp/x/a�b\0";
+  const good = "f 3 /tmp/x/ab~illisible\0";
+  const s = await setup({ snapshot: "first\0/tmp\0/tmp/x\0", rules: renaming(bad, good) });
+  const q = join(s.folder, "quarantine", quarantineStamp(s.lock.info()!.since));
+  await s.lift("quarantine");
+  const rename = s.calls.find((c) => c.args.includes("ressac-rename"))!;
+  expect(rename.args.slice(0, 8)).toEqual(["exec", "--privileged", "-u", "root", "-w", "/", "ressac-workshop", "sh"]);
+  expect(rename.args.at(-1)).toBe("/tmp/x");
+  expect(s.line().filter((l) => l.startsWith("cp "))).toEqual([`cp ressac-workshop:/tmp/x/ab~illisible ${join(q, "container-tmp/tmp/x/ab~illisible")}`]);
+  expect(rmOf(s.line())).toEqual(["/tmp/x/ab~illisible"]);
+  expect(s.lock.locked()).toBe(false);
+
+  const k = await setup({ snapshot: "first\0/tmp\0/tmp/x\0", rules: renaming(bad, good) });
+  await k.lift("keep", ["/tmp/x/a�b"]);
+  expect(rmOf(k.line())).toEqual(["/tmp/x/ab~illisible"]);
+});
+
+test("a name still unreadable after the rename (a clash) stops the lift: nothing removed, the lock stays", async () => {
+  const s = await setup({ snapshot: "first\0/tmp\0", listing: "f 3 /tmp/a�\0" });
+  await expect(s.lift("delete")).rejects.toThrow("nom illisible");
+  expect(rmOf(s.line())).toEqual([]);
+  expect(s.lock.locked()).toBe(true);
+});
+
+test("a path too long for the Mac goes in a short folder named by its hash, and « Rendre » knows its real path", async () => {
+  const long = `/workspace/${["d", "e", "f", "g", "h"].map((c) => c.repeat(200)).join("/")}/note.txt`;
+  const s = await setup({ snapshot: `first\0/workspace\0${long.slice(0, long.lastIndexOf("/"))}\0`, listing: `f 4 ${long}\0` });
+  await s.lift("quarantine");
+  const cp = s.line().find((l) => l.startsWith("cp "))!;
+  const dest = cp.slice(cp.lastIndexOf(" ") + 1);
+  expect(dest).toMatch(/\/workspace\/chemin-long-[0-9a-f]{16}\/note\.txt$/);
+  expect(Buffer.byteLength(dest)).toBeLessThan(1000);
+  // The fake runner copies nothing: this stands in for what docker cp wrote.
+  await writeFile(dest, "note");
+  expect((await listQuarantine(s.folder)).map((f) => f.path)).toEqual([long]);
 });
