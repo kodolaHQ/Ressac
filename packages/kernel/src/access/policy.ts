@@ -395,6 +395,11 @@ export class AccessPolicy {
     return this.widgetsData.has(id);
   }
 
+  /** The widget's code changed under a new grant: this conversation's « oui » no longer covers what it harvests. */
+  dropWidgetData(id: string): void {
+    if (this.widgetsData.delete(id)) this.change();
+  }
+
   /** As for a widget, with a separate key: granting an action's results does not grant those of a widget of the same name. */
   grantActionData(id: string): void {
     this.widgetsData.add(`action:${id}`);

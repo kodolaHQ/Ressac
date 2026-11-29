@@ -69,12 +69,12 @@ export function readsCovered(declaration: { sources: { public: string[]; web?: b
 }
 
 /**
- * The hash of an owner's code as a harvest stages it: every top-level regular file but `data.json` (names and contents).
- * Run on the staged copy, it hashes exactly what will run.
+ * The hash of an owner's code as a harvest stages it: every top-level regular file but `data.json` and `display.html`
+ * (names and contents). Run on the staged copy, it hashes exactly what will run.
  */
 export async function codeHash(folder: string): Promise<string> {
   const h = createHash("sha256");
-  const names = (await readdir(folder, { withFileTypes: true })).filter((e) => e.isFile() && e.name !== "data.json").map((e) => e.name).sort();
+  const names = (await readdir(folder, { withFileTypes: true })).filter((e) => e.isFile() && e.name !== "data.json" && e.name !== "display.html").map((e) => e.name).sort();
   for (const n of names) {
     const content = await readFile(join(folder, n));
     h.update(`${n}\0${content.length}\0`).update(content);

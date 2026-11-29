@@ -487,16 +487,20 @@ describe("runHarvest, widget with an account", () => {
     await giveGrant(ctx.widgetsFolder, "daily", { ...grant, code: await codeHash(ctx.widget.folder) });
     expect((await harvest(ctx, { bridge })).state.status).toBe("ok");
     expect(readCalls(bridge)).toHaveLength(1);
+    // A restyle of the display is no code: the grant holds.
+    await writeFile(join(ctx.widget.folder, "display.html"), "<p>restylé</p>");
+    expect((await harvest(ctx, { bridge })).state.status).toBe("ok");
+    expect(readCalls(bridge)).toHaveLength(2);
     // The agent rewrites the code (or any file it stages): nothing runs, the data stays, the grant is asked again.
     await writeFile(join(ctx.widget.folder, "lib.mjs"), "export const x = 1;");
     const blocked = await harvest(ctx, { bridge });
     expect(blocked.state).toMatchObject({ status: "grant-required", codeChanged: true });
-    expect(readCalls(bridge)).toHaveLength(1);
-    expect(ctx.commands).toHaveLength(1);
+    expect(readCalls(bridge)).toHaveLength(2);
+    expect(ctx.commands).toHaveLength(2);
     expect(await readJson(join(ctx.widgetsFolder, "daily", "data.json"))).toBe("articles");
     await giveGrant(ctx.widgetsFolder, "daily", { ...grant, code: await codeHash(ctx.widget.folder) });
     expect((await harvest(ctx, { bridge })).state.status).toBe("ok");
-    expect(readCalls(bridge)).toHaveLength(2);
+    expect(readCalls(bridge)).toHaveLength(3);
   });
 
   it("grant removed during the harvest: the read with an account does not happen, accord-requis", async () => {

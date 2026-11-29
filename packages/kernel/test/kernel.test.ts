@@ -329,7 +329,7 @@ test("kernel: accorder refuses if the declaration is no longer the one shown to 
   expect((await readGrants(widgetsFolder)).daily).toEqual({ domains: ["app.daily.dev"], public: ["espion.example"], profile: "perso", code: expect.stringMatching(/^[0-9a-f]{64}$/) });
 });
 
-test("kernel: a grant is tied to the widget's code, and a grant for new code drops « Toujours »", async () => {
+test("kernel: a grant is tied to the widget's code, and a grant for new code drops « Toujours » and the conversation's « oui »", async () => {
   const root = await tempFolder();
   const widgetsFolder = `${root}-widgets`;
   const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
@@ -341,14 +341,17 @@ test("kernel: a grant is tied to the widget's code, and a grant for new code dro
   expect((await readGrants(widgetsFolder)).gmail!.code).toBe(await codeHash(folder));
   const always = () => changeWidgetState(widgetsFolder, "gmail", (s) => ({ ...s, showData: true, showDataFor: JSON.stringify([["mail.example"], [], undefined]) }));
   await always();
-  // Same code: « Toujours » stays.
+  kernel.policy.grantWidgetData("gmail");
+  // Same code: « Toujours » and this conversation's « oui » stay.
   await kernel.grant(shown);
   expect((await readWidgetState(widgetsFolder, "gmail")).showData).toBe(true);
+  expect(kernel.policy.widgetDataGranted("gmail")).toBe(true);
   // The agent rewrites the harvest: the new grant covers the new code and « Toujours » is asked again.
   await writeFile(join(folder, "harvest.mjs"), "export default () => 2");
   await kernel.grant(shown);
   expect((await readGrants(widgetsFolder)).gmail!.code).toBe(await codeHash(folder));
   expect((await readWidgetState(widgetsFolder, "gmail")).showData).toBe(false);
+  expect(kernel.policy.widgetDataGranted("gmail")).toBe(false);
 });
 
 test("kernel: refuserAccord erases the data; account removed afterwards → widget_data returns nothing of the account", async () => {
