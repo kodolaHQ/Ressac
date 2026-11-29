@@ -1,6 +1,6 @@
 import { CODEX_WRITER_MODEL, WRITER_TIMEOUT_MS, parseWriterJson, say, writerSystemPrompt, type Workshop, type WriterAgent } from "../../../packages/kernel/src/index.ts";
 import type { Writer } from "../../../packages/kernel/src/ai/writer.ts";
-import { apiUrlProblem, isOnMac, macSideUrl, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
+import { apiUrlProblem, isOnMac, macSideUrl, remoteHost, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
 import { withoutV1 } from "./claude-engine.ts";
 import { ollamaBase, type OwnKey } from "./own-model.ts";
 import { AGENT_ACCOUNTS, startedWithin } from "./settings.ts";
@@ -68,8 +68,9 @@ export type CliState = "signed-in" | "signed-out" | "wakeable" | "stopped";
 type Via = "subscription" | "api" | "ollama";
 type Path = { agent: WriterAgent; via: Via; e: ClaudeEngine | CodexEngine; key?: string } | { agent: "own"; via: "api" | "ollama"; e: OwnEngine; key?: string };
 /** A writer as Réglages names it: `model` for « Votre modèle ». */
-export type WriterShown = { agent: WriterChoice; via: Via; model?: string };
-const shownOf = (p: Path): WriterShown => (p.agent === "own" ? { agent: "own", via: p.via, model: p.via === "ollama" ? p.e.ollamaModel : p.e.apiModel } : { agent: p.agent, via: p.via });
+export type WriterShown = { agent: WriterChoice; via: Via; model?: string; online?: true };
+/** « Votre modèle » off this Mac: an API elsewhere, or an Ollama cloud model (by its name when no check said so). */
+const ownOnlineByRule = (e: OwnEngine) => (e.kind === "api" ? remoteHost(e.apiUrl) !== null : /[-:]cloud$/.test(e.ollamaModel));
 const hostOf = (url: string) => {
   try {
     return new URL(url).hostname;
@@ -81,7 +82,7 @@ const hostOf = (url: string) => {
 /**
  * The writer with the agents' engines (Réglages › Agent). « Automatique »: first a path known to work on either agent
  * (its API key, its Ollama, its signed-in CLI), the preferred agent first; then a CLI whose machine can wake; then
- * « Votre modèle » when it is set. A writer chosen in Réglages (`chosen`) goes first while usable; unusable, the write
+ * « Votre modèle » when it is set and runs on this Mac (an online one writes only when chosen). A writer chosen in Réglages (`chosen`) goes first while usable; unusable, the write
  * goes on « Automatique » (never refused for the choice). The key goes in a header only, and is cut out of any answer
  * quoted in an error; « Votre modèle »'s key only to the origin it was saved for.
  */
@@ -97,6 +98,8 @@ export function createHostWriter(o: {
   /** « Votre modèle » (Réglages › Agent) and its key with the origin it was saved for. */
   own?(): OwnEngine;
   readOwnKey?(): Promise<OwnKey | null>;
+  /** « Votre modèle » sends its messages off this Mac (the own agent's « en ligne »); default: by its address or cloud name. */
+  ownOnline?(e: OwnEngine): boolean;
   fetch?: typeof fetch;
   locale(): string;
 }): Writer & {
@@ -129,6 +132,14 @@ export function createHostWriter(o: {
     if (e.kind === "ollama") return e.ollamaModel && isOnMac(e.ollamaUrl) ? { agent: "own", via: "ollama", e } : null;
     return e.apiModel && !apiUrlProblem(e.apiUrl) ? { agent: "own", via: "api", e } : null;
   };
+  const online = (e: OwnEngine) => (o.ownOnline ?? ownOnlineByRule)(e);
+  const shownOf = (p: Path): WriterShown =>
+    p.agent === "own" ? { agent: "own", via: p.via, model: p.via === "ollama" ? p.e.ollamaModel : p.e.apiModel, ...(online(p.e) ? { online: true as const } : {}) } : { agent: p.agent, via: p.via };
+  /** « Votre modèle » for « Automatique »: only on this Mac. */
+  const localOwn = (): Path | null => {
+    const p = ownPath();
+    return p?.agent === "own" && !online(p.e) ? p : null;
+  };
   const automatic = async (): Promise<Path | "workshop-stopped" | null> => {
     const clis = new Map<WriterAgent, CliState>();
     for (const agent of agentsInOrder()) {
@@ -137,7 +148,7 @@ export function createHostWriter(o: {
       if (p) clis.set(agent, p);
     }
     for (const agent of agentsInOrder()) if (clis.get(agent) === "wakeable") return { agent, via: "subscription", e: o.engine(agent) };
-    return ownPath() ?? ([...clis.values()].includes("stopped") ? "workshop-stopped" : null);
+    return localOwn() ?? ([...clis.values()].includes("stopped") ? "workshop-stopped" : null);
   };
   /** The chosen writer's path while usable (a CLI whose machine can wake counts), else null. */
   const chosenPath = async (c: WriterChoice): Promise<Path | null> => {

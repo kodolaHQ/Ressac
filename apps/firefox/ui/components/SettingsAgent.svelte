@@ -111,7 +111,7 @@
     if (aiOn()) void s.writer().then((r) => (writer = r));
   });
   const writerName = (w: WriterShownWire) =>
-    w.agent === "own" ? t("settings-ai-writer-via-own", { model: w.model ?? "" }) : t(`settings-ai-writer-via-${w.via}`, { agent: w.agent === "claude" ? "Claude" : "Codex" });
+    w.agent === "own" ? t("settings-ai-writer-via-own", { model: w.model ?? "" }) + (w.online ? ` · ${t("chat-engine-own-remote")}` : "") : t(`settings-ai-writer-via-${w.via}`, { agent: w.agent === "claude" ? "Claude" : "Codex" });
   const writerText = (w: WriterView) => ("via" in w ? writerName(w) : t(`settings-ai-writer-${w.agent ?? "none"}`));
   const chosenWriter = $derived(appState.value?.settings.writer ?? null);
   /** « Connecter un compte »: the first account's sign-in on this page. */
@@ -225,8 +225,8 @@
     <SettingsOwnModel />
     <div class="group">
       <SettingsRow label={t("settings-ai-writer")} id="ai-writer-choice" testid="ai-writer" help={t("settings-ai-writer-help")}>
-        {#if writer && (writer.choices?.length ?? 0) >= 2}
-          <!-- Two usable writers or more: « Automatique » (the order above) or one by name. -->
+        {#if writer && ((writer.choices?.length ?? 0) >= 2 || writer.choices?.some((c) => c.online))}
+          <!-- Two usable writers or more, or an online « Votre modèle » (Automatique never takes it): a choice. -->
           <select
             id="ai-writer-choice"
             data-testid="ai-writer-choice"

@@ -343,8 +343,16 @@ describe("host writer", () => {
     const elsewhere = hostWriter({ chosen: "own", own: api, ownKey: { secret: KEY, origin: "https://other.example.com" }, answer });
     await elsewhere.w({ prompt: "P" });
     expect(JSON.stringify(elsewhere.requests[0]!.headers)).not.toContain(KEY);
-    // Nothing else signed in: « Automatique » takes it.
-    expect(await hostWriter({ own: api, answer }).w.via()).toEqual({ agent: "own", via: "api" });
+    // « Automatique » takes « Votre modèle » last, and only on this Mac: an online one writes only when chosen.
+    const local = { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" } as const;
+    expect(await hostWriter({ own: local }).w.via()).toEqual({ agent: "own", via: "ollama" });
+    expect(await hostWriter({ clis: { claude: "signed-in" }, own: local }).w.via()).toEqual({ agent: "claude", via: "subscription" });
+    expect(await hostWriter({ own: api, answer }).w.via()).toBeNull();
+    expect(await hostWriter({ own: { ...local, ollamaModel: "gpt-oss:120b-cloud" } }).w.via()).toBeNull();
+    expect(await hostWriter({ own: { kind: "api", apiUrl: "http://127.0.0.1:8080/v1", apiModel: "m" } }).w.via()).toEqual({ agent: "own", via: "api" });
+    // Chosen, the online one writes; Réglages marks it « en ligne ».
+    expect(await hostWriter({ chosen: "own", own: api, answer }).w.via()).toEqual({ agent: "own", via: "api" });
+    expect((await hostWriter({ own: api }).w.shown()).choices).toEqual([{ agent: "own", via: "api", model: "m", online: true }]);
     expect(await hostWriter({ own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "" } }).w.via()).toBeNull();
   });
   it("via() names the path", async () => {

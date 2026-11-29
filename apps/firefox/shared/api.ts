@@ -1059,7 +1059,7 @@ export interface ProfileForGrant {
 
 /** State of the local AI for the indicator; `verification`: what is in place (absent if not checked). */
 /** A writer as Réglages shows it: Claude, Codex or « Votre modèle » (`model`), and its path. */
-export type WriterShownWire = { agent: "claude" | "codex" | "own"; via: "subscription" | "api" | "ollama"; model?: string };
+export type WriterShownWire = { agent: "claude" | "codex" | "own"; via: "subscription" | "api" | "ollama"; model?: string; online?: true };
 /**
  * « Rédaction » (Réglages › Agent): the writer a write takes now ("workshop-stopped": a CLI path with the workshop off;
  * null: none), every usable writer (a choice from two), and the chosen one when it is unusable (« Automatique » writes).

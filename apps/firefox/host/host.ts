@@ -392,6 +392,8 @@ const hostWriter = createHostWriter({
   chosen: () => writerSetting,
   own: () => ownSetting,
   readOwnKey: readOwn,
+  // As the own agent's « en ligne »: the last check's cloud host, else the cloud name.
+  ownOnline: (e) => remoteOf(e) !== null || (e.kind === "ollama" && /[-:]cloud$/.test(e.ollamaModel)),
   locale: () => hostLocale(),
 });
 const ai = new LocalAi({
