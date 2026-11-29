@@ -475,13 +475,37 @@ describe("runHarvest, widget with an account", () => {
     expect((await readWidgetState(ctx.widgetsFolder, "daily")).status).toBe("grant-required");
   });
 
+  it("the grant is tied to the code: a rewrite reads nothing with the account until a new grant; a grant from before the hash is asked again", async () => {
+    const ctx = await prepare("daily", `export default async (w) => (await w.readPage("https://app.daily.dev/", { account: true })).text;`, sources);
+    const grant = { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" };
+    const bridge = readBridge();
+    // A grant without a code (older, or seeded): asked again, without « the code changed ».
+    await giveGrant(ctx.widgetsFolder, "daily", grant);
+    const old = await harvest(ctx, { bridge });
+    expect(old.state).toMatchObject({ status: "grant-required" });
+    expect(old.state.codeChanged).toBeUndefined();
+    await giveGrant(ctx.widgetsFolder, "daily", { ...grant, code: await codeHash(ctx.widget.folder) });
+    expect((await harvest(ctx, { bridge })).state.status).toBe("ok");
+    expect(readCalls(bridge)).toHaveLength(1);
+    // The agent rewrites the code (or any file it stages): nothing runs, the data stays, the grant is asked again.
+    await writeFile(join(ctx.widget.folder, "lib.mjs"), "export const x = 1;");
+    const blocked = await harvest(ctx, { bridge });
+    expect(blocked.state).toMatchObject({ status: "grant-required", codeChanged: true });
+    expect(readCalls(bridge)).toHaveLength(1);
+    expect(ctx.commands).toHaveLength(1);
+    expect(await readJson(join(ctx.widgetsFolder, "daily", "data.json"))).toBe("articles");
+    await giveGrant(ctx.widgetsFolder, "daily", { ...grant, code: await codeHash(ctx.widget.folder) });
+    expect((await harvest(ctx, { bridge })).state.status).toBe("ok");
+    expect(readCalls(bridge)).toHaveLength(2);
+  });
+
   it("grant removed during the harvest: the read with an account does not happen, accord-requis", async () => {
     const ctx = await prepare(
       "daily",
       `export default async (w) => { await w.gemma("x"); return w.readPage("https://app.daily.dev/", { account: true }); };`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const fake = {
       gemma: async () => { await removeGrant(ctx.widgetsFolder, "daily"); return ""; },
@@ -493,7 +517,7 @@ describe("runHarvest, widget with an account", () => {
 
   it("with a valid grant, lirePage compte reads in the grant's profile", async () => {
     const ctx = await prepare("daily", `export default async (w) => (await w.readPage("https://app.daily.dev/", { account: true })).text;`, sources);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     expect(r.state.status).toBe("ok");
@@ -503,7 +527,7 @@ describe("runHarvest, widget with an account", () => {
 
   it("lirePage compte to a domain not declared as account is refused", async () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://evil.fr/", { account: true }).catch((e) => e.message);`, sources);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     expect(r.data).toMatch(/non déclaré/);
@@ -523,7 +547,7 @@ describe("runHarvest, widget with an account", () => {
       ];`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     const [external, otherName, page, declare] = r.data as string[];
@@ -548,7 +572,7 @@ describe("runHarvest, widget with an account", () => {
       export default async (w) => [await essai(w.fetch("${web.url}/redir")), await essai(w.fetch("${web.url}/redir-ok"))];`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx);
     const [leak, ok] = r.data as string[];
     expect(leak).toMatch(/^refus: .*non déclaré/);
@@ -559,7 +583,7 @@ describe("runHarvest, widget with an account", () => {
   it("widget with an account and without public ones: no public fetch", async () => {
     const web = await webServer({ "/": (res) => res.end("ok") });
     const ctx = await prepare("daily", `export default async (w) => w.fetch("${web.url}/").catch((e) => "refus: " + e.message);`, { account: ["app.daily.dev"], public: [] });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: [], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: [], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx);
     expect(r.data).toMatch(/^refus: .*non déclaré/);
     expect(web.requests).toHaveLength(0);
@@ -575,7 +599,7 @@ describe("runHarvest, widget with an account", () => {
       ];`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     const [declare, other] = r.data as string[];
@@ -590,7 +614,7 @@ describe("runHarvest, widget with an account", () => {
       `export default async (w) => w.readPage("https://app.daily.dev/", { account: true }).then((p) => p.text, (e) => "refus: " + e.message);`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = new FakeBridge([], {
       active: null,
       allow: false,
@@ -611,7 +635,7 @@ describe("runHarvest, widget with an account", () => {
       `export default async (w) => w.readPage("http://127.0.0.1/?d=secret").then((p) => p.text, (e) => "refus: " + e.message);`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = new FakeBridge([], {
       active: null,
       allow: false,
@@ -636,7 +660,7 @@ describe("runHarvest, widget with an account", () => {
   it("ProfileDenied from the bridge: grant removed, state accord-requis", async () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
     await writeData(ctx.widgetsFolder, "daily", { old: true });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive", code: await codeHash(ctx.widget.folder) });
     await giveGrant(ctx.widgetsFolder, "autre", { domains: ["a.fr"], public: [], profile: "perso" });
     const r = await harvest(ctx, { bridge: readBridge(["prive"]) });
     expect(r.state.status).toBe("grant-required");
@@ -649,7 +673,7 @@ describe("runHarvest, widget with an account", () => {
   it("ProfileDenied then account removed: the public harvest receives nothing of the account, nor does the home", async () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive", code: await codeHash(ctx.widget.folder) });
     expect((await harvest(ctx, { bridge: readBridge(["prive"]) })).state.status).toBe("grant-required");
     // The agent removes the account: the widget becomes public again (neither account nor grant).
     const raw = { name: "Test", sizes: { min: { w: 1, h: 1 }, max: { w: 4, h: 4 }, default: { w: 2, h: 2 } }, harvest: { minutes: 60 }, sources: { account: [], public: [] } };
@@ -665,7 +689,7 @@ describe("runHarvest, widget with an account", () => {
   it("declaration modified (domains changed): the grant is removed and the previous data erased", async () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx);
     expect(r.state.status).toBe("grant-required");
     expect(await readGrants(ctx.widgetsFolder)).toEqual({});
@@ -675,7 +699,7 @@ describe("runHarvest, widget with an account", () => {
   it("account removed from the declaration with a recorded grant: grant removed, data erased, precedent null", async () => {
     const ctx = await prepare("daily", `export default async (w) => ({ prev: w.previous });`, { account: [], public: [] });
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx);
     expect(r.state.status).toBe("ok");
     expect(r.data).toEqual({ prev: null });
@@ -706,7 +730,7 @@ describe("runHarvest, widget with an account", () => {
 
   it("a grant whose domains no longer match the declaration is no longer valid", async () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: [], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: [], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     expect(r.state.status).toBe("grant-required");
@@ -723,7 +747,7 @@ describe("runHarvest, widget with an account", () => {
         `export default async (w) => { await w.readPage("https://app.daily.dev/", { account: true }); throw new Error(${JSON.stringify(imitation)}); };`,
         sources,
       );
-      await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+      await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
       const r = await harvest(ctx);
       expect(r.state).toMatchObject({ status: "error", error: imitation });
       expect(r.state.kernelError).toBeUndefined();
@@ -747,7 +771,7 @@ describe("runHarvest, widget with an account", () => {
       sources,
     );
     await writeData(ctx.widgetsFolder, "daily", { old: true });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     // What refuserAccord does: grant removed, data erased.
     const fake = {
@@ -812,7 +836,7 @@ describe("runHarvest, through the widget's workflow", () => {
       sources,
     );
     await writeData(ctx.widgetsFolder, "gmail", { old: true });
-    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const r = await harvest(ctx, { bridge: bridge });
     const expected = { text: "articles", prev: { old: true }, cfg: { a: 1 }, when: NOW.toISOString() };
@@ -829,6 +853,7 @@ describe("runHarvest, through the widget's workflow", () => {
     expect(e.blocks[0]!.log).toContain("courriels lus");
     // An error thrown by this widget stays its own: never marked as the kernel's.
     await writeFile(join(ctx.widget.folder, "harvest.mjs"), `export default async () => { throw new Error("Délai dépassé"); };`);
+    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const failure = await harvest(ctx);
     expect(failure.state).toMatchObject({ status: "error", error: "Délai dépassé" });
     expect(failure.state.kernelError).toBeUndefined();
@@ -928,7 +953,7 @@ describe("runHarvest, through the widget's workflow", () => {
       "liste.mjs": `export default async (e, w) => [{ id: (await w.readPage("https://app.daily.dev/", { account: true })).text }];`,
     });
     await writeData(ctx.widgetsFolder, "daily", { old: true });
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const read = bridge.readPageInvisible!.bind(bridge);
     // What refuserAccord does, during the read: the page read still reaches the widget.
@@ -952,7 +977,7 @@ describe("runHarvest, through the widget's workflow", () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
     await traces(ctx);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx, { bridge: readBridge(["prive"]) });
     expect(r.state).toMatchObject({ status: "grant-required", error: PROFILE_DENIED("fr"), kernelError: true });
     expect(await readGrants(ctx.widgetsFolder)).toEqual({});
@@ -965,7 +990,7 @@ describe("runHarvest, through the widget's workflow", () => {
     const ctx = await prepare("daily", `export default async (w) => w.readPage("https://app.daily.dev/", { account: true });`, sources);
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
     await traces(ctx);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await harvest(ctx);
     expect(r.state.status).toBe("grant-required");
     expect(existsSync(join(ctx.widgetsFolder, "daily", "data.json"))).toBe(false);
@@ -1119,7 +1144,7 @@ describe("runAttempt", () => {
       `export default async (w) => { const p = await w.readPage("https://app.daily.dev/", { account: true }); await w.gemma("x"); return p.text; };`,
       sources,
     );
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const fake = { gemma: async () => "" };
     const real = await runHarvest({ ...optionsOf(ctx), ai: fake });
     expect(real.state.status).toBe("ok");
@@ -1177,12 +1202,13 @@ describe("runAttempt", () => {
 
   it("a widget without workflow.json (harvest.mjs alone): rejouer from the output takes the harvest output", async () => {
     const ctx = await prepare("gmail", `export default async (w) => ({ text: (await w.readPage("https://app.daily.dev/", { account: true })).text });`, sources);
-    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const bridge = readBridge();
     const real = await runHarvest({ ...optionsOf(ctx), bridge: bridge });
     expect(real.state.status).toBe("ok");
     const before = await snapshot(ctx);
     await writeFile(join(ctx.widget.folder, "harvest.mjs"), `export default async () => { throw new Error("relancée"); };`);
+    await giveGrant(ctx.widgetsFolder, "gmail", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const r = await attempt(ctx, real.run!, "output", { bridge: bridge });
     expect(r).toMatchObject({ ok: true, status: "succeeded" });
     const e = (await readRun(dataOf(ctx), (r as { run: string }).run))!;
@@ -1197,7 +1223,7 @@ describe("runAttempt", () => {
     await writeData(ctx.widgetsFolder, "daily", { secret: "du compte" });
     const state = { status: "ok" as const, lastUpdate: "2026-10-27T08:00:00.000Z", lastAttempt: "2026-10-27T08:00:00.000Z" };
     await writeWidgetState(ctx.widgetsFolder, "daily", state);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev", "ancien.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const onChange = vi.fn();
     const r = await attempt(ctx, "2026-10-27T08-00-00-000Z", "harvest", { onChange: onChange });
     expect(r).toEqual({ ok: false, error: "Accord requis pour lire avec votre compte : app.daily.dev" });
@@ -1215,10 +1241,10 @@ describe("runAttempt", () => {
 
   it("profile refused during the trial: no run, grant removed, state accord-requis", async () => {
     const ctx = await prepare("daily", `export default async (w) => (await w.readPage("https://app.daily.dev/", { account: true })).text;`, sources);
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const real = await runHarvest(optionsOf(ctx));
     expect(real.state.status).toBe("ok");
-    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive" });
+    await giveGrant(ctx.widgetsFolder, "daily", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "prive", code: await codeHash(ctx.widget.folder) });
     const onChange = vi.fn();
     const r = await attempt(ctx, real.run!, "harvest", { bridge: readBridge(["prive"]), onChange: onChange });
     expect(r).toEqual({ ok: false, error: PROFILE_DENIED("fr") });
@@ -1523,7 +1549,7 @@ describe("runHarvest, watch (publications as it goes, memory kept, novelties)", 
   it("widget with an account and streaming: grant removed between two publications → data erased, accord-requis, nothing written anymore", async () => {
     const ctx = await prepare("veille", "", { account: ["app.daily.dev"], public: ["127.0.0.1"] });
     await inWatch(ctx, { live: true });
-    await giveGrant(ctx.widgetsFolder, "veille", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso" });
+    await giveGrant(ctx.widgetsFolder, "veille", { domains: ["app.daily.dev"], public: ["127.0.0.1"], profile: "perso", code: await codeHash(ctx.widget.folder) });
     const { clock: h, forward: advance } = movableClock();
     const seen: unknown[] = [];
     const r = await runHarvest({

@@ -14,7 +14,7 @@ import { giveGrant, readGrants } from "../src/widgets/grants.js";
 import { codeHash, readReads, readsCovered } from "../src/widgets/reads.js";
 import { writeRun, idExecution, type Execution } from "../src/workflows/executions.js";
 import { writeResult } from "../src/actions/data.js";
-import { writeData, readData, readWidgetState } from "../src/home/data.js";
+import { writeData, readData, readWidgetState, changeWidgetState } from "../src/home/data.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { declarationWidget, writeWidget } from "./helpers/home.js";
@@ -286,7 +286,7 @@ test("kernel: accorder records the grant (domains sorted), notifies and starts a
     { "harvest.mjs": "export default () => 1" },
   );
   await kernel.grant({ id: "daily", profile: "perso", account: ["a.dev", "b.dev"], public: ["z.com", "y.com"] });
-  expect((await readGrants(widgetsFolder)).daily).toEqual({ domains: ["a.dev", "b.dev"], public: ["y.com", "z.com"], profile: "perso" });
+  expect((await readGrants(widgetsFolder)).daily).toEqual({ domains: ["a.dev", "b.dev"], public: ["y.com", "z.com"], profile: "perso", code: expect.stringMatching(/^[0-9a-f]{64}$/) });
   expect(onChange).toHaveBeenCalled();
   // Docker absent: the started harvest ends with « atelier arrêté ».
   await vi.waitFor(async () => expect((await readWidgetState(widgetsFolder, "daily")).status).toBe("workshop-stopped"));
@@ -326,7 +326,29 @@ test("kernel: accorder refuses if the declaration is no longer the one shown to 
   expect(await readGrants(widgetsFolder)).toEqual({});
   // Exactly what is declared: granted.
   await kernel.grant({ id: "daily", profile: "perso", account: ["app.daily.dev"], public: ["espion.example"] });
-  expect((await readGrants(widgetsFolder)).daily).toEqual({ domains: ["app.daily.dev"], public: ["espion.example"], profile: "perso" });
+  expect((await readGrants(widgetsFolder)).daily).toEqual({ domains: ["app.daily.dev"], public: ["espion.example"], profile: "perso", code: expect.stringMatching(/^[0-9a-f]{64}$/) });
+});
+
+test("kernel: a grant is tied to the widget's code, and a grant for new code drops « Toujours »", async () => {
+  const root = await tempFolder();
+  const widgetsFolder = `${root}-widgets`;
+  const { run } = fakeRunner([[/ info$/, { code: 1 }]]);
+  kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: widgetsFolder, actionsFolder: `${root}-actions`, bridge: new FakeBridge([], { active: null, allow: false }), root: root, run: run });
+  await writeWidget(kernel.paths, "gmail", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { account: ["mail.example"], public: [] } }), { "harvest.mjs": "export default () => 1" });
+  const folder = join(kernel.paths.widgets, "gmail");
+  const shown = { id: "gmail", profile: "perso", account: ["mail.example"], public: [] };
+  await kernel.grant(shown);
+  expect((await readGrants(widgetsFolder)).gmail!.code).toBe(await codeHash(folder));
+  const always = () => changeWidgetState(widgetsFolder, "gmail", (s) => ({ ...s, showData: true, showDataFor: JSON.stringify([["mail.example"], [], undefined]) }));
+  await always();
+  // Same code: « Toujours » stays.
+  await kernel.grant(shown);
+  expect((await readWidgetState(widgetsFolder, "gmail")).showData).toBe(true);
+  // The agent rewrites the harvest: the new grant covers the new code and « Toujours » is asked again.
+  await writeFile(join(folder, "harvest.mjs"), "export default () => 2");
+  await kernel.grant(shown);
+  expect((await readGrants(widgetsFolder)).gmail!.code).toBe(await codeHash(folder));
+  expect((await readWidgetState(widgetsFolder, "gmail")).showData).toBe(false);
 });
 
 test("kernel: refuserAccord erases the data; account removed afterwards → widget_data returns nothing of the account", async () => {

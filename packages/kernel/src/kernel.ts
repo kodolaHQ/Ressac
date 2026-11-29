@@ -1117,7 +1117,10 @@ export async function createKernel(o: {
       if (!sameLists(account, shown) || !sameLists(publics, shownPublic)) {
         throw new Error(say(loc(), "kernel-grant-widget-changed", { id }));
       }
-      await giveGrant(widgetsFolder, id, { domains: [...account].sort(), public: [...publics].sort(), profile: profileName });
+      // Tied to the code as it is now: a rewrite by the agent stops the harvests until a new grant, and drops « Toujours ».
+      const code = await codeHash(w.folder);
+      if ((await readGrants(widgetsFolder))[id]?.code !== code) await dropShowData(widgetsFolder, id);
+      await giveGrant(widgetsFolder, id, { domains: [...account].sort(), public: [...publics].sort(), profile: profileName, code });
       report();
       // The harvest takes time: it follows in the background and reports its own changes.
       scheduler.harvestNow(id).catch((e) => console.error("[ressac] harvest after grant:", e));

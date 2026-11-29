@@ -21,6 +21,15 @@ export async function approveFixtureReads(folder: string, id: string, sources: {
   await writeFile(file, JSON.stringify(all));
 }
 
+/** A grant already given to a widget with an account (`<dataDir>/widgets/grants.json`), tied to its code as written now. */
+export async function grantFixture(dataDir: string, id: string, domains: string[], profile = "default"): Promise<void> {
+  const file = path.join(dataDir, "widgets", "grants.json");
+  const all: Record<string, unknown> = await readFile(file, "utf8").then((t) => JSON.parse(t), () => ({}));
+  all[id] = { domains, public: [], profile, code: await codeHash(widgetDir(dataDir, id)) };
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(all));
+}
+
 /**
  * The fake writer's answer to the kernel's sort prompt: `score(text)` for each numbered item, keyed by its number;
  * null for any other prompt.

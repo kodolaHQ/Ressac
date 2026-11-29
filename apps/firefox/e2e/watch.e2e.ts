@@ -9,7 +9,7 @@ import { newWindow, state, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, inFrame, inUi } from "./ui";
-import { sortAnswer, widgetDir, writeWidget } from "./workflows";
+import { grantFixture, sortAnswer, widgetDir, writeWidget } from "./workflows";
 
 // The watch end to end: all local. An ad site, a fake DuckDuckGo (the kernel tests'
 // saved pages) and a fake Ollama behind the fake writer. No real notification: test mode writes them to a file in the data folder.
@@ -528,7 +528,7 @@ it('the Gmail widget (account, harvest.mjs) updates as before; with "web": true 
   };
   await writeWidget(dataDir, "gmail", gmail);
   // The grant, already given.
-  await writeJson(path.join(dataDir, "widgets", "grants.json"), { gmail: { domains: ["127.0.0.1"], public: [], profile: "default" } });
+  await grantFixture(dataDir, "gmail", ["127.0.0.1"]);
   const m = await launchWatch();
   await harvest(m, "gmail");
   await untilEqual(() => shown(m, "gmail"), '{"titre":"Court"}', 20_000);
