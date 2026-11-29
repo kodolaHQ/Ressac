@@ -43,6 +43,53 @@ const zoneOwn = (el: Element): Zone | undefined => {
   return undefined;
 };
 
+// <visibility-rule> The agent read's rule for text a person cannot see, the same lines in core/hide/text-map.ts and
+// chrome/agent/page-actor.ts (a module shared by two actor entries would become a chunk the jar does not ship);
+// test/hide/visibility-rule.test.ts keeps the two copies equal.
+/**
+ * `unseen`: text transparent (but not gradient text, drawn by its background) or the colour of its background.
+ * `stealthy`: rendered, yet faded, tiny, clipped, collapsed or off screen.
+ */
+function visibilityRule(doc: Document) {
+  const view = doc.defaultView!;
+  // A dark colour scheme may paint the canvas dark: the page's background is then unknown ("").
+  // The meta tag does not show in the computed `color-scheme`.
+  const scheme = `${view.getComputedStyle(doc.documentElement).colorScheme} ${doc.querySelector('meta[name="color-scheme"]')?.getAttribute("content") ?? ""}`;
+  const canvas = /dark/.test(scheme) ? "" : "rgb(255, 255, 255)";
+  const backgrounds = new WeakMap<Element, string>();
+  /** The colour behind an element's text, "" when unknown (an image or gradient is behind it). */
+  const background = (el: Element | null): string => {
+    if (!el) return canvas;
+    const known = backgrounds.get(el);
+    if (known !== undefined) return known;
+    const cs = el.ownerDocument.defaultView!.getComputedStyle(el);
+    const c = cs.backgroundColor;
+    const r = cs.backgroundImage && cs.backgroundImage !== "none" ? "" : !c || alpha(c) < 0.1 ? background(el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)) : c;
+    backgrounds.set(el, r);
+    return r;
+  };
+  const numbers = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+  const rgb = (c: string) => numbers(c).slice(0, 3);
+  const alpha = (c: string) => (c === "transparent" ? 0 : (numbers(c)[3] ?? 1));
+  /** Text a person cannot see: transparent (but not gradient text, drawn by its background) or its background's colour. */
+  const unseen = (el: Element, cs: CSSStyleDeclaration) =>
+    (alpha(cs.color) < 0.1 && cs.backgroundClip !== "text") || sameColour(cs.color, background(el));
+  const sameColour = (a: string, b: string) => {
+    const [x, y] = [rgb(a), rgb(b)];
+    return x.length === 3 && y.length === 3 && Math.abs(x[0]! - y[0]!) + Math.abs(x[1]! - y[1]!) + Math.abs(x[2]! - y[2]!) < 24;
+  };
+  /** Rendered, yet a person cannot see it. */
+  const stealthy = (el: Element, cs: CSSStyleDeclaration) => {
+    if (Number(cs.opacity) < 0.05 || parseFloat(cs.fontSize) < 4) return true;
+    if (/rect\(0|inset\(50%|inset\(100%/.test(cs.clip + cs.clipPath)) return true;
+    if (cs.display.startsWith("inline") || cs.display === "contents") return false;
+    const r = el.getBoundingClientRect();
+    return ((r.width <= 1 || r.height <= 1) && cs.overflow !== "visible") || r.right < -50 || r.bottom + view.scrollY < -50 || r.left < -2000;
+  };
+  return { unseen, stealthy };
+}
+// </visibility-rule>
+
 /**
  * The page as displayed, like innerText but through open and closed shadow roots, slots and frames of the page's own
  * origin (another origin's frame is never read: the user's grant is for this one). Its http(s) links, tagged with their
@@ -79,40 +126,7 @@ function readDisplayed(doc: Document, max: number, capture: boolean) {
   };
   const view = doc.defaultView!;
   const bodySize = parseFloat(view.getComputedStyle(doc.body ?? doc.documentElement).fontSize) || 16;
-  // A dark colour scheme may paint the canvas dark: the page's background is then unknown ("").
-  // The meta tag does not show in the computed `color-scheme`.
-  const scheme = `${view.getComputedStyle(doc.documentElement).colorScheme} ${doc.querySelector('meta[name="color-scheme"]')?.getAttribute("content") ?? ""}`;
-  const canvas = /dark/.test(scheme) ? "" : "rgb(255, 255, 255)";
-  const backgrounds = new WeakMap<Element, string>();
-  /** The colour behind an element's text, "" when unknown (an image or gradient is behind it). */
-  const background = (el: Element | null): string => {
-    if (!el) return canvas;
-    const known = backgrounds.get(el);
-    if (known !== undefined) return known;
-    const cs = el.ownerDocument.defaultView!.getComputedStyle(el);
-    const c = cs.backgroundColor;
-    const r = cs.backgroundImage && cs.backgroundImage !== "none" ? "" : !c || alpha(c) < 0.1 ? background(el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)) : c;
-    backgrounds.set(el, r);
-    return r;
-  };
-  const numbers = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
-  const rgb = (c: string) => numbers(c).slice(0, 3);
-  const alpha = (c: string) => (c === "transparent" ? 0 : (numbers(c)[3] ?? 1));
-  /** Text a person cannot see: transparent (but not gradient text, drawn by its background) or its background's colour. */
-  const unseen = (el: Element, cs: CSSStyleDeclaration) =>
-    (alpha(cs.color) < 0.1 && cs.backgroundClip !== "text") || sameColour(cs.color, background(el));
-  const sameColour = (a: string, b: string) => {
-    const [x, y] = [rgb(a), rgb(b)];
-    return x.length === 3 && y.length === 3 && Math.abs(x[0]! - y[0]!) + Math.abs(x[1]! - y[1]!) + Math.abs(x[2]! - y[2]!) < 24;
-  };
-  /** Rendered, yet a person cannot see it. */
-  const stealthy = (el: Element, cs: CSSStyleDeclaration) => {
-    if (Number(cs.opacity) < 0.05 || parseFloat(cs.fontSize) < 4) return true;
-    if (/rect\(0|inset\(50%|inset\(100%/.test(cs.clip + cs.clipPath)) return true;
-    if (cs.display.startsWith("inline") || cs.display === "contents") return false;
-    const r = el.getBoundingClientRect();
-    return ((r.width <= 1 || r.height <= 1) && cs.overflow !== "visible") || r.right < -50 || r.bottom + view.scrollY < -50 || r.left < -2000;
-  };
+  const { unseen, stealthy } = visibilityRule(doc);
   /** A link's photo: its first https image a person can see (a pixel or a data: placeholder is passed over). Links without an image cost no layout. */
   const photo = (a: Element, cs: CSSStyleDeclaration): string | undefined => {
     // shortcut: images in a shadow root inside the link are missed, upgrade if a real site needs it.
