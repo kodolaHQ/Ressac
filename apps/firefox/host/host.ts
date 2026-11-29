@@ -1399,7 +1399,7 @@ const rpc = createRpc({
           }),
         );
         const [placements, oldStyle, dismissed] = await Promise.all([readFreeLayout(n.paths), oldStyleIds(state), migrationDismissed(dataDir)]);
-        const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, oldStyle });
+        const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, oldStyle, locale: hostLocale() });
         return dismissed ? { ...shown, migrationDismissed: true } : shown;
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);

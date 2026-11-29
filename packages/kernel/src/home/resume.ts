@@ -130,11 +130,12 @@ function textOf(v: unknown): string | null {
   return v.trim();
 }
 
-/** A verdict hole: a time reads « 8h » / « 7h30 » in the sentence. */
-function holeOf(v: unknown, now: Date): string | null {
+/** A verdict hole: a time reads « 8h » / « 7h30 » in French, the locale's own way otherwise (« 7:30 AM », « 9 AM »). */
+function holeOf(v: unknown, now: Date, locale: string): string | null {
   const t = textOf(v);
   const w = t === null ? null : parseWhen(t, now);
-  return w && !w.allDay ? `${w.at.getHours()}h${w.at.getMinutes() ? pad(w.at.getMinutes()) : ""}` : t;
+  if (!w || w.allDay) return t;
+  return locale.startsWith("fr") ? `${w.at.getHours()}h${w.at.getMinutes() ? pad(w.at.getMinutes()) : ""}` : w.at.toLocaleTimeString(locale, { hour: "numeric", ...(w.at.getMinutes() ? { minute: "2-digit" } : {}) });
 }
 
 function linkOf(v: unknown): string | null {
@@ -205,8 +206,10 @@ export function closedSetErrors(resume: Resume, example: unknown): string[] {
 
 // ---- Resolution ----
 
-export function resolveResume(resume: Resume, data: unknown, o: { now: Date }): ResumeItems | { errors: string[] } {
+/** `locale`: the UI's, for the times written into a verdict (French by default). */
+export function resolveResume(resume: Resume, data: unknown, o: { now: Date; locale?: string }): ResumeItems | { errors: string[] } {
   const { now } = o;
+  const locale = o.locale ?? "fr";
   const out: ResumeItems = { verdicts: [], figures: [], curve: [], moments: [], reads: [], later: [], dropped: {} };
   const drop = (c: string) => (out.dropped[c] = (out.dropped[c] ?? 0) + 1);
   const when = (e: unknown, f: string) => parseWhen(readPath(e, f), now);
@@ -230,7 +233,7 @@ export function resolveResume(resume: Resume, data: unknown, o: { now: Date }): 
       if (v.si && (k === undefined || k === null || k === "")) { drop("verdict"); continue; }
       const holds = !v.si || ((typeof k === "string" || typeof k === "number" || typeof k === "boolean") && [v.si.egal].flat().includes(String(k)));
       // `sinon` only when `si` is false; a held `si` with an empty hole drops the verdict.
-      const hole = (x: unknown) => holeOf(x, now);
+      const hole = (x: unknown) => holeOf(x, now, locale);
       const s = holds ? fill(v.phrase, v.trous, e, hole) : v.sinon !== undefined ? fill(v.sinon, v.trous, e, hole) : null;
       if (s === null) { if (holds) drop("verdict"); continue; }
       seen.add(day);

@@ -37,6 +37,12 @@ test("verdict shows the sentence when si holds", () => {
   expect(v[1]!.text).toBe("Ça mord à Cap Ferret, entre 7h30 et 9h.");
 });
 
+test("an English UI writes the verdict's times its own way", () => {
+  const r = resolveResume(Resume.parse({ verdict: fishing }), data, { ...o, locale: "en" });
+  if ("errors" in r) throw new Error(r.errors.join("; "));
+  expect(r.verdicts[1]!.text).toBe("Ça mord à Cap Ferret, entre 7:30 AM et 9 AM.");
+});
+
 test("verdict uses sinon when si is false and nothing when sinon is absent", () => {
   expect(items({ verdict: fishing }).verdicts.some((v) => v.day === "2026-11-29")).toBe(false);
   const v = items({ verdict: { ...fishing, sinon: "Ça ne mord pas à {spot}." } }).verdicts;
