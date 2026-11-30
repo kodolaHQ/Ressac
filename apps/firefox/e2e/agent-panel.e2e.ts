@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { dispatch, inWindow, newWindow, pressClosing, state, waitFor, waitReady, waitWindowCount } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { callTool } from "./mcp";
+import { callSessionTool, callTool } from "./mcp";
 import { startServer } from "./server";
 import { click, inUi, pressKeys, typeText, waitUi } from "./ui";
 
@@ -23,6 +23,7 @@ async function launch(env?: Record<string, string>, dataDir?: string, prefs?: Re
   await waitFor(m, "return !!window.ressacWindow && gBrowser.tabs.some((t) => t.hasAttribute('ressac-parking'))", (v) => v === true);
 }
 
+const CARD = '[data-testid="permission-request"]';
 const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 /** The terminal's text (xterm's DOM renderer), spaces normalised. */
 const TERMINAL = "return (doc.querySelector('.xterm-rows')?.textContent ?? '').replace(/\\u00a0/g, ' ')";
@@ -555,10 +556,11 @@ it.each([
   await shown();
   await waitFor(m, "return document.activeElement?.id", (v) => v === "ressac-agent");
   await waitUi(m, "return doc.activeElement?.classList.contains('xterm-helper-textarea')", [], 10_000, "agent");
-  // Keys typed next go to the agent, after the context prefix opening the panel wrote.
+  // Keys typed next go to the agent as typed: opening the panel writes nothing about the tab.
   await send("clavier");
   const input = join(w!.dataDir, "workspace", "fake-agent-input.txt");
-  await waitFor(m, "return 1", () => read(input).includes(`[contexte : Page A — ${server.url}/a.html] clavier\r`));
+  await waitFor(m, "return 1", () => read(input).includes("clavier\r"));
+  expect(read(input)).not.toContain("contexte");
   await pressKeys(m, "Meta+j");
   await hidden();
   // Closed from the terminal: the keyboard goes back to the page.
@@ -591,13 +593,17 @@ it("with the sidebar on the right, the panel opens on the left and the page sits
   expect(await rect("ressac-agent")).toEqual({ left: 0, right: 420 });
 });
 
-it("opening the panel on a tab shares it, a first opening too (its new session takes accesses back): current_page reads without asking", async () => {
+it("opening the panel on a tab gives it nothing: current_page puts up the read card, with « Toujours pour cet onglet »", async () => {
   await launch();
   await openTab("/texte.html");
   await toggleWithButton();
   await shown();
   await terminalShows("fake agent ready>");
-  expect((await callTool(w!.dataDir, "current_page")).text).toContain("Le chat dort");
+  // As the window's agent session: the main token has no discussion, its card offers no « Toujours ».
+  const reading = callSessionTool(w!.dataDir, "current_page");
+  await waitUi(m, `return !!doc.querySelector('${CARD} [data-testid="read-tab-always"]')`);
+  await click(m, `${CARD} button`, { text: "Refuser" });
+  expect((await reading).text).toBe("Accès refusé par l'utilisateur à cet onglet.");
 });
 
 describe("one agent session per window", () => {
@@ -692,7 +698,7 @@ describe("one agent session per window", () => {
         if (Date.now() > end) throw new Error("the window did not become active");
       return id;
     };
-    // B: its session up, then a public tab shared through the panel.
+    // B: its session up, then a public tab, given on its read card below.
     const b = await inWindow(m, second, async () => {
       await openPanel();
       await terminalShows("fake agent ready>");
@@ -713,9 +719,11 @@ describe("one agent session per window", () => {
       if (Date.now() > end) throw new Error(`pages not loaded: ${titles}`);
     }
     expect((await callTool(w!.dataDir, "current_page")).text).toBe("Cet onglet est dans un espace privé : l'agent n'y a pas accès.");
-    // Focus B, with no state change.
+    // Focus B, with no state change: its public tab asks its card there (opening the panel gave nothing).
     await focus(second);
-    expect((await callTool(w!.dataDir, "current_page")).text).toContain("Le chat dort");
+    const reading = callTool(w!.dataDir, "current_page");
+    await inWindow(m, second, () => click(m, `${CARD} button`, { text: "Autoriser une fois" }));
+    expect((await reading).text).toContain("Le chat dort");
   });
 });
 

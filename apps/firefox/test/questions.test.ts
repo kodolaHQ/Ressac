@@ -154,3 +154,25 @@ it("a card on an agent app window falls when the window closes or goes to anothe
   expect(questions.pending()).toEqual([]);
   expect(await second).toBe(false);
 });
+
+it("the read card offers « Toujours pour cet onglet » only when asked to, and answers always only then", async () => {
+  const store = createStore(initialState());
+  const questions = new Questions(store);
+  const win = store.state.windows[0]!.id;
+  store.dispatch({ type: "openTab", windowId: win, url: "https://a.test/", activate: true }, () => "t");
+  const tab = { id: "t", title: "A", url: "https://a.test/", space: "" };
+  const offered = questions.ask(tab, win, undefined, true);
+  const plain = questions.ask(tab, win);
+  const [a, b] = questions.pending();
+  expect(a).toMatchObject({ permissions: ["read-tab"], always: true });
+  expect(b).not.toHaveProperty("always");
+  questions.answer(a!.id, "allow", { always: true });
+  // A forged « always » on a card that did not offer it is a plain yes.
+  questions.answer(b!.id, "allow", { always: true });
+  expect(await Promise.all([offered, plain])).toEqual(["always", true]);
+  const once = questions.ask(tab, win, undefined, true);
+  questions.answer(questions.pending()[0]!.id, "allow");
+  const refused = questions.ask(tab, win, undefined, true);
+  questions.answer(questions.pending()[0]!.id, "deny", { always: true });
+  expect(await Promise.all([once, refused])).toEqual([true, false]);
+});

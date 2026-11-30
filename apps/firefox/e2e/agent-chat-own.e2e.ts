@@ -333,6 +333,9 @@ it("un modèle cloud d'Ollama remplit un champ avec le passeport, après la cart
   await ownDiscussion();
   await send("Remplis mon e-mail");
   await approveRead();
+  // « Autoriser une fois » covered the read only: the fill asks the read card again before its own.
+  await waitUi(m, "return !doc.querySelector(arguments[0])", [CARD], 30_000);
+  await approveRead();
   await waitUi(m, "const c = doc.querySelector(arguments[0]); return c?.dataset.kind === 'mask-fill'", [MASK_CARD], 30_000);
   await click(m, `${MASK_CARD} button`, { text: "Remplir" });
   await agentSays("Rempli.");
@@ -477,7 +480,7 @@ async function pick(key: string): Promise<void> {
 it("/agent passe à Votre modèle (sans /terminal) ; @onglet et @page : l'onglet cité se lit sans carte, un autre demande toujours", { timeout: 120_000 }, async () => {
   await launch();
   await ollamaOnFake();
-  // Opened and shown before the panel (a tab shown with the panel open is given to the agent); the user stays on « Page ici ».
+  // The user stays on « Page ici », given only through « @page » below.
   const win = (await state(m)).windows[0]!.id;
   const tabOf = async (title: string) => {
     await expect.poll(async () => Object.values((await state(m)).tabs).some((t) => t.title === title), { timeout: 20_000 }).toBe(true);

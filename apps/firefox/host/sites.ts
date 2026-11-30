@@ -777,7 +777,8 @@ export function createSites(o: {
     lookupAddress: searchUrl,
     openSites: openSites,
     urlAllowed(id, url) {
-      const s = opened.has(id) ? openSites.get(id) : undefined;
+      // An app with no window may still be open as an essential's tab: its last reading counts.
+      const s = opened.has(id) ? openSites.get(id) : tabSites.get(id);
       return !!s && openDecision(url, { domains: s.domains, login: s.declaration.login ?? [], localAddresses: o.localAddresses }) === "in-app";
     },
     async grant(id, yes, hash) {

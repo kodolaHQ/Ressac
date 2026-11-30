@@ -13,13 +13,6 @@ function clean(text: string): string {
 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** Pre-filled text in the agent's terminal, never sent: `[contexte : <titre> — <url>] `. */
-export function contextPrefix(title: string, url: string): string {
-  const t = truncate(clean(title), TITLE_LENGTH);
-  const u = truncate(clean(url), URL_LENGTH);
-  return t ? `[contexte : ${t} — ${u}] ` : `[contexte : ${u}] `;
-}
-
 /** Pre-filled text for an application's agent, never sent. */
 export function appPrefix(a: { name: string; folder: string; noManifest: boolean; running?: boolean }): string {
   // A « Sans fiche » folder can have any name, control characters included.

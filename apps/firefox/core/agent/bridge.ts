@@ -1,6 +1,6 @@
 import type { DevRight, PageBlock, PageField, PageLink, TabInfo, TabRead, Zone } from "@ressac/kernel";
 import { CARRIER_TEXT_MAX, FIELDS_MAX } from "../../../../packages/kernel/src/mcp/bridge";
-import { AGENT_PROFILE, URL_SETTINGS, privateTab, tabProfile, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
+import { AGENT_PROFILE, URL_SETTINGS, privateTab, tabProfile, tabSite, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
 
 const activeOf = (state: BrowserState, o: Tab): { activeProfile?: string } => {
   if (tabProfile(state, o) !== AGENT_PROFILE) return {};
@@ -9,10 +9,26 @@ const activeOf = (state: BrowserState, o: Tab): { activeProfile?: string } => {
   return space && !space.private ? { activeProfile: space.profile } : {};
 };
 
+/**
+ * A site app's essential is the app (`site`): titled by the app's name and its start's domain, never the page's (as its
+ * window, `siteTab`); the chrome adds today's declaration hash, which the app's grant is tied to.
+ */
+const essentialOf = (state: BrowserState, o: Tab): Partial<Pick<TabInfo, "site" | "title" | "domain">> => {
+  const site = tabSite(state, o);
+  if (site === undefined) return {};
+  const e = state.essentials.find((x) => x.site === site);
+  let domain = "";
+  try {
+    domain = e ? new URL(e.url).host : "";
+  } catch {}
+  return { site, title: e?.title ?? "", domain };
+};
+
 const info = (state: BrowserState, o: Tab): TabInfo => ({
   id: o.id,
-  title: o.title,
   url: o.url,
+  title: o.title,
+  ...essentialOf(state, o),
   space: state.spaces.find((e) => e.id === o.spaceId)?.name ?? "",
   // The agent's own profile (its search tab, a hand_over sign-in) is never the user's.
   agentReached: o.agentReached !== false || o.profile === AGENT_PROFILE || !!o.tweakScript,
@@ -54,9 +70,8 @@ export function noteShownTabs(state: BrowserState, last: Map<WindowId, string>):
 }
 
 /**
- * The tab the agent's reads of « the page on screen » answer for (current_page, active_tab): while Réglages is on
- * screen, the window's last tab the agent may see, so opening Réglages (« Ouvrir le passeport ») tells it nothing. Never
- * for a grant: the tab given by talking is the one on screen (`activeTabOf`).
+ * The tab the agent's reads of « the page on screen » answer for (current_page): while Réglages is on
+ * screen, the window's last tab the agent may see, so opening Réglages (« Ouvrir le passeport ») tells it nothing.
  */
 export function readActiveTab(state: BrowserState, windowId: WindowId | undefined, last: ReadonlyMap<WindowId, string>): TabInfo | null {
   if (shownTab(state, windowId)?.url !== URL_SETTINGS) return activeTabOf(state, windowId);
@@ -216,6 +231,16 @@ export function waitForRights(
 const APP_PREFIX = "app:";
 /** Tab id, for the agent, of a site app's window: `site:<id>`. */
 export const SITE_PREFIX = "site:";
+
+/**
+ * An app essential's tab with its app's facts as a read of it gave them (`sites.essentialFacts`): the app's name, domain
+ * and today's declaration hash, which the app's grant is tied to. Unread, its hash is `unread:<tab id>`, which no
+ * reading gives: a grant on its card covers that tab only, until the app is read (then the real hash asks again).
+ */
+export function withAppFacts(o: TabInfo, facts: { name: string; domain: string; hash: string } | undefined): TabInfo {
+  if (o.site === undefined) return o;
+  return facts ? { ...o, title: facts.name, domain: facts.domain, hash: facts.hash } : { ...o, title: o.site, hash: `unread:${o.id}` }; // unread: never the page title
+}
 
 /** A site app's window seen as a `site:<id>` tab: its title is the app's name, never the page's. */
 export function siteTab(s: { id: string; name: string; url: string; domain: string; hash: string; agentReached?: boolean }): TabInfo {

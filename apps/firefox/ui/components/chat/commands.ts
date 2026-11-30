@@ -1,4 +1,5 @@
 import type { ChatCommand } from "../../../shared/chat";
+import { tabSite, type BrowserState, type Tab } from "../../../shared/model";
 
 /**
  * The composer's « / » commands and « @ » references. Names are typed in French or English, accents optional (/modèle,
@@ -73,4 +74,15 @@ export function nextIndex(i: number, n: number, key: string): number {
   if (key === "Home") return 0;
   if (key === "End") return n - 1;
   return i;
+}
+
+/** A tab « @onglet » or « @page » may point (privacy aside): no Ressac page, no site app's essential (read through its app's card). */
+export const pointable = (state: BrowserState, o: Tab) => !o.url.startsWith("ressac:") && tabSite(state, o) === undefined;
+
+/**
+ * The page the composer suggests as « @page » (never inserted until clicked): the tab on screen when the agent could be
+ * given it (`shown`, already filtered as @onglet's tabs: no private space, no Ressac page), unless the draft cites it already.
+ */
+export function suggestedPage<T extends { id: string }>(shown: T | undefined, refKeys: readonly string[]): T | undefined {
+  return shown && !refKeys.includes(`tab:${shown.id}`) ? shown : undefined;
 }

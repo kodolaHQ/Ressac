@@ -58,7 +58,6 @@ test("the outflows the spec lists, run_js among them, are outflows; the shared s
   for (const n of ["search_web", "open_site", "launch_app", "launch_action", "open_workflow", "hand_over", "run_js", "reload"]) expect(TOOL_KINDS[n]).toBe("outflow-no-destination");
   for (const n of ["note_lesson", "show_recap", "harvest_widget"]) expect(TOOL_KINDS[n]).toBe("store-write");
   expect(TOOL_KINDS.read_tab).toBe("read");
-  expect(TOOL_KINDS.active_tab).toBe(TOOL_KINDS.list_tabs);
   expect(TOOL_KINDS.reveal_value).toBe("read");
 });
 

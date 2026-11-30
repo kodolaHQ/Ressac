@@ -188,8 +188,11 @@ export interface BrowserBridge {
    * carrier. `expect`: as for readText. Absent: every tab counts as a carrier (fail closed).
    */
   carrierText?(id: string, o?: { expect?: string }): Promise<CarrierText>;
-  /** Shows the request to the user; true if they accept. `signal` raised (new conversation): the card is removed, false. */
-  askPermission(o: TabInfo, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Shows the read card to the user; true if they accept, "always" for « Toujours pour cet onglet » (offered with `always`).
+   * `signal` raised (new conversation): the card is removed, false.
+   */
+  askPermission(o: TabInfo, signal?: AbortSignal, always?: boolean): Promise<boolean | "always">;
   /** Dev tools (absent if the browser does not provide them). */
   devTools?: BrowserDevTools;
   /**

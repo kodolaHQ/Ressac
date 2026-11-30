@@ -35,7 +35,8 @@ call the `current_page` tool to know what they are looking at.
 
 Access to a tab may be **refused by the user**. It is a normal answer: simply tell them
 and do not try to get around this refusal (no other tool, no fetching
-the URL by other means).
+the URL by other means). A tab allowed « once » covers that one read: work from what you read rather than
+reading it again, each new read asks the user again.
 
 ## Projects and applications
 

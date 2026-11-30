@@ -86,7 +86,7 @@ export class RemoteBridge implements BrowserBridge {
   }
 
   // Only the kernel's reads come through here: the host's grants ask the chrome directly, without `read`.
-  activeTab = (win?: string) => this.call<TabInfo | null>("activeTab", [win ?? null, { read: true }]);
+  activeTab = (win?: string) => this.call<TabInfo | null>("activeTab", [win ?? null]);
   listTabs = () => this.call<TabInfo[]>("listTabs", []);
   readText = (id: string, o?: { capture?: boolean; expect?: string }) =>
     this.call<TabRead>("readText", o?.capture || o?.expect !== undefined ? [id, o] : [id]);
@@ -106,8 +106,8 @@ export class RemoteBridge implements BrowserBridge {
   carrierText = (id: string, o?: { expect?: string }) => this.call<CarrierText>("carrierText", o ? [id, o] : [id]);
   capture = async (id: string, o?: { expect?: string }) => Buffer.from(await this.call<string>("capture", o ? [id, o] : [id]), "base64");
   // Taken down (signal) when a new conversation starts: refused.
-  askPermission = (o: TabInfo, signal?: AbortSignal) =>
-    this.call<boolean>("askPermission", [o], signal).catch((e) => {
+  askPermission = (o: TabInfo, signal?: AbortSignal, always?: boolean) =>
+    this.call<boolean | "always">("askPermission", [o, always === true], signal).catch((e) => {
       if (signal?.aborted) return false;
       throw e;
     });

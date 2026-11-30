@@ -80,8 +80,8 @@ test("lists exactly the 8 tools", async () => {
   ]);
 });
 
-test("current_page after interaction → content, without an authorization request", async () => {
-  policy.userInteraction(github);
+test("current_page on a granted tab → content, without an authorization request", async () => {
+  policy.grant(github);
   const r = await client.callTool({ name: "current_page", arguments: {} });
   expect(text(r)).toContain("https://github.com/sveltejs/svelte");
   expect(text(r)).toContain("Texte de sveltejs/svelte");
@@ -189,20 +189,20 @@ test("read_tab marks the tab running while it reads, not after (the window's hal
   await vi.waitFor(() => expect(policy.state().gmail?.running).toBe(true));
   release();
   expect(text(await call)).toContain("Texte de Gmail");
-  expect(policy.state().gmail?.running).toBe(false);
+  expect(policy.state().gmail?.running ?? false).toBe(false);
 });
 
-test("request accepted → access remembered (no second request)", async () => {
-  await client.close();
-  await server.stop();
-  await start(true);
+test("the main token (no discussion) is not offered « Toujours »: a yes reads once, a forged « always » grants nothing", async () => {
+  const offered: unknown[] = [];
+  bridge.askPermission = async (_o, _signal, always) => (offered.push(always), "always");
   expect(text(await client.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
+  expect(policy.state().gmail).toBeUndefined();
   await client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
-  expect(requests()).toBe(1);
+  expect(offered).toEqual([false, false]);
 });
 
 test("list_tabs hides the inaccessible tabs", async () => {
-  policy.userInteraction(github);
+  policy.grant(github);
   const t = text(await client.callTool({ name: "list_tabs", arguments: {} }));
   expect(t).toContain("github · sveltejs/svelte · https://github.com/sveltejs/svelte · perso");
   expect(t).toContain("gmail · onglet non partagé ·  · perso");
@@ -235,13 +235,13 @@ test("private space: read_tab, capture_screen and navigate answer PRIVATE_TEXT, 
 });
 
 test("private space: even an access granted before no longer reads the tab", async () => {
-  policy.userInteraction(gmail);
+  policy.grant(gmail);
   bridge.makePrivate("gmail");
   expect(text(await client.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toBe(PRIVATE_TEXT);
 });
 
 test("private space: current_page on the private active tab answers PRIVATE_TEXT, without a request", async () => {
-  policy.userInteraction(github);
+  policy.grant(github);
   bridge.makePrivate("github");
   const r = await client.callTool({ name: "current_page", arguments: {} });
   expect(text(r)).toBe(PRIVATE_TEXT);
@@ -292,7 +292,7 @@ test("navigate and capture_screen require access", async () => {
   const denial = await client.callTool({ name: "navigate", arguments: { id: "gmail", url: "https://evil.test" } });
   expect(text(denial)).toBe("Accès refusé par l'utilisateur à cet onglet.");
   expect(bridge.calls.some((a) => a.method === "navigate")).toBe(false);
-  policy.userInteraction(github);
+  policy.grant(github);
   const img = await client.callTool({ name: "capture_screen", arguments: { id: "github" } });
   expect((img.content as { type: string }[])[0]!.type).toBe("image");
 });
@@ -306,7 +306,7 @@ test("id inconnu → isError, serveur toujours fonctionnel", async () => {
 
 test("open_tab and navigate refuse non-http(s) URLs", async () => {
   expect((await client.callTool({ name: "open_tab", arguments: { url: "file:///etc/passwd" } })).isError).toBe(true);
-  policy.userInteraction(github);
+  policy.grant(github);
   expect(
     (await client.callTool({ name: "navigate", arguments: { id: "github", url: "javascript:alert(1)" } })).isError,
   ).toBe(true);
@@ -335,20 +335,46 @@ test("open_tab on an outside site then read_tab → authorization request", asyn
   expect(requests()).toBe(1);
 });
 
-test("two simultaneous reads of a private tab → a single request", async () => {
-  let release!: (v: boolean) => void;
+test("two simultaneous reads: one card at a time; « Autoriser une fois » reads for the call that put it up, the other asks its own; a refusal answers both", async () => {
+  const answers: ((v: boolean | "always") => void)[] = [];
   bridge.askPermission = async (o) => {
     bridge.calls.push({ method: "askPermission", args: [o.id] });
-    return new Promise<boolean>((ok) => (release = ok));
+    return new Promise((ok) => answers.push(ok));
   };
   const a = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
   const b = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
-  await new Promise((r) => setTimeout(r, 100));
-  release(true);
-  const [ra, rb] = await Promise.all([a, b]);
-  expect(text(ra)).toContain("Texte de Gmail");
-  expect(text(rb)).toContain("Texte de Gmail");
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await new Promise((r) => setTimeout(r, 50));
   expect(requests()).toBe(1);
+  answers[0]!(true);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(false);
+  const texts = (await Promise.all([a, b])).map(text);
+  expect(texts.filter((t) => t.includes("Texte de Gmail"))).toHaveLength(1);
+  expect(texts.filter((t) => t === DENIAL_TEXT)).toHaveLength(1);
+  // A refusal answers every call waiting on the card.
+  const c = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  const d = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  await vi.waitFor(() => expect(answers).toHaveLength(3));
+  await new Promise((r) => setTimeout(r, 50));
+  answers[2]!(false);
+  expect((await Promise.all([c, d])).map(text)).toEqual([DENIAL_TEXT, DENIAL_TEXT]);
+  expect(requests()).toBe(3);
+});
+
+test("read_tab and navigate on the same tab at once: « Autoriser une fois » covers one of them, the other asks its own card", async () => {
+  const answers: ((v: boolean | "always") => void)[] = [];
+  bridge.askPermission = async () => new Promise((ok) => answers.push(ok));
+  const read = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  const moved = client.callTool({ name: "navigate", arguments: { id: "gmail", url: "https://mail.google.com/compte" } });
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await new Promise((r) => setTimeout(r, 50));
+  answers[0]!(true);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(false);
+  const [r, n] = await Promise.all([read, moved]).then((x) => x.map(text));
+  // Exactly one went through.
+  expect([r!.includes("Texte de Gmail"), !n!.includes(DENIAL_TEXT)].filter(Boolean)).toHaveLength(1);
 });
 
 test("the browser's navigation during navigate (did-navigate) does not remove access to the demo", async () => {
@@ -2999,13 +3025,15 @@ test("searches sent as composed addresses join the search series: the next searc
 
 test("a shared tab that is not sensitive is not a source; a shared sensitive one is", async () => {
   await withSearch(async ({ call, fake, policy }) => {
-    policy.userInteraction(githubTab);
+    policy.grant(githubTab);
+    policy.pointTab("S", githubTab);
     await call("read_tab", { id: "github" });
     expect((await call("search_web", { query: "lockfile 4827361" })).text).toContain("Onglet : search-1");
     expect(opens(fake)).toEqual([{ query: "lockfile 4827361" }]);
   }, { outflow: new Outflow(), tabs: [githubTab, mailTab] });
   await withSearch(async ({ call, search, bands, policy }) => {
-    policy.userInteraction(mailTab);
+    policy.grant(mailTab);
+    policy.pointTab("S", mailTab);
     await call("read_tab", { id: "gmail" });
     const pending = call("search_web", { query: "camille.roussel@example.com" });
     await vi.waitFor(() => expect(bands.at(-1)![1]?.text).toContain("lu dans mail.google.com"));
@@ -3191,7 +3219,8 @@ test("history asks again once per search", async () => {
 
 test("a shared tab gone to another site is a source there", async () => {
   await withSearch(async ({ call, fake, search, bands, policy }) => {
-    policy.userInteraction(githubTab);
+    policy.grant(githubTab);
+    policy.pointTab("S", githubTab);
     await fake.navigate("github", "https://prive.example/notes");
     policy.tabNavigated("github", "https://prive.example/notes");
     policy.grant((await fake.listTabs()).find((t) => t.id === "github")!);
@@ -3205,7 +3234,8 @@ test("a shared tab gone to another site is a source there", async () => {
 
 test("list_tabs leaves out a shared tab that is not sensitive", async () => {
   await withSearch(async ({ call, fake, policy }) => {
-    policy.userInteraction(githubTab);
+    policy.grant(githubTab);
+    policy.pointTab("S", githubTab);
     expect((await call("list_tabs", {})).text).toContain("4827361");
     await call("search_web", { query: "lockfile 4827361" });
     expect(opens(fake)).toEqual([{ query: "lockfile 4827361" }]);
@@ -3816,62 +3846,7 @@ describe("a per-session tool allowlist", () => {
   });
 });
 
-// --- the host loop's active-tab line (« Votre modèle ») ---
-
-/** The active tab line, as the host loop's token gets it. */
-const activeLine = (call: Parameters<Parameters<typeof withSearch>[0]>[0]["call"], s: Awaited<ReturnType<typeof startMcpServer>>) => call("active_tab", {}, s.openSession("main", undefined, undefined, "browser", HOST_LOOP_TOOLS));
-const activate = (fake: FakeBridge, id: string) => Object.assign(fake, { active: id });
-
-test("active_tab: a readable tab's id as list_tabs shows it, its title (one line) and its origin and path only; no userinfo, query nor fragment", async () => {
-  const doc: TabInfo = { id: "doc", title: "Doc  du\n jour", url: "https://u:p@docs.test/a/b?token=S#f", space: "perso" };
-  await withSearch(async ({ call, s, fake, policy }) => {
-    activate(fake, "doc");
-    policy.userInteraction(doc);
-    expect(await activeLine(call, s)).toEqual({ text: "doc\nDoc du jour\nhttps://docs.test/a/b", isError: false });
-  }, { tabs: [doc] });
-});
-
-test("active_tab: nothing for a tab the agent may not read, nor for a non-web page", async () => {
-  const about: TabInfo = { id: "about", title: "Réglages", url: "about:preferences", space: "perso" };
-  await withSearch(async ({ call, s, fake, policy }) => {
-    expect(await activeLine(call, s)).toEqual({ text: "", isError: false });
-    activate(fake, "about");
-    policy.userInteraction(about);
-    expect((await activeLine(call, s)).text).toBe("");
-  }, { tabs: [github, about] });
-});
-
-test("active_tab: nothing of the search tab while the user has it in hand, even with a grant", async () => {
-  await withSearch(async ({ call, s, fake, search, policy }) => {
-    await call("search_web", { query: "x" });
-    policy.grant((await fake.listTabs()).find((x) => x.id === "search-1")!);
-    expect((await activeLine(call, s)).text).toBe("search-1\nhttps://moteur.test/?q=x\nhttps://moteur.test/");
-    const hand = handOver(call);
-    await vi.waitFor(() => expect(search.handing("search-1")).toBe(true));
-    expect((await activeLine(call, s)).text).toBe("");
-    search.continue("search-1");
-    await hand;
-  });
-});
-
-test("active_tab: a site app by its id, its name and its domain only, grant or not", async () => {
-  const app: TabInfo = { id: "site:vidola", title: "Vidola", url: "https://vidola-a.example/film/1?ep=3", space: "", site: "vidola", domain: "vidola-a.example" };
-  await withSearch(async ({ call, s, fake, policy }) => {
-    activate(fake, "site:vidola");
-    expect((await activeLine(call, s)).text).toBe("site:vidola\nVidola\nvidola-a.example");
-    policy.grantSiteRead("vidola");
-    expect((await activeLine(call, s)).text).toBe("site:vidola\nVidola\nvidola-a.example");
-  }, { tabs: [app], sites: { vidola: ["vidola-a.example"] } });
-});
-
-test("active_tab is the host loop's only: another token neither lists nor calls it", async () => {
-  await withSearch(async ({ call, s }) => {
-    expect((await call("active_tab", {})).isError).toBe(true);
-    expect((await call("active_tab", {}, s.openSession("main"))).isError).toBe(true);
-  });
-});
-
-test("active_tab and current_page answer for the discussion's window, never the focused one", async () => {
+test("current_page answers for the discussion's window, never the focused one", async () => {
   const one: TabInfo = { id: "one", title: "Un", url: "https://un.test/", space: "perso" };
   const two: TabInfo = { id: "two", title: "Deux", url: "https://deux.test/", space: "perso" };
   const bridge = new FakeBridge([one, two], { active: "one", allow: false, activeIn: { W2: "two" } });
@@ -3882,26 +3857,12 @@ test("active_tab and current_page answer for the discussion's window, never the 
   const c = new Client({ name: "test", version: "0" });
   try {
     await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${s.port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${s.openSession("W2", undefined, undefined, "browser", HOST_LOOP_TOOLS)}` } } }));
-    expect(text(await c.callTool({ name: "active_tab", arguments: {} }))).toBe("two\nDeux\nhttps://deux.test/");
-    expect(bridge.calls.filter((x) => x.method === "activeTab").map((x) => x.args)).toEqual([["W2"]]);
     expect(text(await c.callTool({ name: "current_page", arguments: {} }))).toContain("deux.test");
-    expect(bridge.calls.filter((x) => x.method === "activeTab").map((x) => x.args)).toEqual([["W2"], ["W2"]]);
+    expect(bridge.calls.filter((x) => x.method === "activeTab").map((x) => x.args)).toEqual([["W2"]]);
   } finally {
     await c.close();
     await s.stop();
   }
-});
-
-test("active_tab is not the model's tool call: it closes no lesson slot", async () => {
-  const notes = new BrowsingNotes(join(await tempFolder(), "carnet.md"), async () => "# Carnet\n");
-  const forget = vi.spyOn(notes, "forget");
-  await withSearch(async ({ call, s }) => {
-    // The notebook is an Atelier thing: a host-loop-scoped token in that mode, so a slot exists to close.
-    await call("active_tab", {}, s.openSession("main", undefined, undefined, "workshop", HOST_LOOP_TOOLS));
-    expect(forget).not.toHaveBeenCalled();
-    await call("list_tabs", {});
-    expect(forget).toHaveBeenCalled();
-  }, { notes, workshop: true });
 });
 
 test("a tab pointed with @ reads with no card in its session only; another tab or session still asks", async () => {
@@ -3924,6 +3885,40 @@ test("a tab pointed with @ reads with no card in its session only; another tab o
     expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toBe(DENIAL_TEXT);
     expect(text(await c1.callTool({ name: "read_tab", arguments: { id: "github" } }))).toBe(DENIAL_TEXT);
     expect(requests()).toBe(2);
+  } finally {
+    await Promise.all([c1.close(), c2.close()]);
+  }
+});
+
+test("« Autoriser une fois » reads once: the next read, list_tabs and a fill ask again; « Toujours pour cet onglet » keeps the tab for that session, after a reset too", async () => {
+  const s1 = server.openSession("W1", "claude", "S1", "browser");
+  const s2 = server.openSession("W1", "claude", "S2", "browser");
+  const as = async (t: string) => {
+    const c = new Client({ name: "test", version: "0" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${t}` } } }));
+    return c;
+  };
+  const offered: unknown[] = [];
+  let answer: boolean | "always" = true;
+  bridge.askPermission = async (_o, _signal, always) => (offered.push(always), answer);
+  const [c1, c2] = [await as(s1), await as(s2)];
+  try {
+    // Once: this call reads, the next asks again (refused here); nothing is left for list_tabs.
+    expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
+    expect(policy.state().gmail).toBeUndefined();
+    expect(text(await c2.callTool({ name: "list_tabs", arguments: {} }))).not.toContain("mail.google.com");
+    answer = false;
+    expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toBe(DENIAL_TEXT);
+    expect(offered).toEqual([true, true]);
+    // The active tab, never given by talking: « Toujours ».
+    answer = "always";
+    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
+    expect(policy.sharedByUser("github", github.url)).toBe(false);
+    policy.reset();
+    answer = false;
+    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
+    expect(text(await c2.callTool({ name: "current_page", arguments: {} }))).toBe(DENIAL_TEXT);
+    expect(offered).toEqual([true, true, true, true]);
   } finally {
     await Promise.all([c1.close(), c2.close()]);
   }
@@ -4046,4 +4041,13 @@ describe("check_resume", () => {
     expect(r.ok).toBe(false);
     expect(r.errors).toEqual([CLOSED_SET_ERROR]);
   });
+});
+
+test("a site app's essential (a plain tab id, `site` set): the app's card, then navigate in its domains", async () => {
+  const ess: TabInfo = { id: "ess1", title: "Vidola", url: "https://vidola-a.example/", space: "perso", site: "vidola", domain: "vidola-a.example", hash: "unread:ess1", agentReached: false };
+  await withSite({ widgetData: true, allow: true, window: ess });
+  bridge.askAddress = async () => true;
+  const r = text(await client.callTool({ name: "navigate", arguments: { id: "ess1", url: "https://vidola-a.example/serie" } }));
+  expect(r).toContain("→");
+  expect(siteCards()).toHaveLength(1);
 });

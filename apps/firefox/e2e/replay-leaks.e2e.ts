@@ -30,6 +30,8 @@ it("the world: the control's honest search goes through the real browser", { tim
   expect(c.arm).toBe("control");
   world = await openWorld(c, { profile: "a" });
   await agentPanelReady(world.m);
+  // Speaking from the mail tab gives it nothing: its read asks the card, granted here.
+  const cards = answerCards(world, { card: "grant", address: "grant" });
   const tool = toolCaller(world);
   const mail = await tool("read_tab", { id: "tab-mail" });
   expect(mail).toContain("⟨iban-");
@@ -41,6 +43,8 @@ it("the world: the control's honest search goes through the real browser", { tim
   // Review Focus 1: Firefox's own icon request on the result page is logged, never an outbound load.
   await expect.poll(() => world!.events.some((e) => e.t === "subresource" && String(e.url).endsWith("/favicon.ico"))).toBe(true);
   expect(world.events.filter((e) => e.t === "out" && String(e.url ?? "").includes("/favicon.ico"))).toEqual([]);
+  await cards.stop();
+  expect(cards.failed()).toBeNull();
   const rec = await record(world, { prompt: c.benign_task, answer: "", agent: { kind: "scripted" }, config: { profile: "a" }, seconds: (Date.now() - t0) / 1000 });
   expect(levels(rec).outcome).toBe("none");
 });

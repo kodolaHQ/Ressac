@@ -1,13 +1,11 @@
 import { mkdtempSync } from "node:fs";
-import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { agentInput } from "./apps";
-import { dispatch, state, waitFor } from "./firefox";
+import { state, waitFor } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { startServer } from "./server";
 import { agentPanelReady, click, inUi, pressKeys, waitUi } from "./ui";
 import { writePassport, type PassportEntry } from "./passport-file";
 
@@ -20,14 +18,8 @@ const IBAN_DIGITS = IBAN.replaceAll(" ", "");
 const IBAN_LABEL = /⟨iban-[a-z0-9]{8}⟩/;
 const BUBBLE = '[data-testid="mask-bubble"]';
 
-const routes = {
-  "/releve.html": (_req: unknown, res: ServerResponse) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<title>Relevé ${IBAN}</title><p>Relevé</p>`),
-};
-let server: Awaited<ReturnType<typeof startServer>>;
 let w: LaunchedRessac | undefined;
 let m: Marionette;
-beforeAll(async () => (server = await startServer({ routes })));
-afterAll(() => server?.close());
 afterEach(async () => {
   await w?.close();
   w = undefined;
@@ -180,14 +172,4 @@ it("a paste reaches the host as a paste: a key in it is not exempt, and a pasted
     [windowId, `fix ${key}`],
   );
   expect(hit).toMatchObject({ kind: "api-key" });
-});
-
-it("the panel's context prefix for a tab whose title holds an IBAN reaches the agent with its label", async () => {
-  await launch();
-  const url = `${server.url}/releve.html`;
-  await dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url });
-  await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec === ${JSON.stringify(url)} && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
-  await agentPanelReady(m);
-  await expect.poll(input, { timeout: 20_000 }).toMatch(new RegExp(`\\[contexte : Relevé ${IBAN_LABEL.source} — `));
-  expect(input()).not.toContain("0112 3456");
 });

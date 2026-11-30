@@ -209,6 +209,8 @@
           <div class="actions">
             <button onclick={deny}>{t("home-deny")}</button>
             <button class="allow" data-main onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-allow-once")}</button>
+            <!-- The lasting answer is not the highlighted one, as on a widget's card. -->
+            {#if request.always}<button onclick={() => api.permissions.answer(request.id, "allow", undefined, { always: true })} data-testid="read-tab-always">{t("home-request-tab-always")}</button>{/if}
           </div>
         </div>
       {/if}

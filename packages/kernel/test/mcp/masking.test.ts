@@ -12,7 +12,7 @@ import { FakeBridge } from "../../src/mcp/fake-bridge.js";
 import { createToolsServer, generateToken, OUTFLOW_PAUSE, sourceZone, startMcpServer, tabZone } from "../../src/mcp/server.js";
 import { Masker } from "../../src/mask/masker.js";
 import { PassportStore } from "../../src/mask/passport.js";
-import { HOST_LOOP_ONLY, HOST_LOOP_TOOLS } from "../../src/mcp/host-agent.js";
+import { HOST_LOOP_TOOLS } from "../../src/mcp/host-agent.js";
 import { SearchSessions, type Band } from "../../src/search/sessions.js";
 import { BrowsingNotes } from "../../src/search/notes.js";
 import { createRecaps } from "../../src/recaps/recaps.js";
@@ -150,10 +150,8 @@ test("invariant 1: every registered tool is behind the masker, and no result of 
     async ({ call: callAs, masker, client, s }) => {
       // An Atelier session: the notebook (`note_lesson`) is registered for it only.
       const workshop = s.openSession("W1", undefined, undefined, "workshop");
-      // The host loop's own tools (active_tab) are listed for its token only.
-      const hostLoop = s.openSession("W1", undefined, undefined, "browser", HOST_LOOP_TOOLS);
-      const call: Call = (name, args) => callAs(name, args, HOST_LOOP_ONLY.has(name) ? hostLoop : workshop);
-      const tools = [...(await (await client(workshop)).listTools()).tools, ...(await (await client(hostLoop)).listTools()).tools.filter((t) => HOST_LOOP_ONLY.has(t.name))];
+      const call: Call = (name, args) => callAs(name, args, workshop);
+      const tools = (await (await client(workshop)).listTools()).tools;
       const names = tools.map((t) => t.name);
       // No tool is exempt from the masker (spec § 9 bis, invariant 1).
       expect([...names].sort()).toEqual([...masker.covered].sort());
@@ -786,7 +784,7 @@ test("source words: the hosts of the user's open source tabs never raise the lin
   });
 });
 
-test("active_tab masks the title on the tab's origin, as list_tabs does: a value a handle carried there stays its label", async () => {
+test("list_tabs masks the title on the tab's origin: a value a handle carried there stays its label", async () => {
   const bridge = bridgeWith({ mail: { text: "Boîte", links: [{ text: "Mon profil", url: PROFILE_URL }] }, copie: { text: "rien" } });
   await serve({ bridge }, async ({ call, s, masker }) => {
     masker.open("A", "W1");
@@ -795,26 +793,8 @@ test("active_tab masks the title on the tab's origin, as list_tabs does: a value
     const label = masked.match(/⟨email-[a-z0-9]{8}⟩/)![0];
     await call("navigate", { id: "copie", url: masked }, t);
     bridge.editTab("copie", { title: `Profil de ${MAIL} – Novacourriel` });
-    Object.assign(bridge, { active: "copie" });
-    const line = (await call("active_tab", {}, t)).text;
-    expect(line).not.toContain("camille.exemple");
-    expect(line.split("\n")[1]).toBe(`Profil de ${label}@novacourriel.test – Novacourriel`);
+    expect((await call("list_tabs", {}, t)).text).not.toContain("camille.exemple");
     expect((await call("list_tabs", {}, t)).text).toContain(`copie · Profil de ${label}@novacourriel.test – Novacourriel · `);
   });
 });
 
-test("active_tab leaves the conversation's sites unfixed: its zone is a peek, as the chrome's question", async () => {
-  const policy = new AccessPolicy();
-  policy.grant(user);
-  await serve({ bridge: bridgeWith({}), policy }, async ({ call, s, masker }) => {
-    masker.open("A", "W1");
-    const taken = vi.spyOn(masker, "originsOf");
-    const peeked = vi.spyOn(masker, "peekOrigins");
-    const t = s.openSession("W1", undefined, "A", "browser", HOST_LOOP_TOOLS);
-    expect((await call("active_tab", {}, t)).text).toBe(`mail\nBoîte de réception\n${HOST}/inbox`);
-    expect(taken).not.toHaveBeenCalled();
-    expect(peeked).toHaveBeenCalled();
-    await call("list_tabs", {}, t);
-    expect(taken).toHaveBeenCalled();
-  });
-});

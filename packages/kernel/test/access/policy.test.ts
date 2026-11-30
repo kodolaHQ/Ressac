@@ -12,10 +12,11 @@ test("no access by default", () => {
   expect(p.canRead(gmail)).toBe(false);
 });
 
-test("interaction from a tab → access to that tab only", () => {
-  p.userInteraction(github);
-  expect(p.canRead(github)).toBe(true);
-  expect(p.canRead(gmail)).toBe(false);
+test("the user speaking gives no tab: only a grant or a @ reads", () => {
+  p.userSpoke();
+  expect(p.canRead(github)).toBe(false);
+  expect(p.state()).toEqual({});
+  expect(p.sharedByUser(github.id, github.url)).toBe(false);
 });
 
 test("tab opened by the agent → access", () => {
@@ -29,7 +30,7 @@ test("accorder (yes answer to a request) → access", () => {
 });
 
 test("The user changes site → authorization lapsed, even if they come back", () => {
-  p.userInteraction(github);
+  p.grant(github);
   p.tabNavigated(github.id, "https://mail.google.com/");
   expect(p.canRead({ ...github, url: "https://mail.google.com/" })).toBe(false);
   p.tabNavigated(github.id, github.url);
@@ -37,13 +38,13 @@ test("The user changes site → authorization lapsed, even if they come back", (
 });
 
 test("same site, other page → access kept", () => {
-  p.userInteraction(github);
+  p.grant(github);
   p.tabNavigated(github.id, "https://github.com/sveltejs/kit");
   expect(p.canRead({ ...github, url: "https://github.com/sveltejs/kit" })).toBe(true);
 });
 
 test("the current URL counts even without a navigation event", () => {
-  p.userInteraction(github);
+  p.grant(github);
   expect(p.canRead({ ...github, url: "https://evil.test/" })).toBe(false);
 });
 
@@ -54,7 +55,7 @@ test("the agent navigates its demo tab to another port → access kept", () => {
 });
 
 test("reinitialiser removes everything; tabClosed removes the tab", () => {
-  p.userInteraction(github);
+  p.grant(github);
   p.grant(gmail);
   p.tabClosed(gmail.id);
   expect(p.canRead(gmail)).toBe(false);
@@ -86,7 +87,7 @@ test("demo on 127.0.0.1 opened by the agent → access", () => {
 });
 
 test("the agent navigates on the same site a tab the user gave it → access kept", () => {
-  p.userInteraction(github);
+  p.grant(github);
   p.navigationByAgent(github.id, "https://github.com/sveltejs/kit");
   expect(p.canRead({ ...github, url: "https://github.com/sveltejs/kit" })).toBe(true);
 });
@@ -164,11 +165,11 @@ test("accorderDev: only the checked rights; they drop on site change, on close, 
   expect(p.devRights(github)).toEqual([]);
 });
 
-test("refusal: canAsk false for a refused (tab, right) until userInteraction; another right stays requestable", () => {
+test("refusal: canAsk false for a refused (tab, right) until userSpoke; another right stays requestable", () => {
   p.grantDev(github, [], ["network"]);
   expect(p.canAsk(github.id, "network")).toBe(false);
   expect(p.canAsk(github.id, "console")).toBe(true);
-  p.userInteraction(gmail);
+  p.userSpoke();
   expect(p.canAsk(github.id, "network")).toBe(true);
   p.grantDev(github, [], ["network"]);
   p.reset();
@@ -176,7 +177,7 @@ test("refusal: canAsk false for a refused (tab, right) until userInteraction; an
 });
 
 test("couper(id, \"agir\") removes that right only; couper(id) removes everything, reading included; a built one that is cut stays so until reinitialiser", () => {
-  p.userInteraction(github);
+  p.grant(github);
   p.grantDev(github, ["console", "act"], []);
   p.cut(github.id, "act");
   expect(p.devRights(github)).toEqual(["console"]);
@@ -197,7 +198,7 @@ test("couper(id, \"agir\") removes that right only; couper(id) removes everythin
 
 test("etat(): reading, rights, built, enCours (utilisation true/false balanced)", () => {
   expect(p.state()).toEqual({});
-  p.userInteraction(github);
+  p.grant(github);
   p.grantDev(gmail, ["network"], []);
   p.tabOpenedByAgent(demo);
   p.use(github.id, true);
@@ -215,7 +216,7 @@ test("etat(): reading, rights, built, enCours (utilisation true/false balanced)"
 test("onChange called on each mutation, unsubscribe effective", () => {
   let n = 0;
   const stop = p.onChange(() => n++);
-  p.userInteraction(github);
+  p.grant(github);
   p.grantDev(github, ["console"], []);
   p.cut(github.id, "console");
   p.use(github.id, true);
@@ -225,7 +226,7 @@ test("onChange called on each mutation, unsubscribe effective", () => {
   p.reset();
   expect(n).toBe(8);
   stop();
-  p.userInteraction(github);
+  p.userSpoke();
   expect(n).toBe(8);
 });
 
@@ -307,12 +308,11 @@ test("accorderLectureSite(\"vidola\") : peutLire de site:vidola vrai, de site:yo
 test("site app: an origin authorization (tab of the same domain, or accorder on the window) does not open it", () => {
   const tab: TabInfo = { id: "7", title: "Vidola", url: "https://vidola-a.example/film/1", space: "perso" };
   p.grant(tab);
-  p.userInteraction(tab);
   expect(p.canRead(tab)).toBe(true);
   expect(p.canRead(vidola)).toBe(false);
   // Even set on the window id, an origin authorization does not count.
   p.grant(vidola);
-  p.userInteraction(vidola);
+  p.pointTab("s1", vidola);
   p.tabOpenedByAgent(vidola);
   expect(p.canRead(vidola)).toBe(false);
   // Nor does the data of a widget or an action of the same name.
@@ -363,9 +363,9 @@ test("retirerLectureSite (app deleted): the grant drops, the badge follows; pend
   expect(n).toBe(2);
 });
 
-test("a tab the user shared stays shared across reset(), until it closes", () => {
+test("a tab the user pointed with @ stays shared across reset(), until it closes", () => {
   expect(p.sharedByUser(github.id, github.url)).toBe(false);
-  p.userInteraction(github);
+  p.pointTab("s1", github);
   expect(p.sharedByUser(github.id, github.url)).toBe(true);
   expect(p.sharedByUser(gmail.id, gmail.url)).toBe(false);
   p.reset();
@@ -374,8 +374,19 @@ test("a tab the user shared stays shared across reset(), until it closes", () =>
   expect(p.sharedByUser(github.id, github.url)).toBe(false);
 });
 
+test("« Toujours pour cet onglet » (fromCard) reads in its session like a @, but is not shared: the outflow still remembers it", () => {
+  p.pointTab("s1", github, true);
+  expect(p.pointed("s1", github)).toBe(true);
+  expect(p.pointed("s2", github)).toBe(false);
+  expect(p.sharedByUser(github.id, github.url)).toBe(false);
+  p.reset();
+  expect(p.pointed("s1", github)).toBe(true);
+  p.tabNavigated(github.id, "https://prive.example/");
+  expect(p.pointed("s1", { ...github, url: "https://prive.example/" })).toBe(false);
+});
+
 test("a shared tab is shared only on the site it was shared on", () => {
-  p.userInteraction(github);
+  p.pointTab("s1", github);
   expect(p.sharedByUser(github.id, "https://github.com/autre")).toBe(true);
   p.tabNavigated(github.id, "https://prive.example/");
   expect(p.sharedByUser(github.id, "https://prive.example/")).toBe(false);
@@ -391,8 +402,8 @@ test("opaque origins (data:, about:blank, file:) are never granted: they would a
   }
 });
 
-test("an interaction from a site app window gives it no origin permission", () => {
-  p.userInteraction(vidola);
+test("a @ on a site app window gives it no origin permission", () => {
+  p.pointTab("s1", vidola);
   expect(p.state()[vidola.id]?.read).not.toBe(true);
 });
 

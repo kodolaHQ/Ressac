@@ -97,13 +97,19 @@ export class Questions {
     if (changed) this.changed();
   }
 
-  /** Shows the card in the window and waits for the answer; false after QUESTION_DELAY_MS, or when `signal` aborts. */
-  ask(o: TabInfo, windowId: WindowId, signal?: AbortSignal): Promise<boolean> {
+  /**
+   * Shows the card in the window and waits for the answer; false after QUESTION_DELAY_MS, or when `signal` aborts. `always`:
+   * the card offers « Toujours pour cet onglet », answered "always".
+   */
+  async ask(o: TabInfo, windowId: WindowId, signal?: AbortSignal, always = false): Promise<boolean | "always"> {
     const tabId = activeTabOf(this.store.state, windowId)?.id ?? null;
-    const fields = { tabId: tabId, windowId: windowId, origin: originOf(o.url), permissions: ["read-tab" as const], title: o.title, target: o.id };
+    const fields = { tabId: tabId, windowId: windowId, origin: originOf(o.url), permissions: ["read-tab" as const], title: o.title, target: o.id, ...(always ? { always: true as const } : {}) };
     // Already stale (tab closed, private, gone elsewhere): no card, which no state change would ever take down.
-    if (this.stale({ id: "", ...fields })) return Promise.resolve(false);
-    return waitForResponse((reply) => this.post(fields, reply), QUESTION_DELAY_MS, signal);
+    if (this.stale({ id: "", ...fields })) return false;
+    let lasting = false;
+    const outcome = await waitForOutcome((reply) => this.post(fields, (d, _r, _l, _p, _m, a) => ((lasting = a === true), reply(d))), QUESTION_DELAY_MS, signal);
+    if (outcome !== "allow") return false;
+    return always && lasting ? "always" : true;
   }
 
   /**
@@ -253,7 +259,7 @@ export class Questions {
    * `rights`: those ticked on a dev tools card; `o.login`, `o.picks`: the saved login and passport entries chosen on a fill
    * card; `o.remember`: its rows ticked « Retenir ce site », kept only from the card's own window (`o.window`).
    */
-  /** `o.always`: « Toujours pour ce widget » on a widget's data card. */
+  /** `o.always`: « Toujours pour ce widget » on a widget's data card, « Toujours pour cet onglet » on a read card. */
   answer(id: string, d: Decision, o?: { login?: number; picks?: (string | null)[]; remember?: number[]; always?: boolean; window?: WindowId }, rights?: DevRight[]): void {
     const q = this.open.get(id);
     if (!q) return;

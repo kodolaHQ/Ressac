@@ -411,6 +411,16 @@ describe("tabSite", () => {
     await deletion;
   });
 
+  it("urlAllowed: an app open only as an essential's tab allows its own addresses; none once its last tab is gone", async () => {
+    const m = mount();
+    expect(m.sites.urlAllowed("vidola", "https://vidola-a.example/serie")).toBe(false);
+    await m.sites.tabSite("vidola");
+    expect(m.sites.urlAllowed("vidola", "https://vidola-a.example/serie")).toBe(true);
+    expect(m.sites.urlAllowed("vidola", "https://ailleurs.example/")).toBe(false);
+    m.sites.tabDetached("vidola");
+    expect(m.sites.urlAllowed("vidola", "https://vidola-a.example/serie")).toBe(false);
+  });
+
   it("a granted app essential's tab has its memory without a window", async () => {
     const m = mount();
     await storeSiteGrant(m.dataDir, "vidola", DeclarationSite.parse(declaration));

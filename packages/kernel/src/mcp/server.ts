@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { domainToUnicode } from "node:url";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -44,7 +45,6 @@ import { NO_WORKSPACE_LOCK, type WorkspaceLockHook } from "../mask/lock.js";
 import { nameAgreement, valueName } from "../mask/names.js";
 import { LABEL_SOURCE, LABELS, relabel, type Pin } from "../mask/table.js";
 import { askScope, noted } from "./asks.js";
-import { HOST_LOOP_ONLY } from "./host-agent.js";
 import { FIELDS_MAX, TabNotFound, PrivateTab, SiteChanged, LoadRefused, PRIVATE_TEXT, type TabInfo, type PageLink, type TabRead, type PageField, type FieldChoice, type BrowserDevTools, type BrowserBridge, type HistoryResult, type FillSeal } from "./bridge.js";
 
 export const UNREAD_ADDRESS_TEXT = "Adresse non lue dans cette recherche : tu ne peux suivre que les liens des pages lues ici.";
@@ -261,6 +261,12 @@ function urlWeb(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Tabs answered « Autoriser une fois » in this tool call, by origin: each call runs in its own store, so the grant reads
+ * that tab in the call that put the card up and is gone after it.
+ */
+const readOnce = new AsyncLocalStorage<Map<string, string>>();
 
 export function originOf(url: string): string | null {
   try {
@@ -638,8 +644,8 @@ export function createToolsServer(
             return { ...r, tools: r.tools.filter((t) => (lab() || !LAB_TOOLS.has(t.name)) && toolAllowed(t.name)) };
           }) as never,
     )) as typeof server.server.setRequestHandler;
-  /** A token without a list gets every tool but the host loop's own. */
-  const toolAllowed = (name: string) => (allowed ? allowed.has(name) : !HOST_LOOP_ONLY.has(name));
+  /** A token without a list gets every tool. */
+  const toolAllowed = (name: string) => !allowed || allowed.has(name);
   const key = win ?? MAIN_WINDOW;
   /** Rules 1 and 2. The main token belongs to no window: it is checked against every window's reads. */
   const checkOutflow = (out: string, address = false, except?: { tab: string; origin: string | null }) =>
@@ -665,7 +671,7 @@ export function createToolsServer(
   const zoned: Zoned = (x, account) => (account ? wrap(json(x), "sources", null) : json(x));
   const labels = masker.table(session);
   /** This session may read the tab: a tab grant, or the user pointed it with @ in this discussion (no card for it). */
-  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o));
+  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o)) || (readOnce.getStore()?.get(o.id) === originOf(o.url) && o.site === undefined);
   /** A tab's last link list, if this conversation read it: another one's links are unknown here (read the tab again). */
   const ownList = (id: string) => {
     const l = listed.get(id);
@@ -956,8 +962,7 @@ export function createToolsServer(
   server.registerTool = ((name: string, config: { inputSchema?: unknown; outputSchema?: unknown }, cb: (...a: unknown[]) => unknown) => {
     if (config.outputSchema !== undefined) throw new Error("outputSchema not supported: the masker covers content only");
     const source = outflow && !OUTFLOW_UNFED.has(name) ? (a: { id?: unknown }) => l10n(`kernel-outflow-source-${OUTFLOW_SOURCES[name] ?? "tool"}`, { id: String(a.id) }) : undefined;
-    // The host loop's own calls are not the model's: they close no lesson slot and fix no conversation sites.
-    const run = name === "note_lesson" || HOST_LOOP_ONLY.has(name) ? cb : (...a: unknown[]) => (searching?.notes?.forget(key), cb(...a));
+    const run = name === "note_lesson" ? cb : (...a: unknown[]) => (searching?.notes?.forget(key), cb(...a));
     const fed = source
       ? async (...a: unknown[]) => {
           const r = (await run(...a)) as Result;
@@ -985,7 +990,7 @@ export function createToolsServer(
         // Fail closed (design § 5.2): no tool reads anything before the host pushed every passport.
         if (!(await passportReady(masker.passport))) return text(PASSPORT_NOT_READY, true);
         // The conversation's sites are fixed at its first tool call of any kind: every result after it may sit next to it.
-        if (!HOST_LOOP_ONLY.has(name)) masker.originsOf(session);
+        masker.originsOf(session);
         const refusal = await gate(name, args, extra?.signal);
         r = refusal === null ? ((await fed(...a)) as Result) : text(refusal);
       } catch (e) {
@@ -1001,7 +1006,7 @@ export function createToolsServer(
       return { content, ...(r.isError ? { isError: true } : {}) };
     };
     // The approval log names the tool a card was asked from (mcp/asks.ts).
-    const masked = (...a: unknown[]) => askScope.run({ ...askScope.getStore(), tool: name }, () => guarded(...a));
+    const masked = (...a: unknown[]) => readOnce.run(new Map(), () => askScope.run({ ...askScope.getStore(), tool: name }, () => guarded(...a)));
     masker.covered.add(name);
     return registerTool(name, config as never, masked as never);
   }) as unknown as typeof server.registerTool;
@@ -1030,14 +1035,24 @@ export function createToolsServer(
   };
 
   /**
-   * Checks access; failing that, asks the user and remembers a yes. A site app's window (`o.site`) has its own
+   * Checks access; failing that, asks the user: « Autoriser une fois » reads in this call only, « Toujours pour cet onglet »
+   * for the discussion (as a @). A site app's window (`o.site`) has its own
    * card (« L'agent veut voir l'appli de site … »), one at a time per app, whose grant is valid for the conversation.
    */
   async function access(o: TabInfo): Promise<boolean> {
     if (mayRead(o)) return true;
     // Like for a tab: site.json may have been rewritten (window re-read) during the card; today's window counts.
     if (o.site !== undefined) return (await siteAccess(o.site, o.title, o.hash)) && mayRead(await tab(o.id));
-    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal), Boolean, signal), () => policy.grant(o)))) return false;
+    // A call that finds another's card up waits for it: a refusal answers it too, a yes was for that call only.
+    const joined = requests.has(o.id);
+    // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it). Not
+    // offered to the main token, which has no discussion.
+    const always = (a: boolean) => void (a && session !== null && policy.pointTab(session, o, true));
+    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, session !== null), Boolean, signal), always))) return false;
+    // Its own card now, unless that yes was « Toujours » for this discussion (mayRead at the top).
+    if (joined) return access(await tab(o.id));
+    const org = originOf(o.url);
+    if (org) readOnce.getStore()?.set(o.id, org);
     // The user may have changed site during the question: their grant is for the site they saw.
     return mayRead(await tab(o.id));
   }
@@ -1318,7 +1333,7 @@ export function createToolsServer(
     return true;
   }
 
-  /** Rule 2, option C: a tab the user shared, still on that site, is a source only when it is sensitive. */
+  /** Rule 2, option C: a tab the user pointed with @, still on that site, is a source only when it is sensitive. */
   const exempt = (o: TabInfo) => policy.sharedByUser(o.id, o.url) && !isSensitive(o.url);
 
   /** `access`, then rule 3 for a sensitive tab: a card just answered yes by `access` counts for this search. */
@@ -1446,13 +1461,12 @@ export function createToolsServer(
    * tab the user has in hand, grant or not). A site app always shows, by its name (never the page title), and by the app's
    * current domain until granted (never the page's host: a login domain would say what the user is doing).
    */
-  const shownTab = (o: TabInfo, at: { url?: string; domainOnly?: boolean; peek?: boolean } = {}): { title: string; address: string } | null => {
-    // `peek`: the zone without taking the conversation's sites snapshot (a host-loop call is no tool call of the model).
-    const zone = at.peek ? tabZone(o, agentSites, policy.conversation, masker.peekOrigins(session)) : zoneOf(o);
+  const shownTab = (o: TabInfo): { title: string; address: string } | null => {
+    const zone = zoneOf(o);
     const origin = originOf(o.url);
     const title = wrap(relabelAt(o.title, origin, labels.pinned(o.id)), zone, origin);
-    const address = () => urlOf(o, at.url ?? o.url, zone, origin);
-    if (o.site !== undefined) return { title, address: mayRead(o) && !at.domainOnly ? address() : wrap(o.domain ?? "", zone, origin) };
+    const address = () => urlOf(o, o.url, zone, origin);
+    if (o.site !== undefined) return { title, address: mayRead(o) ? address() : wrap(o.domain ?? "", zone, origin) };
     return mayRead(o) && !handing(o.id) ? { title, address: address() } : null;
   };
 
@@ -1592,7 +1606,8 @@ export function createToolsServer(
       const unlisted = asked.find((r) => r.listed === undefined);
       if (unlisted) return text(`Champ ${unlisted.field} inconnu : relis l'onglet avec read_tab.`, true);
       if (!bridge.fill || !bridge.askFill) return text("Ce navigateur ne remplit pas de champ.", true);
-      if (!searching?.sessions.owns(id) && !mayRead(o)) return text(DENIAL_TEXT);
+      // A read « Autoriser une fois » ended with its call: the fill asks the read card again rather than a silent refusal.
+      if (!searching?.sessions.owns(id) && !(await access(o))) return text(DENIAL_TEXT);
       const usedOf = (v: string | undefined) => [...new Set(v?.match(BRACKETED) ?? [])];
       const used = [...new Set(asked.flatMap((r) => usedOf(r.value)))];
       // The main token resolves no label (spec § 9 bis, invariant 8).
@@ -1830,7 +1845,7 @@ export function createToolsServer(
     { description: "URL, titre, texte principal et sélection de l'onglet que l'utilisateur regarde." },
     protect(async () => {
       if (bridge.activePrivateTab?.()) return text(PRIVATE_TEXT);
-      // The session's window, as active_tab: the tab the user talks about, not whichever window has focus.
+      // The session's window: the tab the user talks about, not whichever window has focus. Its content asks the card (or @).
       const o = await bridge.activeTab(win ?? undefined);
       return o ? content(o) : text("Aucun onglet actif.");
     }),
@@ -1854,24 +1869,6 @@ export function createToolsServer(
       for (const follow of [true, false])
         remember(text(lines.filter((_, i) => !exempt(tabs[i]!) && linksFollowable(tabs[i]!) === follow).join("\n")), l10n("kernel-outflow-source-tabs"), follow);
       return text(lines.join("\n") || "Aucun onglet ouvert.");
-    }),
-  );
-
-  server.registerTool(
-    "active_tab",
-    { description: "The host loop's line on the tab the user is on: its id (as list_tabs shows it), its title, then its origin and path. Empty when it is not shared." },
-    protect(async () => {
-      if (bridge.activePrivateTab?.()) return text("");
-      // The discussion's window, never the focused one: the line describes the tab the user talks about.
-      const o = await bridge.activeTab(win ?? undefined);
-      if (!o || !urlWeb(o.url)) return text("");
-      const u = new URL(o.url);
-      // No userinfo, query nor fragment (tokens); a site app by its domain only.
-      const s = shownTab({ ...o, title: o.title.replace(/\s+/g, " ").trim().slice(0, 200) }, { url: u.origin + u.pathname, domainOnly: true, peek: true });
-      if (!s) return text("");
-      const r = text(`${o.id}\n${s.title}\n${s.address}`);
-      if (!exempt(o)) remember(r, l10n("kernel-outflow-source-tabs"), linksFollowable(o));
-      return r;
     }),
   );
 

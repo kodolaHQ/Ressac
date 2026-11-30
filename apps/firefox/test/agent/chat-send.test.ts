@@ -116,17 +116,6 @@ test("waiting drafts are dropped on cancel and window close, never kept in clear
   expect(f.prompts).toEqual([]);
 });
 
-test("the panel's context goes before the first message of the window's new discussion only", async () => {
-  const f = fakeChats();
-  f.openSession("s1");
-  const send = createChatSend({ chats: f.chats, masker: () => masker(), outflow: () => outflow(), interacted: () => {}, create: async () => f.chats.active("w1") });
-  send.panelOpened("w1", "[contexte : Page — https://a.fr/] ");
-  await send.send("w1", "c1", draft("bonjour"));
-  expect(f.prompts[0]![1]).toBe("[contexte : Page — https://a.fr/] bonjour");
-  await send.send("w1", "c1", draft("encore"));
-  expect(f.prompts[1]![1]).toBe("encore");
-});
-
 test("a submitted prefill (design remarks) is a message to the active discussion, masked, never typed", async () => {
   const f = fakeChats();
   f.openSession("s1");
@@ -154,19 +143,6 @@ test("a draft prefill (a site app's prefix) waits as the window's prefix, shown 
   expect(typedText(out)).toBe("corrige\r");
   expect(written).toHaveBeenCalled();
   expect(send.prefixOf("w1")).toBeNull();
-});
-
-test("the panel's context, arriving after an app's prefix (design.giveAgent opens the panel), never replaces it", async () => {
-  const f = fakeChats();
-  f.openSession("s1");
-  const written = vi.fn();
-  const send = createChatSend({ chats: f.chats, masker: () => masker(), outflow: () => outflow(), interacted: () => {}, create: async () => f.chats.active("w1") });
-  await send.prefill("w1", "[application : Lune] ", { written });
-  send.panelOpened("w1", "[contexte : Page — https://a.fr/] ");
-  expect(send.prefixOf("w1")).toBe("[application : Lune] ");
-  await send.send("w1", "c1", draft("corrige"));
-  expect(f.prompts[0]![1]).toBe("[application : Lune] corrige");
-  expect(written).toHaveBeenCalled();
 });
 
 test("a send that fails keeps the window's prefix for the next one", async () => {
@@ -228,17 +204,16 @@ test("a @ tab cut between the send and the session's start is not pointed; a sit
   expect(f.prompts[0]![1]).toContain('"tab":"t1"');
 });
 
-test("the bubble and the title get the user's own text; the context and the pages come as chips; the engine's text is unchanged", async () => {
+test("the bubble and the title get the user's own text; the pages come as chips; the engine's text is unchanged", async () => {
   const f = fakeChats();
   f.openSession("s1");
   const mail = { id: "t1", title: `Boîte de ${EMAIL}`, url: "https://mail.example/inbox", space: "perso" };
   const send = createChatSend({ chats: f.chats, masker: () => masker(), outflow: () => outflow(), interacted: () => {}, create: async () => f.chats.active("w1"), tabs: async () => [mail], say: (id) => (id === "host-chat-references" ? "Pages :" : id) });
-  send.panelOpened("w1", "[contexte : Page — https://a.fr/] ", { title: "Page", url: "https://a.fr/" });
   await send.send("w1", "c1", draft("résume", { refs: [{ tab: "t1" }] }));
   const [, sent, shown, own] = f.prompts[0]!;
-  expect(sent).toMatch(/^\[contexte : Page — https:\/\/a\.fr\/\] résume — Pages : \[\{"tab":"t1"/);
+  expect(sent).toMatch(/^résume — Pages : \[\{"tab":"t1"/);
   expect(shown).toBe(sent);
-  expect(own).toEqual({ text: "résume", title: "résume", pages: [{ title: "Page", url: "https://a.fr/" }, { title: expect.stringMatching(/^Boîte de ⟨email-\w+⟩@example\.com$/), url: "https://mail.example/inbox" }] });
+  expect(own).toEqual({ text: "résume", title: "résume", pages: [{ title: expect.stringMatching(/^Boîte de ⟨email-\w+⟩@example\.com$/), url: "https://mail.example/inbox" }] });
   // ⌘T: its pages are chips too, the question is the title.
   await send.handOff("w1", "où est la piscine", " — pages [...]", [{ title: "Piscine", url: "https://piscine.example/" }]);
   expect(f.prompts[1]![1]).toBe("où est la piscine — pages [...]");

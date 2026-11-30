@@ -1,9 +1,10 @@
+import type { TabInfo } from "@ressac/kernel";
 import { expect, test, vi } from "vitest";
 import { apply } from "../../core/state/actions";
 import { initialState } from "../../core/state/initial-state";
 import type { Action } from "../../shared/api";
 import { siteOf, urlRecap, type BrowserState } from "../../shared/model";
-import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, noteShownTabs, readActiveTab, siteTab, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
+import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, noteShownTabs, readActiveTab, siteTab, withAppFacts, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
 
 /** Sets a space's private flag, leaving the rest untouched. */
 function setPrivate(e: BrowserState, ag: (a: Action) => unknown, id: string, isPrivate: boolean) {
@@ -30,6 +31,19 @@ test("tabInfos: all tabs of all windows, espace = name", () => {
     { url: "https://b.test/", space: "Perso" },
   ]);
   expect(tabInfos(e())[0]).toEqual({ id: expect.any(String), title: "https://a.test/", url: "https://a.test/", space: "Perso", agentReached: true, profile: "default" });
+});
+
+test("tabInfos: a site app's essential is the app (site, the app's name and domain, never the page's title); a web tab is not", () => {
+  const { e, ag, F } = prepare();
+  ag({ type: "placeSite", id: "whatsapp", placement: "essentials", url: "https://web.whatsapp.com/", title: "WhatsApp", favicon: null });
+  ag({ type: "openFavorite", windowId: F, kind: "essential", id: e().essentials[0]!.id });
+  const ess = Object.values(e().tabs).find((o) => o.url === "https://web.whatsapp.com/")!;
+  ag({ type: "updateTab", id: ess.id, fields: { title: "(3) Messages de Camille" } } as Action);
+  const o = tabInfos(e()).find((x) => x.id === ess.id)!;
+  expect(o).toMatchObject({ site: "whatsapp", title: "WhatsApp", domain: "web.whatsapp.com" });
+  expect(tabInfos(e()).find((x) => x.url === "https://a.test/")!.site).toBeUndefined();
+  // current_page on it is the app too.
+  expect(activeTabOf(e(), F)).toMatchObject({ id: ess.id, site: "whatsapp", title: "WhatsApp" });
 });
 
 test("tabInfos: profile is the tab's login profile (its space's, or its own: `agent` for an agent search tab)", () => {
@@ -493,4 +507,16 @@ test("boundFields: a web process's field list, checked and bounded; each handle 
   ]);
   // Out of view: kept only as `true`.
   expect(boundFields([{ n: 0, type: "email", autocomplete: "", label: "", offscreen: true }, { n: 1, type: "email", autocomplete: "", label: "", offscreen: "yes" }], 2).map((f) => f.offscreen)).toEqual([true, undefined]);
+});
+
+test("withAppFacts: an essential takes its app's read facts; unread, a hash no reading gives, per tab (never a shared blank)", () => {
+  const ess = { id: "t1", title: "(3) Messages", url: "https://web.whatsapp.com/", space: "Perso", site: "whatsapp" } as TabInfo;
+  expect(withAppFacts(ess, { name: "WhatsApp", domain: "web.whatsapp.com", hash: "h1" })).toMatchObject({ title: "WhatsApp", domain: "web.whatsapp.com", hash: "h1" });
+  const a = withAppFacts(ess, undefined);
+  const b = withAppFacts({ ...ess, id: "t2" }, undefined);
+  expect(a.hash).toBe("unread:t1");
+  expect(a.title).toBe("whatsapp"); // never the page title « (3) Messages »
+  expect(b.hash).not.toBe(a.hash);
+  const web = { id: "w", title: "Web", url: "https://a.test/", space: "Perso" } as TabInfo;
+  expect(withAppFacts(web, { name: "X", domain: "x", hash: "h" })).toBe(web);
 });

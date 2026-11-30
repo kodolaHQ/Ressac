@@ -36,7 +36,7 @@ const { createInterface } = await import("node:readline");
 const { appendFileSync, readFileSync } = await import("node:fs");
 const { rm, stat } = await import("node:fs/promises");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
-const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, contextPrefix, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, freeReservedFolders, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
+const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, freeReservedFolders, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
 const { Chats, ResumeError, SignedOutError } = await import("../core/agent/chats.ts");
 const { ChatStore } = await import("../core/agent/chat-store.ts");
@@ -801,13 +801,8 @@ const sessions = new SessionsAgent({
       throw err;
     }
   },
-  // The user talks to the agent from the tab on screen: it is given to the agent.
-  onSend: (f) => {
-    rpc.request<TabInfo | null>("activeTab", [f]).then(
-      (o) => o && kernel?.policy.userInteraction(o),
-      () => {},
-    );
-  },
+  // The user talks to the agent: refused rights are askable again. The tab on screen is not given (only @ or a card gives one).
+  onSend: () => kernel?.policy.userSpoke(),
   send: (win, channel, v) => rpc.notify(channel === "data" ? "agent.data" : "agent.state", channel === "data" ? { window: win, data: v } : { window: win, state: v }),
 });
 
@@ -1154,22 +1149,11 @@ const chats = new Chats({
   },
 });
 
-/**
- * Talking from a window gives its tab on screen to the agent, as the terminal's Enter does. « Votre modèle »'s active_tab line
- * reads after this grant: both ask the chrome's activeTab, answered in order, and this one is asked first.
- */
-const giveActiveTab = (win: string) => {
-  rpc.request<TabInfo | null>("activeTab", [win]).then(
-    (t) => t && kernel?.policy.userInteraction(t),
-    () => {},
-  );
-};
-
 const chatSend = createChatSend({
   chats,
   masker: () => kernel?.masker ?? null,
   outflow: () => kernel?.outflow ?? null,
-  interacted: giveActiveTab,
+  interacted: () => kernel?.policy.userSpoke(),
   create: (win) => createChat(win, {}),
   // The kernel's own list (`bridge` is set up below, before any send).
   tabs: () => bridge.listTabs(),
@@ -1201,13 +1185,6 @@ function prefillAgent(win: string, text: string, written?: () => void, submit = 
       if (id) repushChat(id);
     })
     .catch((e) => console.error("[ressac] text for the discussion not sent:", e));
-}
-
-/** The panel's context in chat view: before the discussion's first message, shown in its composer meanwhile. */
-function prefillAgentContext(win: string, text: string, page: { title: string; url: string }): void {
-  chatSend.panelOpened(win, text, page);
-  const id = activeChat(win)?.id;
-  if (id) repushChat(id);
 }
 
 const activeChat = (win: unknown) => (typeof win === "string" ? (chats.active(win)?.summary ?? null) : null);
@@ -1824,16 +1801,6 @@ const rpc = createRpc({
     "search.stop": (p: { id: string }) => kernel?.search.stop(p.id),
     "search.dismiss": (p: { id: string }) => kernel?.search.dismiss(p.id),
     "policy.cut": (p: { id: string; right?: Parameters<Kernel["policy"]["cut"]>[1] }) => kernel?.policy.cut(p.id, p.right),
-    "agent.send": (p: { tab: TabInfo | null }) => void (p.tab && kernel?.policy.userInteraction(p.tab)),
-    // Opening the panel on a tab gives it to the agent and pre-fills the context, without sending it.
-    "agent.panelOpened": (p: { window: string; tab: TabInfo }) => {
-      const share = () => kernel?.policy.userInteraction(p.tab);
-      share();
-      // Chat: the context goes before the discussion's first message (its send gives the tab again, after the session's reset).
-      if (viewOf(p.window) === "chat") return prefillAgentContext(p.window, contextPrefix(p.tab.title, p.tab.url), { title: p.tab.title, url: p.tab.url });
-      // A session still starting (the panel's first opening) gets the context once active, and the tab again: its start takes the accesses back.
-      sessions.prefill(p.window, contextPrefix(p.tab.title, p.tab.url), share);
-    },
     "settings.agentView": (p: { view?: unknown }) => {
       agentView = p?.view === "terminal" ? "terminal" : "chat";
     },
@@ -2120,7 +2087,7 @@ const apps = createApplicationsHost({
     show: (folder) => rpc.request("apps.show", [folder]),
     erase: (folder) => rpc.request("apps.erase", [folder]),
   },
-  // The tab is given to the agent when the text is written, then the panel opens.
+  // The user's « Déboguer » gives the agent its app window when the text is written, then the panel opens.
   debug: (f, text, access) => {
     prefillAgent(
       f,
@@ -2128,7 +2095,7 @@ const apps = createApplicationsHost({
       access &&
         (() => {
           const tab = access();
-          if (tab) kernel?.policy.userInteraction(tab);
+          if (tab) kernel?.policy.grant(tab);
         }),
     );
     rpc.notify("design.giveAgent", [f]);

@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, withoutToken } from "../../ui/components/chat/commands";
+import { apply } from "../../core/state/actions";
+import { initialState } from "../../core/state/initial-state";
+import type { Action } from "../../shared/api";
+import type { BrowserState } from "../../shared/model";
+import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, pointable, suggestedPage, withoutToken } from "../../ui/components/chat/commands";
 
 const ids = (l: readonly { id: string }[]) => l.map((c) => c.id);
 
@@ -62,4 +66,28 @@ test("nextIndex: ↑ and ↓ wrap, Home and End jump", () => {
   expect(nextIndex(1, 3, "End")).toBe(2);
   expect(nextIndex(1, 3, "x")).toBe(1);
   expect(nextIndex(0, 0, "ArrowDown")).toBe(0);
+});
+
+test("suggestedPage: the eligible tab on screen, unless the draft cites it already; none without one", () => {
+  const shown = { id: "t1", title: "A", url: "https://a.test/" };
+  expect(suggestedPage(shown, [])).toBe(shown);
+  expect(suggestedPage(shown, ["page:https://a.test/", "tab:t2"])).toBe(shown);
+  expect(suggestedPage(shown, ["tab:t1"])).toBeUndefined();
+  expect(suggestedPage(undefined, [])).toBeUndefined();
+});
+
+test("pointable: a web tab; never a Ressac page nor a site app's essential (a real state)", () => {
+  let n = 0;
+  const g = () => `g${++n}`;
+  let e: BrowserState = initialState(g);
+  const ag = (a: Action) => (e = apply(e, a, g));
+  const F = e.windows[0]!.id;
+  ag({ type: "openTab", windowId: F, url: "https://a.test/" });
+  ag({ type: "openTab", windowId: F, url: "ressac://settings" });
+  ag({ type: "placeSite", id: "whatsapp", placement: "essentials", url: "https://web.whatsapp.com/", title: "WhatsApp", favicon: null });
+  ag({ type: "openFavorite", windowId: F, kind: "essential", id: e.essentials[0]!.id });
+  const byUrl = (u: string) => Object.values(e.tabs).find((o) => o.url === u)!;
+  expect(pointable(e, byUrl("https://a.test/"))).toBe(true);
+  expect(pointable(e, byUrl("ressac://settings"))).toBe(false);
+  expect(pointable(e, byUrl("https://web.whatsapp.com/"))).toBe(false);
 });

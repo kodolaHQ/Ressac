@@ -3,15 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { testActor } from "./actors";
-import { dispatch, state, waitReady } from "./firefox";
+import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
+import { callSessionTool } from "./mcp";
 import type { Marionette } from "./marionette";
 import { SITE_HOME, grantSite, homePoint, inBrowser, inHomeFrame, resolveLocalHosts, siteWindowCount, startSitesServer, writeSite } from "./sites";
-import { click, killFrames, missingApi, pressKeys, waitUi } from "./ui";
+import { click, inUi, killFrames, missingApi, pressKeys, waitUi } from "./ui";
 
 // Plan 76 Task 3: where a site app lives — an essential (its own container), the sidebar bar, or nowhere.
 
-const HOSTS = ["vidola-a.localhost", "autre-a.localhost", "maison-a.localhost"];
+const HOSTS = ["vidola-a.localhost", "autre-a.localhost", "maison-a.localhost", "web-a.localhost"];
 
 let server: Awaited<ReturnType<typeof startSitesServer>>;
 let w: LaunchedRessac;
@@ -59,8 +60,11 @@ const windows = (id: string) => siteWindowCount(m, id);
 
 beforeAll(async () => {
   server = await startSitesServer();
-  server.define("vidola-a.localhost", "/", "<title>Vidola</title><p>vidola</p>");
+  // Page titles unlike the app's name: the agent must only ever see « Vidola » for its essential.
+  server.define("vidola-a.localhost", "/", "<title>Episode 3 en lecture</title><p>vidola</p>");
+  server.define("vidola-a.localhost", "/serie", "<title>Serie 2 en lecture</title><p>serie</p>");
   server.define("autre-a.localhost", "/", "<title>Autre</title><p>autre</p>");
+  server.define("web-a.localhost", "/", "<title>Page web</title><p>web</p>");
   server.define("maison-a.localhost", "/", "<title>Maison</title><p>maison</p>");
   server.define("maison-a.localhost", "/serie", "<title>Série</title><p>serie</p>");
   dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-data-"));
@@ -72,7 +76,7 @@ beforeAll(async () => {
   writeSite(dataDir, "piege", { declaration: { name: "Piège", url: url("/?d=secret"), domains: ["vidola-a.localhost"], login: [] }, startAccepted: false });
   await grantSite(dataDir, "vidola", vidola());
   const actor = testActor(profile);
-  w = await launchRessac({ dataDir, profile, env: { RESSAC_TEST_LOCAL_ADDRESSES: "1", ...actor.env }, prefs: actor.prefs });
+  w = await launchRessac({ dataDir, profile, env: { RESSAC_TEST_LOCAL_ADDRESSES: "1", ...actor.env }, prefs: actor.prefs, agentView: "chat", writer: "claude" });
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
@@ -118,6 +122,39 @@ describe("site app placement", () => {
     await expect
       .poll(() => inBrowser<string | null>(m, `${xulTab(tab)}.linkedBrowser`, "return document.documentElement?.dataset.retouche ?? null;").catch(() => null), { timeout: 15_000 })
       .toBe("oui");
+    // The agent's composer suggests a web tab as « @page », never the app's essential: an app is read through its own card.
+    const windowId = (await state(m)).windows[0]!.id;
+    const before = new Set(Object.keys((await state(m)).tabs));
+    await dispatch(m, { type: "openTab", windowId, url: url("/", "web-a.localhost") });
+    const web = Object.keys((await state(m)).tabs).find((x) => !before.has(x))!;
+    await click(m, '[data-testid="agent-button"]');
+    // Read once (not waitUi): the empty answer is a state polled for below.
+    const suggestion = () => inUi<string>(m, "return doc.querySelector('[data-testid=\"chat-page-suggestion\"]')?.textContent ?? ''", [], "agent");
+    await expect.poll(suggestion, { timeout: 20_000 }).toContain("Page web");
+    await click(m, '[data-testid="essential-site-vidola"]');
+    await expect.poll(shownLink, { timeout: 10_000 }).toBe(favorite.id);
+    // The composer is there (signed in), so an empty suggestion is the composer's choice, not a missing panel.
+    const composer = () => inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], "agent");
+    await expect.poll(suggestion, { timeout: 10_000 }).toBe("");
+    expect(await composer()).toBe(true);
+    // The agent sees the essential as the app, not as a web tab: the app's name, never the page's title.
+    await expect.poll(async () => (await state(m)).tabs[tab]?.title, { timeout: 10_000 }).toBe("Episode 3 en lecture");
+    // As the panel's discussion, once its session is up (its start begins a new conversation, which takes down a card asked before).
+    const listed = (await callSessionTool(w.dataDir, "list_tabs")).text;
+    const line = listed.split("\n").find((l) => l.startsWith(`${tab} · `));
+    expect(line).toContain("Vidola");
+    expect(line).toContain("appli de site");
+    expect(listed).not.toContain("en lecture");
+    // With no app window, navigate stays in the app's domains through its essential: the app's card, the address card, then it loads.
+    expect(await windows("vidola")).toBe(0);
+    const going = callSessionTool(w.dataDir, "navigate", { id: tab, url: url("/serie") });
+    await click(m, '[data-testid="widget-data-request"] button', { text: "Autoriser pour cette conversation" });
+    await click(m, '[data-testid="address-request"] button', { text: "Autoriser" });
+    expect((await going).text).toContain("→");
+    await expect.poll(async () => (await state(m)).tabs[tab]?.url, { timeout: 10_000 }).toBe(url("/serie"));
+    await click(m, '[data-testid="agent-button"]');
+    await waitFor(m, "return document.getElementById('ressac-agent').hidden", (v) => v === true);
+    await dispatch(m, { type: "closeTab", id: web });
   });
 
   it("« Dans la barre »: the essential goes, an icon in the bar opens the app's window and shows it open", async () => {
