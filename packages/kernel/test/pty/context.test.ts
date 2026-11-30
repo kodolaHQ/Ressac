@@ -1,40 +1,6 @@
 import { expect, test } from "vitest";
-import { appPrefix, contextPrefix, handOffText, referencesText, remarksPrefix } from "../../src/pty/context.js";
+import { appPrefix, handOffText, referencesText, remarksPrefix } from "../../src/pty/context.js";
 import type { Batch } from "../../src/design/remarks.js";
-
-test("exact prefix", () => {
-  expect(contextPrefix("sveltejs/svelte", "https://github.com/sveltejs/svelte")).toBe(
-    "[contexte : sveltejs/svelte — https://github.com/sveltejs/svelte] ",
-  );
-});
-
-test("a line break in the title never produces \\r or \\n", () => {
-  const p = contextPrefix("Titre\r\npiégé\x1b[2J", "https://x.test");
-  expect(p).not.toMatch(/[\x00-\x1f\x7f]/);
-  expect(p).toBe("[contexte : Titre piégé [2J — https://x.test] ");
-});
-
-test("the URL is cleaned too", () => {
-  expect(contextPrefix("t", "https://x.test/\na")).toBe("[contexte : t — https://x.test/ a] ");
-});
-
-test("long title truncated to 120 + …", () => {
-  const p = contextPrefix("a".repeat(200), "https://x.test");
-  expect(p).toBe(`[contexte : ${"a".repeat(120)}… — https://x.test] `);
-});
-
-test("empty title → url alone", () => {
-  expect(contextPrefix(" \n ", "https://x.test")).toBe("[contexte : https://x.test] ");
-});
-
-test("C1 control characters and Unicode separators removed too", () => {
-  expect(contextPrefix("a\x9b2Jb c d\x85e", "https://x.test")).toBe("[contexte : a 2Jb c d e — https://x.test] ");
-});
-
-test("very long URL truncated to 300 + …", () => {
-  const url = `https://x.test/${"q".repeat(1000)}`;
-  expect(contextPrefix("t", url)).toBe(`[contexte : t — ${url.slice(0, 300)}…] `);
-});
 
 test("appPrefix", () => {
   expect(appPrefix({ name: "Todo\r", folder: "todo", noManifest: false })).toBe(

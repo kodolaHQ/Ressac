@@ -250,17 +250,10 @@ export const ownEngine: ChatEngine<HostLaunch, OwnOpen> = {
       return b && { ...b, content: again.content };
     };
 
-    /** The kernel's line on the user's tab (its read rules, its masking), quoted as page data; none when it is not shared. */
-    const tabLine = async (s: AbortSignal) => {
-      const r = await mcp.call("active_tab", {}, s).catch(() => null);
-      const [id, title, address] = r && !r.isError ? r.text.split("\n") : [];
-      return id && title !== undefined && address ? `${t.activeTab(sanitize(id), sanitize(title).replace(/[«»"]/g, "'"), sanitize(address))}\n\n` : "";
-    };
-
     const run = async (text: string, ac: AbortController) => {
       fill = fills();
       messages[0] = { role: "system", content: fill ? t.systemFill : t.system };
-      current = { role: "user", content: (await tabLine(ac.signal)) + text };
+      current = { role: "user", content: text };
       turns.add(current);
       messages.push(current);
       for (let step = 0; step < STEP_MAX; step++) {

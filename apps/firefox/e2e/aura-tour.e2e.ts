@@ -86,16 +86,17 @@ describe("aura tour", () => {
       await waitFor(m, "return !document.getElementById('ressac-agent').hidden", (v) => v === true);
       await shoot(m, `5-agent-${theme}`);
 
-      // An access card: the agent asks to read a tab it was not given (opening the panel shared the shown one).
+      // An access card: the agent asks to read a tab it was not given (opening the panel gives none).
       const tabs = Object.values((await state(m)).tabs);
+      const notes = tabs.find((t) => t.url.endsWith("/notes"))!.id;
       const vols = tabs.find((t) => t.url.endsWith("/vols"))!.id;
-      const reading = callTool(w.dataDir, "read_tab", { id: tabs.find((t) => t.url.endsWith("/notes"))!.id });
+      const reading = callTool(w.dataDir, "read_tab", { id: notes });
       reading.catch(() => {});
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"request-modal\"][data-armed]')");
       await shoot(m, `6-access-card-${theme}`);
       await click(m, '[data-testid="request-modal"] button', { text: "Autoriser une fois" });
       await reading;
-      await click(m, `[data-testid="tab-${vols}"] [data-testid="access-pill"]`);
+      await click(m, `[data-testid="tab-${notes}"] [data-testid="access-pill"]`);
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"access-bubble\"]')");
       await shoot(m, `7-access-bubble-${theme}`);
       await pressKeys(m, "Escape");

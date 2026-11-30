@@ -482,6 +482,8 @@ export interface Request {
   danger?: string;
   /** « agent-address »: a link the agent read on a page (not one it wrote), stopped for what it carries. */
   found?: true;
+  /** « read-tab »: the card offers « Toujours pour cet onglet » (the rest of the discussion, on this site). */
+  always?: true;
   /** « mask-* »: how the kernel names the value, never the value itself (a screen capture of the card shows no value). */
   mask?: {
     /** The kernel's rendered sentence (reveal, label alert, dev tools). */

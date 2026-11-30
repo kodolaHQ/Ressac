@@ -36,8 +36,8 @@ const portDemo = (port: number): boolean => {
 };
 
 /**
- * What the agent may read (spec §8.2): a tab the user gave it, from which the user
- * spoke to it, or a local demo the agent opened itself. An outside site opened by
+ * What the agent may read (spec §8.2): a tab the user gave it with @ or on a card, or a local demo the agent
+ * opened itself. Opening the panel or speaking from a tab gives nothing. An outside site opened by
  * the agent (Gmail, its bank…) still needs a request. A permission holds for one site (origin):
  * if the user changes site, it lapses.
  */
@@ -68,7 +68,7 @@ export class AccessPolicy {
   private readonly sitesRead = new Map<string, string | null>();
   /** Withdrawals of the read grant per app (deletions): a card posted before one of them grants nothing. */
   private readonly siteRemovals = new Map<string, number>();
-  /** tab id → origin the user shared it on (opened the panel or spoke from it); kept across conversations, until closed. */
+  /** tab id → origin the user pointed it on with @; kept across conversations, until closed (the outflow does not remember it). */
   private readonly shared = new Map<string, string>();
   /**
    * Tabs that showed the user's data (spec § 5.5), kept across conversations: for the capture, by the origin they showed
@@ -254,11 +254,9 @@ export class AccessPolicy {
     if (this.allow(o)) this.change();
   }
 
-  userInteraction(o: TabInfo): void {
-    const org = origin(o.url);
-    if (org) this.shared.set(o.id, org);
+  /** The user sent the agent a message: refused rights are askable again. It gives no tab. */
+  userSpoke(): void {
     this.denial.clear();
-    this.allow(o);
     this.change();
   }
 
@@ -301,8 +299,11 @@ export class AccessPolicy {
     this.change();
   }
 
-  /** The user pointed this tab with @ in session `session`'s message (the host checked it is a real, readable tab). */
-  pointTab(session: string, o: TabInfo): void {
+  /**
+   * The user gave this tab to session `session`: pointed with @ in its message (the host checked it is a real, readable tab),
+   * or `fromCard`, answered « Toujours pour cet onglet » on its read card (not exempt from the outflow: the agent asked for it).
+   */
+  pointTab(session: string, o: TabInfo, fromCard = false): void {
     const org = origin(o.url);
     // A site app reads only through its app's grant.
     if (!org || o.site !== undefined) return;
@@ -310,6 +311,7 @@ export class AccessPolicy {
     if (this.lastOrigin.has(o.id) && this.lastOrigin.get(o.id) !== org) return;
     const tabs = this.pointedTabs.get(session) ?? new Map<string, string>();
     tabs.set(o.id, org);
+    if (!fromCard) this.shared.set(o.id, org);
     this.pointedTabs.set(session, tabs);
     this.change();
   }
@@ -330,7 +332,7 @@ export class AccessPolicy {
     if (this.pointedTabs.delete(session)) this.change();
   }
 
-  /** The user shared this tab with the agent (`userInteraction`), on the site of `url`, in this conversation or an earlier one. */
+  /** The user pointed this tab with @ (`pointTab`), on the site of `url`, in this conversation or an earlier one. */
   sharedByUser(id: string, url: string): boolean {
     const org = origin(url);
     return org !== null && this.shared.get(id) === org;

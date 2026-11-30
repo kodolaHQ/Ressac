@@ -1,7 +1,7 @@
 import { navigationOutsideSite, TabNotFound, PrivateTab, SiteChanged, LoadRefused, type DevRight, type TabInfo, type PageReadOptions, type LoadOptions } from "../shims/kernel";
 import { privateTab, recapOfUrl, WORKFLOW_PREFIX, AGENT_PROFILE, type BrowserState, type WindowId, type Tab, type Band } from "../../shared/model";
 import { searchTemplate } from "../../shared/search";
-import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, activeTabOf, noteShownTabs, readActiveTab, appTab, siteTab, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
+import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, noteShownTabs, readActiveTab, appTab, siteTab, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
 import type { Handler } from "../../shared/rpc";
 import type { AgentApps } from "../store/apps";
 import type { DevTools } from "../store/devtools";
@@ -208,9 +208,8 @@ export function bridgeHandlers(
 
   return {
     // Decision 3: no window open (the last one kept), no active tab.
-    // `read`: the kernel's current_page and active_tab (`readActiveTab`); the host's grants ask without it.
-    activeTab: ([win, o]: [(WindowId | null)?, { read?: boolean }?] = []) =>
-      o?.read ? readActiveTab(store.state, win ?? windows.active(), lastShown) : activeTabOf(store.state, win ?? windows.active()),
+    // The kernel's current_page (`readActiveTab`).
+    activeTab: ([win]: [(WindowId | null)?] = []) => readActiveTab(store.state, win ?? windows.active(), lastShown),
     listTabs: listed,
     openTab: openTab,
     navigate: async ([id, url, o]: [string, string, HostLoad?]) => {
@@ -293,9 +292,9 @@ export function bridgeHandlers(
       onSiteView(id, snapshot, o?.expect) ?? outsidePrivate(id, (browser) => snapshot(browser, windowOf(id).window), o?.expect),
     // « L'agent veut lire l'onglet … » in the active window; refused with none to show it. The signal aborts when the
     // host goes: the card falls.
-    askPermission: ([o]: [TabInfo], signal) => {
+    askPermission: ([o, always]: [TabInfo, boolean?], signal) => {
       const f = windows.active();
-      return f ? questions.ask(o, f, signal) : false;
+      return f ? questions.ask(o, f, signal, always === true) : false;
     },
     // The dev tools card, in the active window; refused with none to show it. The kernel takes it down (signal) when a
     // new conversation starts.
@@ -379,12 +378,6 @@ export function trackState(store: Store, host: AgentHost, windows: WindowRegistr
     for (const id of closed) host.notify("policy.closed", { id });
     // Quitting keeps every tab for the restore: no recap goes then.
     if (!Services.startup.shuttingDown) for (const id of closedRecaps(previous, state)) host.notify("recaps.closed", { id });
-    // Opening the agent panel on a tab gives it to the agent and pre-fills its context.
-    for (const f of state.windows) {
-      const opened = f.agentPanelOpen && !previous.windows.find((x) => x.id === f.id)?.agentPanelOpen;
-      const tab = opened && activeTabOf(state, f.id);
-      if (tab) host.notify("agent.panelOpened", { window: f.id, tab: tab });
-    }
     if (state.settings.aiEnabled !== previous.settings.aiEnabled) host.notify("ai.enabled", { on: state.settings.aiEnabled });
     if (labOn(state.settings) !== labOn(previous.settings)) host.notify("lab.enabled", { on: labOn(state.settings) });
     if (changed(state.settings.codexEngine, previous.settings.codexEngine)) host.notify("agent.codexEngine", { engine: state.settings.codexEngine });

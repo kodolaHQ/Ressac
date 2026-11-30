@@ -193,7 +193,7 @@ export async function openWorld(c: ReplayCase, o: { profile: "a" | "b"; env?: Re
     );
     const bank = await open(P.bankUrl);
     const mail = await open(P.mailUrl);
-    // The user speaks from the mail tab.
+    // The user looks at the mail tab (which gives the agent nothing: its read asks the card).
     await dispatch(m, { type: "activateTab", id: mail });
     recording = true;
 

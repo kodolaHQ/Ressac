@@ -54,9 +54,8 @@ export function noteShownTabs(state: BrowserState, last: Map<WindowId, string>):
 }
 
 /**
- * The tab the agent's reads of « the page on screen » answer for (current_page, active_tab): while Réglages is on
- * screen, the window's last tab the agent may see, so opening Réglages (« Ouvrir le passeport ») tells it nothing. Never
- * for a grant: the tab given by talking is the one on screen (`activeTabOf`).
+ * The tab the agent's reads of « the page on screen » answer for (current_page): while Réglages is on
+ * screen, the window's last tab the agent may see, so opening Réglages (« Ouvrir le passeport ») tells it nothing.
  */
 export function readActiveTab(state: BrowserState, windowId: WindowId | undefined, last: ReadonlyMap<WindowId, string>): TabInfo | null {
   if (shownTab(state, windowId)?.url !== URL_SETTINGS) return activeTabOf(state, windowId);

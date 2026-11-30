@@ -134,6 +134,7 @@ home-request-widget-always = Always for this widget
 home-request-allow-conversation = Allow for this conversation
 home-request-tab = The agent wants to read the tab “{ $title }”
 home-request-allow-once = Allow once
+home-request-tab-always = Always for this tab
 
 home-devtools-title = { $agent } wants to access the developer tools
 home-devtools-site = { $site } · tab “{ $tab }”

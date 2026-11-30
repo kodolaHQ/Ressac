@@ -132,12 +132,12 @@ test("request_devtools: only the granted rights are returned; the unchecked ones
   expect(devRequests()).toHaveLength(1);
 });
 
-test("after policy.interactionUtilisateur, the refused right can be asked again", async () => {
+test("after policy.userSpoke, the refused right can be asked again", async () => {
   await start({ grantDev: [] });
   expect(await invoke("read_console", { id: "github" })).toBe(DENIAL);
   expect(await invoke("read_console", { id: "github" })).toBe(DENIAL);
   expect(devRequests()).toHaveLength(1);
-  policy.userInteraction(github);
+  policy.userSpoke();
   expect(await invoke("read_console", { id: "github" })).toBe(DENIAL);
   expect(devRequests()).toHaveLength(2);
 });

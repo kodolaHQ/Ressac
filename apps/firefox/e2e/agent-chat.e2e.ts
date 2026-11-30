@@ -496,8 +496,7 @@ it("@onglet : une puce dans le message, l'agent lit cet onglet sans carte dans c
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
-  // Opened and shown before the panel (a tab shown with the panel open is given to the agent), each loaded once; the
-  // user then looks at a third one, the tab they speak from.
+  // Each loaded once; the user then looks at a third one, the tab they speak from (which gives the agent nothing).
   const win = (await state(m)).windows[0]!.id;
   const tabOf = async (title: string) => {
     await expect.poll(async () => Object.values((await state(m)).tabs).some((t) => t.title === title), { timeout: 20_000 }).toBe(true);
@@ -526,12 +525,13 @@ it("@onglet : une puce dans le message, l'agent lit cet onglet sans carte dans c
   await inputIs("");
   // Title, address and id as data after the text; the chip is gone with the message.
   await expect.poll(() => said().at(-1) ?? "", { timeout: 20_000 }).toContain(`"tab":"${cited}","title":"Page citee"`);
-  expect(said().at(-1)).toContain("] resume — Pages que je cite");
+  expect(said().at(-1)).toMatch(/^resume — Pages que je cite/);
   await waitAgent("return !doc.querySelector('[data-testid=\"chat-ref\"]')");
-  // The bubble and the title are the user's words; the tab spoken from and the cited one are lines under it, never the data.
+  // The bubble and the title are the user's words; the cited tab is a line under it, never the data; the tab spoken from is not.
   await waitAgent("return doc.querySelector('[data-testid=\"chat-user\"]')?.textContent === 'resume'");
   await waitAgent("return doc.querySelector('[data-testid=\"chat-picker\"] .title')?.textContent === 'resume'");
-  expect(await textOf("chat-user-pages")).toMatch(/^Page ici.*Page citee/);
+  expect(await textOf("chat-user-pages")).toContain("Page citee");
+  expect(await textOf("chat-user-pages")).not.toContain("Page ici");
   expect(await textOf("chat-user-pages")).not.toContain("{");
   // The discussion's own agent, with its session's token.
   const folder = join(root(), ".ressac", "sessions");

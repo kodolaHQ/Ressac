@@ -725,9 +725,11 @@ it("the host restarts: the new kernel does not see the old messages", async () =
   await waitFor(m, `return (async () => (await ChromeUtils.importESModule("${STORE}").ready).agent.pid)();`, (v) => v === null);
   await m.execute(`return (async () => { await (await ChromeUtils.importESModule("${STORE}").ready).agent.ensure().catch(() => {}); })();`);
   await poll(async () => (existsSync(config()) ? readFileSync(config(), "utf8") : oldConfig), (c) => c !== oldConfig, 20_000);
-  // The new kernel knows nothing of this tab: given to the agent, then navigated by it (same page), it is its demo again.
+  // The new kernel knows nothing of this tab: given to the agent on its read card, then navigated by it (same page), it is its demo again.
   const url = `${demo.url}/`;
-  await m.execute(`return (async () => (await ChromeUtils.importESModule("${STORE}").ready).agent.notify("agent.send", { tab: { id: arguments[0], url: arguments[1], title: "Démo", space: "" } }))();`, [id, url]);
+  const given = tool("navigate", { id, url });
+  await click(m, '[data-testid="permission-request"] button', { text: "Autoriser une fois" });
+  await given;
   await poll(() => tool("navigate", { id, url }), (t) => t.includes("→"));
   await poll(() => tool("run_js", { id, code: "console.log('new kernel'); 1" }), (t) => t === "1");
   const text = await poll(() => tool("read_console", { id }), (t) => t.includes("new kernel"));

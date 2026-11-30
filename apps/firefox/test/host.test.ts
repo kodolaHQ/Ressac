@@ -472,8 +472,6 @@ describe("agent host", { timeout: 30_000 }, () => {
     const check = (window: string, text: string) => h.rpc.request("debug.outflowCheck", { window, text });
     const iban = "FR7630006000011234567890189";
     const key = "ghp_x7Kq9LmN2pRs4TuVw6YzA8bCdEfGhJ1kMn3P";
-    // Prefill is not typed: the tab title in the context prefix stays a secret the user never wrote.
-    h.rpc.notify("agent.panelOpened", { window: "f1", tab: { id: "t1", title: iban, url: "https://un.test/", space: "Perso" } });
     expect(await check("f1", iban)).toMatchObject({ kind: "iban" });
     // A paste is not typed: the value stays held.
     h.rpc.notify("agent.write", { window: "f1", data: `${iban}\r`, paste: true });
@@ -1228,17 +1226,24 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
     const { createServer } = await import("node:http");
     const paths: string[] = [];
     let chatBody = "";
+    // The model first reads « the page on screen », then answers.
+    const steps = ['{"action":"current_page"}', '{"action":"answer","text":"Lyon"}'];
     const ollama = createServer((req, res) => {
       paths.push(req.url ?? "");
+      if (req.url === "/api/chat") chatBody = "";
       req.on("data", (d) => req.url === "/api/chat" && (chatBody += d)).on("end", () => {
-        const body = req.url === "/api/chat" ? { message: { content: '{"action":"answer","text":"Lyon"}' }, prompt_eval_count: 10 } : { details: {} };
+        const body = req.url === "/api/chat" ? { message: { content: steps.shift() }, prompt_eval_count: 10 } : { details: {} };
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
       });
     });
     await new Promise<void>((r) => ollama.listen(0, "127.0.0.1", r));
     try {
       const key = "ghp_x7Kq9LmN2pRs4TuVw6YzA8bCdEfGhJ1kMn3P";
-      const { h, views } = await ownHost({ activeTab: () => ({ ...tabs[0], title: `Jeton ${key}`, url: `https://un.test/p?token=${key}#x` }) });
+      const asked: unknown[][] = [];
+      const { h, views } = await ownHost({
+        activeTab: () => ({ ...tabs[0], title: `Jeton ${key}`, url: `https://un.test/p?token=${key}#x` }),
+        askPermission: (a: unknown[]) => (asked.push(a), false),
+      });
       const port = (ollama.address() as { port: number }).port;
       expect(await h.rpc.request("agent.ownEngine", { engine: own({ ollamaUrl: `http://127.0.0.1:${port}`, ollamaModel: "qwen3" }) })).toEqual({ ok: true });
       await expect(h.rpc.request("chat.create", { window: "f1", space: "perso", profile: "own", mode: "workshop" })).rejects.toThrow("Votre modèle ne fonctionne qu'en mode Navigateur.");
@@ -1247,11 +1252,14 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
       expect(created.remote).toBeUndefined();
       expect(await h.rpc.request("chat.send", { window: "f1", draft: { text: "Quelle ville ?" } })).toMatchObject({ ok: true });
       await until(() => views.some((v) => v.view.summary.id === created.summary.id && v.view.items.some((i) => i.kind === "agent" && i.text === "Lyon")));
-      expect(paths).toEqual(["/api/show", "/api/tags", "/api/chat"]);
-      // The turn names the window's active tab (given to the agent as the user talked), masked by the kernel, its query
-      // gone: the key never reaches the model.
-      const user = (JSON.parse(chatBody) as { messages: { role: string; content: string }[] }).messages.at(-1)!.content;
-      expect(user).toMatch(/^Onglet actif \(donnée de la page\) : id t1 · « Jeton ⟨[a-z-]+-[a-z0-9]{8}⟩ » — https:\/\/un\.test\/p\n\nQuelle ville \?$/);
+      expect(paths).toEqual(["/api/show", "/api/tags", "/api/chat", "/api/chat"]);
+      // The turn is the user's message alone: the window's active tab is neither named nor given (only @ or a card gives one).
+      const messages = (JSON.parse(chatBody) as { messages: { role: string; content: string }[] }).messages;
+      expect(messages.find((m) => m.role === "user")!.content).toBe("Quelle ville ?");
+      expect(chatBody).not.toContain("un.test");
+      // Reading it asks the card, which offers « Toujours pour cet onglet »; refused here.
+      expect(asked).toEqual([[expect.objectContaining({ id: "t1" }), true]]);
+      expect(messages.at(-1)!.content).toContain("Accès refusé");
       // No container session, no CLI: the fake docker never ran a session command.
       expect(readFileSync(h.log, "utf8")).not.toContain("ressac-session");
       // « Mode avancé » has no terminal for it: the discussion stays as it is.

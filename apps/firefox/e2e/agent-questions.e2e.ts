@@ -52,7 +52,7 @@ async function openTab(path: string, enable = true): Promise<string> {
 }
 const cardText = () => waitUi<string>(m, `return doc.querySelector(${JSON.stringify(CARD)})?.textContent`);
 const cardGone = () => waitUi(m, `return !doc.querySelector(${JSON.stringify(CARD)})`);
-const answer = (button: "Refuser" | "Autoriser une fois") => click(m, `${CARD} button`, { text: button });
+const answer = (button: "Refuser" | "Autoriser une fois" | "Toujours pour cet onglet") => click(m, `${CARD} button`, { text: button });
 
 it("Refuser: the agent gets the refusal, and the page gets the keyboard back", async () => {
   const id = await openTab("/a.html");
@@ -67,7 +67,7 @@ it("Refuser: the agent gets the refusal, and the page gets the keyboard back", a
 
 it("the card covers the whole window, agent panel included, and gives the terminal the keyboard back", async () => {
   const id = await openTab("/a.html");
-  // The panel opened on another tab: only that one is shared with the agent.
+  // The panel opened on another tab, which gives the agent nothing.
   await openTab("/b.html");
   if (!(await state(m)).windows[0]!.agentPanelOpen) await dispatch(m, { type: "toggleAgentPanel", windowId: (await state(m)).windows[0]!.id });
   await waitFor(m, "return document.getElementById('ressac-agent').getBoundingClientRect().width", (v: number) => v > 0);
@@ -183,8 +183,8 @@ it("a tab visited without talking to the agent: current_page asks", async () => 
   expect((await reading).text).toBe(REFUSED);
 });
 
-it("sending a message from a tab shares it", async () => {
-  // Opened on the home page (no tab, so no context): it stays open on the tab opened next.
+it("sending a message from a tab does not share it: current_page asks, and « Toujours pour cet onglet » keeps it for the discussion", async () => {
+  // Opened on the home page: it stays open on the tab opened next.
   await togglePanel();
   await openTab("/texte.html");
   expect(await m.execute("return !document.getElementById('ressac-agent').hidden")).toBe(true);
@@ -192,6 +192,11 @@ it("sending a message from a tab shares it", async () => {
   await typeText(m, "salut");
   await pressKeys(m, "Enter");
   await waitUi(m, "return doc.querySelector('.xterm-rows')?.textContent.replace(/\\u00a0/g, ' ').includes('received: salut')", [], 10_000, "agent");
+  const reading = call("current_page");
+  expect(await cardText()).toContain("L'agent veut lire l'onglet « Texte »");
+  await answer("Toujours pour cet onglet");
+  expect((await reading).text).toContain("Le chat dort");
+  await cardGone();
   expect((await call("current_page")).text).toContain("Le chat dort");
   expect(await inUi(m, `return !!doc.querySelector(${JSON.stringify(CARD)})`)).toBe(false);
 });
@@ -212,10 +217,11 @@ describe("several windows", () => {
 
   it("a new agent session in another window resets access: the agent asks again", async () => {
     const id = await openTab("/texte.html");
-    // Opening the panel on the tab gives it to the agent.
-    if (!(await state(m)).windows[0]!.agentPanelOpen) await dispatch(m, { type: "toggleAgentPanel", windowId: (await state(m)).windows[0]!.id });
-    await waitFor(m, "return !document.getElementById('ressac-agent').hidden", (v) => v === true);
-    expect((await call("read_tab", { id })).text).toContain("Le chat dort");
+    const first = call("read_tab", { id });
+    await cardText();
+    await answer("Autoriser une fois");
+    expect((await first).text).toContain("Le chat dort");
+    await cardGone();
     const second = await windowWithSession();
     const reading = call("read_tab", { id });
     const handles = Object.values(await handlesById());
