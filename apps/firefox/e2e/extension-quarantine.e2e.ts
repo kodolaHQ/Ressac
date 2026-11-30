@@ -137,6 +137,9 @@ it("a sub-domain of a quarantined host is quarantined; a listed public suffix qu
   await m.setContext("chrome");
   await waitReady(m);
   await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
+  // A trailing dot is the same host; addresses and hostless URIs are never quarantined.
+  const urls = ["http://banque.test./", "http://x.banque.test./", "http://127.0.0.1/", "http://[::1]/", "about:blank"];
+  expect(await m.execute(`return arguments[0].map((u) => WebExtensionPolicy.isQuarantinedURI(Services.io.newURI(u)))`, [urls])).toEqual([true, true, false, false, false]);
   await installAddon(m, noter());
   await quarantinedThenControl(m, "cs", "compte.espace.banque.test", "autre.test");
 });
@@ -155,9 +158,15 @@ it("an add-on Mozilla recommends is quarantined until its own switch allows it",
   await waitReady(m);
   await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
   const id = await installAddon(m, noter(true), { temporary: false });
-  // The recommendation was read (the engine would have exempted it), and about:addons offers its switch.
+  // The recommendation was read (the engine would have exempted it), about:addons offers its switch, and an unsigned
+  // file earns no « recommended » policy (the harmful add-on protection exempts those).
   const addon = `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"); const a = await AddonManager.getAddonByID(arguments[0]);`;
-  expect(await m.execute(`return (async () => { ${addon} return [a.__AddonInternal__.recommendationState?.states, a.canChangeQuarantineIgnored]; })()`, [id])).toEqual([["recommended"], true]);
+  expect(
+    await m.execute(
+      `return (async () => { ${addon} return [a.__AddonInternal__.recommendationState?.states, a.canChangeQuarantineIgnored, WebExtensionPolicy.getByID(arguments[0]).hasRecommendedState]; })()`,
+      [id],
+    ),
+  ).toEqual([["recommended"], true, false]);
   await quarantinedThenControl(m, "rec", "banque.test", "autre.test");
 
   // « Exécuter sur les sites avec restrictions » › « Autoriser » sets this property.

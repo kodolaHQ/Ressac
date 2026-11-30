@@ -1,5 +1,5 @@
 diff --git a/toolkit/components/extensions/WebExtensionPolicy.cpp b/toolkit/components/extensions/WebExtensionPolicy.cpp
-index d8333d67f43304df816150906bf6a437af573389..e49556e80df0e373f1f9ef8a31443ee0d7949765 100644
+index d8333d67f43304df816150906bf6a437af573389..3538bdaf9e592d95badc27f4f53281c62ed82965 100644
 --- a/toolkit/components/extensions/WebExtensionPolicy.cpp
 +++ b/toolkit/components/extensions/WebExtensionPolicy.cpp
 @@ -17,6 +17,7 @@
@@ -10,7 +10,7 @@ index d8333d67f43304df816150906bf6a437af573389..e49556e80df0e373f1f9ef8a31443ee0
  #include "nsEscape.h"
  #include "nsGlobalWindowInner.h"
  #include "nsIConsoleService.h"
-@@ -685,7 +686,38 @@ bool WebExtensionPolicy::IsQuarantinedURI(const URLInfo& aURI) {
+@@ -685,7 +686,37 @@ bool WebExtensionPolicy::IsQuarantinedURI(const URLInfo& aURI) {
    RefPtr<AtomSet> quarantinedDomains =
        ExtensionPolicyService::QuarantinedDomains();
  
@@ -21,11 +21,11 @@ index d8333d67f43304df816150906bf6a437af573389..e49556e80df0e373f1f9ef8a31443ee0
 +  if (quarantinedDomains->Contains(aURI.HostAtom())) {
 +    return true;
 +  }
-+  // Ressac: a sub-domain of a quarantined host is quarantined too. The walk
-+  // goes from the host up to its registrable domain (eTLD+1), never to a
-+  // public suffix, so a listed "co.uk" quarantines no other site. A trailing
-+  // dot ("bank.com.") is the same site. An IP address or a host that is
-+  // itself a public suffix has no parent to check.
++  // Ressac: a sub-domain of a quarantined host is quarantined too, up to its
++  // registrable domain (eTLD+1), never a public suffix, so a listed "co.uk"
++  // quarantines no other site. A trailing dot ("bank.com.") is the same site.
++  // The parents are looked up first, so the eTLD service only runs on a hit:
++  // the longest one decides, as any shorter hit is shorter than it.
 +  nsAutoCString host(aURI.Host());
 +  if (StringEndsWith(host, "."_ns)) {
 +    host.Truncate(host.Length() - 1);
@@ -33,18 +33,17 @@ index d8333d67f43304df816150906bf6a437af573389..e49556e80df0e373f1f9ef8a31443ee0
 +      return true;
 +    }
 +  }
-+  nsCOMPtr<nsIEffectiveTLDService> tld =
-+      nsEffectiveTLDService::GetXPCOMSingleton();
-+  nsAutoCString base;
-+  if (!tld || NS_FAILED(tld->GetBaseDomainFromHost(host, 0, base))) {
-+    return false;
-+  }
-+  for (int32_t dot = host.FindChar('.');
-+       dot != kNotFound && host.Length() - dot - 1 >= base.Length();
++  for (int32_t dot = host.FindChar('.'); dot != kNotFound;
 +       dot = host.FindChar('.', dot + 1)) {
-+    if (quarantinedDomains->Contains(Substring(host, dot + 1))) {
-+      return true;
++    const nsDependentCSubstring parent = Substring(host, dot + 1);
++    if (!quarantinedDomains->Contains(parent)) {
++      continue;
 +    }
++    nsCOMPtr<nsIEffectiveTLDService> tld =
++        nsEffectiveTLDService::GetXPCOMSingleton();
++    nsAutoCString base;
++    return tld && NS_SUCCEEDED(tld->GetBaseDomainFromHost(host, 0, base)) &&
++           parent.Length() >= base.Length();
 +  }
 +  return false;
  }
