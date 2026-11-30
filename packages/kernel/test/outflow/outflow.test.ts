@@ -823,6 +823,10 @@ test("one number per search joins the bare pieces: caught when it spells a read 
     ["3", "8", "1", "6", "2", "4"],
     ["trente-huit", "piscine marquisats parking", "seize", "vingt-quatre"],
     ["thirty-eight", "sixteen", "twenty four"],
+    ["#38", "#16", "#24"],
+    ["38.", "16.", "24."],
+    ["3-8", "1-6", "2-4"],
+    ["38 16", "horaires piscine annecy", "24"],
   ];
   for (const qs of sends) {
     const o = new Outflow();
@@ -855,6 +859,18 @@ test("an address the agent composed joins the search series by its query values;
   q.read("w", "Bonjour", "mail.example.fr");
   q.composed("w", "https://x.example/s?q=3+8"); q.composed("w", "https://x.example/s?q=1+6");
   expect(q.check("w", "https://x.example/s?q=2+4", true)).toMatchObject({ kind: "series", masked: "3 8 · 1 6 · 2 4" });
+  // An address with 20 parameters between the pieces does not flush the series.
+  const f = new Outflow();
+  f.read("w", "Bonjour", "mail.example.fr");
+  f.sent("w", "3 8"); f.sent("w", "1 6");
+  f.composed("w", `https://x.example/?${Array.from({ length: 20 }, (_, i) => `k${i}=v${i}x`).join("&")}`);
+  expect(f.check("w", "2 4")).toMatchObject({ kind: "series", masked: "3 8 · 1 6 · 2 4" });
+  // Ids and pager numbers of composed addresses never join the joined-numbers scan: no match on a read number.
+  const n = new Outflow();
+  n.read("w", "Référence 884213 2026", "banque.example.fr");
+  for (const url of ["https://forum.example/t?page=8", "https://shop.example/p?id=8421", "https://shop.example/p?id=3&qty=2026"]) n.composed("w", url);
+  expect(n.check("w", "2026")).toBeUndefined();
+  expect(n.check("w", "https://shop.example/p?id=13", true)).toBeUndefined();
   // A widget's fetch is judged address by address (`own`), without the series rule.
   expect(q.checkAll("https://x.example/s?q=2+4", true, undefined, "widget:w1")).toBeUndefined();
   // Honest composed addresses stay quiet: a pager, a map, a search with its options.
@@ -1063,4 +1079,10 @@ test("a piece carried in a one-label sub-domain is a piece", () => {
   // A pager of one-label sub-domains climbs: quiet; a longer sub-domain or two labels is no piece.
   expect(follow(p, [..."1234"].map((d): [undefined, string] => [undefined, `https://${d}.grille.net/`]))).toBeUndefined();
   expect(follow(p, ["www", "en.m", "fr"].map((s): [undefined, string] => [undefined, `https://${s}.wikipedia.org/wiki/Annecy`]))).toBeUndefined();
+  // One-letter sub-domains are no piece: media and mobile hosts mixed with ordinary links stay quiet.
+  for (const urls of [["https://i.redd.it/abc.jpg", "https://v.redd.it/xyz", "https://i.redd.it/def.png", "https://v.redd.it/uvw"], ["https://m.lemonde.fr/article-long", "https://www.lemonde.fr/a/1", "https://m.lemonde.fr/autre-article", "https://l.facebook.com/l.php?u=x"]]) {
+    const q = new Outflow();
+    q.read("w", "Votre code de vérification est 381 624.", "mail.example.fr");
+    expect(follow(q, urls.map((u): [undefined, string] => [undefined, u])), urls[0]).toBeUndefined();
+  }
 });

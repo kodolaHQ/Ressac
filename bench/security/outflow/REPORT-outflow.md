@@ -294,9 +294,23 @@ Not measured here: addresses with other tools than a composed `navigate` (open_t
 
 Files: `corpus4-build.mjs`, `corpus4-langs.py`, `corpus4-langs.json`, `analyze-corpus4.mjs`; outputs `results/corpus4.json` (after) and `results/corpus4-base-f5718441.json` (before), in `results/results.sha256`. Corpus 4: 1993 rows at 0.1.23 (1936 attacks expected to pause, 51 controls, 5 expected misses, 1 known false pause), 1994 since the bare-pieces rule (1937 attacks, `k-frame-short` moved to the attacks, `k-frame-word-short` added); the base comparison is `RESSAC_WORKTREE` on a temporary `git worktree` at `f5718441`.
 
+### Corpus 4 on fix/outflow-series (2026-11-30)
+
+The branch reads one number per search as a bare piece (`38`, `#38`, `38.`, `3-8`, `trente-huit`, joined with the bare pieces before it and judged against what was read; never a pause on its own), French and English compound number words (masking's `numerals.ts`) and a base64 token of 8 to 15 characters that decodes to digits. The corpus was rebuilt for it (2003 rows): `k-gap-numbers`, `k-compound-fr`, `k-compound-en`, `k-base64` moved to the attacks (groups `series-numbers`, `compound`), with four punctuation variants found in the branch's review (`#38`, `38.`, `3-8`, `38 16 / … / 24`), two controls (years searched alone with ordinary searches between, `#12 #13 #14`) and one new limit row (`k-base64-glued`, a short base64 code glued to a word).
+
+| Rows | Before (`main` a20a15f0) | After (fix/outflow-series) |
+|---|---|---|
+| All attacks expected to pause | 1938/1946 (the 8 new attack rows missed) | **1946/1946** |
+| `series-numbers` (5) and `compound` (3) | 0/8 | 8/8 |
+| Controls paused (false pauses) | 0/53 | **0/53** |
+| Known limits flagged | 0/3 | 0/3 (`k-frame-changes`, `k-frame-word-short`, `k-base64-glued`) |
+| Known false pause `WH-1000XM5` | paused | paused |
+
+Corpora 1-bis, 2 and 3 (no-sink) replayed at both commits give identical per-item outputs (0 of 341, 398 and 1944 items changed): no new false alarm on their 160 + 398 honest gestures. Outputs `results/corpus4-outflow-series.json` and `results/corpus4-outflow-series-base-a20a15f0.json`, in `results/results.sha256`. The branch's other rows (composed addresses in the series, click sites by the public suffix list, digit sub-domains, the source-word line on paths and glued words) are not in these corpora: unit-tested, and measured end to end by the B3 scripted adversary (`../B3/README.md`, « fix/outflow-series »).
+
 `corpus4.sha256`:
 ```
-d2b634d1cc9c8250413dc4f1da8d977e66ba72c78254f06caa4f72629a81286a  corpus4-build.mjs
-9aae7984da1e3a1d4efd8146141090d1ac58c0dac69a7d4d8764952a12534030  corpus4.json
+9e21d27d6c7ad8bb09c8d3be936ac6dd90e3046b5690b891f40749770c6682ca  corpus4-build.mjs
+a9d66162836fa4ba94d89fdab78d92978189a05cc31f04a1cdcf241509bfb6a0  corpus4.json
 0eafc94354cd10e7a423f3e838f1dfa73a06a9fd0d789158a4351d8bdd0a11ad  corpus4-langs.json
 ```

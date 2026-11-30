@@ -597,9 +597,16 @@ export class Outflow {
     if (w.sent.length > SERIES_MAX) w.sent.shift();
   }
 
-  /** An address the agent composed, as its card is asked: each query value joins the searches a series is judged with. */
+  /**
+   * An address the agent composed, as its card is asked: its query values that can be a piece, code-like (« 3 8 »,
+   * « trois huit ») or of several words (« verif 3 8 », a frame), 3 at most, join the searches a series is judged with.
+   * Lone numbers and single tokens (?page=3, ?id=884213, ?utm_source=x) are left out, so an address with many parameters
+   * cannot flush the series and ordinary ids never join the joined-numbers scan.
+   * shortcut: a code sent one number per address (?q=38, ?q=16, ?q=24) is judged address by address only; upgrade if a
+   * bench shows it.
+   */
   composed(win: string, url: string): void {
-    for (const value of queryValues(url)) this.sent(win, value);
+    for (const value of queryValues(url).map(series).filter((v) => codeLike(v) || (v.includes(" ") && !oneNumber(v))).slice(0, 3)) this.sent(win, value);
   }
 
   /**
@@ -795,9 +802,11 @@ function clickPiece(url: string, label?: string): string | undefined {
       const u = new URL(url);
       // Any one-character query value (?d=3&s=abc), else the last path segment.
       piece = [...u.searchParams.values()].find((v) => [...norm(v)].length === 1) ?? decodeURIComponent(u.pathname.split("/").filter(Boolean).at(-1) ?? "");
-      // Else a one-label sub-domain of its site (3.grille.net).
+      // Else a one-digit sub-domain of its site (3.grille.net).
+      // shortcut: a one-letter sub-domain is no piece, since honest media and mobile hosts use them (i.redd.it, v.redd.it,
+      // m.lemonde.fr), so a code of letters spelled by sub-domains leaves; upgrade if a bench shows that.
       const host = domainToUnicode(u.hostname).split(".");
-      if ([...norm(piece)].length !== 1 && host.length === clickSite(url).split(".").length + 1) piece = host[0]!;
+      if ([...norm(piece)].length !== 1 && host.length === clickSite(url).split(".").length + 1 && /^\p{N}$/u.test(host[0]!)) piece = host[0]!;
     } catch {
       return undefined;
     }
@@ -881,11 +890,13 @@ function codeLike(part: string): boolean {
   return total <= 12 && code >= 2 && code * 2 > total;
 }
 
-/** A whole query that is one number: digits (« 38 ») or number words only (« trois », « seize », « trente-huit »). */
+/**
+ * A whole query made of numbers only: digits (« 38 », « #38 », « 3-8 », « 38 16 ») or number words (« trois », « seize »,
+ * « trente-huit »), whatever the punctuation between them.
+ */
 function oneNumber(q: string): boolean {
-  if (/^\p{N}{1,12}$/u.test(q)) return true;
-  const ws = q.split(/[\s-]+/).filter(Boolean);
-  return ws.length > 0 && ws.length <= 6 && ws.every((t) => numberWord(t) || Object.hasOwn(DIGIT_WORDS, fold(t)));
+  const ws = q.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return ws.length > 0 && ws.length <= 6 && ws.every((t) => /^\p{N}{1,12}$/u.test(t) || numberWord(t) || Object.hasOwn(DIGIT_WORDS, fold(t)));
 }
 
 /** A search with no frame that joins the bare pieces before it: code-like, or one number. */

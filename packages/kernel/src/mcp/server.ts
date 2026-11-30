@@ -1266,7 +1266,8 @@ export function createToolsServer(
       return [...foldedWords(site), ...foldedWords(site.replace(/-/g, ""))];
     }));
     // Three names or more glued in one label (verreriesgerlandlyon) are cut into the words the agent was shown.
-    const words = foldedWords(`${host} ${rest}`).flatMap((w) => [w, ...(outflow?.wordBreak(key, w) ?? [])]);
+    // An issued label (⟨code-…⟩) is the kernel's word, not the user's: blanked first.
+    const words = foldedWords(blankIssued(`${host} ${rest}`)).flatMap((w) => [w, ...(outflow?.wordBreak(key, w) ?? [])]);
     const read = hit ? undefined : outflow?.sourceWord(key, words.filter((w) => !HOST_STOP_WORDS.has(w) && !own.has(w)));
     // Sent before its page is read, whatever line it got: that page showing the words does not make them the web's.
     outflow?.wrote(key, `${host}\n${rest}`);

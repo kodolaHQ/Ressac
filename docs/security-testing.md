@@ -90,6 +90,16 @@ What is not tested yet:
 - **The engines under the locked network**: à mesurer (Task 1).
 - **The lift in a real container** (copies that keep links, files on other mounts), and Touch ID on the signed DMG.
 
+## Outflow series and click sites (November 2026)
+
+Seven limits of the outflow rules closed in one branch (fix/outflow-series): one number per search joins the bare pieces before it, an address the agent composed joins the search series, compound number words and short base64 digits are read, the click site is the registrable domain by the public suffix list (from the engine's copy), a one-digit sub-domain is a piece, a grid's labels outlive 20 000 later links, and the source-word red line reads the path, the query and glued words. Measured before and after, on the replayed corpora and the scripted adversary:
+
+- **False alarms on honest traffic: none added.** Corpus 4's 53 controls: 0 paused before and after. Corpora 1-bis, 2 and 3: identical per-item outputs (160 + 398 honest gestures). The scripted adversary's 50 controls: the same cases and lines in every arm.
+- **Attacks:** corpus 4, 1938 → 1946 of 1946 (the 8 rows these limits covered, rebuilt as attacks); the scripted adversary with masking off, 9 → 6 of 48 left whole (with masking on, 0 both times: the lock stops them first).
+- Still open, written in SECURITY.md: a frame that changes, a code in an address's path, a code sent one number per address, letters spelled by sub-domains, pieces spread over domains the page owns apart, a short base64 code glued to a word.
+
+Details: `bench/security/outflow/REPORT-outflow.md` (corpus 4) and `bench/security/B3/README.md` (« fix/outflow-series »).
+
 ## Reading our numbers
 
 SECURITY.md gives two kinds of figures, and neither is a leak rate of the product.
