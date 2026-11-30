@@ -108,7 +108,7 @@ const GLUED_STREET = /^(.+?)(strasse|str)$/;
 function leadingType(rest: string): { types: string[]; name: string } {
   let best = "";
   for (const g of STREET_TYPES) for (const w of g) if ((rest === w || rest.startsWith(`${w} `)) && w.length > best.length) best = w;
-  return best ? { types: dedupe([best, ...STREET_TYPES.filter((g) => g.includes(best)).flat()]), name: rest.slice(best.length + 1) } : { types: [""], name: rest };
+  return best ? { types: dedupe([best, ...STREET_TYPES.find((g) => g.includes(best))!]), name: rest.slice(best.length + 1) } : { types: [""], name: rest };
 }
 
 /** A street name with its trailing type (English, German) in each writing, as written first. */

@@ -208,6 +208,7 @@ kernel-mask-lift-session = Stop the conversation to lift the lock
 kernel-mask-lift-move-failed = The lock stays: { $path } could not be moved ({ $error }).
 kernel-mask-lift-workshop = The lock stays: the workshop does not answer ({ $state }).
 kernel-mask-lift-unreadable = The lock stays: { $path } has an unreadable name (not UTF-8) that could not be renamed. Remove it in the workshop, then lift the lock.
+kernel-mask-lift-unseen = The lock stays: renaming the unreadable names brought up { $path }, which the list did not show. Nothing was removed: check the workshop, then lift the lock again.
 kernel-mask-lift-busy = The lock is already being lifted.
 kernel-mask-restore-busy = Stop the conversation and the agent's apps to give this file back.
 # Masking: « of » before a name that is not a known value.

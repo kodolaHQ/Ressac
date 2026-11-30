@@ -272,6 +272,15 @@ test("a name still unreadable after the rename (a clash) stops the lift: nothing
   expect(s.lock.locked()).toBe(true);
 });
 
+test("an old folder the rename touched shows up new in the rescan: the lift stops, nothing the user was not shown is removed", async () => {
+  const before = "d 0 /workspace\0d 0 /workspace/proj\0f 1 /workspace/proj/n\uFFFDw\0";
+  const after = "d 0 /workspace\0d 0 /workspace/proj\0D 0 /workspace/proj/Photos dt~illisible\0f 1 /workspace/proj/nw~illisible\0";
+  const s = await setup({ snapshot: "first\0/workspace\0/workspace/proj\0/workspace/proj/Photos d\uFFFDt\uFFFD\0", rules: renaming(before, after) });
+  await expect(s.lift("delete")).rejects.toThrow("Photos dt~illisible");
+  expect(rmOf(s.line())).toEqual([]);
+  expect(s.lock.locked()).toBe(true);
+});
+
 test("a path too long for the Mac goes in a short folder named by its hash, and « Rendre » knows its real path", async () => {
   const long = `/workspace/${["d", "e", "f", "g", "h"].map((c) => c.repeat(200)).join("/")}/note.txt`;
   const s = await setup({ snapshot: `first\0/workspace\0${long.slice(0, long.lastIndexOf("/"))}\0`, listing: `f 4 ${long}\0` });

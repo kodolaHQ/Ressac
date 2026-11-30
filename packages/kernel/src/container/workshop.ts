@@ -575,9 +575,13 @@ export class Workshop {
    */
   async renameUnreadable(dirs: string[]): Promise<void> {
     if (dirs.length === 0) return;
-    const fix = `for p; do b=\${p##*/}; printf %s "$b" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && continue; n=$(printf %s "$b" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null; printf x); mv -n -- "$p" "\${p%/*}/\${n%x}~illisible"; done`;
-    // C locale: the glob keeps only names with a byte outside printable ASCII, so iconv runs on few entries.
-    const script = `LC_ALL=C exec find "$@" -xdev -mindepth 1 -depth -name '*[! -~]*' -exec sh -c '${fix}' ressac-rename {} +`;
+    // A real U+FFFD (EF BF BD) is valid UTF-8 but reads as a bad byte to the kernel: stripped too, so the name maps like `readablePath`.
+    const fix =
+      `r=$(printf "\\357\\277\\275"); for p; do b=\${p##*/}; case "$b" in *"$r"*) ;; *) printf %s "$b" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && continue;; esac; ` +
+      `n=$(printf %s "$b" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null | sed "s/$r//g"; printf x); mv -n -- "$p" "\${p%/*}/\${n%x}~illisible"; done`;
+    // C locale: the glob keeps only names with a byte outside printable ASCII, so iconv runs on few entries. -cnewer: an
+    // entry untouched since the reveal is never renamed (like the scan, everything counts without a stamp).
+    const script = `s=; [ -e ${REVEAL_STAMP} ] && s=${REVEAL_STAMP}; LC_ALL=C exec find "$@" -xdev -mindepth 1 -depth -name '*[! -~]*' \${s:+-cnewer "$s"} -exec sh -c '${fix}' ressac-rename {} +`;
     const r = await this.launch(["exec", "--privileged", "-u", "root", "-w", "/", containerName(), "sh", "-c", script, "ressac-rename", ...dirs], SCAN_DELAY_MS);
     if (r.code !== 0) throw new Error(tail(r.stderr) || `code ${r.code}`);
   }

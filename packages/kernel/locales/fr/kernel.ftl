@@ -241,6 +241,7 @@ kernel-mask-lift-session = Arrêtez la conversation pour lever le verrou
 kernel-mask-lift-move-failed = Le verrou reste : { $path } n'a pas pu être déplacé ({ $error }).
 kernel-mask-lift-workshop = Le verrou reste : l'atelier ne répond pas ({ $state }).
 kernel-mask-lift-unreadable = Le verrou reste : { $path } a un nom illisible (pas en UTF-8) qui n'a pas pu être renommé. Supprimez-le dans l'atelier, puis levez le verrou.
+kernel-mask-lift-unseen = Le verrou reste : renommer les noms illisibles a fait apparaître { $path }, que la liste ne montrait pas. Rien n'a été supprimé : vérifiez l'atelier, puis levez à nouveau le verrou.
 kernel-mask-lift-busy = Le verrou est déjà en train d'être levé.
 kernel-mask-restore-busy = Arrêtez la conversation et les applis de l'agent pour rendre ce fichier.
 # Masquage : « de » devant un nom qui n'est pas une valeur connue.

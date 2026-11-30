@@ -200,14 +200,19 @@ export async function liftWorkspace(o: {
         return { gone, inner };
       };
       let { gone, inner } = await scan();
+      const first = [...gone, ...inner];
       // A name that is not UTF-8 reaches the kernel with U+FFFD: no command can name it, so it is renamed in place first.
-      const parents = unreadableParents([...gone, ...inner].map((f) => f.path));
+      const parents = unreadableParents(first.map((f) => f.path));
       if (parents.length) {
         await o.workshop.renameUnreadable(parents);
         wanted = new Set([...wanted].map(readablePath));
         ({ gone, inner } = await scan());
+        // The rename moves ctimes and paths: anything the first scan (shown to the user) did not hold is refused, never removed.
+        const shown = new Set(first.map((f) => readablePath(f.path)));
         const left = [...gone, ...inner].find((f) => f.path.includes(UNREADABLE));
         if (left) throw new Error(say(o.locale(), "kernel-mask-lift-unreadable", { path: left.path }));
+        const unseen = [...gone, ...inner].find((f) => !shown.has(f.path));
+        if (unseen) throw new Error(say(o.locale(), "kernel-mask-lift-unseen", { path: unseen.path }));
       }
       if (o.choice === "quarantine") {
         const quarantine = join(o.folder, "quarantine", quarantineStamp(info.since));
