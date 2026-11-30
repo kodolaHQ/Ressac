@@ -196,6 +196,16 @@ test("couper(id, \"agir\") removes that right only; couper(id) removes everythin
   expect(p.devRights({ ...demo, url: "http://localhost:5281/" })).toHaveLength(4);
 });
 
+test("a page the agent was shown stays read without any grant (one-time read), across conversations, until closed", () => {
+  p.shown(gmail.id, gmail.url);
+  expect(p.state()[gmail.id]).toEqual({ read: false, rights: [], built: false, running: false, readOn: ["https://mail.google.com"] });
+  p.reset();
+  p.tabNavigated(gmail.id, "https://github.com/");
+  expect(p.state()[gmail.id]?.readOn).toEqual(["https://mail.google.com"]);
+  p.tabClosed(gmail.id);
+  expect(p.state()[gmail.id]).toBeUndefined();
+});
+
 test("etat(): reading, rights, built, enCours (utilisation true/false balanced)", () => {
   expect(p.state()).toEqual({});
   p.grant(github);
@@ -204,9 +214,9 @@ test("etat(): reading, rights, built, enCours (utilisation true/false balanced)"
   p.use(github.id, true);
   p.use(github.id, true);
   p.use(github.id, false);
-  expect(p.state()[github.id]).toEqual({ read: true, rights: [], built: false, running: true });
-  expect(p.state()[gmail.id]).toEqual({ read: false, rights: ["network"], built: false, running: false });
-  expect(p.state()[demo.id]).toEqual({ read: true, rights: [...DEV_RIGHTS], built: true, running: false });
+  expect(p.state()[github.id]).toEqual({ read: true, rights: [], built: false, running: true, readOn: [] });
+  expect(p.state()[gmail.id]).toEqual({ read: false, rights: ["network"], built: false, running: false, readOn: [] });
+  expect(p.state()[demo.id]).toEqual({ read: true, rights: [...DEV_RIGHTS], built: true, running: false, readOn: [] });
   p.use(github.id, false);
   expect(p.state()[github.id]?.running).toBe(false);
   p.tabClosed(demo.id);
@@ -482,7 +492,7 @@ test("a pointed tab shows as readable (badge, « couper ») and its changes are 
   p.onChange(told);
   p.pointTab("s1", gmail);
   expect(told).toHaveBeenCalledTimes(1);
-  expect(p.state()[gmail.id]).toEqual({ read: true, rights: [], built: false, running: false });
+  expect(p.state()[gmail.id]).toEqual({ read: true, rights: [], built: false, running: false, readOn: [] });
   // « Couper » takes it back: the next read asks.
   p.cut(gmail.id);
   expect(p.state()[gmail.id]).toBeUndefined();

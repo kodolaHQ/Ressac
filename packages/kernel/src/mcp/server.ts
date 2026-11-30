@@ -1187,6 +1187,7 @@ export function createToolsServer(
     });
     if (typeof r === "string") return text(r, r === HANDING_TEXT);
     const now = (await bridge.listTabs()).find((x) => x.id === o.id) ?? o;
+    policy.shown(now.id, now.url);
     knowPage(r, "web", originOf(now.url));
     sessions.pageRead(o.id, shownAddress(now.url, "web", originOf(now.url)), readUrls(r.links).map((u) => shownAddress(u, "web", originOf(now.url))));
     const state = pageState(r, now.url, now.title);
@@ -1487,6 +1488,7 @@ export function createToolsServer(
     const at = movedTo(o, read.url);
     if (isSensitive(at.url) && !isSensitive(o.url) && !(await readAccess(at))) return text(DENIAL_TEXT);
     o = at;
+    policy.shown(o.id, o.url);
     const r = present(o, read, withLinks, [], undefined, full);
     // The result carries the tab's URL.
     if (!exempt(o)) remember(r, siteOf(o.url), linksFollowable(o), { tab: o.id, origin: originOf(o.url) });
@@ -2052,6 +2054,7 @@ export function createToolsServer(
       // shortcut: values drawn in a canvas or an image are not text and pass (a limit written in SECURITY.md, Task 20).
       await checkCarrier(o);
       if (policy.captureLocked(id)) return text(l10n("kernel-mask-capture-refused"));
+      policy.shown(id, o.url);
       return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
     }),
   );
@@ -2257,6 +2260,7 @@ export function createToolsServer(
                 const r = await Promise.race([tabRead, late]);
                 if (!sessions.owns(id)) return;
                 const now = (await bridge.listTabs()).find((x) => x.id === t!.id) ?? t;
+                policy.shown(now.id, now.url);
                 const shownHere = (x: string) => shownAddress(x, "web", originOf(now.url));
                 knowPage(r, "web", originOf(now.url));
                 sessions.pageRead(id, shownHere(now.url), readUrls(r.links).map(shownHere));

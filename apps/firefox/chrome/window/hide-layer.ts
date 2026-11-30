@@ -464,7 +464,7 @@ export function mountHideLayer(win: Window, store: RessacStore, windowId: Window
     const here = activeTab() === p.tab;
     // The e2e read the ending here: the chip's sentence lasts 2.5 s.
     layer!.dataset.ending = end;
-    set({ ...ctx, phase: "toast", ending: end, created: r.created, undoable, readBefore: !!store.access.tabs[p.tab]?.read, chip: `⟨${FIELD_LABEL[choice.field]}-…⟩`, hover: undefined, ...(here ? {} : { target: undefined }), seq: ++seq });
+    set({ ...ctx, phase: "toast", ending: end, created: r.created, undoable, readBefore: !!store.access.tabs[p.tab]?.readOn.includes(originOf(url)), chip: `⟨${FIELD_LABEL[choice.field]}-…⟩`, hover: undefined, ...(here ? {} : { target: undefined }), seq: ++seq });
     toastTimer = setTimeout(close, UNDO_MS);
   }
 

@@ -196,7 +196,8 @@ test("the main token (no discussion) is not offered « Toujours »: a yes reads 
   const offered: unknown[] = [];
   bridge.askPermission = async (_o, _signal, always) => (offered.push(always), "always");
   expect(text(await client.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
-  expect(policy.state().gmail).toBeUndefined();
+  // No grant left, but the page was read (the hide bubble's « déjà lu »).
+  expect(policy.state().gmail).toMatchObject({ read: false, rights: [], readOn: ["https://mail.google.com"] });
   await client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
   expect(offered).toEqual([false, false]);
 });
@@ -3905,7 +3906,7 @@ test("« Autoriser une fois » reads once: the next read, list_tabs and a fill a
   try {
     // Once: this call reads, the next asks again (refused here); nothing is left for list_tabs.
     expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
-    expect(policy.state().gmail).toBeUndefined();
+    expect(policy.state().gmail).toMatchObject({ read: false, rights: [] });
     expect(text(await c2.callTool({ name: "list_tabs", arguments: {} }))).not.toContain("mail.google.com");
     answer = false;
     expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toBe(DENIAL_TEXT);

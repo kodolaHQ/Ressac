@@ -27,6 +27,8 @@ export interface TabAccessState {
   rights: DevRight[];
   built: boolean;
   running: boolean;
+  /** Origins the agent was shown this tab's page on (a read, a capture, a dev tool), whatever the grant then; kept until closed. */
+  readOn: string[];
 }
 
 /** Default ports of the agent's demos: those of the container. */
@@ -57,6 +59,8 @@ export class AccessPolicy {
    * the tab closing, so the agent does not get its rights back by relaunching the app or reopening its demo.
    */
   private readonly builtCuts = new Map<string, Set<DevRight>>();
+  /** tab id → origins whose page the agent was shown there: a fact, not a grant (a one-time read leaves no grant). */
+  private readonly shownOn = new Map<string, Set<string>>();
   /** tab id → number of tools running */
   private readonly uses = new Map<string, number>();
   /** Widgets with an account whose data the user showed the agent (card « donnees-widget »), for this conversation. */
@@ -123,6 +127,7 @@ export class AccessPolicy {
     this.denial.delete(id);
     this.cuts.delete(id);
     this.uses.delete(id);
+    this.shownOn.delete(id);
     this.captureCarriers.delete(id);
     this.devCarriers.delete(id);
     this.devUnlocks.delete(id);
@@ -224,10 +229,18 @@ export class AccessPolicy {
     this.change();
   }
 
-  /** Tabs on which the agent has read access, a right, or a running tool. */
+  /** The agent was shown the page of tab `id` at `url` (its text, pixels or dev tools' output). */
+  shown(id: string, url: string): void {
+    const org = origin(url);
+    if (!org || this.shownOn.get(id)?.has(org)) return;
+    this.add(this.shownOn, id, org);
+    this.change();
+  }
+
+  /** Tabs on which the agent has read access, a right, a running tool, or whose page it was shown. */
   state(): Record<string, TabAccessState> {
     const pointed = new Set([...this.pointedTabs.values()].flatMap((tabs) => [...tabs.keys()]));
-    const ids = new Set([...this.permissions.keys(), ...pointed, ...this.builtTabs.keys(), ...this.rights.keys(), ...this.uses.keys()]);
+    const ids = new Set([...this.permissions.keys(), ...pointed, ...this.builtTabs.keys(), ...this.rights.keys(), ...this.uses.keys(), ...this.shownOn.keys()]);
     const r: Record<string, TabAccessState> = {};
     for (const id of ids) {
       const built = this.builtTabs.has(id);
@@ -235,7 +248,8 @@ export class AccessPolicy {
       const reading = this.permissions.has(id) || pointed.has(id);
       const rights = this.rightsOf(id, this.rights.get(id)?.origin ?? this.builtTabs.get(id) ?? null, built);
       const running = this.uses.has(id);
-      if (reading || rights.length || running) r[id] = { read: reading, rights: rights, built: built, running: running };
+      const readOn = [...(this.shownOn.get(id) ?? [])];
+      if (reading || rights.length || running || readOn.length) r[id] = { read: reading, rights: rights, built: built, running: running, readOn: readOn };
     }
     return r;
   }
