@@ -1,7 +1,7 @@
 import { navigationOutsideSite, TabNotFound, PrivateTab, SiteChanged, LoadRefused, type DevRight, type TabInfo, type PageReadOptions, type LoadOptions } from "../shims/kernel";
 import { privateTab, recapOfUrl, WORKFLOW_PREFIX, AGENT_PROFILE, type BrowserState, type WindowId, type Tab, type Band } from "../../shared/model";
 import { searchTemplate } from "../../shared/search";
-import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, activeTabOf, appTab, siteTab, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
+import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, activeTabOf, noteShownTabs, readActiveTab, appTab, siteTab, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
 import type { Handler } from "../../shared/rpc";
 import type { AgentApps } from "../store/apps";
 import type { DevTools } from "../store/devtools";
@@ -61,6 +61,9 @@ export function bridgeHandlers(
   sites: Pick<SiteApps, "forAgent" | "viewFor" | "navigateForAgent">,
   apps: Pick<AgentApps, "forAgent" | "viewFor" | "navigateForAgent">,
 ): Record<string, Handler> {
+  const lastShown = new Map<WindowId, string>();
+  noteShownTabs(store.state, lastShown);
+  store.subscribe((state) => noteShownTabs(state, lastShown));
   /** The open window that holds the tab. */
   const windowOf = (id: string) => {
     const m = windows.get(store.state.tabs[id]?.windowId ?? "");
@@ -205,7 +208,9 @@ export function bridgeHandlers(
 
   return {
     // Decision 3: no window open (the last one kept), no active tab.
-    activeTab: ([win]: [WindowId?] = []) => activeTabOf(store.state, win ?? windows.active()),
+    // `read`: the kernel's current_page and active_tab (`readActiveTab`); the host's grants ask without it.
+    activeTab: ([win, o]: [(WindowId | null)?, { read?: boolean }?] = []) =>
+      o?.read ? readActiveTab(store.state, win ?? windows.active(), lastShown) : activeTabOf(store.state, win ?? windows.active()),
     listTabs: listed,
     openTab: openTab,
     navigate: async ([id, url, o]: [string, string, HostLoad?]) => {

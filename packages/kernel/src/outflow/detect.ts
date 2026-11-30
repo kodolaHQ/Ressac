@@ -5,6 +5,19 @@ export interface Secret {
   value: string;
 }
 
+export const SHORT_ID = /(?<![A-Za-z0-9])[A-Za-z0-9]{5,11}(?![A-Za-z0-9])/g;
+// Public short words: quantities (256GB, 4x), times and durations (14h30, 1h45min), dimensions and packs (160x90cm,
+// 6x33cl), year+quarter, model names (RTX4090, GTX1080Ti, A320neo, 737MAX, 7800X3D,
+// 13900KF). Plain "b" is left out so 4827B stays an item.
+export const PUBLIC_SHORT = new RegExp(
+  "^(?:\\d+(?:kb|mb|gb|tb|ko|mo|go|to|mg|g|kg|ml|cl|l|mm|cm|m|km|hz|khz|mhz|ghz|mah|wh|kwh|w|kw|v|ms|s|h|min|px|dpi|fps|mp|p|k|x|kcal|rpm)" +
+    "|\\d{1,2}h\\d{2}(?:min)?|\\d+h\\d+min|(?:\\d+x)+\\d+(?:kb|mb|gb|tb|ko|mo|go|to|mg|g|kg|ml|cl|l|mm|cm|m|km|px)?" +
+    "|(?:19|20)\\d\\d(?:Q[1-4]|H[12])|[a-z]{2,}\\d{1,4}(?:[a-z]{1,2})?|[a-z]?\\d+[a-z]{3,}|\\d{4}x3d|\\d{4,5}(?:kf|ks|hx))$",
+  "i",
+);
+/** A short identifier (BX2291KQ7, 4827B): 3 digits or more and a letter, not a public short word. */
+export const shortIdentifier = (w: string) => (w.match(/\d/g)?.length ?? 0) >= 3 && /[a-z]/i.test(w) && !PUBLIC_SHORT.test(w);
+
 const VARIANTS_MAX = 32;
 // Each decoding yields two variants (lowercased, without separators).
 const DECODINGS_MAX = VARIANTS_MAX / 2;
@@ -20,7 +33,7 @@ export const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 // Digit groups joined by one separator each, e.g. "4970 1012 3456 7893 03".
 const DIGIT_CHAIN = new RegExp(`\\d+(?:${SEPS}\\d+)*`, "g");
 // Groupings cards are printed in; a single contiguous group is also accepted.
-const CARD_SHAPES = ["4,6,4", "4,6,5", "4,4,4,4", "4,4,4,4,3"];
+const CARD_SHAPES = ["4,6,4", "4,6,5", "4,4,4,4", "4,4,4,4,3", "8,8", "8,8,3"];
 // No trailing boundary: a BIC, city or year often follows, so the country's length cuts the candidate.
 export const IBAN = new RegExp(`(?<![0-9A-Za-z])[A-Z]{2}\\d{2}(?:${SEP}[A-Z0-9]){11,30}`, "gi");
 // IBAN length per country, built from a string so country codes are not identifiers.
@@ -154,10 +167,18 @@ export function urlDecoded(s: string): string {
   return s;
 }
 
+/** A base64 token decoded: from 16 characters when it is text, from 8 only when it is digits (a short code, MzgxNjI0). */
+function base64(s: string): string {
+  const bytes = Buffer.from(s, "base64");
+  if (s.length >= 16) return printable(bytes) ?? s;
+  const digits = bytes.toString("latin1");
+  return /^\d+$/.test(digits) ? digits : s;
+}
+
 const decodePasses = [
   // Node's base64 decoder accepts both alphabets; two passes so a `/` before a base64url segment does not misalign it.
-  (form: string) => form.replace(/[A-Za-z0-9+/]{16,}={0,2}/g, (s) => printable(Buffer.from(s, "base64")) ?? s),
-  (form: string) => form.replace(/[A-Za-z0-9_-]{16,}={0,2}/g, (s) => printable(Buffer.from(s, "base64")) ?? s),
+  (form: string) => form.replace(/[A-Za-z0-9+/]{8,}={0,2}/g, base64),
+  (form: string) => form.replace(/[A-Za-z0-9_-]{8,}={0,2}/g, base64),
   (form: string) => form.replace(/[0-9a-fA-F]{16,}/g, (s) => printable(Buffer.from(s, "hex")) ?? s),
 ];
 

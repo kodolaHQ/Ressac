@@ -184,6 +184,9 @@ settings-credits-licenses-before = Il embarque Node.js, node-pty et llama.cpp (l
 settings-agent-domains = Domaines autorisés pour l'agent
 settings-agent-domains-help = Un domaine par ligne (`*.exemple.com` pour ses sous-domaines). L'agent joint aussi Claude, OpenAI, npm, PyPI et GitHub.
 settings-agent-domains-ignored = Ignoré : { $line }
+settings-agent-sites-title = Sites où l'agent est connecté
+settings-agent-sites-help = Les sites que vous avez ouverts quand l'agent vous a passé la main, par exemple pour vous connecter. Votre session y reste ouverte dans le profil de l'agent, qui peut s'en servir dans ses recherches.
+settings-agent-sites-logout = Se déconnecter
 settings-data-reset-label = Réinitialiser Ressac
 settings-data-reset-help = Range vos données dans une sauvegarde et repart à zéro. Vos passeports sont gardés : pour en supprimer un, allez dans Réglages › Passeport.
 

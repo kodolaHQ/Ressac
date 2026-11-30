@@ -1,3 +1,4 @@
+import { DIGIT_WORDS } from "../outflow/digit-words.js";
 import { fold } from "../outflow/spelled.js";
 
 type Word = { unit: number } | { tens: number } | { teen: number } | { mult: number } | "and";
@@ -13,8 +14,17 @@ add("vingt trente quarante cinquante soixante", (i) => ({ tens: (i + 2) * 10 }))
 add("twenty thirty forty fifty sixty seventy eighty ninety", (i) => ({ tens: (i + 2) * 10 }));
 for (const [w, mult] of [["cent", 100], ["mille", 1e3], ["million", 1e6], ["hundred", 100], ["thousand", 1e3]] as const) WORDS[w] = { mult };
 WORDS.et = WORDS.and = "and";
+// The outflow's single digit words of 56 languages (drei, fire, cinque…) read in digit-by-digit runs. Those of two letters
+// in Latin script (en, to, du, ni) are left out: alone they are common French and English words.
+for (const [w, unit] of Object.entries(DIGIT_WORDS)) if (!Object.hasOwn(WORDS, w) && !/^[a-z]{1,2}$/.test(w)) WORDS[w] = { unit };
 
 type Tok = { w: Word; start: number; end: number; token: string };
+
+/** `word` alone is a French or English number word (« seize », « trente », « hundred »), « et » and « and » left out. */
+export const numberWord = (word: string): boolean => {
+  const t = fold(word).replace(/^(vingt|cent)s$/, "$1");
+  return Object.hasOwn(WORDS, t) && WORDS[t] !== "and";
+};
 
 /**
  * The numbers of a run of compound number words, written one after the other: a word that cannot extend the current
@@ -53,7 +63,7 @@ function value(toks: Tok[]): string {
 }
 
 /**
- * Each run of French or English number words read as a digit string, with its span in `text`. A run of single digit
+ * Each run of number words read as a digit string (French and English compounds, single digit words of 56 languages), with its span in `text`. A run of single digit
  * words needs 4 words; whether a code word is near is the detector's call. shortcut: a compound run of one word
  * (« vingt ») gives nothing, upgrade if a lone number word must be matched.
  */

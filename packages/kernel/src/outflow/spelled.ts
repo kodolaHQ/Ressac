@@ -1,4 +1,5 @@
 import { DIGIT_WORDS } from "./digit-words.js";
+import { numerals } from "../mask/numerals.js";
 
 const NATO = new Set(
   "alfa alpha bravo charlie delta echo foxtrot golf hotel india juliett juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu".split(" "),
@@ -76,9 +77,23 @@ function glued(token: string): string | undefined {
  */
 export function spelled(text: string): string | undefined {
   // Spaced letters are also read unglued, romanised first: in « B X i i gu il » the « i » are digits, not letters.
-  const all = [rewrite(text, true), rewrite(text, false), SPACED.test(text) ? rewrite(text, false, false) : undefined];
+  const all = [rewrite(text, true), rewrite(text, false), SPACED.test(text) ? rewrite(text, false, false) : undefined, compounds(text)];
   const outs = [...new Set(all.filter((r) => r !== undefined))];
   return outs.length ? outs.join(" ") : undefined;
+}
+
+/** `text` with each run of French or English number words, compounds included, read as its digits (masking's reading:
+ *  « trente-huit seize vingt-quatre » → 381624), or undefined when it has none. */
+function compounds(text: string): string | undefined {
+  const runs = numerals(text);
+  if (!runs.length) return undefined;
+  let out = "";
+  let at = 0;
+  for (const r of runs) {
+    out += text.slice(at, r.start) + r.digits;
+    at = r.end;
+  }
+  return out + text.slice(at);
 }
 
 /**

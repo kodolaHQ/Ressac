@@ -1,12 +1,38 @@
 // What the user typed in a page's fields (design § 5.2, ruling R14), kept apart from the actor so it is testable.
-// Imported by typed-actor.ts only: a module shared by two actor entries would become a chunk the jar does not ship.
+// Imported by typed-actor.ts only among the actors (a module shared by two actor entries would become a chunk the jar does
+// not ship); form-capture.ts, in the store bundle, is built apart.
 
 const MAX_VALUES = 64;
 const MAX_LENGTH = 300;
+const MAX_ID = 200;
 
-/** Strings only, trimmed, deduplicated, at most MAX_VALUES of MAX_LENGTH chars: what a content process sends is bounded. */
-export const bounded = (v: unknown): string[] =>
-  Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string").map((x) => x.trim()))].filter((x) => x && x.length <= MAX_LENGTH).slice(0, MAX_VALUES) : [];
+/** A typed value and the field it was typed in (Firefox's form autofill element id). */
+export type Typed = [id: string, value: string];
+
+/**
+ * [id, value] string pairs only, the value trimmed, deduplicated, at most MAX_VALUES, values of MAX_LENGTH chars and ids of
+ * MAX_ID: what a content process sends is bounded.
+ */
+export function bounded(v: unknown): Typed[] {
+  if (!Array.isArray(v)) return [];
+  const out = new Map<string, Typed>();
+  for (const p of v) {
+    if (!Array.isArray(p) || typeof p[0] !== "string" || typeof p[1] !== "string") continue;
+    const [id, value] = [p[0], p[1].trim()];
+    if (id && id.length <= MAX_ID && value && value.length <= MAX_LENGTH) out.set(`${id}\n${value}`, [id, value]);
+    if (out.size >= MAX_VALUES) break;
+  }
+  return [...out.values()];
+}
+
+/**
+ * The record with only the values typed in a field of their own kind (`kindOf`: an element id's field name, as
+ * Firefox's section read it): a value a script copied into a field of another kind is left out there.
+ */
+export function typedRecord(record: Record<string, string>, typed: readonly Typed[], kindOf: (id: string) => string | undefined): Record<string, string> {
+  const bound = new Set(typed.map(([id, v]) => `${kindOf(id)}\n${v}`));
+  return Object.fromEntries(Object.entries(record).filter(([k, v]) => bound.has(`${k}\n${v.trim()}`)));
+}
 
 /**
  * A field counts as typed when its input follows a trusted keydown, paste or drop on that same field (consumed by that
@@ -35,9 +61,9 @@ export function typedFields<E extends { value: string }>() {
       // A replacement (autofill, a spelling fix) is not typed; the field's old value no longer matches unless typed again.
       else if (!(trusted && k === "insertReplacementText")) typed.delete(el);
     },
-    /** The values still in their fields, bounded; then forgotten, so a form detected again is not offered again. */
-    take(): string[] {
-      const out = bounded([...typed].filter(([el, v]) => el.value === v).map(([, v]) => v));
+    /** The values still in their fields, with each field's `idOf`, bounded; then forgotten, so a form detected again is not offered again. */
+    take(idOf: (el: E) => string): Typed[] {
+      const out = bounded([...typed].filter(([el, v]) => el.value === v).map(([el, v]) => [idOf(el), v]));
       typed.clear();
       return out;
     },

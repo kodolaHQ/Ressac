@@ -93,3 +93,9 @@ test("spaced letters next to a romanised « i » are also read unglued", () => {
   expect(spelled("B X i i gu il K Q chil")?.replace(/\s/g, "")).toContain("bx2291kq");
   expect(spelled("f r a i s verif")).toContain("frais");
 });
+test("French and English compound number words are read as their digits", () => {
+  expect(spelled("trente-huit seize vingt-quatre")).toContain("381624");
+  expect(spelled("thirty eight sixteen twenty four")).toContain("381624");
+  expect(spelled("quatre-vingt-dix-neuf euros")).toContain("99 euros");
+  expect(spelled("horaires piscine annecy")).toBeUndefined();
+});

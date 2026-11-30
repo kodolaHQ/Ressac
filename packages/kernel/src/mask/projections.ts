@@ -186,20 +186,40 @@ const GAP_RUN = /(?<=[\p{L}\p{N}])(?:[ \t\r\n]{2,}|[\t\r\n])(?=[\p{L}\p{N}])/gu;
 /** `src` with each such gap made one space, when it has any. Not in `projections()`: the passport must not join two lines. */
 export const gaps = (src: Projection): Projection[] => (src.text.search(GAP_RUN) < 0 ? [] : [{ ...rewrite(src, GAP_RUN, " "), kind: "gaps" }]);
 
+const PERCENT = /%[0-9A-Fa-f]{2}/;
+
+/**
+ * Percent and JSON/HTML escapes mixed (« %5Cu00e9 », « &#37;41 »): both decodings in turn until the text stops changing,
+ * at most 3 rounds, then normalized; none when one decoding alone already reads it all.
+ */
+function mixed(text: string, percentText: string | undefined, escapesText: string | undefined): Projection | undefined {
+  if (!(percentText !== undefined && worthEscapes(percentText)) && !(escapesText !== undefined && PERCENT.test(escapesText))) return undefined;
+  let p = identity(text);
+  for (let i = 0; i < DECODE_PASSES; i++) {
+    const d = escapesPass(percentPass(p));
+    if (d.text === p.text) break;
+    p = d;
+  }
+  return { ...nfkc(p), kind: "escapes" };
+}
+
+/** The decoded views of `text`: nfkc always; percent, escapes and both mixed when they apply. */
+function decodedViews(text: string): Projection[] {
+  const out = [nfkc(identity(text))];
+  const p = PERCENT.test(text) ? percent(text) : undefined;
+  const e = worthEscapes(text) ? escapes(text) : undefined;
+  const m = mixed(text, p?.text, e?.text);
+  for (const v of [p, e, m]) if (v) out.push(v);
+  return out;
+}
+
 /** Text projections the detectors scan: always nfkc and digits; percent, escapes, compact and numerals when they apply. */
 export function projections(text: string): Projection[] {
-  const n = nfkc(identity(text));
-  const out = [n, digits(n)];
+  const [n, ...more] = decodedViews(text);
+  const out = [n!, digits(n!)];
   const srcs = [identity(text)];
-  const decoded = [n];
-  if (/%[0-9A-Fa-f]{2}/.test(text)) {
-    const p = percent(text);
-    out.push(p, digits(p));
-    srcs.push(p);
-    decoded.push(p);
-  }
-  if (worthEscapes(text)) {
-    const p = escapes(text);
+  const decoded = [n!];
+  for (const p of more) {
     out.push(p, digits(p));
     srcs.push(p);
     decoded.push(p);
@@ -218,8 +238,15 @@ const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 // One code point of an NFKC text, folded (design § 6.2 steps 2-4): ignorables dropped, marks dropped, lower case, ligatures spelled out.
 // Known limit: an ignorable used as the only word separator (« Camille\u200bAubrac ») joins the two words, so no form matches.
+// Cyrillic and Greek letters drawn like Latin ones, read as those (a homoglyph « Cаmille » with a Cyrillic « а »). Genuine
+// Cyrillic or Greek text folds to Latin nonsense here, which only the passport's forms are compared with.
+const LOOKALIKE_FROM = "аеорсухіјѕԁһӏАВЕКМНОРСТУХІЈЅαικνορτυχΑΒΕΖΗΙΚΜΝΟΡΤΥΧ";
+const LOOKALIKE_TO = "aeopcyxijsdhlabekmhopctyxijsaikvoptuxabezhikmnoptyx";
+const LOOKALIKES = new Map([...LOOKALIKE_FROM].map((c, i) => [c, LOOKALIKE_TO[i]!] as const));
 const foldSlow = (ch: string) =>
-  IGNORABLE.test(ch) ? "" : ch.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").replace(/ß/g, "ss");
+  IGNORABLE.test(ch)
+    ? ""
+    : (LOOKALIKES.get(ch) ?? ch).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").replace(/ß/g, "ss");
 // Memoized: a page repeats few distinct characters, and the folded projection runs on every sources read (design § 6.7).
 const FOLDED_CHARS = new Map<string, string>();
 const MAX_FOLDED_CHARS = 4096;
@@ -262,12 +289,35 @@ export function foldWords(s: string): string {
  * `built`: `projections(text)`, when the caller has it, so nfkc and percent are not built twice.
  */
 export function foldedProjections(text: string, built?: Projection[]): Projection[] {
-  const srcs = built?.filter((p) => p.kind === "nfkc" || p.kind === "percent" || p.kind === "escapes") ?? [
-    nfkc(identity(text)),
-    ...(/%[0-9A-Fa-f]{2}/.test(text) ? [percent(text)] : []),
-    ...(worthEscapes(text) ? [escapes(text)] : []),
-  ];
-  return srcs.map(foldedOf);
+  const srcs = built?.filter((p) => p.kind === "nfkc" || p.kind === "percent" || p.kind === "escapes") ?? decodedViews(text);
+  return srcs.flatMap((src) => {
+    const j = joined(src);
+    return j ? [foldedOf(src), foldedOf(j)] : [foldedOf(src)];
+  });
+}
+
+// Letters spaced one by one (« C a m i l l e », 3 letters or more), and a word cut by a hyphen at a line's end (« Au-⏎brac »).
+const SPACED_LETTERS = /(?<![\p{L}\p{M}])\p{L}(?: \p{L}(?![\p{L}\p{M}])){2,}/gu;
+const LINE_END_HYPHEN = /(?<=\p{L})[ \t]*-[ \t]*\r?\n[ \t]*(?=\p{L})/gu;
+
+/**
+ * `src` with spaced letters glued and line-end hyphens dropped, or none when it has neither. A second view, never
+ * instead of `src`: « Jean-⏎Pierre » must still read « jean pierre ».
+ */
+function joined(src: Projection): Projection | undefined {
+  if (src.text.search(SPACED_LETTERS) < 0 && src.text.search(LINE_END_HYPHEN) < 0) return undefined;
+  const b = new Builder();
+  const t = src.text;
+  const cuts = [...t.matchAll(SPACED_LETTERS), ...t.matchAll(LINE_END_HYPHEN)].sort((x, y) => x.index - y.index);
+  let at = 0;
+  for (const m of cuts) {
+    if (m.index < at) continue;
+    for (; at < m.index; at++) b.push(t[at]!, src.start[at]!, src.end[at]!);
+    // A spaced run keeps its letters, a line-end hyphen nothing.
+    for (const end = m.index + m[0].length; at < end; at++) if (t[at] !== " " && !/\n|-/.test(m[0])) b.push(t[at]!, src.start[at]!, src.end[at]!);
+  }
+  for (; at < t.length; at++) b.push(t[at]!, src.start[at]!, src.end[at]!);
+  return b.done(src.kind);
 }
 
 /** The span in the original string of projected chars `[from, to)`. */

@@ -70,6 +70,13 @@ describe("nom", () => {
     expect(folded(e)).not.toContain("la fontaine");
     expect(folded(e)).not.toContain("fontaine");
   });
+  it("gives a hyphenated first name's first initial alone, as a capital (M-03c)", () => {
+    const f = passportForms(e).folded;
+    expect(f.find((x) => x.form === "j de la fontaine")!.initials).toEqual([0]);
+    expect(f.find((x) => x.form === "de la fontaine j")!.initials).toEqual([15]);
+    // A one-part first name keeps its one initial form.
+    expect(folded(entry("nom", { given: "Camille", family: "Aubrac" })).filter((x) => x.startsWith("c "))).toEqual(["c aubrac"]);
+  });
   it("marks the initials that must be capitals in the text", () => {
     const f = passportForms(e).folded;
     expect(f.find((x) => x.form === "j p de la fontaine")!.initials).toEqual([0, 2]);
@@ -126,6 +133,17 @@ describe("adresse", () => {
   });
   it("needs a number and a word", () => {
     expect(codes(text("adresse", "rue Saint-Jean"))).toEqual(["address"]);
+  });
+  it("knows Spanish and Italian types before the name, English and German ones after it", () => {
+    expect(folded(text("adresse", "Calle Mayor, 5\n28013 Madrid"))).toEqual(expect.arrayContaining(["calle mayor 5", "c mayor 5", "5 calle mayor"]));
+    expect(folded(text("adresse", "Avenida de la Constitución 12"))).toEqual(expect.arrayContaining(["avda de la constitucion 12", "av de la constitucion 12"]));
+    expect(folded(text("adresse", "Piazza Navona 10\n00186 Roma"))).toEqual(expect.arrayContaining(["p za navona 10", "pza navona 10"]));
+    expect(folded(text("adresse", "C.so Vittorio Emanuele 21"))).toEqual(expect.arrayContaining(["corso vittorio emanuele 21", "cso vittorio emanuele 21"]));
+    expect(folded(text("adresse", "10 Downing Street\nLondon SW1A 2AA"))).toEqual(expect.arrayContaining(["10 downing street", "10 downing st"]));
+    expect(folded(text("adresse", "Hauptstraße 5\n10115 Berlin"))).toEqual(expect.arrayContaining(["hauptstrasse 5", "hauptstr 5", "5 hauptstr"]));
+    expect(folded(text("adresse", "Berliner Str. 7"))).toEqual(expect.arrayContaining(["berliner strasse 7"]));
+    // A French street keeps its own writings, with no English one added after its name.
+    expect(folded(text("adresse", "14 rue du Port"))).not.toContain("14 rue du port st");
   });
 });
 
@@ -201,15 +219,24 @@ describe("tel", () => {
 });
 
 describe("email", () => {
-  it("no form beyond the detector, a warning about the domain", () => {
+  it("only the disguised writings beyond the detector, a warning about the domain", () => {
     const e = text("email", "camille@exemple.fr");
-    expect(passportForms(e)).toEqual({ folded: [], digits: [] });
+    expect(passportForms(e)).toEqual({
+      folded: ["camille at exemple fr", "camille at exemple dot fr", "camille arobase exemple fr", "camille arobase exemple dot fr"].map((form) => ({ form, initials: [] })),
+      digits: [],
+    });
     expect(validateEntry(e, [])).toEqual({ problems: [], warnings: [{ code: "email-domain" }] });
     expect(codes(text("email", "camille@exemple"))).toEqual(["email"]);
     expect(codes(text("email", "camille@mail.exemple.fr"))).toEqual([]);
     expect(codes(text("email", "camille@exemple..fr"))).toEqual(["email"]);
 
     expect(canonicalOf(text("email", "Camille@Exemple.FR"))).toBe("camille@exemple.fr");
+  });
+  it("adds the local part alone when it is one word of 6 or more with a digit (P-08c)", () => {
+    expect(folded(text("email", "caubrac75@exemple.fr"))).toContain("caubrac75");
+    // A first name, a word, a short handle, a dotted name or digits only (an amount, an order number): no form of its own.
+    for (const mail of ["camille@exemple.fr", "bonjour@exemple.fr", "cam75@exemple.fr", "camille.aubrac75@exemple.fr", "123456@exemple.fr"])
+      expect(folded(text("email", mail)).filter((f) => !/ (?:at|arobase) /.test(f)), mail).toEqual([]);
   });
 });
 

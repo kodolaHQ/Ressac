@@ -25,6 +25,15 @@ export class Segments {
     return this.tag(text, { zone, origin, ...(seen ? { seen } : {}) });
   }
 
+  /**
+   * Addresses the user went through while they had the hand: masked as the web is, plus every shape the sources zone
+   * finds (a phone, an e-mail), never the passport nor a sources entry: a page leading the user through candidates
+   * learns nothing from which one comes back masked.
+   */
+  wrapShapes(text: string): string {
+    return this.tag(text, { zone: "web", origin: null, shapes: true });
+  }
+
   /** Kernel text printed as it is, never masked again: an issued handle (masking it with the table's entries would be an oracle). */
   verbatim(text: string): string {
     return this.tag(text, "verbatim");
@@ -49,7 +58,7 @@ export class Segments {
       out += mask(text.slice(at, m.index), { table, zone: "web", origin: null });
       if (tag === "verbatim") out += m[2]!;
       else {
-        const masked = mask(m[2]!, { table, zone: tag?.zone ?? "web", origin: tag ? tag.origin : null });
+        const masked = mask(m[2]!, { table, zone: tag?.zone ?? "web", origin: tag ? tag.origin : null, ...(tag?.shapes ? { shapes: true } : {}) });
         tag?.seen?.(masked);
         if (tag) shown?.(masked, tag.zone, tag.origin);
         out += masked;
@@ -66,7 +75,7 @@ export class Segments {
   }
 }
 
-type Tag = { zone: Zone; origin: string | null; seen?: (masked: string) => void } | "verbatim";
+type Tag = { zone: Zone; origin: string | null; seen?: (masked: string) => void; shapes?: boolean } | "verbatim";
 
 /**
  * `maskText`, plus a handle for each web address it rewrote: the agent may give the masked address back whole and the

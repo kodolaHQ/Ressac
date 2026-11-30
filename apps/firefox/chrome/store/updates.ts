@@ -59,7 +59,7 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
   }
   const { AppUpdater } = ChromeUtils.importESModule("resource://gre/modules/AppUpdater.sys.mjs");
   const updater = new AppUpdater();
-  // shortcut: an update that could not be staged (applied at restart) has no Updated.app to read and is judged by update.xml only.
+  // null when the update could not be staged (no Updated.app): decide() then refuses it.
   const stagedVersion = async (): Promise<string | null> => {
     const f = Services.dirsvc.get("UpdRootD", Ci.nsIFile);
     for (const part of ["updates", "0", "Updated.app", "Contents", "Info.plist"]) f.append(part);
@@ -73,16 +73,36 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
       );
     else decide(phase, version, progress, null);
   };
+  // A downloaded update that decide() has not passed yet. Firefox applies a pending update at the next launch, before
+  // this code runs, so one still unjudged at quit is dropped then (it downloads again at the next check).
+  // update-downloaded only fires when staging is off; the default path stages and sends update-staged instead.
+  let unjudged = false;
+  for (const topic of ["update-downloaded", "update-staged"]) Services.obs.addObserver(() => (unjudged = true), topic);
+  Services.obs.addObserver(() => {
+    if (!unjudged) return;
+    // The ready update goes synchronously, before profile-before-change; the blocker waits for a download's cancel.
+    const done = um.cleanupActiveUpdates().catch((e: unknown) => console.error("[update] unchecked update not dropped:", e));
+    const { AsyncShutdown } = ChromeUtils.importESModule("resource://gre/modules/AsyncShutdown.sys.mjs");
+    AsyncShutdown.profileBeforeChange.addBlocker("Ressac: drop an unchecked update", () => done);
+  }, "quit-application");
   const decide = (phase: UpdatePhase, version: string | null, progress: number | null, staged: string | null): void => {
-    if (dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b))) {
-      // shortcut: Firefox's timer offers it again every app.update.interval and it is dropped again; fine for test builds.
-      dispatch({ type: "setUpdate", update: { phase: "idle", version: null, progress: null } });
+    const stale = dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b));
+    // A ready update with no staged app could only be judged by update.xml's unsigned version: refused, the DMG link stays.
+    if (stale || (phase === "ready" && staged === null)) {
+      // shortcut: a refused update (stale, or not staged) downloads again every app.update.interval; stop the timer after a refusal if testers report it.
+      dispatch({ type: "setUpdate", update: { phase: stale ? "idle" : "failed", version: null, progress: null } });
       updater.stop();
       discard();
-    } else dispatch({ type: "setUpdate", update: { phase, version, progress } });
+    } else {
+      if (phase === "ready") unjudged = false;
+      dispatch({ type: "setUpdate", update: { phase, version, progress } });
+    }
   };
   updater.addListener((status: number, progress?: number, progressMax?: number) => {
-    const phase = updatePhase(AppUpdater.STATUS.debugStringFor(status) ?? "");
+    const key = AppUpdater.STATUS.debugStringFor(status) ?? "";
+    const phase = updatePhase(key);
+    // Staging starts once the download is complete: a quit during it must drop the update too.
+    if (key === "STAGING") unjudged = true;
     const update = updater.update as { displayVersion?: string; errorCode?: number } | null;
     const version = update?.displayVersion ?? null;
     const percent = phase === "downloading" && progress != null && progressMax ? Math.min(100, Math.round((progress / progressMax) * 100)) : null;

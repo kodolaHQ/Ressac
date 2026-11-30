@@ -228,12 +228,13 @@ describe("settings api", () => {
     expect(dispatched).toEqual([{ type: "openTab", windowId: "W", url: "about:preferences#privacy", activate: true }]);
   });
 
-  it("passport profiles: the spaces' profiles in sidebar order, then kept passports « Sans espace »; none used only by private spaces", async () => {
+  it("passport profiles: the spaces' profiles in sidebar order, then kept passports « Sans espace », one of a profile only private spaces use included", async () => {
     const { api } = setup();
     expect(await api.passport!.profiles()).toEqual([
       { id: "default", name: "Perso", count: 2, state: "ok", kept: false },
       { id: "work", name: "Travail, Clients", count: 0, state: "ok", kept: false },
       { id: "gone", name: "Sans espace", count: 3, state: "newer", kept: true },
+      { id: "secret", name: "Sans espace", count: 1, state: "ok", kept: true },
     ]);
   });
 

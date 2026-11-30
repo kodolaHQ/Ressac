@@ -46,6 +46,7 @@ kernel-outflow-source-hand-over = your browsing during the hand-over
 kernel-outflow-source-devtools = the developer tools
 kernel-outflow-source-tabs = your tabs
 kernel-outflow-source-tool = one of the agent's tools
+kernel-outflow-source-paste = your paste
 
 # What the agent does on a tab (the agent view, the tab's activity).
 kernel-activity-reads-site = Reading { $site }

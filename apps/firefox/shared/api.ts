@@ -363,8 +363,9 @@ export interface ApiRessac {
     /**
      * A paste held by this window's terminal, masked with its conversation's table: the masked text and the names of
      * what it hid (« votre IBAN »), never the original. null when the host cannot check it: nothing is pasted on its own.
+     * `early`: masked before the agent's session opened, with labels that session cannot resolve.
      */
-    maskPaste(text: string): Promise<{ text: string; names: string[] } | null>;
+    maskPaste(text: string): Promise<{ text: string; names: string[]; early: boolean } | null>;
     /** The usernames of a fill card up in this window (`mask.loginsRef`), for its « Voir »; null when gone or another window's. */
     revealLogins(ref: string): Promise<string[] | null>;
     /** A passport value a fill card up in this window offers (`mask.rows[].choices[].ref`), for its « Voir »; null when gone or another window's. */
@@ -737,6 +738,8 @@ export interface SettingsApi {
   passportImport?: PassportImportApi;
   /** Réglages › Connexions: only in the document showing ressac://settings, like `passwords`. */
   connections?: ConnectionsSettingsApi;
+  /** Réglages › Agent's signed-in sites (base domains): only in the document showing ressac://settings, like `passwords`. */
+  agentSites?: { list(): Promise<string[]>; signOut(site: string): Promise<string[]> };
 }
 
 /** A calendar as Réglages › Connexions lists it: never its address, only its host. */

@@ -591,7 +591,7 @@ export async function createKernel(o: {
     templates ?? DEFAULT_TEMPLATES,
     loc,
   );
-  const outflow = new Outflow();
+  const outflow = new Outflow(loc);
   // A harvest belongs to no window: what it fetches is checked against every window's reads.
   const harvestOutflow = (address: string, own: string) => outflow.checkAll(address, true, undefined, own);
   const passport = o.passport ?? new PassportStore({ localAddresses: o.localAddresses === true });

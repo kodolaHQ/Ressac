@@ -35,6 +35,9 @@ it("maskPaste masks with the window's own session table, names what it hid, neve
   expect(await paste(masker, "f1", 42)).toBeNull();
   expect(await paste(masker, undefined, "x")).toBeNull();
   expect(await paste(null, "f1", iban)).toBeNull();
+  // Before the window's session opens: masked into the main table, which that session never resolves, and said so.
+  expect(await paste(masker, "f2", `vire sur ${iban}`)).toMatchObject({ names: ["votre IBAN"], early: true });
+  expect(await paste(masker, "f2", "rien à cacher")).toEqual({ text: "rien à cacher", names: [] });
 });
 
 it("maskPaste waits for the passports: masked with them once ready; at the cap, nothing (as without a kernel)", async () => {

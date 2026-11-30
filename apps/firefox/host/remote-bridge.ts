@@ -85,7 +85,8 @@ export class RemoteBridge implements BrowserBridge {
     }
   }
 
-  activeTab = (win?: string) => this.call<TabInfo | null>("activeTab", win === undefined ? [] : [win]);
+  // Only the kernel's reads come through here: the host's grants ask the chrome directly, without `read`.
+  activeTab = (win?: string) => this.call<TabInfo | null>("activeTab", [win ?? null, { read: true }]);
   listTabs = () => this.call<TabInfo[]>("listTabs", []);
   readText = (id: string, o?: { capture?: boolean; expect?: string }) =>
     this.call<TabRead>("readText", o?.capture || o?.expect !== undefined ? [id, o] : [id]);
