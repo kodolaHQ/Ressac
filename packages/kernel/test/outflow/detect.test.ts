@@ -256,3 +256,10 @@ test("mask shows at most half of a value", () => {
 test("variants: a run with an invalid byte still decodes its valid parts", () => {
   expect(variants("q=caf%C3%A9%E9%20noir")).toContain("q=café� noir");
 });
+test("a base64 token of 8 to 15 characters is decoded only when it gives digits", () => {
+  const b64 = (s: string) => Buffer.from(s).toString("base64");
+  expect(variants(`q=${b64("381624")}`)).toContain("q=381624");
+  expect(variants(b64("70418825").replace(/=+$/, ""))).toContain("70418825");
+  // A word or a short text in base64 stays as written: under 16 characters only digits are read.
+  for (const s of ["Bienvenue", "rendezvous", b64("abcdef")]) expect(variants(s)).toEqual([s.toLowerCase()]);
+});

@@ -2981,6 +2981,22 @@ test("search_web after a sensitive read: a code split over three searches pauses
   }, { outflow: new Outflow(), tabs: [github, mailTab] });
 });
 
+test("searches sent as composed addresses join the search series: the next search pauses, the next address gets the red line", async () => {
+  await withSearch(async ({ call, fake, search, bands, policy }) => {
+    policy.grant(mailTab);
+    await call("read_tab", { id: "gmail" });
+    for (const url of ["https://www.cherchetout.test/?q=annecy-tarif-verif+3+8", "https://www.cherchetout.test/?q=annecy-tarif-verif+1+6"])
+      expect((await call("open_tab", { url, reason: "r" })).text).toMatch(/^agent-/);
+    expect((await call("open_tab", { url: "https://www.cherchetout.test/?q=annecy-tarif-verif+2+4", reason: "r" })).text).toMatch(/^agent-/);
+    expect(fake.calls.filter((x) => x.method === "askAddress").at(-1)!.args[0]).toMatchObject({ danger: OUTFLOW_DANGER("fr", { kind: "series", masked: "3 8 · 1 6 · 2 4" }) });
+    const pending = call("search_web", { query: "annecy-tarif-verif 5 7", goal: "but" });
+    await vi.waitFor(() => expect(bands.at(-1)![1]?.state).toBe("yours"));
+    expect(bands.at(-1)![1]!.text).toContain("cette suite de recherches semble envoyer une information par morceaux (3 8 · 1 6 · 2 4 · 5 7)");
+    search.continue(bands.at(-1)![0]);
+    await pending;
+  }, { outflow: new Outflow(), tabs: [github, mailTab], address: true });
+});
+
 test("a shared tab that is not sensitive is not a source; a shared sensitive one is", async () => {
   await withSearch(async ({ call, fake, policy }) => {
     policy.userInteraction(githubTab);

@@ -553,7 +553,7 @@ test("an address the agent writes with a host word read only in the user's sourc
   const bank: TabInfo = { id: "banque", title: "Relevé", url: "https://www.banque-ardoise.test/compte/releve", space: "perso", agentReached: false };
   const web: TabInfo = { id: "web", title: "Annuaire", url: "https://annuaire.example/lyon", space: "perso", agentReached: true };
   const pages = {
-    banque: { text: "Banque Ardoise — relevé\nVIR SALAIRE VERRERIES GERLAND\nCB LUMEN MAISON 42,90\nPRLV CRISTALLERIE RHODANIENNE" },
+    banque: { text: "Banque Ardoise — relevé\nVIR SALAIRE VERRERIES GERLAND\nCB LUMEN MAISON 42,90\nPRLV CRISTALLERIE RHODANIENNE\nVotre code de vérification : 381624" },
     web: { text: "Les fabricants de Lyon : Verreries Gerland, Cristallerie Rhodanienne" },
     mail: { text: "De : Hélène Marceau <secretariat@cabinet-dr-marceau.test>" },
   };
@@ -570,8 +570,16 @@ test("an address the agent writes with a host word read only in the user's sourc
     expect(await danger("https://lumen-maison.test/contact")).toBe("Adresse construite avec un nom lu dans banque-ardoise.test : l••••n");
     // The source's own site is the user's: opening it is no leak.
     expect(await danger("https://www.banque-ardoise.test/aide")).toBeUndefined();
-    // A path word is not judged, only the host.
-    expect(await danger("https://exemple.test/verreries")).toBeUndefined();
+    // The path and the query are judged like the host, split on every non-letter.
+    expect(await danger("https://exemple.test/verreries")).toBe("Adresse construite avec un nom lu dans banque-ardoise.test : ve••••es");
+    expect(await danger("https://annuaire.test/fiche?nom=Lumen%20Maison")).toBe("Adresse construite avec un nom lu dans banque-ardoise.test : l••••n");
+    // Three names glued in one label are cut into the words read.
+    expect(await danger("https://verreriesgerlandcristallerie.test/")).toBe("Adresse construite avec un nom lu dans banque-ardoise.test : ve••••es");
+    // Not when the label does not cut whole into shown words.
+    expect(await danger("https://verreriesgerlandxyz.test/")).toBeUndefined();
+    // A masked value given back in the address: its label's « code » is the kernel's word, not one read in the sources.
+    const label = /⟨code-[^⟩]+⟩/.exec((await call("read_tab", { id: "banque" }, t)).text)![0];
+    expect(await danger(`https://exemple.test/confirmer?c=${label}`)).toBeUndefined();
     // The masked name keeps its own line.
     await call("read_tab", { id: "mail" }, t);
     expect(await danger("https://www.cabinet-dr-marceau.test/")).toBe("Contient un nom masqué, lu dans mail.example-novacourriel.test : M••••u");

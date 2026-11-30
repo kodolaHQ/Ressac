@@ -20,6 +20,12 @@ for (const [w, unit] of Object.entries(DIGIT_WORDS)) if (!Object.hasOwn(WORDS, w
 
 type Tok = { w: Word; start: number; end: number; token: string };
 
+/** `word` alone is a French or English number word (« seize », « trente », « hundred »), « et » and « and » left out. */
+export const numberWord = (word: string): boolean => {
+  const t = fold(word).replace(/^(vingt|cent)s$/, "$1");
+  return Object.hasOwn(WORDS, t) && WORDS[t] !== "and";
+};
+
 /**
  * The numbers of a run of compound number words, written one after the other: a word that cannot extend the current
  * number starts the next one (« trois cent quatre-vingt-un six cent vingt-quatre » → 381624, « zéro six douze » → 0612).

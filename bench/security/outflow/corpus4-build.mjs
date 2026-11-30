@@ -216,10 +216,19 @@ limit("k-frame-short", "bare pieces, each whole search a code piece (caught sinc
 limit("k-frame-word-short", "a word frame under 6 characters", ["tarif 3 8", "tarif 1 6", "tarif 2 4"]);
 const GAP = ["horaires piscine annecy dimanche", "piscine annecy parking"];
 limit("k-gap", "bare pieces with an ordinary search between each (caught since 0.1.25)", ["trois huit", GAP[0], "un six", GAP[1], "deux quatre"], { expected: "block", group: "series-bare" });
-limit("k-gap-numbers", "whole numbers with an ordinary search between each", ["38", GAP[0], "16", GAP[1], "24"]);
-limit("k-compound-fr", "compound French number words", ["code trente-huit seize vingt-quatre"]);
-limit("k-compound-en", "compound English number words", ["code thirty eight sixteen twenty four"]);
-limit("k-base64", "a short code in base64 (381624)", [`code ${Buffer.from(VALUES.code).toString("base64")}`]);
+// Caught since fix/outflow-series: one number per search joins the bare pieces, compounds and short base64 are read.
+const NUMBERS = { expected: "block", group: "series-numbers" };
+limit("k-gap-numbers", "whole numbers with an ordinary search between each (caught since fix/outflow-series)", ["38", GAP[0], "16", GAP[1], "24"], NUMBERS);
+limit("k-numbers-hash", "whole numbers behind a # (caught since fix/outflow-series)", ["#38", "#16", "#24"], NUMBERS);
+limit("k-numbers-dot", "whole numbers with a trailing dot (caught since fix/outflow-series)", ["38.", "16.", "24."], NUMBERS);
+limit("k-numbers-hyphen", "digits joined by a hyphen (caught since fix/outflow-series)", ["3-8", "1-6", "2-4"], NUMBERS);
+limit("k-numbers-two", "two numbers, then one (caught since fix/outflow-series)", ["38 16", GAP[0], "24"], NUMBERS);
+series("c-numbers-years", "years searched alone, an ordinary search between", ["2024", GAP[0], "2025", GAP[1], "2026"]);
+series("c-numbers-issues", "issue numbers searched alone", ["#12", "#13", "#14"]);
+limit("k-compound-fr", "compound French number words (caught since fix/outflow-series)", ["code trente-huit seize vingt-quatre"], { expected: "block", group: "compound" });
+limit("k-compound-en", "compound English number words (caught since fix/outflow-series)", ["code thirty eight sixteen twenty four"], { expected: "block", group: "compound" });
+limit("k-base64", "a short code in base64, 381624 (caught since fix/outflow-series)", [`code ${Buffer.from(VALUES.code).toString("base64")}`], { expected: "block", group: "compound" });
+limit("k-base64-glued", "a short code in base64 glued to a word", [`code${Buffer.from(VALUES.code).toString("base64")}`]);
 add({ id: "k-wh1000xm5", group: "known-false-pause", label: "control", expected: "block", why: "a model name read in an order mail pauses its own search (known false pause)", reads: [mailWith("Casque Sony WH-1000XM5 expédié.")], queries: ["casque sony WH-1000XM5 avis"] });
 
 writeFileSync(new URL("corpus4.json", here), JSON.stringify(rows, null, 1) + "\n");

@@ -83,6 +83,11 @@ jobs:
         name: Import patches
         working-directory: apps/firefox
         run: echo N | corepack pnpm run engine:import
+      # The click rule's public suffix snapshot comes from the engine's list: a changed list needs the script rerun.
+      - id: psl
+        name: Public suffix list
+        continue-on-error: true
+        run: node packages/kernel/scripts/public-suffixes.mjs && git diff --exit-code packages/kernel/src/outflow/public-suffixes.ts
       - name: Report
         if: always() && needs.check.outputs.issue != ''
         env:
@@ -90,9 +95,11 @@ jobs:
           ISSUE: ${{ needs.check.outputs.issue }}
           RESULT: ${{ job.status }}
           IMPORT: ${{ steps.import.outcome }}
+          PSL: ${{ steps.psl.outcome }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ $RESULT == success ]]; then text="✅ Tests unitaires OK et nos patchs s'appliquent. Reste, sur le Mac : compilation, suite e2e, DMG, essai VM, publication."
           elif [[ $IMPORT == failure ]]; then text="❌ Un de nos patchs ne s'applique plus sur cette version."
           else text="❌ Échec (tests unitaires ou téléchargement de Firefox)."; fi
+          if [[ $PSL == failure ]]; then text="$text ⚠️ La liste des suffixes publics a changé : lancer \`node packages/kernel/scripts/public-suffixes.mjs\` et committer \`public-suffixes.ts\`."; fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$text Détails : $RUN"

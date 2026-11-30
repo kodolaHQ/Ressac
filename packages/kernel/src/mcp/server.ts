@@ -1253,17 +1253,26 @@ export function createToolsServer(
    *  `clicks`: what the link followed spells with the ones before it, judged first. */
   async function danger(url: string, clicks?: OutflowHit): Promise<{ danger?: string; why?: string }> {
     const out = clicks ?? checkOutflow(url, true);
+    // The address goes out with what it holds, whatever the user answers: its query values join the search series.
+    if (!clicks) outflow?.composed(key, url);
     const hit = out ?? maskedNameIn(url);
-    // The fallback: a word of its host the agent read only in the user's sources (an employer, a shop on a statement).
-    const host = URL.canParse(url) ? domainToUnicode(new URL(url).hostname) : "";
+    // The fallback: a word of its address the agent read only in the user's sources (an employer, a shop on a statement),
+    // in the host, the path or the query.
+    const u = URL.canParse(url) ? new URL(url) : undefined;
+    const host = u ? domainToUnicode(u.hostname) : "";
+    // An address shown whole in a private read (a history entry) only tells its site what it already held.
+    const rest = u && !outflow?.followed(key, url) ? urlDecoded(`${u.pathname} ${u.search}`) : "";
     // The user's own sites (every source tab open, read or not) are no leak: their host words, alone or joined, count for none.
     const own = hit || !outflow ? new Set<string>() : new Set((await bridge.listTabs().catch(() => [])).filter((t) => zoneOf(t) === "sources" && URL.canParse(t.url)).flatMap((t) => {
       const site = domainToUnicode(new URL(t.url).hostname);
       return [...foldedWords(site), ...foldedWords(site.replace(/-/g, ""))];
     }));
-    const read = hit ? undefined : outflow?.sourceWord(key, foldedWords(host).filter((w) => !HOST_STOP_WORDS.has(w) && !own.has(w)));
+    // Three names or more glued in one label (verreriesgerlandlyon) are cut into the words the agent was shown.
+    // An issued label (⟨code-…⟩) is the kernel's word, not the user's: blanked first.
+    const words = foldedWords(blankIssued(`${host} ${rest}`)).flatMap((w) => [w, ...(outflow?.wordBreak(key, w) ?? [])]);
+    const read = hit ? undefined : outflow?.sourceWord(key, words.filter((w) => !HOST_STOP_WORDS.has(w) && !own.has(w)));
     // Sent before its page is read, whatever line it got: that page showing the words does not make them the web's.
-    outflow?.wrote(key, host);
+    outflow?.wrote(key, `${host}\n${rest}`);
     // `why`: the approval log's code for the red line (mcp/asks.ts), never shown.
     if (hit) return { danger: OUTFLOW_DANGER(locale(), hit), why: `${clicks ? "clicks" : out ? "outflow" : "masked-name"}-${hit.kind}` };
     return read ? { danger: l10n("kernel-outflow-danger-source-word", { source: read.source, masked: mask(read.word) }), why: "source-word" } : {};
