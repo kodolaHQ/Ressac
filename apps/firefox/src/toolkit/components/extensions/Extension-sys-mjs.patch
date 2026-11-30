@@ -1,0 +1,30 @@
+diff --git a/toolkit/components/extensions/Extension.sys.mjs b/toolkit/components/extensions/Extension.sys.mjs
+index 41f7c5f7bf532d830933bdfecf8bc5919e9e7f0b..56361810565a3b80601bbd1b6ff2e69fddf9c959 100644
+--- a/toolkit/components/extensions/Extension.sys.mjs
++++ b/toolkit/components/extensions/Extension.sys.mjs
+@@ -3497,8 +3497,8 @@ export class Extension extends ExtensionData {
+     this.baseURI = Services.io.newURI(this.baseURL).QueryInterface(Ci.nsIURL);
+     this.principal = this.createPrincipal();
+ 
+-    // Privileged extensions and any extensions with a recommendation state are
+-    // exempt from the quarantined domains.
++    // Privileged extensions are exempt from the quarantined domains. Ressac:
++    // an extension with a recommendation state is not (the user can allow it).
+     // NOTE: privileged extensions are also exempted from quarantined domains
+     // by the WebExtensionPolicy internal logic and so ignoreQuarantine set to
+     // false for a privileged extension does not make any difference in
+@@ -3506,10 +3506,12 @@ export class Extension extends ExtensionData {
+     // to the expected behavior for consistency).
+     this.ignoreQuarantine =
+       addonData.isPrivileged ||
+-      !!addonData.recommendationState?.states?.length ||
+       lazy.QuarantinedDomains.isUserAllowedAddonId(this.id);
+ 
+-    this.hasRecommendedState = !!addonData.recommendationState?.states?.length;
++    // Ressac: the recommendation file only counts in a signed add-on.
++    this.hasRecommendedState =
++      addonData.signedState > lazy.AddonManager.SIGNEDSTATE_MISSING &&
++      !!addonData.recommendationState?.states?.length;
+ 
+     this.views = new Set();
+     this._backgroundPageFrameLoader = null;

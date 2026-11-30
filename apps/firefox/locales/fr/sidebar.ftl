@@ -210,6 +210,7 @@ sidebar-extensions-unpin = Détacher
 sidebar-extensions-update-pending = { $name } : mise à jour en attente de votre accord.
 sidebar-extensions-update-review = Revoir la mise à jour
 sidebar-extensions-manage = Gérer les extensions
+sidebar-extensions-stopped = { $name } est arrêtée sur ce site sensible. Pour l'autoriser : Gérer les extensions › « … » sur l'extension › « Gérer » › « Exécuter sur les sites avec restrictions » › « Autoriser ».
 
 sidebar-api-widgets-down = Le service des widgets ne répond pas (agent arrêté ?)
 sidebar-api-profile-grant = Ce profil ne peut pas servir à un accord

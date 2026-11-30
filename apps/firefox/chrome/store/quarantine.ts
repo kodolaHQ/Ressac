@@ -4,9 +4,10 @@ const LIST = "extensions.quarantinedDomains.list";
 const ENABLED = "extensions.quarantinedDomains.enabled";
 
 /**
- * The hosts Firefox's quarantine keeps extensions out of: the static sensitive list and its www. (Firefox matches exact
- * hosts). Static on purpose: past 4096 characters Gecko stops sending the pref to content processes. An add-on the user
- * exempts in about:addons (« Exécuter sur les sites avec restrictions ») runs there anyway: their choice.
+ * The hosts Firefox's quarantine keeps extensions out of: the static sensitive list and its www. (kept for an engine
+ * without our patch; ours also quarantines every sub-domain of a listed host, up to its registrable domain). Static on
+ * purpose: past 4096 characters Gecko stops sending the pref to content processes. An add-on the user exempts in
+ * about:addons (« Exécuter sur les sites avec restrictions »), recommended by Mozilla or not, runs there anyway: their choice.
  */
 export function quarantineHosts(): string[] {
   return [...new Set(SENSITIVE_HOSTS.flatMap((h) => [h, `www.${h}`]))].sort();
