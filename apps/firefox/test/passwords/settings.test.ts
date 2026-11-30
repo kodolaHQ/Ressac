@@ -175,6 +175,28 @@ describe("password settings (chrome)", () => {
     expect(clear).toHaveBeenCalledTimes(1);
   });
 
+  it("a locked screen clears a copied password even after the page dropped its token (hidden, left, relocked)", async () => {
+    vi.useFakeTimers();
+    const x = setup();
+    let held: string | null = null;
+    let locked = false;
+    const clear = vi.fn(() => void (held = null));
+    const s = createPasswordSettings({ logins: x.logins, reauth: x.reauth, copy: (t) => void (held = t), clipboard: { read: () => held, clear }, screenLocked: () => locked });
+    const { token } = (await s.unlock("r"))!;
+    await s.copyPassword(token, "g2");
+    // The Réglages tab hides (another tab, the window occluded): the page relocks, its token goes.
+    s.lock(token);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(held).toBe("mot-de-passe-test-2");
+    locked = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(held).toBeNull();
+    expect(clear).toHaveBeenCalledOnce();
+    // Nothing copied, no token: the poll stopped.
+    const polls = vi.getTimerCount();
+    expect(polls).toBe(0);
+  });
+
   it("add: the origin normalised; bad origins, an empty password and a duplicate refused", async () => {
     const { s, store, snapshot } = setup();
     const { token } = (await s.unlock("r"))!;

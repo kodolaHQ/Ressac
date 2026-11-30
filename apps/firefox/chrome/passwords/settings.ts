@@ -55,7 +55,7 @@ export function createPasswordSettings(o: {
   clipboard?: { read(): string | null; clear(): void };
   now?: () => number;
   times?: { unlockMs: number; showMs: number; clearMs?: number };
-  /** Polled while a token lives; the platform has no screen-lock notification. */
+  /** Polled while a token lives or a copied password waits: Gecko has no screen-lock notification on macOS (only sleep_notification). */
   screenLocked?: () => boolean;
 }) {
   const now = o.now ?? Date.now;
@@ -99,7 +99,8 @@ export function createPasswordSettings(o: {
     // A system module has setTimeout but no setInterval: the tick re-arms itself.
     const tick = () => {
       for (const [k, until] of tokens) if (now() >= until) tokens.delete(k);
-      if (!tokens.size) return stopPoll();
+      // A copied password outlives its token (the page relocks when it hides): the lock is watched until it is cleared.
+      if (!tokens.size && copied === null) return stopPoll();
       if (o.screenLocked!()) return lockAll();
       poll = setTimeout(tick, SCREEN_POLL_MS);
     };
@@ -159,6 +160,7 @@ export function createPasswordSettings(o: {
       clearTimeout(clearing);
       copied = l.password;
       clearing = setTimeout(clearCopied, times.clearMs ?? CLEAR_MS);
+      watchScreen();
       return true;
     },
     /** No token: the username is listed already. */
