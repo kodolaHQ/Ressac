@@ -451,9 +451,19 @@ describe("detect, shapes of the mask-shapes pass", () => {
   it("finds a header name in single quotes with an apostrophe, after an English date, or with no address (M-10i)", () => {
     expect(names("De : 'Lucie O'Brien' <lucie@x.com>")).toEqual(["Lucie O'Brien"]);
     expect(names("On Mon, Nov 24, 2026 Lucie Ferrand <lucie@x.com> wrote:")).toEqual(["Lucie Ferrand"]);
-    expect(names("De : Lucie Ferrand\nÀ : Paul Mercier, Service Client\nCc : Julien Marceau")).toEqual(["Lucie Ferrand", "Paul Mercier", "Julien Marceau"]);
+    expect(names("De : Lucie Ferrand\nÀ : Paul Mercier, Service Client\nCc : Julien Marceau\nObjet : Réunion")).toEqual(["Lucie Ferrand", "Paul Mercier", "Julien Marceau"]);
+    expect(names("From: Lucie Ferrand\nSent: Monday\nTo: Paul Mercier")).toEqual(["Lucie Ferrand", "Paul Mercier"]);
     // A header field with one word, lower case, an organisation, or an address; prose « de : ».
-    for (const t of ["De : Lucie", "À : la banque", "De : Banque Ardoise", "Objet : Lucie Ferrand", "La liste de : pommes, poires"]) expect(names(t), t).toEqual([]);
+    for (const t of ["De : Lucie\nObjet : x", "À : la banque\nObjet : x", "De : Banque Ardoise\nObjet : x", "Objet : Lucie Ferrand", "La liste de : pommes, poires"]) expect(names(t), t).toEqual([]);
+    // No header block: a train ticket (even dated), a FAQ, a to-do heading, a header too far from its subject.
+    for (const t of [
+      "Votre billet\nDe : Paris Montparnasse\nÀ : Marseille Saint Charles\nDate : 12 mars",
+      "Q: Can I cancel?\nA: Yes Please",
+      "To: Do List Items",
+      "From: Customer Support Team",
+      "Objet : x\n\n\n\n\nDe : Paris Montparnasse",
+    ])
+      expect(names(t), t).toEqual([]);
     expect(names("In 2026 Google Calendar <calendar@google.com> sent")).toEqual([]);
   });
 

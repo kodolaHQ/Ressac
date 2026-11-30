@@ -223,8 +223,8 @@ describe("email", () => {
   });
   it("adds the local part alone when it is one word of 6 or more with a digit (P-08c)", () => {
     expect(folded(text("email", "caubrac75@exemple.fr"))).toContain("caubrac75");
-    // A first name, a word, a short handle or a dotted name: no form of its own.
-    for (const mail of ["camille@exemple.fr", "bonjour@exemple.fr", "cam75@exemple.fr", "camille.aubrac75@exemple.fr"])
+    // A first name, a word, a short handle, a dotted name or digits only (an amount, an order number): no form of its own.
+    for (const mail of ["camille@exemple.fr", "bonjour@exemple.fr", "cam75@exemple.fr", "camille.aubrac75@exemple.fr", "123456@exemple.fr"])
       expect(folded(text("email", mail)).filter((f) => !/ (?:at|arobase) /.test(f)), mail).toEqual([]);
   });
 });

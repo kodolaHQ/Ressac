@@ -106,8 +106,15 @@ function identityNumber(v: string): string | undefined {
 const NAME_HEADER =
   /(?:^|[\n:,;]|\d{1,2}[:h]\d{2}(?:[ \t]?[AaPp]\.?[Mm]\.?)?|(?<!\d)(?:19|20)\d{2},?)[ \t]{0,8}(?:"([\p{L}\p{M}'’., \t-]{1,80})"|'((?:[\p{L}\p{M}’., \t-]|'(?=\p{L})){1,80})'|«[ \t\u00a0]?([\p{L}\p{M}'’.,-]{1,40}(?:[ \t]{1,4}[\p{L}\p{M}'’.,-]{1,40}){0,4})[ \t\u00a0]?»|(\p{L}[\p{L}\p{M}'’.-]{0,40}(?:[ \t]{1,4}\p{L}[\p{L}\p{M}'’.-]{0,40}){0,4}))(?:[ \t]{1,4}\([^()<>\n]{0,40}\))?[ \t]{0,4}<([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]{1,253})/dgu;
 // A header field naming people with no address (« De : Lucie Ferrand », « À : Lucie Ferrand, Paul Mercier »): each
-// item of two to four capitalised words is a name, unless it looks like an organisation.
-const HEADER_FIELD = /^[ \t]{0,8}(?:de|from|à|a|to|cc|cci|bcc|expéditeur|destinataire)[ \t]{0,4}:[ \t]{0,4}([^\n<>@:]{1,200})$/dgimu;
+// item of two to four capitalised words is a name, unless it looks like an organisation. Only in a mail header block (a
+// subject line within 3 lines): a train ticket's « De : Paris Montparnasse » or a FAQ's « A: Yes Please » is no header.
+const HEADER_FIELD = /^[ \t]{0,8}(?:de|from|à|to|cc|cci|bcc|expéditeur|destinataire)[ \t]{0,4}:[ \t]{0,4}([^\n<>@:]{1,200})$/dgimu;
+// Not « Date : », which a ticket has too.
+const HEADER_MARK = /^[ \t]{0,8}(?:objet|subject|envoyé|sent)[ \t]{0,4}:/iu;
+const inHeaderBlock = (t: string, at: number) => {
+  const i = t.slice(0, at).split("\n").length - 1;
+  return t.split("\n").slice(Math.max(0, i - 3), i + 4).some((l) => HEADER_MARK.test(l));
+};
 const HEADER_ITEM = /^\p{Lu}[\p{L}\p{M}'’.-]{0,40}(?:[ \t]{1,4}\p{Lu}[\p{L}\p{M}'’.-]{0,40}){1,3}$/u;
 // Words that make a display name an organisation's, accents and case aside. Short on purpose: a person named « Poste »
 // would be shown. shortcut: French and a few English words, add others when the sources show more languages.
@@ -298,6 +305,7 @@ function scan(t: string, zone: Zone): Hit[] {
   }
   for (const m of t.matchAll(HEADER_FIELD)) {
     const at = m.indices![1]![0];
+    if (!inHeaderBlock(t, at)) continue;
     for (const item of m[1]!.matchAll(/[^,;]+/g)) {
       const raw = item[0].trim();
       const start = at + item.index + item[0].indexOf(raw);

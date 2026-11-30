@@ -346,6 +346,16 @@ describe("writings found since the mask-shapes pass, each beside a look-alike le
     for (const w of ["Morel.", "j. Roux", "J. Rousseau", "luc.morel.example", "Bonjour Luc, Marie viendra"]) expect(maskText(w, SRC(t)), w).toBe(w);
   });
 
+  it("keeps a bridge whose neighbours leave a word uncovered: no middle first name in clear (P-07)", () => {
+    const t = new LabelTable({ passport: store() });
+    maskText("De : Luc Morel <l@x.fr>\nDe : Anne Xavier <a@y.fr>\nDe : Marie Anne Morel <m@z.fr>", SRC(t));
+    const out = maskText("Luc Morel, Marie Anne Xavier", SRC(t));
+    expect(out).not.toMatch(/Marie|Anne|Morel|Xavier/);
+    // Look-alike: the bridge between two touching names is still dropped, so the wrapped one stays found whole.
+    expect(maskText("Bonjour Luc Morel, Marie Anne\nMorel viendra", SRC(t))).not.toMatch(/Marie|Anne|Morel/);
+    expect(maskText("Bonjour Luc, Marie viendra", SRC(t))).toBe("Bonjour Luc, Marie viendra");
+  });
+
   it("finds an e-mail written in disguise and its local part alone (P-08b, P-08c)", () => {
     const s = store(entry("email", { text: "caubrac75@exemple.fr" }));
     for (const t of ["caubrac75 [at] exemple [dot] fr", "caubrac75 (at) exemple.fr", "caubrac75 at exemple.fr", "caubrac75 arobase exemple.fr"])

@@ -232,7 +232,7 @@ function formHits<T>(s: string, idx: FormsIndex<T>, projs: Projection[], folded:
       if (!o.name || !inHost(s, start, end)) out.push({ start, end, value: o.value });
     });
   }
-  return oneLine(s, noBridge(out));
+  return oneLine(s, noBridge(s, out));
 }
 
 /**
@@ -256,9 +256,10 @@ function* overlapping(re: RegExp, t: string): Generator<RegExpExecArray> {
 /**
  * Name hits without a bridge: one that starts inside a hit and ends inside a later one that does not touch the first. In
  * « Luc Morel, Marie⏎Morel » the reversed « Morel, Marie » joins Luc's surname to Marie's first name, and would hide the
- * wrapped « Marie⏎Morel » (oneLine). Two hits overlapping alone stay: masked as one, nothing is left in clear.
+ * wrapped « Marie⏎Morel » (oneLine). Two hits overlapping alone stay: masked as one, nothing is left in clear. A bridge
+ * whose neighbours leave a word between them uncovered stays too (« Luc Morel, Marie Anne Xavier » keeps « Marie »).
  */
-function noBridge<H extends { start: number; end: number }>(hits: H[]): H[] {
+function noBridge<H extends { start: number; end: number }>(s: string, hits: H[]): H[] {
   if (hits.length < 3) return hits;
   const sorted = [...hits].sort((a, b) => a.start - b.start);
   const span = sorted.reduce((m, h) => Math.max(m, h.end - h.start), 0);
@@ -272,7 +273,7 @@ function noBridge<H extends { start: number; end: number }>(hits: H[]): H[] {
     }
     for (let j = i + 1; j < sorted.length && sorted[j]!.start < h.end; j++) {
       const r = sorted[j]!;
-      if (h.start < r.start && h.end < r.end && leftEnd <= r.start) bridges.add(h);
+      if (h.start < r.start && h.end < r.end && leftEnd <= r.start && !/[\p{L}\p{N}]/u.test(s.slice(leftEnd, r.start))) bridges.add(h);
     }
   });
   return bridges.size ? hits.filter((h) => !bridges.has(h)) : hits;
@@ -424,7 +425,7 @@ function variants(s: string, { byDigits, byText, short, names }: Lookup, projs: 
     for (const [res, label] of names)
       for (const re of res)
         for (const m of overlapping(re, p.text)) if (capitalInitials(m) && !inHost(p.text, m.index, m.index + m[0].length)) found.push({ ...spanOf(p, m.index, m.index + m[0].length), label });
-    out.push(...oneLine(s, noBridge(found)));
+    out.push(...oneLine(s, noBridge(s, found)));
   }
   return out;
 }

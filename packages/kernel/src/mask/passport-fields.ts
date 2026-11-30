@@ -166,7 +166,7 @@ function emailForms(text: string): string[] {
   const [local, domain] = [foldWords(text.trim().slice(0, at)), foldWords(text.trim().slice(at + 1))];
   const dotted = domain.replace(/ /g, " dot ");
   const out = ["at", "arobase"].flatMap((w) => [`${local} ${w} ${domain}`, `${local} ${w} ${dotted}`]);
-  if (!local.includes(" ") && local.length >= 6 && /\d/.test(local)) out.push(local);
+  if (!local.includes(" ") && local.length >= 6 && /\d/.test(local) && /\p{L}/u.test(local)) out.push(local);
   return dedupe(out);
 }
 
