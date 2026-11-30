@@ -60,6 +60,11 @@ export function runsToPieces(runs: { start: number; end: number }[], j: Joined):
   });
 }
 
+/** runsToPieces without what is never drawn: text a person cannot see and a <br> stay masked, never hatched. */
+export function drawnSlices(runs: { start: number; end: number }[], j: Joined, pieces: TextPiece[]): { piece: number; from: number; to: number }[][] {
+  return runsToPieces(runs, j).map((run) => run.filter((s) => !pieces[s.piece]?.hidden && !pieces[s.piece]?.br));
+}
+
 // <visibility-rule> The agent read's rule for text a person cannot see, the same lines in core/hide/text-map.ts and
 // chrome/agent/page-actor.ts (a module shared by two actor entries would become a chunk the jar does not ship);
 // test/hide/visibility-rule.test.ts keeps the two copies equal.

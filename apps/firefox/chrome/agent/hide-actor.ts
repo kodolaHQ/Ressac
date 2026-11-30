@@ -173,13 +173,6 @@ function contentBox(el: Element): Rect {
   return { x, y, width: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), height: el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
 }
 
-/**
- * What a click at (x, y) of `doc`'s viewport means: the first element under the point, through pointer-less layers,
- * whose own text node is rendered under the point and visible by piecesOf's rule; it is the smallest element holding
- * that text. Its frozen text is its subtree's visible text. A frame first under the point answers for itself (the
- * point mapped into its viewport through its quad, transforms included) if seen; an empty spot of a wrapper, text nobody sees there, or a painted
- * box over the text, picks nothing. Elements inside shadow roots are asked before their host.
- */
 /** A frame element's content box as drawn in its document's viewport, transforms included, or null (not laid out). */
 function quadOf(el: Element): FrameQuad | null {
   const q = (el as any).getBoxQuads?.({ box: "content" })?.[0];
@@ -198,6 +191,13 @@ function elementsAt(scope: Document | ShadowRoot, x: number, y: number): Element
   });
 }
 
+/**
+ * What a click at (x, y) of `doc`'s viewport means: the first element under the point, through pointer-less layers,
+ * whose own text node is rendered under the point and visible by piecesOf's rule; it is the smallest element holding
+ * that text. Its frozen text is its subtree's visible text. A frame first under the point answers for itself (the
+ * point mapped into its viewport through its quad, transforms included) if seen; an empty spot of a wrapper, text nobody sees there, or a painted
+ * box over the text, picks nothing. Elements inside shadow roots are asked before their host.
+ */
 function hitAt(doc: Document, x: number, y: number): Hit {
   const range = doc.createRange();
   const under = (t: Text) => {
@@ -246,18 +246,6 @@ export class RessacHideParent extends JSWindowActorParent {
   static async hoverAt(browser: any, x: number, y: number): Promise<{ rect: Rect } | null> {
     const r = await actorOf(browser.browsingContext?.currentWindowGlobal)?.at("hoverAt", x, y);
     return r ? { rect: r.rect } : null;
-  }
-
-  /** Where frame `bc`'s viewport sits in its top window, CSS px, each embedder's document reporting its frame's box. */
-  static async offsetOf(bc: any): Promise<{ x: number; y: number } | null> {
-    const o = { x: 0, y: 0 };
-    for (let c = bc; c?.parent; c = c.parent) {
-      const box = bounded(await actorOf(c.parent.currentWindowGlobal)?.sendQuery("frameBox", { browsingContextId: c.id }).catch(() => null));
-      if (!box) return null;
-      o.x += box.x;
-      o.y += box.y;
-    }
-    return o;
   }
 
   /** The quads that map frame `bc`'s viewport into its top window, innermost first (text-map.ts fromFrame, rectFromFrame). */
@@ -311,14 +299,19 @@ export class RessacHideParent extends JSWindowActorParent {
 
   /**
    * Scrolls by (dx, dy) CSS px, at once, what is under (px, py) of this viewport: what a wheel over the armed viewfinder
-   * does to the page. A frame under the point is asked in turn, the point mapped into it.
+   * does to the page. A frame under the point is asked in turn, the point mapped into it; a frame that cannot move (an
+   * embed, or at its end) hands the scroll back to this document, from the frame element up. True when something moved.
    * shortcut: the delta is not mapped through a transformed frame (a rotated frame scrolls along its own axes); upgrade if a site needs it.
    */
-  async scrollBy(dx: number, dy: number, px?: number, py?: number): Promise<void> {
+  async scrollBy(dx: number, dy: number, px?: number, py?: number): Promise<boolean> {
     const r: any = await this.sendQuery("scrollBy", { x: dx, y: dy, px, py }).catch(() => null);
-    if (!r?.frame || !finite(r.frame.x, r.frame.y)) return;
-    const child = this.browsingContext.children.find((c: any) => c.id === r.frame.browsingContextId);
-    await actorOf(child?.currentWindowGlobal)?.scrollBy(dx, dy, r.frame.x, r.frame.y);
+    if (!r?.frame) return r?.moved === true;
+    if (finite(r.frame.x, r.frame.y)) {
+      const child = this.browsingContext.children.find((c: any) => c.id === r.frame.browsingContextId);
+      if (await actorOf(child?.currentWindowGlobal)?.scrollBy(dx, dy, r.frame.x, r.frame.y)) return true;
+    }
+    const again: any = await this.sendQuery("scrollBy", { x: dx, y: dy, px, py, noFrame: true }).catch(() => null);
+    return again?.moved === true;
   }
 
   /** This document's visible text pieces; `rects` slices index into the last answer. */
@@ -335,7 +328,7 @@ export class RessacHideParent extends JSWindowActorParent {
     } catch {}
   }
 
-  /** Each run's rects, in this document's viewport (add offsetOf for a frame); null when a slice's node is gone or the answer is malformed (walk `pieces` again). */
+  /** Each run's rects, in this document's viewport (a frame's: map them through quadsOf); null when a slice's node is gone or the answer is malformed (walk `pieces` again). */
   async rects(slices: { piece: number; from: number; to: number }[][]): Promise<(Rect & { field?: true })[][] | null> {
     const r: any = await this.sendQuery("rects", { slices }).catch(() => null);
     if (!Array.isArray(r?.rects) || r.gone !== false) return null;
@@ -443,15 +436,19 @@ export class RessacHideChild extends JSWindowActorChild {
           if (!inner || inner === el || inner.getRootNode() !== r) break;
           el = inner;
         }
-        if (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+        // noFrame: the frame under the point could not move, so its element is where this document's scroll starts.
+        if (m.data?.noFrame !== true && el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
           const bc = (el as any).browsingContext, q = quadOf(el), p = q && toFrame(q, px, py);
           if (bc && p) return { frame: { browsingContextId: bc.id, x: p.x, y: p.y } };
         }
         // shortcut: a body that scrolls itself (html overflow hidden, body overflow auto) gets the viewport's scroll, a no-op; upgrade if a site needs it.
         const target = scrollTarget(el, x, y, (e) => ({ x: styleOf(e).overflowX, y: styleOf(e).overflowY }), parentOf, (e) => e === this.document.documentElement || e === this.document.body);
-        // A plain scroll (the page sees a scroll, never a wheel event), bounded like a rect.
-        (target ?? this.contentWindow)?.scrollBy({ left: Math.max(-RECT_MAX, Math.min(RECT_MAX, x)), top: Math.max(-RECT_MAX, Math.min(RECT_MAX, y)), behavior: "instant" });
-        return null;
+        const win = this.contentWindow;
+        const pos = () => (target ? [target.scrollLeft, target.scrollTop] : [win?.scrollX, win?.scrollY]).join();
+        const before = pos();
+        // A plain scroll (the page sees a scroll, never a wheel event), bounded like a rect; "instant" moves it before pos() reads.
+        (target ?? win)?.scrollBy({ left: Math.max(-RECT_MAX, Math.min(RECT_MAX, x)), top: Math.max(-RECT_MAX, Math.min(RECT_MAX, y)), behavior: "instant" });
+        return { moved: pos() !== before };
       }
     }
     return null;

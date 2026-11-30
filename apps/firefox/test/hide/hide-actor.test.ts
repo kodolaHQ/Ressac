@@ -164,4 +164,27 @@ describe("the wheel", () => {
     expect(list.scrollBy).not.toHaveBeenCalled();
     expect(doc.defaultView.scrollBy).toHaveBeenCalledTimes(2);
   });
+
+  test("a frame that cannot move hands the scroll back to the box around it", async () => {
+    const doc = makeDoc("https://a.test");
+    const f = frame(doc, makeDoc("https://b.test"));
+    const box = el(doc, "DIV", { overflowY: "auto" }, [f], { scrollTop: 0, scrollLeft: 0, scrollHeight: 500, scrollWidth: 100, clientHeight: 100 });
+    box.scrollBy = vi.fn(({ top }: any) => (box.scrollTop += top));
+    doc.body = el(doc, "BODY", {}, [box]);
+    doc.body.parentElement = doc.documentElement;
+    doc.at = [f, box, doc.body];
+    const c = child(doc);
+    const sub = { scrollBy: vi.fn(async () => false) };
+    const parent = Object.assign(new RessacHideParent(), {
+      sendQuery: async (_: string, data: any) => c.receiveMessage({ name: "scrollBy", data }),
+      browsingContext: { children: [{ id: 7, currentWindowGlobal: { getActor: () => sub } }] },
+    }) as any;
+    expect(await parent.scrollBy(0, 40, 140, 90)).toBe(true);
+    expect(sub.scrollBy).toHaveBeenCalledWith(0, 40, 20, 20);
+    expect(box.scrollBy).toHaveBeenCalledWith({ left: 0, top: 40, behavior: "instant" });
+
+    sub.scrollBy.mockResolvedValueOnce(true);
+    expect(await parent.scrollBy(0, 40, 140, 90)).toBe(true);
+    expect(box.scrollBy).toHaveBeenCalledTimes(1);
+  });
 });

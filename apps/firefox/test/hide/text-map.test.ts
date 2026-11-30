@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { colourAlpha, fromFrame, joinPieces, rectFromFrame, runsToPieces, scrollTarget, toFrame, type FrameQuad } from "../../core/hide/text-map";
+import { colourAlpha, drawnSlices, fromFrame, joinPieces, rectFromFrame, runsToPieces, scrollTarget, toFrame, type FrameQuad } from "../../core/hide/text-map";
 
 describe("joinPieces", () => {
+  it("drawnSlices drops a hidden piece and a <br> inside a run: masked, never hatched", () => {
+    const pieces = [
+      { text: "Jean", block: true },
+      { text: "x", block: false, hidden: true as const },
+      { text: "Dupont", block: false },
+      { text: "\n", block: false, br: true as const },
+      { text: "Paris", block: false },
+    ];
+    const j = joinPieces(pieces);
+    expect(j.text).toBe("JeanxDupont\nParis");
+    expect(drawnSlices([{ start: 0, end: 17 }], j, pieces)).toEqual([[{ piece: 0, from: 0, to: 4 }, { piece: 2, from: 0, to: 6 }, { piece: 4, from: 0, to: 5 }]]);
+  });
+
+
   it("keeps a field's value apart from the text around it: a run never crosses a field's edge", () => {
     // piecesOf gives a field `block: true` and marks the next piece as a block too.
     const j = joinPieces([

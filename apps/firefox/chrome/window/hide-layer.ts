@@ -3,7 +3,7 @@ import { auraVariables, DEFAULT_AURA, type AuraId } from "../../shared/aura";
 import { format } from "../../shared/i18n";
 import { siteOf, tabProfile, type TabId, type WindowId } from "../../shared/model";
 import { tabInfos } from "../../core/agent/bridge";
-import { fromFrame, joinPieces, rectFromFrame, runsToPieces } from "../../core/hide/text-map";
+import { drawnSlices, fromFrame, joinPieces, rectFromFrame } from "../../core/hide/text-map";
 import { commonRuns, createMarks, MARKS_EVERY_MS, runsMemo, whileLive } from "../../core/hide/marks";
 import { cleanOrigin, FIELD_LABEL, originMatches, PASSPORT_FIELDS, PASSPORT_LIMITS, splitName, type MaskedRun, type PassportField } from "../shims/kernel";
 import type { RessacHideParent } from "../agent/hide-actor";
@@ -679,9 +679,7 @@ export function mountMarks(win: Window, store: RessacStore, o: { agentReached(ta
     const runs = !text.trim() || tooLong ? [] : await whileLive(live, () => memo.get(key, text, () => runsForAll((m, q) => store.agent.request(m, q), store.state.windows.map((w) => w.id), { tab: t, url: String(b.currentURI?.spec ?? ""), agentReached: o.agentReached(t), text })), release);
     if (!runs) return null;
     // Same actor as `pieces`: its slices index into that answer's text nodes.
-    // Text a person cannot see (and a <br>) is part of what the kernel masks, never drawn.
-    const drawn = (s: { piece: number }) => !pieces[s.piece]?.hidden && !pieces[s.piece]?.br;
-    const made = { actor, key, at: Date.now(), slices: runs.length ? runsToPieces(runs, joined).map((run) => run.filter(drawn)) : [] };
+    const made = { actor, key, at: Date.now(), slices: runs.length ? drawnSlices(runs, joined, pieces) : [] };
     if (e === epoch) plan = made;
     return made;
   }
