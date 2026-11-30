@@ -159,6 +159,8 @@
         {:else}
           <span class="badge">{t("home-widget-updating")}</span>
         {/if}
+      {:else if widget.state.status === "error" && widget.invalidWorkflow}
+        <!-- Said in full under the header (needs the user), not as a « pas à jour » pill. -->
       {:else if widget.state.status === "error"}
         <!-- Short, never squeezing the title: the full message in the tooltip. -->
         <span
@@ -247,6 +249,9 @@
         </span>
       </div>
     {/if}
+    {#if widget.state.status === "error" && widget.invalidWorkflow}
+      <p class="banner invalid appear" data-testid="workflow-invalid" title={widget.state.error} out:fade={{ duration: 150 }}>{widget.state.error}</p>
+    {/if}
     {#if warning}<p class="warning">{warning}</p>{/if}
     <div class="body" bind:this={body}>
       {#if connections?.empty}
@@ -320,6 +325,8 @@
   .list button:hover { background: var(--bg-hover); }
   .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; background: var(--bg-hover); }
   .banner.queued { color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  /* An invalid workflow.json: wraps over three lines at most, the full text in the tooltip. */
+  .banner.invalid { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 0; overflow-wrap: anywhere; background: color-mix(in srgb, var(--in-progress) 14%, transparent); color: var(--home-text); }
   .banner .choices { display: inline-flex; gap: 8px; flex: none; }
   .banner button { padding: 3px 10px; border-radius: 8px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font-size: 12px; cursor: pointer; }
   .banner button:first-of-type { background: var(--home-accent); border-color: var(--home-accent); color: var(--accent-ink); }

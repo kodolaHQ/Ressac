@@ -69,6 +69,14 @@ describe("toShownWidgets", () => {
     expect(shown({ status: "error", error: say("fr", "kernel-writer-none") })).not.toHaveProperty("writerDown");
   });
 
+  it("invalidWorkflow: only the kernel's own « Workflow invalide : » error", () => {
+    const shown = (st: Partial<typeof DEFAULT_WIDGET_STATE>) => toShownWidgets({ state: state([widget({ state: { ...DEFAULT_WIDGET_STATE, ...st } })]), placements: [], mtimes: {} }).widgets[0]!;
+    const error = `${say("fr", "workflows-invalid-prefix")} tri : bloc inconnu`;
+    expect(shown({ status: "error", error, kernelError: true })).toMatchObject({ invalidWorkflow: true });
+    expect(shown({ status: "error", error })).not.toHaveProperty("invalidWorkflow");
+    expect(shown({ status: "error", error: "boum", kernelError: true })).not.toHaveProperty("invalidWorkflow");
+  });
+
   it("without a display, src is null and the date is not read", () => {
     const parsed = toShownWidgets({ state: state([widget({ hasDisplay: false })]), placements: [], mtimes: {} });
     expect(parsed.widgets[0]).toMatchObject({ src: null });

@@ -97,6 +97,7 @@ export function toShownWidgets(o: {
         ...(hidden.has(w.id) ? { hidden: true as const } : {}),
         canHide: feeding.has(w.id),
         ...(localWriterFailure(w.state.status === "error" ? w.state.error : w.state.warning) ? { writerDown: true as const } : {}),
+        ...(w.state.status === "error" && invalidWorkflowError(w.state) ? { invalidWorkflow: true as const } : {}),
         sizes: w.declaration.sizes,
         // The tile is drawn by Ressac: a display.html the agent put in its folder is never served.
         src: w.hasDisplay && !builtin ? displayUrl(w.id, o.mtimes[w.id] ?? 0) : null,

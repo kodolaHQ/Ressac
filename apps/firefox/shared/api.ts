@@ -1018,6 +1018,8 @@ export type ShownWidget =
       canHide: boolean;
       /** Its last update failed only because « Votre modèle » (local) did not answer. */
       writerDown?: true;
+      /** Its workflow.json is invalid (kernel's text): no update until the user fixes it, so the card says why. */
+      invalidWorkflow?: true;
       sizes: DeclarationWidget["sizes"];
       /** `ressac-widget://<id>/display.html?v=<mtime>`, or null until the agent has written the display. */
       src: string | null;
