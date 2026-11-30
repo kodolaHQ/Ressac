@@ -197,7 +197,8 @@ function addonsCore(o: {
   };
 
   // Firefox opens the panel leftward from the anchor's right edge (bottomright topright): ours starts at the button.
-  const onShown = (e: Event) => {
+  // Placed while showing: moving an open panel blanks its remote popup on macOS (an empty black panel).
+  const onShowing = (e: Event) => {
     const panel = e.target as any;
     if (panel.anchorNode === o.anchors.action) panel.moveToAnchor(o.anchors.action, "bottomleft topleft");
   };
@@ -215,7 +216,7 @@ function addonsCore(o: {
   Services.prefs.addObserver(PINNED_PREF, prefObserver);
   o.gBrowser.tabContainer.addEventListener("TabSelect", notify);
   const offs = o.watch.map((watch) => watch(notify));
-  w.addEventListener("popupshown", onShown, true);
+  w.addEventListener("popupshowing", onShowing, true);
   w.addEventListener(
     "unload",
     () => {
