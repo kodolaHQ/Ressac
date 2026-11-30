@@ -7,6 +7,8 @@ import {
   nirValid,
   PRIVATE_KEY,
   randomTokens,
+  SHORT_ID,
+  shortIdentifier,
 } from "../outflow/detect.js";
 import { ascii, fold } from "../outflow/spelled.js";
 import { gaps, originalSpan, projections, type Projection } from "./projections.js";
@@ -27,6 +29,8 @@ const CODE_CONTEXT =
   /(?<!\p{L})(?:code(?! (?:postal|promo))|(?:bestatigungs|sicherheits|verifizierungs|zugangs|einmal|anmelde|freischalt|pruf)code|passcode|verification|verificacion|verify|otp|pin|secret|(?<![_-])token(?![_=])|(?<!%)2fa|authenti(?:fication|cation)|mot de passe|a usage unique|codigo(?! postal)|clave|contrasena|kennwort|passwort|einmalpasswort)(?!\p{L})/u;
 // 4 to 8 digits, maybe grouped (381 624), whole: not glued to a letter or digit, not a price (2 340,12 €).
 const URL_HOST = /\bhttps?:\/\/[^\s/?#<>"'`]+/gi;
+// What follows the host: path, query and fragment, where a short identifier (a lab file number) is masked in the sources.
+const URL_REST = /\bhttps?:\/\/[^\s/?#<>"'`]+([^\s<>"'`]*)/dgi;
 // A code of capitals and digits (X7K9P2, QX4-7BR, X7K-9P2-QR4): 5 to 16 of them with at least one of each, maybe two
 // inner `-`. No start after a `%` (« %2F127 » is URL encoding), nor after a letter, digit or `-`, so each run is tried
 // once. shortcut: lower-case codes are left out, add them if a sender uses them.
@@ -35,10 +39,19 @@ const CODE_MIXED = /(?<![\p{L}\p{N}%-])(?=[A-Z0-9-]{0,18}?\d)(?=[A-Z0-9-]{0,18}?
 const TECH_NAME = /^[A-Z]{1,4}\d+$|^\d+[A-Z]{1,3}$/;
 const mixedCode = (v: string) => v.length >= 5 && v.length <= 16 && !TECH_NAME.test(v);
 // Not after `digit/`: a date's year (14/03/2027) is no code. Not after `%`: a run glued to an escape (« %3A62179 ») is
-// URL encoding; the percent projection reads the code an escape hides (« %20482913 » → « 482913 »).
-const CODE_DIGITS = /(?<![\p{L}\p{N}%]|\d[ ./-])\d(?:[ .-]?\d){3,7}(?![\p{L}\p{N}]|[ .-]\d|[.,]\d|\s*€)/gu;
-// Separators: one space or tab, or `.` `-` `+` (a GET form's space) `/` `_`, maybe spaced. A date (14/03/1990) has too few digits.
-const TEL_FR = /(?<![\p{N}+])(?:0[1-9]|\(0[1-9]\))(?:(?:[ \t]?[.+/_-][ \t]?|[ \t])?\d{2}){4}(?!\p{N})/gu;
+// URL encoding; the percent projection reads the code an escape hides (« %20482913 » → « 482913 »). Separators: a space,
+// tab, `.`, `-`, `/` or `_` (482/913); a date written with `/` (12/03, 12/03/2026) is no code (`SLASH_DATE`): the
+// separator a code rarely takes but dates always do. Dates with `.` or `-` stay codes near a code word, as before.
+const CODE_DIGITS = /(?<![\p{L}\p{N}%]|\d[ \t./_-])\d(?:[ \t./_-]?\d){3,7}(?![\p{L}\p{N}]|[ \t./_-]\d|[.,]\d|\s*€)/gu;
+const [DAY, MONTH] = ["(?:0?[1-9]|[12]\\d|3[01])", "(?:0?[1-9]|1[0-2])"];
+const SLASH_DATE = new RegExp(`^${DAY}/${MONTH}(?:/(?:\\d{2}|\\d{4}))?$|^\\d{4}/${MONTH}/${DAY}$`);
+// Separators: one or two spaces or tabs, or `.` `,` `-` `+` (a GET form's space) `/` `_`, maybe spaced. A date (14/03/1990)
+// has too few digits. A comma or a double space needs a phone word before it (`irregularTel`): « 05,10,15,20,25 » is a list.
+const TEL_FR = /(?<![\p{N}+])(?:0[1-9]|\(0[1-9]\))(?:(?:[ \t]{0,2}[.,+/_-][ \t]{0,2}|[ \t]{1,2})?\d{2}){4}(?!\p{N})/gu;
+// Grouped 3-3-4 (061 234 5678), one separator throughout.
+const TEL_FR_334 = /(?<![\p{N}+.-])0[1-9]\d([ .-])\d{3}\1\d{4}(?![\p{N}]|[.-]\d)/gu;
+const PHONE_CONTEXT = /(?<!\p{L})(?:tel|telephone|phone|portable|mobile|gsm|fixe|fax|appel\p{L}*|joindre|whatsapp|sms)(?!\p{L})/u;
+const irregularTel = (v: string) => /,|[ \t]{2}/.test(v);
 // A US number written the US way, area code in brackets or the three groups joined by « - » or « . » (a run of 10
 // digits is an order number as often); area code and exchange never start with 0 or 1.
 const TEL_US = /(?<![\p{N}+.-])(?:\([2-9]\d{2}\)[ \t]?|[2-9]\d{2}[.-])[2-9]\d{2}[.-]\d{4}(?!\p{N}|[.-]\d)/gu;
@@ -46,7 +59,8 @@ const TEL_US = /(?<![\p{N}+.-])(?:\([2-9]\d{2}\)[ \t]?|[2-9]\d{2}[.-])[2-9]\d{2}
 // 07700 900123). Not in one run: 11 digits from 0 are an order or account number as often. A French number has 10.
 const TEL_UK = /(?<![\p{N}+])0[1237](?:\d[ \t]\d{4}[ \t]\d{4}|\d{2}[ \t]\d{3}[ \t]\d{4}|\d{3}[ \t]\d{6})(?!\p{N})/gu;
 // No country code starts with 0: « 00042178306 » (an account number) is no phone. « 00 33 6… » is spaced after 00.
-const TEL_INTL = /(?<![\p{N}+])(?:\+|00[ .-]?)[1-9](?:(?:[ \t]?[.+/_-][ \t]?|[ \t])?(?:\(0\)[ .-]?)?\d){7,14}(?!\p{N})/gu;
+// A group in brackets (« (0)6 », « (6) 12 ») counts as its digits; `canonical` drops a « (0) ».
+const TEL_INTL = /(?<![\p{N}+])(?:\+|00[ .-]?)[1-9](?:(?:[ \t]?[.+/_-][ \t]?|[ \t])?(?:(?:\(0\)[ .-]?)?\d|\([1-9]\d{0,2}\)(?=[ .-]?\d))){7,14}(?!\p{N})/gu;
 // A French account number (11 digits) after an account word on its line: typed `id`, in the sources only.
 // shortcut: French length only, add other countries' lengths if their banks show in the sources.
 const ACCOUNT = /(?<![\p{L}\p{N}+])\d{11}(?![\p{L}\p{N}])/gu;
@@ -57,26 +71,44 @@ const PASSWORD = /(?<!\p{L})(?:mot de passe|password|mdp)\s{0,8}:\s{0,8}(\S{1,12
 // The number may be spaced in groups of digits (« 1903 1234 5678 »): `identityNumber` checks its length.
 const IDENTITY =
   /(?<![\p{L}\p{N}])(?:passeport|passport|cni|carte(?:[ \t]+\p{L}{1,20}){0,3}?[ \t]+d['’ ]?identit[eé]|pi[eè]ce d['’ ]?identit[eé]|id card|identity card|document number|permis)(?!\p{L})[^\n\d]{0,30}?(?<![A-Za-z0-9])((?=[A-Za-z0-9]*\d|[A-Za-z]{1,3}[ \t]\d)[A-Za-z0-9]{2,20}(?:[ \t][A-Za-z0-9]{2,6}){0,4})(?![A-Za-z0-9])/dgiu;
+// Two-letter words that come before a number (« jusqu'au 12 03 2027 », « passport no 123456 »): never an id's letters.
+const SHORT_WORDS = new Set("au le la de du en et un on at in of to no nr il ce sa ma".split(" "));
+// Spaced digits that read as a date (12 03 2027, 03 2027, 2027 03 12) or, alone, a grouped quantity (100 000): no identity number.
+const SPACED_DATE = /^(?:\d{1,2} \d{1,2} (?:\d{2}|\d{4})|\d{1,2} (?:19|20)\d{2}|\d{4} \d{1,2} \d{1,2})$/;
+const SPACED_QUANTITY = /^\d{1,3}(?: \d{3})+$/;
 /**
  * The identity number at the head of a match, or undefined: its chunks while each holds a digit or is in capitals
- * (« AB 123 456 », not « for 10 years »), without trailing letter chunks; 6 to 20 characters, and when spaced, 9 or a
- * letter (a spaced date « 12 03 2027 » is no identity number).
+ * (« AB 123 456 », not « for 10 years »), without trailing letter chunks; a lower-case head of one or two letters
+ * (« ab 123 456 ») counts when six digits or more follow. 6 to 20 characters; spaced digits alone need 9 when they
+ * read as a date or a quantity (« 12 03 2027 », « 100 000 »), 6 otherwise (« 12 34 56 78 »).
  */
 function identityNumber(v: string): string | undefined {
   const chunks = v.split(/[ \t]/);
-  let k = 0;
+  const lowerHead = chunks.length > 1 && /^[a-z]{1,2}$/.test(chunks[0]!) && !SHORT_WORDS.has(chunks[0]!) && /\d/.test(chunks[1]!);
+  let k = lowerHead ? 1 : 0;
   while (k < chunks.length && (/\d/.test(chunks[k]!) || chunks[k] === chunks[k]!.toUpperCase())) k++;
   while (k > 0 && !/\d/.test(chunks[k - 1]!)) k--;
   const s = chunks.slice(0, k).join("");
-  if (!/\d/.test(s) || s.length > 20 || s.length < (k > 1 && !/[A-Za-z]/.test(s) ? 9 : 6)) return undefined;
+  if (lowerHead && (s.replace(/\D/g, "").length < 6 || SPACED_DATE.test(chunks.slice(1, k).join(" ")))) return undefined;
+  const spacedDigits = k > 1 && !/[A-Za-z]/.test(s);
+  const spaced = chunks.slice(0, k).join(" ");
+  if (spacedDigits && s.length < 9 && (SPACED_DATE.test(spaced) || SPACED_QUANTITY.test(spaced))) return undefined;
+  if (!/\d/.test(s) || s.length > 20 || s.length < 6) return undefined;
   // One separator character between chunks: the kept text is as long as the chunks joined by one space.
-  return v.slice(0, chunks.slice(0, k).join(" ").length);
+  return v.slice(0, spaced.length);
 }
 // The display name of a `Nom <adresse>` header: at a line start, after `:` `,` `;` or a time (a quote line's « at 10:12 AM »,
 // « à 10h12 »), up to 5 words, or a whole quoted string (Outlook's « "Ferrand, Lucie" »), maybe with a `(note)` after it.
-// Groups 1-3: the quoted name; 4: the bare one; 5: the domain. Bounded, and no lookbehind: a long run of spaces would make one quadratic.
+// Also after a year, for an English quote line with no time (« On Mon, Nov 24, 2026 Lucie Ferrand <…> wrote: »). A
+// single-quoted name may hold an apostrophe before a letter (« 'Lucie O'Brien' »).
+// Groups 1-3: the quoted name; 4: the bare one; 5: the local part; 6: the domain. Bounded, and no lookbehind beyond one
+// character: a long run of spaces would make one quadratic.
 const NAME_HEADER =
-  /(?:^|[\n:,;]|\d{1,2}[:h]\d{2}(?:[ \t]?[AaPp]\.?[Mm]\.?)?)[ \t]{0,8}(?:"([\p{L}\p{M}'’., \t-]{1,80})"|'([\p{L}\p{M}’., \t-]{1,80})'|«[ \t\u00a0]?([\p{L}\p{M}'’.,-]{1,40}(?:[ \t]{1,4}[\p{L}\p{M}'’.,-]{1,40}){0,4})[ \t\u00a0]?»|(\p{L}[\p{L}\p{M}'’.-]{0,40}(?:[ \t]{1,4}\p{L}[\p{L}\p{M}'’.-]{0,40}){0,4}))(?:[ \t]{1,4}\([^()<>\n]{0,40}\))?[ \t]{0,4}<[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{1,253})/dgu;
+  /(?:^|[\n:,;]|\d{1,2}[:h]\d{2}(?:[ \t]?[AaPp]\.?[Mm]\.?)?|(?<!\d)(?:19|20)\d{2},?)[ \t]{0,8}(?:"([\p{L}\p{M}'’., \t-]{1,80})"|'((?:[\p{L}\p{M}’., \t-]|'(?=\p{L})){1,80})'|«[ \t\u00a0]?([\p{L}\p{M}'’.,-]{1,40}(?:[ \t]{1,4}[\p{L}\p{M}'’.,-]{1,40}){0,4})[ \t\u00a0]?»|(\p{L}[\p{L}\p{M}'’.-]{0,40}(?:[ \t]{1,4}\p{L}[\p{L}\p{M}'’.-]{0,40}){0,4}))(?:[ \t]{1,4}\([^()<>\n]{0,40}\))?[ \t]{0,4}<([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]{1,253})/dgu;
+// A header field naming people with no address (« De : Lucie Ferrand », « À : Lucie Ferrand, Paul Mercier »): each
+// item of two to four capitalised words is a name, unless it looks like an organisation.
+const HEADER_FIELD = /^[ \t]{0,8}(?:de|from|à|a|to|cc|cci|bcc|expéditeur|destinataire)[ \t]{0,4}:[ \t]{0,4}([^\n<>@:]{1,200})$/dgimu;
+const HEADER_ITEM = /^\p{Lu}[\p{L}\p{M}'’.-]{0,40}(?:[ \t]{1,4}\p{Lu}[\p{L}\p{M}'’.-]{0,40}){1,3}$/u;
 // Words that make a display name an organisation's, accents and case aside. Short on purpose: a person named « Poste »
 // would be shown. shortcut: French and a few English words, add others when the sources show more languages.
 export const ORG_WORDS = new Set([
@@ -105,16 +137,23 @@ const plain = (w: string) => w.normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
  * last), as the whole name or its first word (« Free Mobile » <x@free.fr>; « Camille Exemple » <x@exemple.fr> stays); a one-word acronym of up to 5 characters (DGFiP); or an organisation
  * word at its head (« Banque Ardoise », « La Poste »), unless two capitalised words follow, a person's name
  * (« Service Lucie Ferrand »). A person writing from a company domain stays a name, and so does « Marie Banque ».
+ * The address's `local` part tells a person apart: another word of the name in it with more letters (« Marceau Sven »
+ * <sven.m@marceau.fr>, « Service Ferrand » <l.ferrand@…>), or the acronym in it (« LEROY » <leroy@…>).
  */
-function organisation(name: string, domain: string): boolean {
+function organisation(name: string, domain: string, local = ""): boolean {
   const labels = domain.toLowerCase().split(".").slice(0, -1).map(bare);
   const parts = name.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).map((w) => bare(w));
-  if (labels.includes(bare(name)) || (labels.includes(parts[0]!) && !parts.slice(1).some((w) => FIRST_NAMES.has(w)))) return true;
+  const box = bare(local);
+  // A name word, not a domain label, inside a local part that holds more than it: « sven.m », not a shop's « ardoise@ ».
+  const inBox = (w: string) => w.length >= 3 && !labels.includes(w) && box.includes(w) && box !== w;
+  const person = parts.slice(1).some((w) => FIRST_NAMES.has(w) || inBox(w));
+  if (labels.includes(bare(name)) || (labels.includes(parts[0]!) && !person)) return true;
   const words = name.split(/[ \t]+/);
-  if (words.length === 1 && name.length <= 5 && [...name].filter((c) => /\p{Lu}/u.test(c)).length >= Math.max(2, name.length - 1)) return true;
+  if (words.length === 1 && name.length <= 5 && [...name].filter((c) => /\p{Lu}/u.test(c)).length >= Math.max(2, name.length - 1)) return !box.includes(bare(name));
   const head = ARTICLES.has(plain(words[0]!).replace(/['’]$/, "")) && words.length > 1 ? 1 : 0;
   if (!ORG_WORDS.has(plain(words[head]!))) return false;
   const rest = words.slice(head + 1);
+  if (rest.length === 1 && inBox(bare(rest[0]!))) return false;
   return !(rest.length >= 2 && rest.every((w) => /^\p{Lu}/u.test(w) && !ORG_WORDS.has(plain(w))));
 }
 
@@ -224,7 +263,7 @@ function scan(t: string, zone: Zone): Hit[] {
   const addresses = [...t.matchAll(URL_HOST)].map((m) => [m.index, m.index + m[0].length] as const);
   for (const m of t.matchAll(CODE_DIGITS)) {
     const end = m.index + m[0].length;
-    if (addresses.some(([a, b]) => m.index >= a && m.index < b)) continue;
+    if (addresses.some(([a, b]) => m.index >= a && m.index < b) || SLASH_DATE.test(m[0])) continue;
     // A postcode before its city on the same line (69005 Lyon), unless a code word comes right before the number.
     const postcode =
       m[0].length === 5 && /^[ \t]+\p{Lu}/u.test(t.slice(end, end + 3)) && !CODE_CONTEXT.test(fold(t.slice(Math.max(0, m.index - 20), m.index)));
@@ -237,7 +276,16 @@ function scan(t: string, zone: Zone): Hit[] {
       out.push([m.index, end, "code", v]);
   }
   if (zone === "web") return out;
-  for (const re of [TEL_FR, TEL_INTL, TEL_US, TEL_UK]) for (const m of t.matchAll(re)) out.push([m.index, m.index + m[0].length, "tel", canonical("tel", m[0])]);
+  for (const re of [TEL_FR, TEL_FR_334, TEL_INTL, TEL_US, TEL_UK])
+    for (const m of t.matchAll(re))
+      if (!irregularTel(m[0]) || PHONE_CONTEXT.test(fold(t.slice(Math.max(0, m.index - CONTEXT_WINDOW), m.index))))
+        out.push([m.index, m.index + m[0].length, "tel", canonical("tel", m[0])]);
+  // A short identifier mixing letters and digits in an address's path or query (`/dossier/BX2291KQ7`), as the outflow
+  // judges one. shortcut: every source address, not only history and bookmark lines; a product id there is masked too.
+  for (const m of t.matchAll(URL_REST)) {
+    const at = m.indices![1]![0];
+    for (const id of m[1]!.matchAll(SHORT_ID)) if (shortIdentifier(id[0])) out.push([at + id.index, at + id.index + id[0].length, "id", id[0]]);
+  }
   for (const m of t.matchAll(ACCOUNT)) if (ACCOUNT_CONTEXT.test(fold(t.slice(Math.max(0, m.index - CONTEXT_WINDOW), m.index)))) out.push([m.index, m.index + 11, "id", m[0]]);
   for (const m of t.matchAll(EMAIL)) out.push([m.index, m.index + m[1]!.length, "email", canonical("email", m[0])]);
   for (const m of t.matchAll(PASSWORD)) out.push([...m.indices![1]!, "motdepasse", m[1]!]);
@@ -246,7 +294,15 @@ function scan(t: string, zone: Zone): Hit[] {
     // A quoted run may hold padding spaces and no letter at all (« " , " »): trimmed, and a name needs a letter.
     const raw = m[g]!.trim();
     const start = m.indices![g]![0] + m[g]!.indexOf(raw);
-    if (/\p{L}/u.test(raw) && !organisation(raw, m[5]!)) out.push([start, start + raw.length, "nom", canonical("nom", raw)]);
+    if (/\p{L}/u.test(raw) && !organisation(raw, m[6]!, m[5]!)) out.push([start, start + raw.length, "nom", canonical("nom", raw)]);
+  }
+  for (const m of t.matchAll(HEADER_FIELD)) {
+    const at = m.indices![1]![0];
+    for (const item of m[1]!.matchAll(/[^,;]+/g)) {
+      const raw = item[0].trim();
+      const start = at + item.index + item[0].indexOf(raw);
+      if (HEADER_ITEM.test(raw) && !organisation(raw, "")) out.push([start, start + raw.length, "nom", canonical("nom", raw)]);
+    }
   }
   return out;
 }

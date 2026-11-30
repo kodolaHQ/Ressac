@@ -284,3 +284,74 @@ describe("the passport in the web zone", () => {
     expect(maskText("Pour Camille Aubrac.", WEB(t, "https://boutique.example"))).toBe(`Pour ${label}.`);
   });
 });
+
+describe("writings found since the mask-shapes pass, each beside a look-alike left in clear", () => {
+  const N = `⟨nom-[a-z0-9]{8}⟩`;
+  const only = (out: string, ...labels: string[]) => expect(out).toMatch(new RegExp(`^${labels.join("")}$`));
+
+  it("finds a hyphenated first name by its first initial alone, never another surname (M-03c)", () => {
+    const s = store(entry("nom", { given: "Jean-Pierre", family: "Dupont" }));
+    only(sources("J. Dupont", s), N);
+    only(sources("Dupont J.", s), `${N}\\.?`);
+    expect(sources("J. Dupontel et j. dupont", s)).toBe("J. Dupontel et j. dupont");
+  });
+
+  it("finds a homoglyph, spaced letters and a name cut at a line's end (P-04a)", () => {
+    const s = store();
+    // Cyrillic а and е.
+    only(sources("Cаmille Aubrаc", s), N);
+    only(sources("Camillе Aubrac", s), N);
+    only(sources("C a m i l l e  A u b r a c", s), N);
+    only(sources("Camille Au-\nbrac", s), N);
+    // A hyphenated first name wrapped at its hyphen still reads as itself.
+    only(sources("Jean-\nPierre Dupont", store(entry("nom", { given: "Jean-Pierre", family: "Dupont" }))), N);
+    // Look-alikes: another name in Cyrillic, single-letter words, a first name spaced alone, a hyphen inside a line.
+    for (const t of ["Каmil Aubry", "Il y a à faire, Camille", "C a m i l l e", "Camille Au-brac"]) expect(sources(t, s), t).toBe(t);
+  });
+
+  it("decodes percent and JSON escapes mixed, and digit values whose separators are escapes (P-05)", () => {
+    const s = store();
+    only(sources("%5Cu0043amille Aubrac", s), N);
+    expect(sources("né le 14&#47;03&#47;1990", s)).toMatch(/^né le ⟨date-[a-z0-9]{8}⟩$/);
+    expect(sources("né le 14&#32;03&#32;1990", s)).toMatch(/^né le ⟨date-[a-z0-9]{8}⟩$/);
+    expect(sources(`Tél ${TEL.slice(0, 2)} &#32;${TEL.slice(2)}`, s)).toMatch(/^Tél ⟨tel-[a-z0-9]{8}⟩$/);
+    // Another date, a letter hidden in an escape between digits.
+    for (const t of ["né le 14&#47;03&#47;1991", "le 14&#65;03&#47;1990"]) expect(sources(t, s), t).toBe(t);
+  });
+
+  it("masks the street when a phone is glued to its number (P-06b)", () => {
+    const s = store();
+    expect(sources(`${OTHER.slice(0, 8)}14 rue des Tanneurs`, s)).toMatch(/^⟨tel-[a-z0-9]{8}⟩ ⟨adresse-[a-z0-9]{8}⟩$/);
+    expect(sources(`${OTHER}14 rue des Tanneurs`, s)).toMatch(new RegExp(`^${OTHER}⟨adresse-[a-z0-9]{8}⟩$`));
+    // Another street number, a reference that is no phone.
+    for (const t of ["214 rue des Tanneurs", "Réf 12345678914 rue des Tanneurs"]) expect(sources(t, s), t).toBe(t);
+  });
+
+  it("finds two passport names sharing a surname, one wrapped, both (P-07)", () => {
+    const s = store(entry("nom", { given: "Luc", family: "Morel" }), entry("proche", { given: "Marie", family: "Morel" }));
+    const out = sources("Bonjour Luc Morel, Marie\nMorel viendra", s);
+    expect(out).toMatch(new RegExp(`^Bonjour ${N}, ${N} viendra$`));
+    expect(new Set(labelsIn(out)).size).toBe(2);
+    expect(sources("Bonjour Luc, Marie viendra", s)).toBe("Bonjour Luc, Marie viendra");
+  });
+
+  it("finds a header-learnt name with `.`, `-` or `:` between its words, by a first initial, and wrapped beside another (M-16, M-03c, P-07)", () => {
+    const t = new LabelTable({ passport: store() });
+    const heads = maskText("De : Luc Morel <l@x.fr>\nDe : Marie Morel <m@y.fr>\nDe : Jean-Pierre Roux <jp@z.fr>", SRC(t));
+    const [luc, marie, roux] = labelsIn(heads).filter((l) => l.startsWith("⟨nom-"));
+    for (const w of ["Luc.Morel", "Luc-Morel", "Luc:Morel", "Luc . Morel", "Morel, Luc", "L. Morel"]) expect(maskText(w, SRC(t)), w).toBe(luc);
+    for (const w of ["J. Roux", "J.-P. Roux", "Roux J."]) expect(maskText(w, SRC(t)), w).toMatch(new RegExp(`^${roux}\\.?$`));
+    expect(maskText("Bonjour Luc Morel, Marie\nMorel viendra", SRC(t))).toBe(`Bonjour ${luc}, ${marie} viendra`);
+    // Look-alikes: a surname alone, an initial in lower case, another surname, a host, a first name alone.
+    for (const w of ["Morel.", "j. Roux", "J. Rousseau", "luc.morel.example", "Bonjour Luc, Marie viendra"]) expect(maskText(w, SRC(t)), w).toBe(w);
+  });
+
+  it("finds an e-mail written in disguise and its local part alone (P-08b, P-08c)", () => {
+    const s = store(entry("email", { text: "caubrac75@exemple.fr" }));
+    for (const t of ["caubrac75 [at] exemple [dot] fr", "caubrac75 (at) exemple.fr", "caubrac75 at exemple.fr", "caubrac75 arobase exemple.fr"])
+      expect(sources(t, s), t).toMatch(/^⟨email-[a-z0-9]{8}⟩$/);
+    expect(sources("Suivez caubrac75 sur Mastodon", s)).toMatch(/^Suivez ⟨email-[a-z0-9]{8}⟩ sur Mastodon$/);
+    // Another handle, the same one with a digit more, someone else's disguised address.
+    for (const t of ["Suivez caubrac76 sur Mastodon", "caubrac755", "lucie [at] exemple [dot] fr"]) expect(sources(t, s), t).toBe(t);
+  });
+});

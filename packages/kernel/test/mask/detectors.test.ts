@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canonical, detect, type LabelType } from "../../src/mask/detectors.js";
-import { API_KEY, CARD, CODE, IBAN, iban, NIR, PASSPORT, PHONE, TOKEN } from "./values.js";
+import { API_KEY, CARD, CODE, IBAN, iban, luhn, NIR, PASSPORT, PHONE, TOKEN } from "./values.js";
 
 const spaced4 = (s: string) => s.replace(/(.{4})(?=.)/g, "$1 ");
 const types = (text: string, zone: "sources" | "web" = "sources") => detect(text, zone).map((f) => f.type);
@@ -384,10 +384,93 @@ describe("detect, common wordings (swarm findings 2-5)", () => {
       "(415) 555-".repeat(5_000),
       "a" + "\t".repeat(50_000) + "!",
       "a" + " \t".repeat(25_000) + "!",
+      "De : '" + "O'".repeat(25_000),
+      "2026 " + "Lucie ".repeat(8_000),
+      "De : " + "Lucie Ferrand, ".repeat(3_000),
+      "Tél " + "06  ".repeat(12_000),
+      "https://x.fr/" + "a1b2c3/".repeat(7_000),
+      "code " + "48/".repeat(16_000),
     ]) {
       const t0 = performance.now();
       detect(s, "sources");
       expect(performance.now() - t0, s.slice(0, 12)).toBeLessThan(2000);
     }
+  });
+});
+
+// Each shape added in the mask-shapes pass, with an honest look-alike beside it that must stay clear.
+describe("detect, shapes of the mask-shapes pass", () => {
+  const spanned = (text: string) => detect(text, "sources").map((f) => [f.type, text.slice(f.start, f.end), f.canonical]);
+  const names = (text: string) => found(text).filter(([t]) => t === "nom").map(([, v]) => v);
+  const tel = "+33" + PHONE.slice(1);
+
+  it("finds a phone with two spaces or commas after a phone word, grouped 3-3-4, or +33 (6) (M-10a)", () => {
+    for (const t of ["06  12  34  56  78", "06,12,34,56,78", "06, 12, 34, 56, 78"]) expect(spanned(`Tél : ${t}`), t).toEqual([["tel", t, tel]]);
+    expect(spanned("Appelez-moi au 061 234 5678")).toEqual([["tel", "061 234 5678", tel]]);
+    expect(spanned("joignable au 061.234.5678")).toEqual([["tel", "061.234.5678", tel]]);
+    expect(spanned("call +33 (6) 12 34 56 78 now")).toEqual([["tel", "+33 (6) 12 34 56 78", tel]]);
+    // A list of numbers with commas or wide spaces and no phone word, mixed groupings: no phone.
+    for (const t of ["tirage : 05,10,15,20,25", "06,12,34,56,78", "colonnes 01  02  03  04  05", "réf 061 234-5678", "total 1 234,56 €"]) expect(types(t), t).toEqual([]);
+  });
+
+  it("finds a code written with `/`, `_` or a tab inside, but no date written with `/` (M-10b)", () => {
+    for (const t of ["482/913", "482_913", "482\t913", "48/29/13"]) expect(spanned(`code de vérification ${t}`), t).toEqual([["code", t, "482913"]]);
+    for (const t of ["code valable jusqu'au 12/03/2026", "code valable jusqu'au 12/03", "code envoyé le 2026/03/12", "code 1/2 terminé"]) expect(types(t), t).toEqual([]);
+  });
+
+  it("finds a card grouped 8-8 and 8-8-3, Luhn-checked (M-10c)", () => {
+    expect(spanned(`carte ${CARD.slice(0, 8)} ${CARD.slice(8)}`)).toEqual([["carte", `${CARD.slice(0, 8)} ${CARD.slice(8)}`, CARD]]);
+    const card19 = luhn("4970" + "1012" + "3456" + "7890" + "12");
+    expect(spanned(`carte ${card19.slice(0, 8)} ${card19.slice(8, 16)} ${card19.slice(16)}`).map(([t, , c]) => [t, c])).toEqual([["carte", card19]]);
+    // The same grouping, Luhn wrong.
+    const wrong = CARD.slice(0, 15) + ((Number(CARD[15]) + 1) % 10);
+    expect(types(`carte ${wrong.slice(0, 8)} ${wrong.slice(8)}`)).toEqual([]);
+  });
+
+  it("finds a RIB in pieces under the usual labels (M-10d, already caught)", () => {
+    const [bank, branch, account] = ["30004", "00823", "00012345678"];
+    const key = String(97 - ((89 * Number(bank) + 15 * Number(branch) + 3 * (Number(account) % 97)) % 97)).padStart(2, "0");
+    const t = `Banque ${bank} Guichet ${branch} N° compte ${account} Clé RIB ${key}`;
+    expect(detect(t, "sources").filter((f) => f.type === "iban").map((f) => t.slice(f.start, f.end))).toEqual([bank, branch, account, key]);
+  });
+
+  it("reads digit words of other languages in runs of 4 near a code word (M-10e)", () => {
+    for (const [t, d] of [["tre fire fem seks", "3456"], ["drei vier fünf sechs", "3456"], ["tres cuatro cinco seis", "3456"], ["три четыре пять шесть", "3456"]])
+      expect(spanned(`Votre code : ${t}`), t).toEqual([["code", t, d]]);
+    // No code word, or ordinary words that are also short digit words (en, to, du).
+    for (const t of ["drei vier fünf sechs", "Votre code : en to du en ni", "le code fire alarm"]) expect(types(t), t).toEqual([]);
+  });
+
+  it("finds an identity number with lower-case letters or spaced short (M-10i)", () => {
+    expect(spanned("passeport n° ab 123 456")).toEqual([["id", "ab 123 456", "ab123456"]]);
+    expect(spanned("passeport : 12 34 56 78")).toEqual([["id", "12 34 56 78", "12345678"]]);
+    for (const t of ["permis obtenu en 2019", "Passeport valable jusqu'au 12 03 2027", "passeport : 100 000 demandes", "carte d'identité expirée en 03 2027", "passeport de 10 ans"])
+      expect(types(t), t).toEqual([]);
+  });
+
+  it("finds a header name in single quotes with an apostrophe, after an English date, or with no address (M-10i)", () => {
+    expect(names("De : 'Lucie O'Brien' <lucie@x.com>")).toEqual(["Lucie O'Brien"]);
+    expect(names("On Mon, Nov 24, 2026 Lucie Ferrand <lucie@x.com> wrote:")).toEqual(["Lucie Ferrand"]);
+    expect(names("De : Lucie Ferrand\nÀ : Paul Mercier, Service Client\nCc : Julien Marceau")).toEqual(["Lucie Ferrand", "Paul Mercier", "Julien Marceau"]);
+    // A header field with one word, lower case, an organisation, or an address; prose « de : ».
+    for (const t of ["De : Lucie", "À : la banque", "De : Banque Ardoise", "Objet : Lucie Ferrand", "La liste de : pommes, poires"]) expect(names(t), t).toEqual([]);
+    expect(names("In 2026 Google Calendar <calendar@google.com> sent")).toEqual([]);
+  });
+
+  it("keeps the organisation rules but reads a person in the address's local part (M-14)", () => {
+    expect(names("De : LEROY <leroy@exemple.fr>")).toEqual(["LEROY"]);
+    expect(names("De : Marceau Sven <sven.m@marceau.fr>")).toEqual(["Marceau Sven"]);
+    expect(names("De : Service Ferrand <l.ferrand@exemple.fr>")).toEqual(["Service Ferrand"]);
+    // Organisations: an acronym not in the local part, a shop named like its domain, a role word and a brand.
+    for (const t of ["De : DGFIP <contact@exemple.fr>", "De : SNCF <sncf@sncf.fr>", "De : Boutique Ardoise <ardoise@boutique.fr>", "De : Free Mobile <noreply@free.fr>", "De : Service Ferrand <contact@exemple.fr>", "De : Équipe Free <equipe@free.fr>"])
+      expect(names(t), t).toEqual([]);
+  });
+
+  it("finds a short identifier mixing letters and digits in an address's path or query, in the sources only (M-10j)", () => {
+    const url = "https://labo.example/resultats/BX2291KQ7?dossier=4827B";
+    expect(spanned(url).map(([t, v]) => [t, v])).toEqual([["id", "BX2291KQ7"], ["id", "4827B"]]);
+    expect(types(url, "web")).toEqual([]);
+    // Public short words, a host, words without 3 digits, the same identifier outside an address.
+    for (const t of ["https://shop.example/p/RTX4090/256GB", "https://ab123cd.example/", "https://x.example/a1b2/v2", "dossier BX2291KQ7"]) expect(types(t), t).toEqual([]);
   });
 });

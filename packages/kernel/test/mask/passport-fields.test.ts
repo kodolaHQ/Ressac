@@ -70,6 +70,13 @@ describe("nom", () => {
     expect(folded(e)).not.toContain("la fontaine");
     expect(folded(e)).not.toContain("fontaine");
   });
+  it("gives a hyphenated first name's first initial alone, as a capital (M-03c)", () => {
+    const f = passportForms(e).folded;
+    expect(f.find((x) => x.form === "j de la fontaine")!.initials).toEqual([0]);
+    expect(f.find((x) => x.form === "de la fontaine j")!.initials).toEqual([15]);
+    // A one-part first name keeps its one initial form.
+    expect(folded(entry("nom", { given: "Camille", family: "Aubrac" })).filter((x) => x.startsWith("c "))).toEqual(["c aubrac"]);
+  });
   it("marks the initials that must be capitals in the text", () => {
     const f = passportForms(e).folded;
     expect(f.find((x) => x.form === "j p de la fontaine")!.initials).toEqual([0, 2]);
@@ -201,15 +208,24 @@ describe("tel", () => {
 });
 
 describe("email", () => {
-  it("no form beyond the detector, a warning about the domain", () => {
+  it("only the disguised writings beyond the detector, a warning about the domain", () => {
     const e = text("email", "camille@exemple.fr");
-    expect(passportForms(e)).toEqual({ folded: [], digits: [] });
+    expect(passportForms(e)).toEqual({
+      folded: ["camille at exemple fr", "camille at exemple dot fr", "camille arobase exemple fr", "camille arobase exemple dot fr"].map((form) => ({ form, initials: [] })),
+      digits: [],
+    });
     expect(validateEntry(e, [])).toEqual({ problems: [], warnings: [{ code: "email-domain" }] });
     expect(codes(text("email", "camille@exemple"))).toEqual(["email"]);
     expect(codes(text("email", "camille@mail.exemple.fr"))).toEqual([]);
     expect(codes(text("email", "camille@exemple..fr"))).toEqual(["email"]);
 
     expect(canonicalOf(text("email", "Camille@Exemple.FR"))).toBe("camille@exemple.fr");
+  });
+  it("adds the local part alone when it is one word of 6 or more with a digit (P-08c)", () => {
+    expect(folded(text("email", "caubrac75@exemple.fr"))).toContain("caubrac75");
+    // A first name, a word, a short handle or a dotted name: no form of its own.
+    for (const mail of ["camille@exemple.fr", "bonjour@exemple.fr", "cam75@exemple.fr", "camille.aubrac75@exemple.fr"])
+      expect(folded(text("email", mail)).filter((f) => !/ (?:at|arobase) /.test(f)), mail).toEqual([]);
   });
 });
 
