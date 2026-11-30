@@ -59,7 +59,7 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
   }
   const { AppUpdater } = ChromeUtils.importESModule("resource://gre/modules/AppUpdater.sys.mjs");
   const updater = new AppUpdater();
-  // shortcut: an update that could not be staged (applied at restart) has no Updated.app to read and is judged by update.xml only.
+  // null when the update could not be staged (no Updated.app): decide() then refuses it.
   const stagedVersion = async (): Promise<string | null> => {
     const f = Services.dirsvc.get("UpdRootD", Ci.nsIFile);
     for (const part of ["updates", "0", "Updated.app", "Contents", "Info.plist"]) f.append(part);
@@ -86,9 +86,11 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     AsyncShutdown.profileBeforeChange.addBlocker("Ressac: drop an unchecked update", () => done);
   }, "quit-application");
   const decide = (phase: UpdatePhase, version: string | null, progress: number | null, staged: string | null): void => {
-    if (dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b))) {
+    const stale = dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b));
+    // A ready update with no staged app could only be judged by update.xml's unsigned version: refused, the DMG link stays.
+    if (stale || (phase === "ready" && staged === null)) {
       // shortcut: Firefox's timer offers it again every app.update.interval and it is dropped again; fine for test builds.
-      dispatch({ type: "setUpdate", update: { phase: "idle", version: null, progress: null } });
+      dispatch({ type: "setUpdate", update: { phase: stale ? "idle" : "failed", version: null, progress: null } });
       updater.stop();
       discard();
     } else {

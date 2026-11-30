@@ -105,3 +105,18 @@ it("keeps a staged update decide() passed", async () => {
   notify("quit-application");
   expect(cleanup).not.toHaveBeenCalled();
 });
+
+// T1-08a: with no staged app, only update.xml's unsigned version would judge it, so it is refused (the DMG link stays).
+it("refuses a ready update that could not be staged, and shows the DMG link", async () => {
+  const read = g.IOUtils.readUTF8;
+  g.IOUtils.readUTF8 = async () => Promise.reject(new Error("no Updated.app"));
+  try {
+    current = { displayVersion: "0.1.31" };
+    listener("READY_FOR_RESTART");
+    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "setUpdate", update: { phase: "failed", version: null, progress: null } });
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ phase: "ready" }) }));
+  } finally {
+    g.IOUtils.readUTF8 = read;
+  }
+});

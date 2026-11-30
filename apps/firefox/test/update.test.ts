@@ -224,7 +224,10 @@ describe("installUpdates", () => {
         listener(READY);
       }
     }
-    stubFirefox(AppUpdater, { getReadyUpdate: async () => ({ displayVersion: readyVersion }) });
+    await stubFirefox(AppUpdater, { getReadyUpdate: async () => ({ displayVersion: readyVersion }) });
+    // A staged app of the same version: one with none is refused (updates.ts decide).
+    Object.assign((globalThis as any).Services, { dirsvc: { get: () => ({ append() {}, path: "/x" }) } });
+    vi.stubGlobal("IOUtils", { readUTF8: async () => `<key>CFBundleShortVersionString</key><string>${readyVersion}</string>` });
     try {
       const { installUpdates } = await import("../chrome/store/updates");
       const dispatched: unknown[] = [];
