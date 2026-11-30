@@ -515,6 +515,7 @@ test("withAppFacts: an essential takes its app's read facts; unread, a hash no r
   const a = withAppFacts(ess, undefined);
   const b = withAppFacts({ ...ess, id: "t2" }, undefined);
   expect(a.hash).toBe("unread:t1");
+  expect(a.title).toBe("whatsapp"); // never the page title « (3) Messages »
   expect(b.hash).not.toBe(a.hash);
   const web = { id: "w", title: "Web", url: "https://a.test/", space: "Perso" } as TabInfo;
   expect(withAppFacts(web, { name: "X", domain: "x", hash: "h" })).toBe(web);

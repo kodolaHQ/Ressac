@@ -239,7 +239,7 @@ export const SITE_PREFIX = "site:";
  */
 export function withAppFacts(o: TabInfo, facts: { name: string; domain: string; hash: string } | undefined): TabInfo {
   if (o.site === undefined) return o;
-  return facts ? { ...o, title: facts.name, domain: facts.domain, hash: facts.hash } : { ...o, hash: `unread:${o.id}` };
+  return facts ? { ...o, title: facts.name, domain: facts.domain, hash: facts.hash } : { ...o, title: o.site, hash: `unread:${o.id}` }; // unread: never the page title
 }
 
 /** A site app's window seen as a `site:<id>` tab: its title is the app's name, never the page's. */
