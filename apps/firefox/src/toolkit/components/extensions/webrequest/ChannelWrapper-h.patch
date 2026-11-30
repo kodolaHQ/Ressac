@@ -1,0 +1,13 @@
+diff --git a/toolkit/components/extensions/webrequest/ChannelWrapper.h b/toolkit/components/extensions/webrequest/ChannelWrapper.h
+index 8a9ca85f5ad9e63468c269273fed16e8d1b19b00..a5833157aeaedf0e6bc6567434cfe3ea9d5b3935 100644
+--- a/toolkit/components/extensions/webrequest/ChannelWrapper.h
++++ b/toolkit/components/extensions/webrequest/ChannelWrapper.h
+@@ -215,6 +215,8 @@ class ChannelWrapper final : public DOMEventTargetHelper,
+   already_AddRefed<dom::Element> GetBrowserElement() const;
+ 
+   bool CanModify() const;
++  // Ressac: see ChannelWrapper.cpp.
++  bool QuarantinedTopFor(const WebExtensionPolicy& aExtension) const;
+   bool GetCanModify(ErrorResult& aRv) const { return CanModify(); }
+ 
+   void GetProxyInfo(dom::Nullable<dom::MozProxyInfo>& aRetVal,

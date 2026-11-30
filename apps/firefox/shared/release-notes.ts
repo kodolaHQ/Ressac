@@ -7,6 +7,16 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.31",
+    date: "décembre 2026",
+    items: [
+      "Sécurité : vos extensions ne tournent plus non plus sur les sous-domaines des sites sensibles (par exemple l'espace client d'une banque de la liste).",
+      "Sécurité : les extensions que Mozilla recommande sont elles aussi tenues à l'écart des sites sensibles. Un gestionnaire de mots de passe recommandé s'arrête donc sur vos banques et messageries tant que vous ne l'autorisez pas : Gérer les extensions › la page de l'extension › « Exécuter sur les sites avec restrictions » › « Autoriser ».",
+      "Sécurité : sur un site sensible, une extension ne voit plus les requêtes de la page, ni celles qu'elle fait vers d'autres sites, ni ses cookies. Un bloqueur de pub comme uBlock Origin ne bloque donc plus rien sur ces sites tant que vous ne l'autorisez pas, de la même façon.",
+      "Correction : la fenêtre d'une extension (uBlock Origin, un gestionnaire de mots de passe…) ne devient plus un cadre noir vide quand vous cliquez sur son bouton.",
+    ],
+  },
+  {
     version: "0.1.30",
     date: "novembre 2026",
     items: [

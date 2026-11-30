@@ -174,3 +174,80 @@ it("an add-on Mozilla recommends is quarantined until its own switch allows it",
   await openHost(m, "banque.test");
   await expect.poll(() => noted("rec", "banque.test"), { timeout: 15_000 }).toBe(true);
 });
+
+/**
+ * An add-on with webRequest and cookies: it notes `/note/wr-<host><path and query, other than [a-z0-9.-] as _>` for each request it sees, and on a
+ * request to `…/cookies` notes how many cookies it reads for banque.test, courrier.test and autre.test and whether it
+ * may set one on banque.test (`/note/ck-<path>-<n>-<n>-<n>-<ok|denied>`).
+ */
+const spy = (): Fixture => {
+  const id = "spy@ressac.test";
+  const bg = `
+    const note = (what) => fetch(${JSON.stringify(server.url)} + "/note/" + what).catch(() => {});
+    const count = async (domain) => (await browser.cookies.getAll({ domain })).length;
+    browser.webRequest.onBeforeSendHeaders.addListener(async (d) => {
+      const u = new URL(d.url);
+      if (u.hostname === "127.0.0.1") return;
+      const where = u.hostname + (u.pathname + u.search).replace(/[^a-z0-9.-]/gi, "_");
+      note("wr-" + where);
+      if (!u.pathname.endsWith("/cookies")) return;
+      let set = "ok";
+      await browser.cookies.set({ url: "http://banque.test/", name: "pose", value: "1" }).catch(() => (set = "denied"));
+      note(["ck", where, await count("banque.test"), await count("courrier.test"), await count("autre.test"), set].join("-"));
+    }, { urls: ["<all_urls>"] }, ["requestHeaders"]);`;
+  return {
+    id,
+    manifest: { manifest_version: 2, version: "1.0", name: "Espion", browser_specific_settings: { gecko: { id } }, permissions: ["webRequest", "cookies", "<all_urls>"], background: { scripts: ["bg.js"] } },
+    files: { "bg.js": bg },
+  };
+};
+
+it("an add-on quarantined on a site sees none of its requests, nor its pages' third-party ones, nor its cookies", async () => {
+  const prefs = { [LIST]: "banque.test,mail.courrier.test", "network.dns.localDomains": "banque.test,autre.test" };
+  w = await launchRessac({ prefs });
+  const m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
+  // A host cookie on the quarantined host, a domain cookie above a listed host (sent to mail.courrier.test), a control.
+  for (const host of ["banque.test", ".courrier.test", "autre.test"])
+    await m.execute(`Services.cookies.add(arguments[0], "/", "c", "1", false, false, false, Date.now() + 3600e3, {}, Ci.nsICookie.SAMESITE_LAX, Ci.nsICookie.SCHEME_HTTP)`, [host]);
+  const id = await installAddon(m, spy());
+  const other = `http://autre.test:${server.port}`;
+  // Opened, not awaited: the nested page keeps the tab loading. The test waits on the requests the server got.
+  const open = async (url: string) => dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url });
+  const seen = (what: string) => server.paths.includes(`/note/${what}`);
+  // The quarantined page loads an iframe, an image and a fetch from autre.test. The iframe is a page of autre.test that
+  // loads its own (its document is not quarantined, its tab's top page is). Then a shared worker, then the control page.
+  const nested = (tag: string) => encodeURIComponent(`${other}/sous-ressources?vers=${other}/${tag}&x=`);
+  await open(`http://banque.test:${server.port}/sous-ressources?vers=${nested("q1")}`);
+  await expect.poll(() => server.paths.includes("/q1/image"), { timeout: 15_000 }).toBe(true);
+  // A shared worker of the quarantined site fetches from autre.test: no tab, only its own origin tells.
+  const html = (body: string) => (_: unknown, res: import("node:http").ServerResponse) => res.writeHead(200, { "Content-Type": "text/html" }).end(body);
+  const workers = await startServer({
+    routes: {
+      "/partage": html('<title>partage</title><script>new SharedWorker("/partage.js")</script>'),
+      "/partage.js": (_, res) => res.writeHead(200, { "Content-Type": "text/javascript" }).end(`fetch(${JSON.stringify(`${other}/q1/worker`)}).catch(() => {});`),
+    },
+  });
+  try {
+    await open(`http://banque.test:${workers.port}/partage`);
+    await expect.poll(() => server.paths.includes("/q1/worker"), { timeout: 15_000 }).toBe(true);
+  } finally {
+    await workers.close();
+  }
+  await open(`${other}/sous-ressources?vers=${other}/c1`);
+  await expect.poll(() => server.paths.includes("/c1/image"), { timeout: 15_000 }).toBe(true);
+  await open(`${other}/c1/cookies`);
+  await expect.poll(() => seen("wr-autre.test_c1_image") && server.paths.some((p) => p.startsWith("/note/ck-autre.test_c1_cookies-")), { timeout: 15_000 }).toBe(true);
+  expect(server.paths.filter((p) => p.startsWith("/note/wr-banque.test") || (p.startsWith("/note/wr-") && p.includes("q1")))).toEqual([]);
+  expect(server.paths.find((p) => p.startsWith("/note/ck-autre.test_c1_cookies-"))).toBe("/note/ck-autre.test_c1_cookies-0-0-1-denied");
+
+  // « Exécuter sur les sites avec restrictions » › « Autoriser »: it sees them again.
+  await m.execute(`return (async () => { const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"); (await AddonManager.getAddonByID(arguments[0])).quarantineIgnoredByUser = true; })()`, [id]);
+  await open(`http://banque.test:${server.port}/sous-ressources?vers=${nested("q2")}`);
+  await expect.poll(() => server.paths.includes("/q2/image"), { timeout: 15_000 }).toBe(true);
+  await open(`${other}/q2/cookies`);
+  await expect.poll(() => server.paths.some((p) => p.startsWith("/note/wr-banque.test_sous-ressources")) && seen("wr-autre.test_q2_image") && server.paths.some((p) => p.startsWith("/note/ck-autre.test_q2_cookies-")), { timeout: 15_000 }).toBe(true);
+  expect(server.paths.find((p) => p.startsWith("/note/ck-autre.test_q2_cookies-"))).toMatch(/^\/note\/ck-autre\.test_q2_cookies-[12]-1-1-ok$/);
+});
