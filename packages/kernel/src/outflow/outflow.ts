@@ -70,6 +70,8 @@ interface Win {
   /** Per character of `buffer`: "t" typed by the user, "p" pasted (not theirs: a paste may come from anywhere). */
   origin: string;
   paste: boolean;
+  /** The text of a bracketed paste not flagged as one (its chunks cut anywhere), read whole at its end marker. */
+  pasteText: string;
   /** Start of an escape sequence cut at the end of the previous chunk. */
   carry: string;
   /** A private read happened (even one with no item): searches from then on are kept to judge them as a series. */
@@ -108,6 +110,9 @@ const READ_KIND_PIECES_MAX = 14_000;
 const TYPED_ITEMS_MAX = 5000;
 const TYPED_MAX = 64 * 1024;
 const CARRY_MAX = 4096;
+// shortcut: a paste longer than this is read in 64 KiB parts, so a value cut at a part's end is two pieces; raise it if
+// pastes that long carry values.
+const PASTE_MAX = 64 * 1024;
 // Addresses over 500 characters are refused by the tools, so they are not kept: 2 000 measured at 1.2 MB.
 const URLS_MAX = 2000;
 const URL_LENGTH_MAX = 500;
@@ -259,6 +264,7 @@ export class Outflow {
         buffer: "",
         origin: "",
         paste: false,
+        pasteText: "",
         carry: "",
         privateRead: false,
         sent: [],
@@ -386,6 +392,7 @@ export class Outflow {
     const add = (c: string) => {
       w.buffer += c;
       w.origin += w.paste || o?.pasted ? "p" : "t";
+      if (w.paste && !o?.pasted && (w.pasteText += c).length >= PASTE_MAX) this.readPaste(win, w);
     };
     // A flagged paste is all pasted, whatever markers it holds: it never leaves the paste state or a cut escape to the
     // next keystrokes, nor takes theirs.
@@ -403,7 +410,10 @@ export class Outflow {
         }
         const seq = s.slice(i, end);
         if (seq === "\x1b[200~") w.paste = true;
-        else if (seq === "\x1b[201~") w.paste = false;
+        else if (seq === "\x1b[201~") {
+          w.paste = false;
+          if (!o?.pasted) this.readPaste(win, w);
+        }
         i = end;
         continue;
       }
@@ -425,6 +435,13 @@ export class Outflow {
     }
     w.buffer = w.buffer.slice(-TYPED_MAX);
     w.origin = w.origin.slice(-TYPED_MAX);
+  }
+
+  /** A bracketed paste's text gathered across chunks, read once as a private read (rule 2), labels blanked. */
+  private readPaste(win: string, w: Win): void {
+    const text = w.pasteText;
+    w.pasteText = "";
+    if (text) this.read(win, text.replace(LABELS, " "), say(this.locale(), "kernel-outflow-source-paste"));
   }
 
   /** What the user typed of the message being composed, each pasted run replaced by "\n" (never joins typed text). */
@@ -761,6 +778,8 @@ export class Outflow {
     if (!w) return;
     w.typedItems.clear();
     w.typedText = w.typedWords = w.buffer = w.origin = w.carry = "";
+    // A paste cut short by the new conversation was still read.
+    this.readPaste(win, w);
     w.paste = false;
     w.sent = [];
     w.clicks.clear();

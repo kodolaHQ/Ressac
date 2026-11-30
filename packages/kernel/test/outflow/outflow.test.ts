@@ -71,9 +71,9 @@ const pastedThenRead = (...chunks: (string | [string, { pasted: boolean }])[]) =
 };
 
 test("a bracketed paste is not exempt", () => {
-  expect(pastedThenRead("\x1b[200~code 4815B\x1b[201~\r").check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
+  expect(pastedThenRead("\x1b[200~code 4815B\x1b[201~\r").check("w", "code 4815B")).toMatchObject({ source: "your paste" });
   // Not submitted yet: the message being composed is not exempt either.
-  expect(pastedThenRead("\x1b[200~code 4815B\x1b[201~").check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
+  expect(pastedThenRead("\x1b[200~code 4815B\x1b[201~").check("w", "code 4815B")).toMatchObject({ source: "your paste" });
 });
 
 test("a pasted write is not exempt", () => {
@@ -94,7 +94,33 @@ test("a pasted write is remembered as a private read of that window (rule 2), la
 
 test("a paste split across chunks is not exempt, its markers cut anywhere", () => {
   expect(pastedThenRead("voir \x1b[2", "00~code 48", "15\x1b[20", "1~\r").check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
-  expect(pastedThenRead("\x1b[200~code 4815B", "\r\x1b[201~", "\r").check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
+  expect(pastedThenRead("\x1b[200~code 4815B", "\r\x1b[201~", "\r").check("w", "code 4815B")).toMatchObject({ source: "your paste" });
+});
+
+test("a bracketed paste split across 3 unflagged chunks is read whole, once, at its end marker", () => {
+  const o = new Outflow();
+  o.typed("w", "\x1b[200~Dossier: code 48");
+  o.typed("w", "15B pour Camille");
+  // Not read before its end: the value is still cut across chunks.
+  expect(o.check("w", "code 4815B")).toBeUndefined();
+  o.typed("w", " Aubrac\x1b[201~\r");
+  expect(o.check("w", "code 4815B")).toMatchObject({ source: "your paste" });
+  // Never typed: not exempt.
+  expect(o.typedWord("w", "4815b")).toBe(false);
+});
+
+test("a bracketed paste longer than 64 KiB is read in parts, never held whole", () => {
+  const o = new Outflow();
+  o.typed("w", "\x1b[200~code 4815B " + "x ".repeat(33_000));
+  // Still open, but the first 64 KiB are read.
+  expect(o.check("w", "code 4815B")).toMatchObject({ source: "your paste" });
+});
+
+test("a bracketed paste cut by a new conversation is still read", () => {
+  const o = new Outflow();
+  o.typed("w", "\x1b[200~code 4815B");
+  o.forgetTyped("w");
+  expect(o.check("w", "code 4815B")).toMatchObject({ source: "your paste" });
 });
 
 test("a flagged paste holding an unclosed start marker leaves later typing as typed", () => {
@@ -110,7 +136,7 @@ test("typed words around a paste stay exempt", () => {
   expect(o.typedWord("w", "tarif")).toBe(true);
   expect(o.typedWord("w", "hotel")).toBe(true);
   expect(o.typedWord("w", "4815b")).toBe(false);
-  expect(o.check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
+  expect(o.check("w", "code 4815B")).toMatchObject({ source: "your paste" });
   // Typed characters on both sides of a paste do not join into one typed word.
   const p = pastedThenRead("48\x1b[200~x\x1b[201~15B\r");
   expect(p.check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
