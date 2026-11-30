@@ -162,7 +162,8 @@ async function allowing(name: string, args: Record<string, unknown>): Promise<{ 
   let done = false;
   const call = callMcpTool(join(w!.dataDir, "workspace"), name, args, config).finally(() => (done = true));
   while (!done) {
-    const label = await inUi<string | null>(m, `const b = [...doc.querySelectorAll(arguments[0])].find((x) => x.textContent.trim().startsWith("Autoriser")); return b ? b.textContent.trim() : null;`, [CARDS]);
+    // « Toujours pour cet onglet » where offered, as a user giving a tab for a task: « Autoriser une fois » reads for that call only, the fill after it would ask again.
+    const label = await inUi<string | null>(m, `const bs = [...doc.querySelectorAll(arguments[0])]; const b = bs.find((x) => x.dataset.testid === "read-tab-always") ?? bs.find((x) => x.textContent.trim().startsWith("Autoriser")); return b ? b.textContent.trim() : null;`, [CARDS]);
     if (label) await click(m, CARDS, { text: label }).catch(() => {});
     else await new Promise((r) => setTimeout(r, 100));
   }
