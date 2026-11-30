@@ -1089,15 +1089,15 @@ export const sites = {
       console.warn("[sites] folder not shown:", e);
     }
   },
-  /**
-   * The open windows for the agent: `url` the page shown, `domaine` the app's current
-   * one (its start address's), `empreinte` today's declaration's, to which the agent's grant is tied.
-   */
   /** An app essential's facts for the agent, as its window gives them (`forAgent`), once one of its tabs was read. */
   essentialFacts(id: string): { name: string; domain: string; hash: string } | undefined {
     const s = [...tabSites.values()].find((t) => t.id === id && t.s)?.s;
     return s ? { name: s.site.declaration.name, domain: httpHost(s.site.start) ?? "", hash: s.site.hash } : undefined;
   },
+  /**
+   * The open windows for the agent: `url` the page shown, `domaine` the app's current
+   * one (its start address's), `empreinte` today's declaration's, to which the agent's grant is tied.
+   */
   forAgent(): { id: string; name: string; url: string; domain: string; hash: string; agentReached: boolean }[] {
     return [...open.values()]
       .filter((s) => !s.window.closed)

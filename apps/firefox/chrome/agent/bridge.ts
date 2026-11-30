@@ -1,7 +1,7 @@
 import { navigationOutsideSite, TabNotFound, PrivateTab, SiteChanged, LoadRefused, type DevRight, type TabInfo, type PageReadOptions, type LoadOptions } from "../shims/kernel";
 import { privateTab, recapOfUrl, WORKFLOW_PREFIX, AGENT_PROFILE, type BrowserState, type WindowId, type Tab, type Band } from "../../shared/model";
 import { searchTemplate } from "../../shared/search";
-import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, noteShownTabs, readActiveTab, appTab, siteTab, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
+import { boundCapture, boundLinks, policyChanges, closedRecaps, activeRecap, shownRecaps, tabInfos, noteShownTabs, readActiveTab, appTab, siteTab, withAppFacts, originOf, SITE_PREFIX, resolveSpace } from "../../core/agent/bridge";
 import type { Handler } from "../../shared/rpc";
 import type { AgentApps } from "../store/apps";
 import type { DevTools } from "../store/devtools";
@@ -140,12 +140,7 @@ export function bridgeHandlers(
     if (!view) throw new TabNotFound(id);
     return view.browser;
   };
-  /** An app essential takes its app's name, domain and today's hash (unread yet: no hash, so no earlier grant covers it). */
-  const withApp = (o: TabInfo): TabInfo => {
-    if (o.site === undefined) return o;
-    const f = sites.essentialFacts(o.site);
-    return f ? { ...o, title: f.name, domain: f.domain, hash: f.hash } : { ...o, hash: "" };
-  };
+  const withApp = (o: TabInfo): TabInfo => withAppFacts(o, o.site === undefined ? undefined : sites.essentialFacts(o.site));
   const agentTabs = () => tabInfos(store.state).map(withApp);
   const listed = () => [...agentTabs(), ...apps.forAgent().map(appTab), ...sites.forAgent().map(siteTab)];
   // Unknown counts as reached by the agent: the fill card then asks for Touch ID (fail closed).

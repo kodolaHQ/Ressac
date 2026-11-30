@@ -4042,3 +4042,12 @@ describe("check_resume", () => {
     expect(r.errors).toEqual([CLOSED_SET_ERROR]);
   });
 });
+
+test("a site app's essential (a plain tab id, `site` set): the app's card, then navigate in its domains", async () => {
+  const ess: TabInfo = { id: "ess1", title: "Vidola", url: "https://vidola-a.example/", space: "perso", site: "vidola", domain: "vidola-a.example", hash: "unread:ess1", agentReached: false };
+  await withSite({ widgetData: true, allow: true, window: ess });
+  bridge.askAddress = async () => true;
+  const r = text(await client.callTool({ name: "navigate", arguments: { id: "ess1", url: "https://vidola-a.example/serie" } }));
+  expect(r).toContain("→");
+  expect(siteCards()).toHaveLength(1);
+});

@@ -1,9 +1,10 @@
+import type { TabInfo } from "@ressac/kernel";
 import { expect, test, vi } from "vitest";
 import { apply } from "../../core/state/actions";
 import { initialState } from "../../core/state/initial-state";
 import type { Action } from "../../shared/api";
 import { siteOf, urlRecap, type BrowserState } from "../../shared/model";
-import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, noteShownTabs, readActiveTab, siteTab, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
+import { waitForRights, waitForResponse, policyChanges, spacesBecamePrivate, tabInfos, activeTabOf, noteShownTabs, readActiveTab, siteTab, withAppFacts, SITE_PREFIX, staleQuestion, staleSiteQuestion, resolveSpace, boundLinks, boundCapture, boundFields, closedRecaps, activeRecap, shownRecaps } from "../../core/agent/bridge";
 
 /** Sets a space's private flag, leaving the rest untouched. */
 function setPrivate(e: BrowserState, ag: (a: Action) => unknown, id: string, isPrivate: boolean) {
@@ -506,4 +507,15 @@ test("boundFields: a web process's field list, checked and bounded; each handle 
   ]);
   // Out of view: kept only as `true`.
   expect(boundFields([{ n: 0, type: "email", autocomplete: "", label: "", offscreen: true }, { n: 1, type: "email", autocomplete: "", label: "", offscreen: "yes" }], 2).map((f) => f.offscreen)).toEqual([true, undefined]);
+});
+
+test("withAppFacts: an essential takes its app's read facts; unread, a hash no reading gives, per tab (never a shared blank)", () => {
+  const ess = { id: "t1", title: "(3) Messages", url: "https://web.whatsapp.com/", space: "Perso", site: "whatsapp" } as TabInfo;
+  expect(withAppFacts(ess, { name: "WhatsApp", domain: "web.whatsapp.com", hash: "h1" })).toMatchObject({ title: "WhatsApp", domain: "web.whatsapp.com", hash: "h1" });
+  const a = withAppFacts(ess, undefined);
+  const b = withAppFacts({ ...ess, id: "t2" }, undefined);
+  expect(a.hash).toBe("unread:t1");
+  expect(b.hash).not.toBe(a.hash);
+  const web = { id: "w", title: "Web", url: "https://a.test/", space: "Perso" } as TabInfo;
+  expect(withAppFacts(web, { name: "X", domain: "x", hash: "h" })).toBe(web);
 });

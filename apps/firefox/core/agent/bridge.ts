@@ -232,6 +232,16 @@ const APP_PREFIX = "app:";
 /** Tab id, for the agent, of a site app's window: `site:<id>`. */
 export const SITE_PREFIX = "site:";
 
+/**
+ * An app essential's tab with its app's facts as a read of it gave them (`sites.essentialFacts`): the app's name, domain
+ * and today's declaration hash, which the app's grant is tied to. Unread, its hash is `unread:<tab id>`, which no
+ * reading gives: a grant on its card covers that tab only, until the app is read (then the real hash asks again).
+ */
+export function withAppFacts(o: TabInfo, facts: { name: string; domain: string; hash: string } | undefined): TabInfo {
+  if (o.site === undefined) return o;
+  return facts ? { ...o, title: facts.name, domain: facts.domain, hash: facts.hash } : { ...o, hash: `unread:${o.id}` };
+}
+
 /** A site app's window seen as a `site:<id>` tab: its title is the app's name, never the page's. */
 export function siteTab(s: { id: string; name: string; url: string; domain: string; hash: string; agentReached?: boolean }): TabInfo {
   return { id: SITE_PREFIX + s.id, title: s.name, url: s.url, space: "", site: s.id, domain: s.domain, hash: s.hash, ...(s.agentReached ? { agentReached: true } : {}) };

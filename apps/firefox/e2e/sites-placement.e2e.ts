@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { testActor } from "./actors";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
-import { callTool } from "./mcp";
+import { callSessionTool } from "./mcp";
 import type { Marionette } from "./marionette";
 import { SITE_HOME, grantSite, homePoint, inBrowser, inHomeFrame, resolveLocalHosts, siteWindowCount, startSitesServer, writeSite } from "./sites";
 import { click, inUi, killFrames, missingApi, pressKeys, waitUi } from "./ui";
@@ -60,7 +60,9 @@ const windows = (id: string) => siteWindowCount(m, id);
 
 beforeAll(async () => {
   server = await startSitesServer();
-  server.define("vidola-a.localhost", "/", "<title>Vidola</title><p>vidola</p>");
+  // Page titles unlike the app's name: the agent must only ever see « Vidola » for its essential.
+  server.define("vidola-a.localhost", "/", "<title>Episode 3 en lecture</title><p>vidola</p>");
+  server.define("vidola-a.localhost", "/serie", "<title>Serie 2 en lecture</title><p>serie</p>");
   server.define("autre-a.localhost", "/", "<title>Autre</title><p>autre</p>");
   server.define("web-a.localhost", "/", "<title>Page web</title><p>web</p>");
   server.define("maison-a.localhost", "/", "<title>Maison</title><p>maison</p>");
@@ -135,9 +137,21 @@ describe("site app placement", () => {
     const composer = () => inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], "agent");
     await expect.poll(suggestion, { timeout: 10_000 }).toBe("");
     expect(await composer()).toBe(true);
-    // The agent sees the essential as the app, not as a web tab.
-    const line = (await callTool(w.dataDir, "list_tabs")).text.split("\n").find((l) => l.startsWith(`${tab} · `));
+    // The agent sees the essential as the app, not as a web tab: the app's name, never the page's title.
+    await expect.poll(async () => (await state(m)).tabs[tab]?.title, { timeout: 10_000 }).toBe("Episode 3 en lecture");
+    // As the panel's discussion, once its session is up (its start begins a new conversation, which takes down a card asked before).
+    const listed = (await callSessionTool(w.dataDir, "list_tabs")).text;
+    const line = listed.split("\n").find((l) => l.startsWith(`${tab} · `));
+    expect(line).toContain("Vidola");
     expect(line).toContain("appli de site");
+    expect(listed).not.toContain("en lecture");
+    // With no app window, navigate stays in the app's domains through its essential: the app's card, the address card, then it loads.
+    expect(await windows("vidola")).toBe(0);
+    const going = callSessionTool(w.dataDir, "navigate", { id: tab, url: url("/serie") });
+    await click(m, '[data-testid="widget-data-request"] button', { text: "Autoriser pour cette conversation" });
+    await click(m, '[data-testid="address-request"] button', { text: "Autoriser" });
+    expect((await going).text).toContain("→");
+    await expect.poll(async () => (await state(m)).tabs[tab]?.url, { timeout: 10_000 }).toBe(url("/serie"));
     await click(m, '[data-testid="agent-button"]');
     await waitFor(m, "return document.getElementById('ressac-agent').hidden", (v) => v === true);
     await dispatch(m, { type: "closeTab", id: web });
