@@ -312,6 +312,18 @@ it("a page read with « Autoriser une fois » (no grant left): the bubble still 
   expect(await bubbleText("hide-read-before")).toBe("L'agent a peut-être déjà lu cette page.");
 });
 
+it("a site read in a tab since closed: hiding on that site in another tab says the agent may have read it", { timeout: 120_000 }, async () => {
+  await start();
+  const read = await tab(`${server.url}/fiche.html`);
+  expect((await allowing("read_tab", { id: read }, true)).error).toBe(false);
+  await tab(`${server.url}/fiche.html`);
+  await dispatch(m, { type: "closeTab", id: read });
+  await expect.poll(async () => Object.keys((await state(m)).tabs).includes(read), { timeout: 15_000 }).toBe(false);
+  await pick("#name");
+  await click(m, '[data-testid="hide-confirm"]', { frame: "hideBubble" });
+  expect(await bubbleText("hide-read-before")).toBe("L'agent a peut-être déjà lu cette page.");
+});
+
 it("the context menu on a two-word selection: « Cacher pour l'agent » opens the bubble on those words", { timeout: 120_000 }, async () => {
   await start();
   await tab(`${server.url}/fiche.html`);

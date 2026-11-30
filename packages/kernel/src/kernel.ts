@@ -593,7 +593,13 @@ export async function createKernel(o: {
   );
   const outflow = new Outflow(loc);
   // A harvest belongs to no window: what it fetches is checked against every window's reads.
-  const harvestOutflow = (address: string, own: string) => outflow.checkAll(address, true, undefined, own);
+  // Its check runs on every page a harvest reads or fetches: one it lets through is shown to the harvest, whose text may reach
+  // the user's agent (a widget's `gemma`, its data).
+  const harvestOutflow = (address: string, own: string) => {
+    const hit = outflow.checkAll(address, true, undefined, own);
+    if (!hit) policy.shown(address);
+    return hit;
+  };
   const passport = o.passport ?? new PassportStore({ localAddresses: o.localAddresses === true });
   const masker = new Masker({ locale: loc, workspace: workspaceLock, passport });
   /** Every widget's and action's code as it is at the first lock: code changed after it stays paused while locked. */

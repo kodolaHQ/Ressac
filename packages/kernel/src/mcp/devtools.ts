@@ -235,7 +235,7 @@ export function registerDevTools(
       call.catch(() => {}); // a late result after abandonment is ignored
       const r = await Promise.race([call, abandon]);
       if (signal.aborted) throw new Cut();
-      policy.shown(o.id, o.url);
+      policy.shown(o.url);
       return { ...r, content: r.content.map((x) => ({ ...x, text: placed(x.text) })) };
     } catch (e) {
       await Promise.all(files.map(clear));

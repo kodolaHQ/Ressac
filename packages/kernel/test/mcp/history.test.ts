@@ -149,6 +149,8 @@ test("read_history: retained text prefixed as data, without a request", async ()
     ].join("\n"),
   );
   expect(requests()).toBe(0);
+  // Read with no tab: the hide bubble's « déjà lu » holds for that site in every tab.
+  expect(policy.readOn()).toEqual(["https://svelte.dev"]);
 });
 
 test("read_history: unknown page → Rien de retenu pour cette page.", async () => {
@@ -156,6 +158,7 @@ test("read_history: unknown page → Rien de retenu pour cette page.", async () 
   const r = await c.callTool({ name: "read_history", arguments: { url: "https://inconnu.test/" } });
   expect(r.isError).toBeFalsy();
   expect(text(r)).toBe("Rien de retenu pour cette page.");
+  expect(policy.readOn()).toEqual([]);
 });
 
 test("a bridge error is a readable tool error", async () => {
