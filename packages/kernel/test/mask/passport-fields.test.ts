@@ -124,6 +124,14 @@ describe("adresse", () => {
       expect.arrayContaining(["avenue du general leclerc 12", "12 av du gal leclerc"]),
     );
   });
+  it("the other languages' writings only fill what the 64-form cap leaves", () => {
+    const f = folded(text("adresse", "14 bis av du Général Leclerc"));
+    expect(f).toHaveLength(64);
+    // Every writing of the French group (48) comes first and is kept, even the most changed; avenida's fill the rest.
+    expect(f).toEqual(expect.arrayContaining(["14 bis av du general leclerc", "av du gal leclerc 14b", "ave du gal leclerc 14 b"]));
+    expect(f.slice(0, 48).some((x) => /avenida|avda/.test(x))).toBe(false);
+    expect(f.slice(48).every((x) => /avenida|avda/.test(x))).toBe(true);
+  });
   it("an unparsed address never falls back to its postcode and city line", () => {
     expect(folded(text("adresse", "69005 Lyon\nLe Moulin"))).toEqual(["le moulin"]);
     expect(folded(text("adresse", "69005 Lyon"))).toEqual([]);
@@ -142,6 +150,10 @@ describe("adresse", () => {
     expect(folded(text("adresse", "10 Downing Street\nLondon SW1A 2AA"))).toEqual(expect.arrayContaining(["10 downing street", "10 downing st"]));
     expect(folded(text("adresse", "Hauptstraße 5\n10115 Berlin"))).toEqual(expect.arrayContaining(["hauptstrasse 5", "hauptstr 5", "5 hauptstr"]));
     expect(folded(text("adresse", "Berliner Str. 7"))).toEqual(expect.arrayContaining(["berliner strasse 7"]));
+    // An abbreviation shared by several languages gets each one's writings: « av » is avenue and avenida, « pza » plaza and piazza.
+    expect(folded(text("adresse", "10 Av. de Mayo"))).toEqual(expect.arrayContaining(["10 avenida de mayo", "10 avda de mayo", "10 avenue de mayo"]));
+    expect(folded(text("adresse", "Pza Mayor 3"))).toEqual(expect.arrayContaining(["plaza mayor 3", "piazza mayor 3", "p za mayor 3"]));
+    expect(folded(text("adresse", "Piazza del Popolo 3"))).toEqual(expect.arrayContaining(["pza del popolo 3", "p zza del popolo 3"]));
     // A French street keeps its own writings, with no English one added after its name.
     expect(folded(text("adresse", "14 rue du Port"))).not.toContain("14 rue du port st");
   });

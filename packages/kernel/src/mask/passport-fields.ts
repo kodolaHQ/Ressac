@@ -105,11 +105,19 @@ const TRAILING_TYPES = [
 /** German glues the type to the name (« Hauptstraße », « Hauptstr. »); ß folds to ss. */
 const GLUED_STREET = /^(.+?)(strasse|str)$/;
 
-/** The type a folded street (number cut off) starts with, as written then its writings, and the name after it. */
-function leadingType(rest: string): { types: string[]; name: string } {
+/**
+ * The type a folded street (number cut off) starts with, as written then its writings, and the name after it. A word in
+ * several groups (« av »: avenue, avenida) gets every group's writings, its first group's first; `own` counts those, so
+ * the other languages' writings rank after all of the first group's and only fill what the 64-form cap leaves. Measured:
+ * « 14 bis av du Général Leclerc » keeps its 48 avenue forms and 16 of its 32 avenida ones; « 10 Av. de Mayo » keeps all.
+ */
+function leadingType(rest: string): { types: string[]; own: number; name: string } {
   let best = "";
   for (const g of STREET_TYPES) for (const w of g) if ((rest === w || rest.startsWith(`${w} `)) && w.length > best.length) best = w;
-  return best ? { types: dedupe([best, ...STREET_TYPES.find((g) => g.includes(best))!]), name: rest.slice(best.length + 1) } : { types: [""], name: rest };
+  if (!best) return { types: [""], own: 1, name: rest };
+  const [first, ...others] = STREET_TYPES.filter((g) => g.includes(best));
+  const own = dedupe([best, ...first!]);
+  return { types: dedupe([...own, ...others.flat()]), own: own.length, name: rest.slice(best.length + 1) };
 }
 
 /** A street name with its trailing type (English, German) in each writing, as written first. */
@@ -145,7 +153,7 @@ function addressForms(text: string): string[] {
     index ? `${num}${sep}${index}` : num,
     ...(group ? [`${num} ${group[0]}`, `${num}${group[0]}`, `${num} ${group[1]}`, `${num}${group[1]}`] : []),
   ]);
-  const { types, name } = leadingType(rest);
+  const { types, own, name } = leadingType(rest);
   const nameWords = name.split(" ");
   const swap = (k: number) => nameWords.map((w) => NAME_WORDS.find((g) => g.includes(w))?.[k] ?? w).join(" ");
   // A type after the name only when none comes before it (« 10 Baker St », « Hauptstraße 5 »).
@@ -155,7 +163,9 @@ function addressForms(text: string): string[] {
     for (const n of numbers)
       for (const t of types)
         for (const nm of names) {
-          const changes = +(n !== numbers[0]) + +(t !== types[0]) + +(nm !== names[0]) + +(numberFirst !== !!first);
+          const ti = types.indexOf(t);
+          // Another language's type: 5, after every form of the written word's own group (at most 4 changes).
+          const changes = +(n !== numbers[0]) + (ti === 0 ? 0 : ti < own ? 1 : 5) + +(nm !== names[0]) + +(numberFirst !== !!first);
           out.push({ form: (numberFirst ? [n, t, nm] : [t, nm, n]).filter(Boolean).join(" "), changes });
         }
   return out.sort((a, b) => a.changes - b.changes).map((x) => x.form);
