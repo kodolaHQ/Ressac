@@ -29,6 +29,9 @@ export interface TabAccessState {
   running: boolean;
 }
 
+/** Origins `readOn` keeps at most (oldest out). */
+export const READ_ORIGINS_MAX = 1000;
+
 /** Default ports of the agent's demos: those of the container. */
 const portDemo = (port: number): boolean => {
   const [min, max] = containerPortRange();
@@ -57,6 +60,12 @@ export class AccessPolicy {
    * the tab closing, so the agent does not get its rights back by relaunching the app or reopening its demo.
    */
   private readonly builtCuts = new Map<string, Set<DevRight>>();
+  /**
+   * Origins whose content the agent or a harvest was shown, in any tab or none, newest last: a fact, not a grant (a one-time
+   * read leaves no grant). Nothing clears it. shortcut: in memory only, a Ressac restart forgets it (a resumed conversation
+   * still holds the text); capped at READ_ORIGINS_MAX, oldest out; persist it if hides after a restart matter.
+   */
+  private readonly readOrigins = new Set<string>();
   /** tab id → number of tools running */
   private readonly uses = new Map<string, number>();
   /** Widgets with an account whose data the user showed the agent (card « donnees-widget »), for this conversation. */
@@ -222,6 +231,21 @@ export class AccessPolicy {
     if (n) this.uses.set(id, n);
     else this.uses.delete(id);
     this.change();
+  }
+
+  /** The agent (or a harvest whose text may reach a model) was shown content of `url`'s origin. */
+  shown(url: string): void {
+    const org = origin(url);
+    if (!org) return;
+    const fresh = !this.readOrigins.delete(org);
+    this.readOrigins.add(org);
+    if (this.readOrigins.size > READ_ORIGINS_MAX) this.readOrigins.delete(this.readOrigins.values().next().value!);
+    if (fresh) this.change();
+  }
+
+  /** Every origin `shown` kept, oldest first. */
+  readOn(): string[] {
+    return [...this.readOrigins];
   }
 
   /** Tabs on which the agent has read access, a right, or a running tool. */

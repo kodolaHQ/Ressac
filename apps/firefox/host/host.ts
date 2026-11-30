@@ -303,7 +303,7 @@ let unsubscribe: (() => void) | undefined;
 let homeStop: (() => Promise<void>) | undefined;
 let accessTimer: NodeJS.Timeout | undefined;
 
-const accessState = () => ({ agent: kernel?.agent ?? "L'agent", tabs: kernel?.policy.state() ?? {} });
+const accessState = () => ({ agent: kernel?.agent ?? "L'agent", tabs: kernel?.policy.state() ?? {}, readOn: kernel?.policy.readOn() ?? [] });
 // Tabs a tool ran on in the last notification.
 let notifiedRunning = new Set<string>();
 const notifyAccess = (state = accessState()) => {

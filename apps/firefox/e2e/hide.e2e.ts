@@ -155,7 +155,7 @@ const endingShown = () => waitFor(m, "return document.getElementById('ressac-hid
 const entryOf = async (given: string) => (await readPassport(profile!)).find((e) => e.value.given === given || e.value.text === given);
 
 /** A tool call through the newest conversation's token (passport-masking.e2e.ts), every card it raises allowed. */
-async function allowing(name: string, args: Record<string, unknown>): Promise<{ text: string; error: boolean }> {
+async function allowing(name: string, args: Record<string, unknown>, once = false): Promise<{ text: string; error: boolean }> {
   const folder = join(w!.dataDir, "workspace", ".ressac", "sessions");
   const config = readdirSync(folder).filter((f) => f.endsWith(".json")).map((f) => join(folder, f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   if (!config) throw new Error("no session config");
@@ -163,7 +163,8 @@ async function allowing(name: string, args: Record<string, unknown>): Promise<{ 
   const call = callMcpTool(join(w!.dataDir, "workspace"), name, args, config).finally(() => (done = true));
   while (!done) {
     // « Toujours pour cet onglet » where offered, as a user giving a tab for a task: « Autoriser une fois » reads for that call only, the fill after it would ask again.
-    const label = await inUi<string | null>(m, `const bs = [...doc.querySelectorAll(arguments[0])]; const b = bs.find((x) => x.dataset.testid === "read-tab-always") ?? bs.find((x) => x.textContent.trim().startsWith("Autoriser")); return b ? b.textContent.trim() : null;`, [CARDS]);
+    // `once`: « Autoriser une fois » only, the read leaving no grant behind.
+    const label = await inUi<string | null>(m, `const bs = [...doc.querySelectorAll(arguments[0])]; const b = (arguments[1] ? null : bs.find((x) => x.dataset.testid === "read-tab-always")) ?? bs.find((x) => x.textContent.trim().startsWith(arguments[1] ? "Autoriser une fois" : "Autoriser")); return b ? b.textContent.trim() : null;`, [CARDS, once]);
     if (label) await click(m, CARDS, { text: label }).catch(() => {});
     else await new Promise((r) => setTimeout(r, 100));
   }
@@ -300,6 +301,27 @@ it("Annuler within 8 s removes the entry; a page the conversation read says the 
   await expect.poll(async () => !!(await entryOf("Camille")), { timeout: 15_000 }).toBe(true);
   await click(m, '[data-testid="hide-undo"]', { frame: "hideBubble" });
   await expect.poll(async () => !!(await entryOf("Camille")), { timeout: 15_000 }).toBe(false);
+});
+
+it("a page read with « Autoriser une fois » (no grant left): the bubble still says the agent may have read it", { timeout: 120_000 }, async () => {
+  await start();
+  const id = await tab(`${server.url}/fiche.html`);
+  expect((await allowing("read_tab", { id }, true)).error).toBe(false);
+  await pick("#name");
+  await click(m, '[data-testid="hide-confirm"]', { frame: "hideBubble" });
+  expect(await bubbleText("hide-read-before")).toBe("L'agent a peut-être déjà lu cette page.");
+});
+
+it("a site read in a tab since closed: hiding on that site in another tab says the agent may have read it", { timeout: 120_000 }, async () => {
+  await start();
+  const read = await tab(`${server.url}/fiche.html`);
+  expect((await allowing("read_tab", { id: read }, true)).error).toBe(false);
+  await tab(`${server.url}/fiche.html`);
+  await dispatch(m, { type: "closeTab", id: read });
+  await expect.poll(async () => Object.keys((await state(m)).tabs).includes(read), { timeout: 15_000 }).toBe(false);
+  await pick("#name");
+  await click(m, '[data-testid="hide-confirm"]', { frame: "hideBubble" });
+  expect(await bubbleText("hide-read-before")).toBe("L'agent a peut-être déjà lu cette page.");
 });
 
 it("the context menu on a two-word selection: « Cacher pour l'agent » opens the bubble on those words", { timeout: 120_000 }, async () => {

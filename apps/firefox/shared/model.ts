@@ -79,6 +79,8 @@ export type TabId = string;
 export interface AccessState {
   agent: string;
   tabs: Record<TabId, TabAccessState>;
+  /** Origins the agent was shown, in any tab or none, since Ressac started (AccessPolicy.readOn). */
+  readOn?: string[];
 }
 export type SpaceId = string;
 export type WindowId = string;

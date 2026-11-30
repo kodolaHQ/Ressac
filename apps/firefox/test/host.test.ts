@@ -638,7 +638,7 @@ describe("agent host", { timeout: 30_000 }, () => {
   it("a console.log in the host never reaches stdout", async () => {
     const h = startHost();
     h.rpc.notify("debug.log", { text: "bruit-sur-stdout" });
-    expect(await h.rpc.request("access.state")).toEqual({ agent: expect.any(String), tabs: {} });
+    expect(await h.rpc.request("access.state")).toEqual({ agent: expect.any(String), tabs: {}, readOn: [] });
     // stderr is its own pipe: its line may land after the reply on stdout.
     await until(() => h.stderr().includes("bruit-sur-stdout"));
   });

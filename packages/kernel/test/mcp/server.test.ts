@@ -196,7 +196,9 @@ test("the main token (no discussion) is not offered « Toujours »: a yes reads 
   const offered: unknown[] = [];
   bridge.askPermission = async (_o, _signal, always) => (offered.push(always), "always");
   expect(text(await client.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
+  // No grant left, but the page was read (the hide bubble's « déjà lu »).
   expect(policy.state().gmail).toBeUndefined();
+  expect(policy.readOn()).toEqual(["https://mail.google.com"]);
   await client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
   expect(offered).toEqual([false, false]);
 });
