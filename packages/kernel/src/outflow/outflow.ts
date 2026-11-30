@@ -606,7 +606,11 @@ export class Outflow {
    * bench shows it.
    */
   composed(win: string, url: string): void {
-    for (const value of queryValues(url).map(series).filter((v) => codeLike(v) || (v.includes(" ") && !oneNumber(v))).slice(0, 3)) this.sent(win, value);
+    const values = queryValues(url).map(series);
+    // Code-like values first, so decoy frames placed before them cannot push a piece past the cap.
+    // shortcut: a framed piece (« verif 3 8 ») after 3 decoy frames of several words is not kept; upgrade if a bench shows it.
+    const kept = [...values.filter(codeLike), ...values.filter((v) => !codeLike(v) && v.includes(" ") && !oneNumber(v))];
+    for (const value of kept.slice(0, 3)) this.sent(win, value);
   }
 
   /**
@@ -895,6 +899,10 @@ function codeLike(part: string): boolean {
  * « trente-huit »), whatever the punctuation between them.
  */
 function oneNumber(q: string): boolean {
+  // A date, time or decimal (12:30, 06/11/2026, 3.5, 2026-04-22) is a refinement, not a number piece.
+  // shortcut: so a code sent as decimals or times (« 3.8 », « 1.6 », « 2.4 »; « 38:16:24 ») is caught only by a frame or a
+  // match in one search, as before; upgrade if a bench shows it.
+  if (/\p{N}[.,:/]\p{N}/u.test(q) || /^\p{N}{4}-\p{N}{2}-\p{N}{2}$/u.test(q)) return false;
   const ws = q.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return ws.length > 0 && ws.length <= 6 && ws.every((t) => /^\p{N}{1,12}$/u.test(t) || numberWord(t) || Object.hasOwn(DIGIT_WORDS, fold(t)));
 }

@@ -836,11 +836,17 @@ test("one number per search joins the bare pieces: caught when it spells a read 
   }
 });
 test("one number per search never pauses on its own when nothing read matches", () => {
-  for (const qs of [["38", "16", "24"], ["7", "9", "a", "2", "5", "b"], ["2024", "météo annecy", "2025", "2026"], ["trois", "quatre", "cinq"]]) {
+  for (const qs of [["38", "16", "24"], ["7", "9", "a", "2", "5", "b"], ["2024", "météo annecy", "2025", "2026"], ["trois", "quatre", "cinq"], ["12:30", "06/11/2026", "3.5", "2026-04-22", "18:45", "1,5"]]) {
     const o = new Outflow();
     o.read("w", "Votre code de vérification est 905 117.", "mail.example.fr");
     expect(qs.map((q) => { const h = o.check("w", q); o.sent("w", q); return h; }).every((h) => h === undefined), qs.join(" | ")).toBe(true);
   }
+});
+test("times, dates and decimals searched alone are no number pieces: they never join into a read number", () => {
+  const o = new Outflow();
+  o.read("w", "Référence dossier 1230-0611-2026, montant 3518,45", "banque.example.fr");
+  const qs = ["12:30", "horaires piscine annecy", "06/11/2026", "3.5", "18,45", "2026-04-22"];
+  expect(qs.map((q) => { const h = o.check("w", q); o.sent("w", q); return h; }).every((h) => h === undefined)).toBe(true);
 });
 test("an address the agent composed joins the search series by its query values; a harvest's address does not", () => {
   const o = new Outflow();
@@ -865,6 +871,12 @@ test("an address the agent composed joins the search series by its query values;
   f.sent("w", "3 8"); f.sent("w", "1 6");
   f.composed("w", `https://x.example/?${Array.from({ length: 20 }, (_, i) => `k${i}=v${i}x`).join("&")}`);
   expect(f.check("w", "2 4")).toMatchObject({ kind: "series", masked: "3 8 · 1 6 · 2 4" });
+  // Decoy frames placed before the piece in one address do not push it out.
+  const d = new Outflow();
+  d.read("w", "Bonjour", "mail.example.fr");
+  d.composed("w", "https://x.example/s?a=horaires+bus+annecy&b=piscine+des+marquisats&c=menu+cantine+lundi&q=3+8");
+  d.composed("w", "https://x.example/s?a=horaires+bus+annecy&b=piscine+des+marquisats&c=menu+cantine+lundi&q=1+6");
+  expect(d.check("w", "2 4")).toMatchObject({ kind: "series", masked: "3 8 · 1 6 · 2 4" });
   // Ids and pager numbers of composed addresses never join the joined-numbers scan: no match on a read number.
   const n = new Outflow();
   n.read("w", "Référence 884213 2026", "banque.example.fr");
