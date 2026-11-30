@@ -6,7 +6,7 @@
 import { colourAlpha as alpha, type FrameQuad, joinPieces, rectFromFrame, scrollTarget, type TextPiece, toFrame, visibilityRule } from "../../core/hide/text-map";
 
 // The agent read's filter (page-actor.ts readDisplayed): the same skipped tags, UA widget roots and same-origin frames;
-// its rule for text a person cannot see is core/hide/text-map.ts visibilityRule. Copied, not imported: a module shared
+// its rule for text a person cannot see is core/hide/text-map.ts visibilityRule (`stealthy` only, see `clear`). Copied, not imported: a module shared
 // by two actor entries would become a chunk the jar does not ship.
 const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "SELECT", "TEXTAREA", "svg"]);
 const FADED = 0.05;
@@ -25,6 +25,9 @@ const ownRoot = (el: Element): ShadowRoot | null => {
   const own = (el as any).openOrClosedShadowRoot as (ShadowRoot & { isUAWidget(): boolean }) | null;
   return own && !own.isUAWidget() ? own : null;
 };
+/** Transparent text (but not gradient text, drawn by its background). Not the agent read's `unseen`: a colour matching
+ * the ancestors' background may sit over an image a sibling draws (white text on a header photo), and a person sees it. */
+const clear = (cs: CSSStyleDeclaration) => alpha(cs.color) < 0.1 && cs.backgroundClip !== "text";
 const parentOf = (n: Node): Element | null => (n as Element).assignedSlot ?? n.parentElement ?? ((n.parentNode as ShadowRoot | null)?.host ?? null);
 /** Seen as a box: visibility visible and opacity, with the ancestors', at least FADED (piecesOf's rule for an element). */
 const seen = (el: Element): boolean => {
@@ -61,7 +64,7 @@ function boundedQuad(v: any): FrameQuad | null {
  * The text nodes under `root` the agent's text read takes, in order, each with whether a block boundary precedes it,
  * and the <br>s. One walk for the page's pieces, a pick and its frozen text: no display:none, visibility other than
  * visible, skipped tag or UA widget root; a same-origin frame's text in place, as the agent read has it. Text a person
- * cannot see (the agent read's visibilityRule, or an opacity with the ancestors' under FADED) is a `hidden` piece: in
+ * cannot see (the agent read's `stealthy`, a transparent colour, or an opacity with the ancestors' under FADED) is a `hidden` piece: in
  * the text the kernel masks, never hatched nor picked.
  */
 function piecesOf(root: Element, fields = false): { nodes: (Text | Element)[]; pieces: TextPiece[] } {
@@ -90,7 +93,7 @@ function piecesOf(root: Element, fields = false): { nodes: (Text | Element)[]; p
       const text = (node as Text).data;
       if (!visible || !text) return;
       const parent = node.parentElement;
-      const hidden = stealth || opacity < FADED || !parent || rule.unseen(parent, styleOf(parent));
+      const hidden = stealth || opacity < FADED || !parent || clear(styleOf(parent));
       push({ text, ...(pre ? { pre: true as const } : {}), ...(hidden ? { hidden: true as const } : {}) }, node as Text);
       return;
     }
@@ -114,7 +117,7 @@ function piecesOf(root: Element, fields = false): { nodes: (Text | Element)[]; p
     // The marks' walk only: a text field's value (the agent's text read skips it, its HTML read masks it) as its own block.
     if (fields && (el.tagName === "TEXTAREA" || el.tagName === "INPUT")) {
       // Its value, never its markup's default text (a cleared textarea keeps it as children); only a field a person sees.
-      const value = v && !hidden && o >= FADED && !rule.unseen(el, cs) && fieldValue(el);
+      const value = v && !hidden && o >= FADED && !clear(cs) && fieldValue(el);
       if (value) {
         block = true;
         push({ text: value, field: true }, el);

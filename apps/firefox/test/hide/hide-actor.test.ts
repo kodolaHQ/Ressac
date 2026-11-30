@@ -75,7 +75,8 @@ describe("the walk (the agent read's visibility rule)", () => {
       { text: "Vu", block: true },
       { text: "transparent", block: false, hidden: true },
       { text: "minuscule", block: false, hidden: true },
-      { text: "blanc", block: false, hidden: true },
+      // The colour of the page's background is not hidden: it may sit over an image a sibling draws.
+      { text: "blanc", block: false },
       { text: "\n", block: false, br: true },
       { text: "Cadre", block: true },
     ]);
@@ -118,6 +119,20 @@ describe("the pick", () => {
     doc.body = el(doc, "BODY", {}, [ghost]);
     doc.at = [ghost, doc.body];
     expect(child(doc).receiveMessage({ name: "pickAt", data: { x: 5, y: 5 } })).toBeNull();
+  });
+
+  test("white text over an image a sibling draws is pickable; 1 px or opacity 0 text is not", () => {
+    const pick = (cs: Record<string, string>) => {
+      const doc = makeDoc("https://a.test");
+      const photo = el(doc, "DIV", { position: "absolute", backgroundImage: "url(photo.jpg)" });
+      const name = span(doc, { color: "rgb(255, 255, 255)", ...cs }, "Jean Dupont");
+      doc.body = el(doc, "BODY", {}, [photo, name]);
+      doc.at = [name, photo, doc.body];
+      return child(doc).receiveMessage({ name: "pickAt", data: { x: 5, y: 5 } });
+    };
+    expect(pick({})).toMatchObject({ text: "Jean Dupont" });
+    expect(pick({ fontSize: "1px" })).toBeNull();
+    expect(pick({ opacity: "0" })).toBeNull();
   });
 
   test("a point over a transformed frame is mapped into it, and the frame's answer back through its quad", async () => {
