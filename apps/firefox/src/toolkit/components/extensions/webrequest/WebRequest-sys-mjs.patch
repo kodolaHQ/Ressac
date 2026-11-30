@@ -1,5 +1,5 @@
 diff --git a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
-index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080e60b6065 100644
+index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffec52fd646 100644
 --- a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
 +++ b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
 @@ -10,6 +10,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -10,7 +10,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
    SecurityInfo: "resource://gre/modules/SecurityInfo.sys.mjs",
    WebRequestUpload: "resource://gre/modules/WebRequestUpload.sys.mjs",
  });
-@@ -128,6 +129,126 @@ function verifyRedirect(channel, redirectUri, finalUrl, addonId) {
+@@ -128,6 +129,121 @@ function verifyRedirect(channel, redirectUri, finalUrl, addonId) {
    }
  }
  
@@ -63,7 +63,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
 +      : list.map(v => ({ name: header, value: v }));
 +  const isHidden = (name, part) =>
 +    name === "cookie"
-+      ? hiddenNames().has(part.split("=")[0].trim())
++      ? hiddenNames().has(part.includes("=") ? part.split("=")[0].trim() : "")
 +      : hides(setCookieHost(part));
 +  const kinds = ["cookie", "set-cookie"];
 +  return {
@@ -104,16 +104,11 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
 +}
 +
 +// Ressac: whether this event shows a hop to a site quarantined for the
-+// extension (onBeforeRedirect's redirectUrl, a 3xx's Location): the hop is the
-+// site's own, so the listener neither sees nor cancels it.
++// extension (onBeforeRedirect's redirectUrl, a 3xx's Location, followed or
++// not): the hop is the site's own, so the listener neither sees nor cancels it.
 +function quarantinedHop(channel, kind, extraData, policy) {
 +  let target = kind === "onBeforeRedirect" ? extraData?.redirectUrl : null;
-+  if (
-+    !target &&
-+    kind === "onHeadersReceived" &&
-+    channel.statusCode >= 300 &&
-+    channel.statusCode < 400
-+  ) {
++  if (!target && channel.statusCode >= 300 && channel.statusCode < 400) {
 +    try {
 +      target = channel.channel
 +        .QueryInterface(Ci.nsIHttpChannel)
@@ -137,7 +132,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
  class HeaderChanger {
    constructor(channel) {
      this.channel = channel;
-@@ -895,6 +1016,12 @@ HttpObserverManager = {
+@@ -895,6 +1011,12 @@ HttpObserverManager = {
          if (!channel.matches(opts.filter, opts.policy, extraData)) {
            return;
          }
@@ -150,7 +145,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
  
          let extension = opts.policy?.extension;
          // TODO: Move this logic to ChannelWrapper::matches, see bug 1699481
-@@ -921,16 +1048,23 @@ HttpObserverManager = {
+@@ -921,16 +1043,23 @@ HttpObserverManager = {
            channel.registerTraceableChannel(opts.policy);
          }
  
@@ -176,7 +171,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080
            } catch (e) {
              /* headers may not be available on some redirects */
            }
-@@ -1118,12 +1252,26 @@ HttpObserverManager = {
+@@ -1118,12 +1247,26 @@ HttpObserverManager = {
            }
          }
  

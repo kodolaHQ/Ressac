@@ -1,13 +1,19 @@
 diff --git a/toolkit/components/extensions/parent/ext-tabs-base.js b/toolkit/components/extensions/parent/ext-tabs-base.js
-index 522a443d669ad590ece90677ff2d280a35b98a74..fba9dcf0136adfc50b44d906f3e3471073115b56 100644
+index 522a443d669ad590ece90677ff2d280a35b98a74..66e9fd74bd9f401623a5c7c25c64a062a5b049af 100644
 --- a/toolkit/components/extensions/parent/ext-tabs-base.js
 +++ b/toolkit/components/extensions/parent/ext-tabs-base.js
-@@ -95,6 +95,10 @@ class TabBase {
+@@ -95,6 +95,16 @@ class TabBase {
     * @returns {Promise<string>}
     */
    async capture(context, zoom, options) {
-+    // Ressac: no picture of a page the extension is quarantined from.
-+    if (context.extension.policy.quarantinedFromURI(this.browser.currentURI)) {
++    // Ressac: no picture of a page the extension is quarantined from, by its
++    // address or its origin (a blob: statement the bank opened).
++    const { policy } = context.extension;
++    if (
++      policy.quarantinedFromURI(this.browser.currentURI) ||
++      (this.browser.contentPrincipal?.URI &&
++        policy.quarantinedFromURI(this.browser.contentPrincipal.URI))
++    ) {
 +      throw new ExtensionError("Missing host permission for the tab");
 +    }
      let win = this.browser.documentGlobal;

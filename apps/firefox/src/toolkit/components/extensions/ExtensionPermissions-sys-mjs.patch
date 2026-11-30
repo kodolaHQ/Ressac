@@ -1,8 +1,8 @@
 diff --git a/toolkit/components/extensions/ExtensionPermissions.sys.mjs b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
-index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..9e0a4844c28b3203a9427325457525f446d9331d 100644
+index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db59146142e 100644
 --- a/toolkit/components/extensions/ExtensionPermissions.sys.mjs
 +++ b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
-@@ -961,6 +961,39 @@ export var QuarantinedDomains = {
+@@ -961,6 +961,44 @@ export var QuarantinedDomains = {
    clearUserPref(addonId) {
      Services.prefs.clearUserPref(this.getUserAllowedAddonIdPrefName(addonId));
    },
@@ -30,13 +30,18 @@ index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..9e0a4844c28b3203a9427325457525f4
 +      }
 +    };
 +    const listed = [...this.currentDomainsList.set];
++    const known = new Map();
 +    return host => {
-+      const bare = host.replace(/^\./, "").toLowerCase();
-+      return (
-+        quarantined(bare) ||
-+        (host.startsWith(".") &&
-+          listed.some(d => d.endsWith(`.${bare}`) && quarantined(d)))
-+      );
++      if (!known.has(host)) {
++        const bare = host.replace(/^\./, "").toLowerCase();
++        known.set(
++          host,
++          quarantined(bare) ||
++            (host.startsWith(".") &&
++              listed.some(d => d.endsWith(`.${bare}`) && quarantined(d)))
++        );
++      }
++      return known.get(host);
 +    };
 +  },
  

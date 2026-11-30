@@ -294,6 +294,26 @@ const sibling = (): Fixture => {
   };
 };
 
+/** A proxy add-on: notes `/note/px-<host><path, / as _>-<cookie names>` for each banque.test request it routes (direct). */
+const proxied = (): Fixture => {
+  const id = "proxied@ressac.test";
+  const bg = `
+    browser.proxy.onRequest.addListener((d) => {
+      const u = new URL(d.url);
+      if (u.hostname.endsWith("banque.test")) {
+        const cookie = d.requestHeaders.find((h) => h.name.toLowerCase() === "cookie")?.value ?? "";
+        const names = cookie.split(";").map((p) => p.split("=")[0].trim()).filter(Boolean).sort().join("+");
+        fetch(${JSON.stringify(server.url)} + "/note/px-" + u.hostname + u.pathname.replaceAll("/", "_") + "-" + names).catch(() => {});
+      }
+      return { type: "direct" };
+    }, { urls: ["<all_urls>"] }, ["requestHeaders"]);`;
+  return {
+    id,
+    manifest: { manifest_version: 2, version: "1.0", name: "Mandataire", browser_specific_settings: { gecko: { id } }, permissions: ["proxy", "<all_urls>"], background: { scripts: ["bg.js"] } },
+    files: { "bg.js": bg },
+  };
+};
+
 it("a quarantined site's cookies stay hidden in a sibling's headers; no screenshot of it; no redirect to it is seen", async () => {
   const prefs = { [LIST]: "mail.banque.test", "network.dns.localDomains": "mail.banque.test,www.banque.test,autre.test" };
   w = await launchRessac({ prefs });
@@ -306,6 +326,7 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
     m.execute(`Services.cookies.add(arguments[0], "/", arguments[1], "1", false, false, false, Date.now() + 3600e3, {}, Ci.nsICookie.SAMESITE_LAX, Ci.nsICookie.SCHEME_HTTP)`, [host, name]);
   await add(".banque.test", "parent");
   await add("www.banque.test", "propre");
+  await add("mail.banque.test", "courrier");
   const cookies: string[] = [];
   const site = await startServer({
     routes: {
@@ -313,11 +334,14 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
         cookies.push(req.headers.cookie ?? "");
         res.writeHead(200, { "Content-Type": "text/html" }).end("<title>echo</title>");
       },
+      "/releve": (_, res) =>
+        res.writeHead(200, { "Content-Type": "text/html" }).end(`<script>location.href = URL.createObjectURL(new Blob(["<title>releve</title>"], { type: "text/html" }))</script>`),
       "/pose": (_, res) => res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": ["pose=1; Domain=banque.test; Path=/", "visible=1; Path=/"] }).end("<title>pose</title>"),
     },
   });
   try {
     await installAddon(m, sibling());
+    await installAddon(m, proxied());
     const open = async (url: string) => dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url });
     const seen = (what: string) => server.paths.includes(`/note/${what}`);
     const www = `http://www.banque.test:${site.port}`;
@@ -328,6 +352,10 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
     await expect.poll(() => server.paths.some((p) => p.startsWith("/note/hdr-echo-")), { timeout: 15_000 }).toBe(true);
     expect(server.paths.filter((p) => p.startsWith("/note/hdr-echo-"))).toEqual(["/note/hdr-echo-propre"]);
     expect(cookies[0]!.split("; ").sort()).toEqual(["parent=1", "propre=change"]);
+    // A proxy add-on is asked before any cookie is added to the request (proxy resolution precedes
+    // AddCookiesToRequest): it reads none, on a sibling as on the quarantined site.
+    await expect.poll(() => server.paths.some((p) => p.startsWith("/note/px-www.banque.test_echo-")), { timeout: 15_000 }).toBe(true);
+    expect(new Set(server.paths.filter((p) => p.startsWith("/note/px-www.banque.test_echo-")))).toEqual(new Set(["/note/px-www.banque.test_echo-"]));
     // Set-Cookie: it sees only `visible`, and dropping them all still sets the quarantined site's `pose`.
     await open(`${www}/pose`);
     await expect.poll(() => server.paths.some((p) => p.startsWith("/note/set-pose-")), { timeout: 15_000 }).toBe(true);
@@ -338,10 +366,9 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
 
     // Screenshots: refused on the quarantined tab, taken on another one. The test asks for them with a request from
     // autre.test's origin, outside any tab.
-    const capture = async (host: string) => {
-      const url = `http://${host}:${server.port}/cache.html`;
+    const capture = async (host: string, url = `http://${host}:${server.port}/cache.html`, shown = url) => {
       await open(url);
-      await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec === ${JSON.stringify(url)} && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
+      await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec.startsWith(${JSON.stringify(shown)}) && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
       await m.execute(
         `const { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs");
          const loadingPrincipal = Services.scriptSecurityManager.createContentPrincipal(Services.io.newURI(arguments[0]), {});
@@ -352,7 +379,11 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
       return server.paths.find((p) => p.startsWith(`/note/cap-${host}-`));
     };
     expect(await capture("mail.banque.test")).toBe("/note/cap-mail.banque.test-denied");
+    // The proxy still routes the quarantined site (it loaded), without its cookies (`parent`, and its own `courrier`).
+    expect(new Set(server.paths.filter((p) => p.startsWith("/note/px-mail.banque.test_cache.html-")))).toEqual(new Set(["/note/px-mail.banque.test_cache.html-"]));
     expect(await capture("autre.test")).toBe("/note/cap-autre.test-ok");
+    // A statement the bank opens as a blob: has no host, its origin is the bank's.
+    expect(await capture("blob", `http://mail.banque.test:${site.port}/releve`, "blob:")).toBe("/note/cap-blob-denied");
 
     // Redirects: the hop to the quarantined site is not seen; the hop to autre.test, after it, is.
     await open(`http://autre.test:${server.port}/redirige?vers=${encodeURIComponent(`http://mail.banque.test:${server.port}/cache.html`)}`);

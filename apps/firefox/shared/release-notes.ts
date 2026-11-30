@@ -12,7 +12,7 @@ export const RELEASE_NOTES: { version: string; date: string; items: string[]; vi
     items: [
       "Sécurité : vos extensions ne tournent plus non plus sur les sous-domaines des sites sensibles (par exemple l'espace client d'une banque de la liste).",
       "Sécurité : les extensions que Mozilla recommande sont elles aussi tenues à l'écart des sites sensibles. Un gestionnaire de mots de passe recommandé s'arrête donc sur vos banques et messageries tant que vous ne l'autorisez pas : Gérer les extensions › la page de l'extension › « Exécuter sur les sites avec restrictions » › « Autoriser ».",
-      "Sécurité : sur un site sensible, une extension ne voit plus les requêtes de la page, ni celles qu'elle fait vers d'autres sites, ni ses cookies (même ceux que le site partage avec ses voisins, comme google.com pour Gmail), ni une redirection vers ce site, et ne peut plus en faire de capture d'écran. Un bloqueur de pub comme uBlock Origin ne bloque donc plus rien sur ces sites tant que vous ne l'autorisez pas, de la même façon.",
+      "Sécurité : sur un site sensible, une extension ne voit plus les requêtes de la page, ni celles qu'elle fait vers d'autres sites, ni ses cookies (même ceux que le site partage avec ses voisins, comme google.com pour Gmail, dans les requêtes qu'elle observe), ni une redirection vers ce site, et ne peut plus en faire de capture d'écran. Un bloqueur de pub comme uBlock Origin ne bloque donc plus rien sur ces sites tant que vous ne l'autorisez pas, de la même façon.",
       "Correction : la fenêtre d'une extension (uBlock Origin, un gestionnaire de mots de passe…) ne devient plus un cadre noir vide quand vous cliquez sur son bouton.",
     ],
   },
