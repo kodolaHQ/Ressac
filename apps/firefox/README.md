@@ -408,6 +408,8 @@ Tests: `test/ui-network.test.ts`, `e2e/ui-network.e2e.ts`, `e2e/ui-network-fail.
 - internal `ressac:` pages without a Firefox version yet show a "not available yet" message;
 - tab previews in ⌃Tab: the cards show the icon;
 - zoom is not tracked in the state;
+- `fill_field` does not offer a box the page hides behind a drawing (an invisible native checkbox), a multiple-choice list or a list built from `div`s;
+- the passport import does not read Safari's addresses nor the Contacts card;
 
 ## The window
 
