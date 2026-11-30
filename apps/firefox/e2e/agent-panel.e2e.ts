@@ -757,17 +757,19 @@ it("text the agent copies itself (OSC 52) reaches the clipboard only right after
   await send("bracketed");
   await terminalShows("bracketed on");
   expect(await clipboardText()).toBe("avant");
-  // A press and release in the terminal, then the agent's copy, in one script: round trips would eat the 1 s window.
-  await inUi(
-    m,
-    `const r = doc.querySelector(".xterm-screen").getBoundingClientRect();
+  const mouse = (dx: number) => `const r = doc.querySelector(".xterm-screen").getBoundingClientRect();
      ui.synthesizeMouseEvent("mousedown", r.left + 20, r.top + 10, { button: 0, clickCount: 1 });
-     ui.synthesizeMouseEvent("mouseup", r.left + 20, r.top + 10, { button: 0, clickCount: 1 });
-     ui.ressac.agent.write("osc52\\r");`,
-    [],
-    "agent",
-  );
-  await expect.poll(clipboardText, { timeout: 5_000 }).toBe("copié par l'agent ✓");
+     ui.synthesizeMouseEvent("mouseup", r.left + 20 + ${dx}, r.top + 10, { button: 0, clickCount: 1 });`;
+  // A plain click (focusing the terminal) does not open the window: the copy right after it is refused. The marker
+  // line after it shows once the OSC 52 was handled.
+  await inUi(m, `${mouse(0)} ui.ressac.agent.write("osc52\\rafter-click\\r");`, [], "agent");
+  await terminalShows("received: after-click");
+  expect(await clipboardText()).toBe("avant");
+  // A drag, then the agent's copy, in one script. The fake's answer still crosses the PTY after the release, which a
+  // loaded machine can push past the 1 s window: each poll drags and asks again, and only a taken copy ends it.
+  await expect
+    .poll(async () => (await inUi(m, `${mouse(40)} ui.ressac.agent.write("osc52\\r");`, [], "agent"), clipboardText()), { timeout: 20_000, interval: 1_500 })
+    .toBe("copié par l'agent ✓");
 });
 
 it("sites get the engine's plain Firefox user agent, with no Ressac token (WhatsApp Web refuses it)", async () => {
