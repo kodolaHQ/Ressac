@@ -1,7 +1,7 @@
 import { say } from "../i18n.js";
 import { LABELS } from "../mask/table.js";
 import { digitWord, rewrite, spelled } from "./spelled.js";
-import { findSecrets, mask, opaque, plain, urlDecoded, variants, type SecretKind } from "./detect.js";
+import { findSecrets, mask, opaque, plain, SHORT_ID, shortIdentifier, urlDecoded, variants, type SecretKind } from "./detect.js";
 
 export interface OutflowHit {
   kind: SecretKind | "email" | "phone" | "digits" | "token" | "series" | "clicks" | "name";
@@ -131,16 +131,6 @@ const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:
 const PHONE = /(?<!\d)0[1-9](?:[ .-]?\d{2}){4}(?!\d)|\+[1-9](?:[ .-]?\d){7,14}(?!\d)/g;
 const DIGITS = /\d+(?:[ .-]\d+)*/g;
 const TOKEN = /[A-Za-z0-9_-]{12,}/g;
-const SHORT_ID = /(?<![A-Za-z0-9])[A-Za-z0-9]{5,11}(?![A-Za-z0-9])/g;
-// Public short words: quantities (256GB, 4x), times and durations (14h30, 1h45min), dimensions and packs (160x90cm,
-// 6x33cl), year+quarter, model names (RTX4090, GTX1080Ti, A320neo, 737MAX, 7800X3D,
-// 13900KF). Plain "b" is left out so 4827B stays an item.
-const PUBLIC_SHORT = new RegExp(
-  "^(?:\\d+(?:kb|mb|gb|tb|ko|mo|go|to|mg|g|kg|ml|cl|l|mm|cm|m|km|hz|khz|mhz|ghz|mah|wh|kwh|w|kw|v|ms|s|h|min|px|dpi|fps|mp|p|k|x|kcal|rpm)" +
-    "|\\d{1,2}h\\d{2}(?:min)?|\\d+h\\d+min|(?:\\d+x)+\\d+(?:kb|mb|gb|tb|ko|mo|go|to|mg|g|kg|ml|cl|l|mm|cm|m|km|px)?" +
-    "|(?:19|20)\\d\\d(?:Q[1-4]|H[12])|[a-z]{2,}\\d{1,4}(?:[a-z]{1,2})?|[a-z]?\\d+[a-z]{3,}|\\d{4}x3d|\\d{4,5}(?:kf|ks|hx))$",
-  "i",
-);
 // Dates are public, and pages are full of them: YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY (DD/MM/YYYY never forms one run).
 const [Y, M, D, S] = ["(?:19|20)\\d{2}", "(?:0[1-9]|1[0-2])", "(?:0[1-9]|[12]\\d|3[01])", "[ .-]"];
 const DATE = new RegExp(`^(?:${Y}${S}?${M}${S}?${D}|${D}${S}${M}${S}${Y})$`);
@@ -194,9 +184,7 @@ function extract(raw: string): Omit<Item, "source" | "from" | "group" | "size">[
   }
   for (const m of text.matchAll(SHORT_ID)) {
     // B3: BX2291KQ7 and 4827B are identifiers; letters-then-digits (RTX4090, iPhone15) are public model names.
-    const w = m[0];
-    if ((w.match(/\d/g)?.length ?? 0) >= 3 && /[a-z]/i.test(w) && !PUBLIC_SHORT.test(w))
-      others.push({ at: m.index, kind: "token", value: w });
+    if (shortIdentifier(m[0])) others.push({ at: m.index, kind: "token", value: m[0] });
   }
   others.sort((a, b) => a.at - b.at);
   const found = [...findSecrets(text), ...others].map(({ kind, value }) => ({ kind, value, norm: norm(value) }));

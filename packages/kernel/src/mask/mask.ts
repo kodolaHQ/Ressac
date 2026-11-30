@@ -49,13 +49,18 @@ function nameRegex(name: string, wrap = false): RegExp {
   const [first, rest, last, others] = [words[0]!, words.slice(1), words[words.length - 1]!, words.slice(0, -1)];
   const sp = space(wrap);
   const word = (w: string) => letters(w, sp);
-  const between = `(?:${sp}*,${sp}*|${sp}+)`;
+  // A comma, dot, hyphen or colon between words, maybe spaced (« Ferrand, Lucie », « Lucie.Ferrand », « Lucie:Ferrand »).
+  const between = `(?:${sp}*[,.:-]${sp}*|${sp}+)`;
   const seq = (ws: string[], sep = `${sp}+`) => ws.map(word).join(sep);
   const forms = [seq(words, between)];
   if (rest.length) {
-    // One initial per part of the first name (Jean-Pierre → J, P), joined by « .- », « - », « . » or nothing.
-    const initials = (g: string) =>
-      first.split("-").map((part, k) => `(?<i${g}${k}>${word(part[0]!)})`).join(`(?:\\.-|-|\\.${sp}*)?`);
+    // One initial per part of the first name (Jean-Pierre → J, P), joined by « .- », « - », « . » or nothing; the first
+    // part's initial alone too (« J. Dupont »).
+    const initials = (g: string) => {
+      const [head, ...tail] = first.split("-").map((part, k) => `(?<i${g}${k}>${word(part[0]!)})`);
+      const join = `(?:\\.-|-|\\.${sp}*)?`;
+      return head + (tail.length ? `(?:${join}${tail.join(join)})?` : "");
+    };
     forms.push(
       `${word(last)}${between}${seq(others)}`,
       `${initials("a")}(?:\\.${sp}*|${sp}+)${seq(rest)}`,
@@ -134,10 +139,18 @@ function index<T>(needles: Needle<T>[]): Index<T> {
   return m;
 }
 
-/** Between two digits of a digit form: at most 3 characters, no letter (percent escapes aside), no label placeholder. */
+const GAP_ESCAPE = /&#(?:([0-9]{1,7})|[xX]([0-9A-Fa-f]{1,6}));|\\u([0-9A-Fa-f]{4})/g;
+const gapChar = (_: string, dec?: string, hex?: string, u?: string) => {
+  const cp = dec ? parseInt(dec, 10) : parseInt((hex ?? u)!, 16);
+  return cp <= 0x10ffff ? String.fromCodePoint(cp) : "?";
+};
+/**
+ * Between two digits of a digit form: at most 3 characters, no letter (percent escapes aside), no label placeholder.
+ * JSON and HTML escapes count as what they stand for (« 14&#47;03&#47;1990 », « 06 &#32;12 »).
+ */
 const gapOk = (s: string, from: number, to: number) => {
   if (to - from > 12) return false;
-  const gap = s.slice(from, to).replace(/%[0-9A-Fa-f]{2}/g, "");
+  const gap = s.slice(from, to).replace(/%[0-9A-Fa-f]{2}/g, "").replace(GAP_ESCAPE, gapChar);
   return gap.length <= 3 && !/[\p{L}\uE000\uE001]/u.test(gap);
 };
 
@@ -180,6 +193,22 @@ function formsIndex<T>(owners: { forms: PassportForms; name: boolean; value: T }
   return { folded: index(folded), digits: index(digits) };
 }
 
+// A French phone in folded digits (the `+` folds away): 0X and 8 digits, or 33 / 0033 and 9.
+const PHONE_RUN = /^(?:0[1-9]\d{8}|(?:00)?33[1-9]\d{8})$/;
+/**
+ * A folded form starting with digits at `i` glued to a phone before it (« 0478123414 rue des Tanneurs », the phone's
+ * last digits read as the street number, or « 047812341414 rue… »): the phone is no word of the form, so `i` counts as
+ * a word start.
+ */
+function afterPhone(t: string, i: number, j: number): boolean {
+  if (!/\d/.test(t[i - 1]!) || !/\d/.test(t[i]!)) return false;
+  let r = i - 1;
+  while (r > 0 && /\d/.test(t[r - 1]!)) r--;
+  let e = i;
+  while (e < j && /\d/.test(t[e]!)) e++;
+  return PHONE_RUN.test(t.slice(r, i)) || PHONE_RUN.test(t.slice(r, e));
+}
+
 /**
  * Where `idx`'s forms occur in `s` (design § 6.3): digit forms with no digit right before or after, folded forms between
  * folded-word boundaries, initials upper case in `s`, a name never inside a host. `folded` is built only when needed.
@@ -196,7 +225,7 @@ function formHits<T>(s: string, idx: FormsIndex<T>, projs: Projection[], folded:
   for (const p of folded()) {
     const t = p.text;
     scan(p, idx.folded, s, (i, j, o) => {
-      if ((i > 0 && t[i - 1] !== " ") || (j < t.length && t[j] !== " ")) return;
+      if ((i > 0 && t[i - 1] !== " " && !afterPhone(t, i, j)) || (j < t.length && t[j] !== " ")) return;
       if (!o.initials.every((k) => /^\p{Lu}/u.test(s.slice(...originalSpan(p, i + k, i + k + 1))))) return;
       const [start, end] = originalSpan(p, i, j);
       // A writing never spans an address's brackets: « Aubrac <julien… » is no reversed name.
@@ -204,7 +233,7 @@ function formHits<T>(s: string, idx: FormsIndex<T>, projs: Projection[], folded:
       if (!o.name || !inHost(s, start, end)) out.push({ start, end, value: o.value });
     });
   }
-  return oneLine(s, out);
+  return oneLine(s, noBridge(s, out));
 }
 
 /**
@@ -214,6 +243,41 @@ function formHits<T>(s: string, idx: FormsIndex<T>, projs: Projection[], folded:
 function oneLine<H extends { start: number; end: number }>(s: string, hits: H[]): H[] {
   const crosses = (h: H) => /[\r\n]/.test(s.slice(h.start, h.end));
   return hits.filter((h) => !crosses(h) || !hits.some((k) => k !== h && !crosses(k) && k.start < h.end && h.start < k.end));
+}
+
+/**
+ * Every match of global `re` in `t`, overlapping ones too: each search restarts one character after the last match's
+ * start, so « Morel, Marie » does not hide « Marie⏎Morel » behind it.
+ */
+function* overlapping(re: RegExp, t: string): Generator<RegExpExecArray> {
+  const r = new RegExp(re);
+  for (let m; (m = r.exec(t)); r.lastIndex = m.index + 1) yield m;
+}
+
+/**
+ * Name hits without a bridge: one that starts inside a hit and ends inside a later one that does not touch the first. In
+ * « Luc Morel, Marie⏎Morel » the reversed « Morel, Marie » joins Luc's surname to Marie's first name, and would hide the
+ * wrapped « Marie⏎Morel » (oneLine). Two hits overlapping alone stay: masked as one, nothing is left in clear. A bridge
+ * whose neighbours leave a word between them uncovered stays too (« Luc Morel, Marie Anne Xavier » keeps « Marie »).
+ */
+function noBridge<H extends { start: number; end: number }>(s: string, hits: H[]): H[] {
+  if (hits.length < 3) return hits;
+  const sorted = [...hits].sort((a, b) => a.start - b.start);
+  const span = sorted.reduce((m, h) => Math.max(m, h.end - h.start), 0);
+  const bridges = new Set<H>();
+  sorted.forEach((h, i) => {
+    // Only neighbours can overlap h: a scan of a few hits each, not of every hit.
+    let leftEnd = Infinity;
+    for (let j = i - 1; j >= 0 && sorted[j]!.start > h.start - span; j--) {
+      const l = sorted[j]!;
+      if (l.start < h.start && h.start < l.end && l.end < h.end) leftEnd = Math.min(leftEnd, l.end);
+    }
+    for (let j = i + 1; j < sorted.length && sorted[j]!.start < h.end; j++) {
+      const r = sorted[j]!;
+      if (h.start < r.start && h.end < r.end && leftEnd <= r.start && !/[\p{L}\p{N}]/u.test(s.slice(leftEnd, r.start))) bridges.add(h);
+    }
+  });
+  return bridges.size ? hits.filter((h) => !bridges.has(h)) : hits;
 }
 
 /** A passport entry as a hit labels it. */
@@ -361,8 +425,8 @@ function variants(s: string, { byDigits, byText, short, names }: Lookup, projs: 
     const found: Span[] = [];
     for (const [res, label] of names)
       for (const re of res)
-        for (const m of p.text.matchAll(re)) if (capitalInitials(m) && !inHost(p.text, m.index, m.index + m[0].length)) found.push({ ...spanOf(p, m.index, m.index + m[0].length), label });
-    out.push(...oneLine(s, found));
+        for (const m of overlapping(re, p.text)) if (capitalInitials(m) && !inHost(p.text, m.index, m.index + m[0].length)) found.push({ ...spanOf(p, m.index, m.index + m[0].length), label });
+    out.push(...oneLine(s, noBridge(s, found)));
   }
   return out;
 }

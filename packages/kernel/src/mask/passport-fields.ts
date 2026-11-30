@@ -73,7 +73,8 @@ function nameForms(given: string, family: string): FoldedForm[] {
   const family1 = foldWords(family);
   if (!first || !family1) return [];
   const parts = first.split(" ");
-  const initials = [parts.map((p) => p[0]).join(" "), parts.map((p) => p[0]).join("")];
+  // A hyphenated first name also by its first initial alone (« J. Dupont » for Jean-Pierre).
+  const initials = dedupe([parts.map((p) => p[0]).join(" "), parts.map((p) => p[0]).join(""), parts[0]![0]!]);
   const words = family1.split(" ");
   const families = [family1, ...(words.length > 1 && PARTICLES.has(words[0]!) ? [words.slice(1).join(" ")] : [])];
   const at = (offset: number, ini: string) => [...ini].flatMap((c, k) => (c === " " ? [] : [offset + k]));
@@ -154,6 +155,21 @@ function dateForms(text: string): Forms {
   };
 }
 
+/**
+ * An address's disguised writings (« camille.aubrac [at] x [dot] fr », « (at) », « at », « arobase »), folded, and its
+ * local part alone when it is one word of 6 characters or more with a digit (« caubrac75 »). A local part of letters
+ * only may be a word or a first name (« camille »), and one with separators folds to its name's own writing: neither.
+ */
+function emailForms(text: string): string[] {
+  const at = text.trim().lastIndexOf("@");
+  if (at < 1) return [];
+  const [local, domain] = [foldWords(text.trim().slice(0, at)), foldWords(text.trim().slice(at + 1))];
+  const dotted = domain.replace(/ /g, " dot ");
+  const out = ["at", "arobase"].flatMap((w) => [`${local} ${w} ${domain}`, `${local} ${w} ${dotted}`]);
+  if (!local.includes(" ") && local.length >= 6 && /\d/.test(local) && /\p{L}/u.test(local)) out.push(local);
+  return dedupe(out);
+}
+
 /** The value's own forms (design § 6.3), in priority order. */
 function baseForms(e: PassportEntry): Forms {
   const t = textOf(e);
@@ -169,8 +185,8 @@ function baseForms(e: PassportEntry): Forms {
     case "tel":
       return { folded: [], digits: telDigitForms(canonical("tel", t)) };
     case "email":
-      // The step-1 detector already masks the local part of any address in the sources.
-      return plain([]);
+      // The step-1 detector already masks the local part of any address in the sources; these are the writings it misses.
+      return plain(emailForms(t));
     case "iban": {
       const v = canonical("iban", t);
       const bban = v.slice(4);
