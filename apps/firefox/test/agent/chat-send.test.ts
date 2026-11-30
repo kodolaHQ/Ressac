@@ -52,6 +52,21 @@ test("a label chosen in clear is sent in clear for this send only", () => {
   expect(next.sent).toBe(`encore ${label}@example.com`);
 });
 
+test("a pasted value chosen in clear stays a paste: the outflow watches it as a private read, never as typed", () => {
+  const m = masker();
+  const label = [...m.maskTypedFor("s1", EMAIL).text.matchAll(LABELS)][0]![0];
+  const out = outflow();
+  const text = `écris à ${EMAIL}`;
+  const r = prepareSend({ masker: m, sessionId: "s1", draft: draft(text, { pasted: [[8, text.length]], clear: [label] }), outflow: out, win: "w1" });
+  expect(r.sent).toBe(text);
+  // The kernel reads a { pasted: true } run as « your paste » (packages/kernel/test/outflow/outflow.test.ts).
+  expect(out.typed.mock.calls).toEqual([
+    ["w1", "écris à ", { pasted: false }],
+    ["w1", EMAIL, { pasted: true }],
+    ["w1", "\r"],
+  ]);
+});
+
 test("the context before and the pages after are masked but never typed", () => {
   const out = outflow();
   const r = prepareSend({ masker: masker(), sessionId: "s1", draft: draft("ma question"), outflow: out, win: "w1", before: `[contexte : ${EMAIL}] `, after: " — pages" });
