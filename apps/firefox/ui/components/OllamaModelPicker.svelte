@@ -49,7 +49,8 @@
 {#if error}<span class="alert" role="status">{error}</span>{/if}
 
 <style>
-  .picker { display: flex; align-items: center; gap: 8px; }
+  /* Never wider than its row (a long model name, « Le même que l'agent (…) »): the select shrinks. */
+  .picker { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .picker > :is(select, input) { flex: 1; min-width: 0; }
   .alert { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
 </style>
