@@ -104,6 +104,13 @@ describe("frame quads", () => {
     expect(rectFromFrame(scaled, { x: 190, y: 0, width: 40, height: 10 })).toEqual({ x: 480, y: 50, width: 20, height: 20 });
     expect(rectFromFrame(scaled, { x: 300, y: 0, width: 10, height: 10 })).toBeNull();
   });
+
+  it("an untransformed frame only translates, exactly: no float drift in a rect's place or size", () => {
+    const flat: FrameQuad = { p1: [400.1, 100.3], p2: [700.1, 100.3], p4: [400.1, 220.3], width: 300, height: 120 };
+    const r = { x: 50.7, y: 40.3, width: 97.9, height: 18.4 };
+    expect(rectFromFrame(flat, r)).toEqual({ x: r.x + 400.1, y: r.y + 100.3, width: r.width, height: r.height });
+    expect(toFrame(flat, 450.8, 140.6)).toEqual({ x: 450.8 - 400.1, y: 140.6 - 100.3 });
+  });
 });
 
 describe("scrollTarget", () => {

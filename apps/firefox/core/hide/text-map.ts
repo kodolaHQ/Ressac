@@ -126,33 +126,41 @@ type Rect = { x: number; y: number; width: number; height: number };
  */
 export type FrameQuad = { p1: Point; p2: Point; p4: Point; width: number; height: number };
 
+/** The frame's linear map [a b; c d] (frame px to embedder px): an untransformed frame's is exactly [1 0; 0 1]. */
+const linear = (q: FrameQuad) => {
+  const w = q.width || 1, h = q.height || 1;
+  // A corner's float subtraction leaves 1 or 0 a hair off: snapped, so an untransformed frame translates exactly.
+  const snap = (v: number) => (Math.abs(v - 1) < 1e-9 ? 1 : Math.abs(v) < 1e-9 ? 0 : v);
+  return { a: snap((q.p2[0] - q.p1[0]) / w), b: snap((q.p4[0] - q.p1[0]) / h), c: snap((q.p2[1] - q.p1[1]) / w), d: snap((q.p4[1] - q.p1[1]) / h) };
+};
+
 /** A point of the embedder's viewport in the frame's own viewport, or null (a flat quad). */
 export function toFrame(q: FrameQuad, x: number, y: number): { x: number; y: number } | null {
-  const [ax, ay] = [q.p2[0] - q.p1[0], q.p2[1] - q.p1[1]];
-  const [bx, by] = [q.p4[0] - q.p1[0], q.p4[1] - q.p1[1]];
-  const det = ax * by - ay * bx;
+  const { a, b, c, d } = linear(q);
+  const det = a * d - b * c;
   if (!det || !q.width || !q.height) return null;
   const [dx, dy] = [x - q.p1[0], y - q.p1[1]];
-  return { x: ((dx * by - dy * bx) / det) * q.width, y: ((ax * dy - ay * dx) / det) * q.height };
+  return { x: (d * dx - b * dy) / det, y: (a * dy - c * dx) / det };
 }
 
 /** A point of the frame's own viewport in its embedder's. */
 export function fromFrame(q: FrameQuad, x: number, y: number): { x: number; y: number } {
-  const u = q.width ? x / q.width : 0, v = q.height ? y / q.height : 0;
-  return { x: q.p1[0] + u * (q.p2[0] - q.p1[0]) + v * (q.p4[0] - q.p1[0]), y: q.p1[1] + u * (q.p2[1] - q.p1[1]) + v * (q.p4[1] - q.p1[1]) };
+  const { a, b, c, d } = linear(q);
+  return { x: q.p1[0] + a * x + b * y, y: q.p1[1] + c * x + d * y };
 }
 
 /** A rect of the frame's viewport as the box around it in its embedder's, clipped to the frame's box; null when outside it. */
 export function rectFromFrame(q: FrameQuad, r: Rect): Rect | null {
-  const box = (pts: { x: number; y: number }[]) => {
-    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
-  };
-  const corners = (x: number, y: number, w: number, h: number) => box([fromFrame(q, x, y), fromFrame(q, x + w, y), fromFrame(q, x, y + h), fromFrame(q, x + w, y + h)]);
-  const a = corners(r.x, r.y, r.width, r.height), f = corners(0, 0, q.width, q.height);
-  const left = Math.max(a.left, f.left), top = Math.max(a.top, f.top), right = Math.min(a.right, f.right), bottom = Math.min(a.bottom, f.bottom);
-  if (right <= left || bottom <= top) return null;
-  return { x: left, y: top, width: right - left, height: bottom - top };
+  // Clipped in the frame's own px; a side left whole keeps its exact size (no float drift for an untransformed frame).
+  const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(q.width, r.x + r.width), y1 = Math.min(q.height, r.y + r.height);
+  if (x1 <= x0 || y1 <= y0) return null;
+  const w = x0 === r.x && x1 === r.x + r.width ? r.width : x1 - x0, h = y0 === r.y && y1 === r.y + r.height ? r.height : y1 - y0;
+  const { a, b, c, d } = linear(q);
+  if (!b && !c && a > 0 && d > 0) return { x: q.p1[0] + a * x0, y: q.p1[1] + d * y0, width: a * w, height: d * h };
+  const pts = [fromFrame(q, x0, y0), fromFrame(q, x0 + w, y0), fromFrame(q, x0, y0 + h), fromFrame(q, x0 + w, y0 + h)];
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
 /** What `scrollTarget` reads of an element. */
