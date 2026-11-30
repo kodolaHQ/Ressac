@@ -1,9 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
-import { waitFor, waitReady } from "./firefox";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { cleanupXpis, installAddon, type Fixture } from "./addons";
+import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
+import type { Marionette } from "./marionette";
+import { startServer } from "./server";
 import { click, waitUi } from "./ui";
 
 // Réglages › Confidentialité: Firefox's quarantine keeps every extension off the sensitive sites, on by default. And the
@@ -18,6 +21,12 @@ const HAS_OURS = `return Services.prefs.getStringPref(${JSON.stringify(LIST)}, "
 
 let w: LaunchedRessac | undefined;
 const dirs: string[] = [];
+let server: Awaited<ReturnType<typeof startServer>>;
+beforeAll(async () => (server = await startServer()));
+afterAll(async () => {
+  await server?.close();
+  await cleanupXpis();
+});
 afterEach(async () => {
   await w?.close();
   w = undefined;
@@ -72,4 +81,87 @@ it("the first launch removes the agent extensions' leftovers once: registry, wor
   await waitFor(m, `return Services.prefs.getBoolPref("ressac.agentExtensionsRemoved", false)`, (v) => v === true, 15_000);
   expect(await m.execute(`return Services.prefs.prefHasUserValue(${JSON.stringify(agentExemption)})`)).toBe(false);
   expect(await m.execute(`return Services.prefs.getBoolPref(${JSON.stringify(userExemption)}, false)`)).toBe(true);
+});
+
+/**
+ * A content script on every page that notes `/note/<its tag>-<hostname>` to the test server (the tag keeps each test's
+ * notes its own). `recommended`: the XPI carries a
+ * Mozilla recommendation file (read on a normal, non-temporary install; the engine used to exempt such add-ons).
+ */
+const noter = (recommended = false): Fixture => {
+  const tag = recommended ? "rec" : "cs";
+  const id = `noter-${tag}@ressac.test`;
+  return {
+    id,
+    manifest: {
+      manifest_version: 2,
+      version: "1.0",
+      name: "Noteur",
+      browser_specific_settings: { gecko: { id } },
+      permissions: ["<all_urls>"],
+      content_scripts: [{ matches: ["<all_urls>"], js: ["content.js"] }],
+    },
+    files: {
+      "content.js": `fetch(${JSON.stringify(server.url)} + "/note/${tag}-" + location.hostname).catch(() => {});`,
+      ...(recommended
+        ? { "mozilla-recommendation.json": JSON.stringify({ addon_id: id, states: ["recommended"], validity: { not_before: "2020-01-01T00:00:00Z", not_after: "2099-01-01T00:00:00Z" } }) }
+        : {}),
+    },
+  };
+};
+
+const noted = (tag: string, host: string) => server.paths.includes(`/note/${tag}-${host}`);
+
+/** Opens `host`'s page in a new Ressac tab and waits until it has loaded. */
+async function openHost(m: Marionette, host: string): Promise<void> {
+  const url = `http://${host}:${server.port}/cache.html`;
+  await dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url });
+  await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec === ${JSON.stringify(url)} && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
+}
+
+/**
+ * The quarantined host's page loads first, then the unrelated one: once the unrelated page's script has noted, the first
+ * page's script would have noted too.
+ */
+async function quarantinedThenControl(m: Marionette, tag: string, quarantined: string, control: string): Promise<void> {
+  await openHost(m, quarantined);
+  await openHost(m, control);
+  await expect.poll(() => noted(tag, control), { timeout: 15_000 }).toBe(true);
+  expect(noted(tag, quarantined)).toBe(false);
+}
+
+it("a sub-domain of a quarantined host is quarantined; a listed public suffix quarantines no other site", async () => {
+  // `test` is a public suffix (no rule: the default one): listed, it must not quarantine autre.test.
+  w = await launchRessac({ prefs: { [LIST]: "banque.test,test", "network.dns.localDomains": "compte.espace.banque.test,autre.test" } });
+  const m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
+  await installAddon(m, noter());
+  await quarantinedThenControl(m, "cs", "compte.espace.banque.test", "autre.test");
+});
+
+it("an add-on Mozilla recommends is quarantined until its own switch allows it", async () => {
+  const prefs = {
+    [LIST]: "banque.test",
+    "network.dns.localDomains": "banque.test,autre.test",
+    "xpinstall.signatures.required": false,
+    "security.turn_off_all_security_so_that_viruses_can_take_over_this_computer": true,
+  };
+  // Unsigned non-temporary installs need automation (the pref and this variable).
+  w = await launchRessac({ prefs, env: { MOZ_DISABLE_NONLOCAL_CONNECTIONS: "1" } });
+  const m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
+  const id = await installAddon(m, noter(true), { temporary: false });
+  // The recommendation was read (the engine would have exempted it), and about:addons offers its switch.
+  const addon = `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"); const a = await AddonManager.getAddonByID(arguments[0]);`;
+  expect(await m.execute(`return (async () => { ${addon} return [a.__AddonInternal__.recommendationState?.states, a.canChangeQuarantineIgnored]; })()`, [id])).toEqual([["recommended"], true]);
+  await quarantinedThenControl(m, "rec", "banque.test", "autre.test");
+
+  // « Exécuter sur les sites avec restrictions » › « Autoriser » sets this property.
+  await m.execute(`return (async () => { ${addon} a.quarantineIgnoredByUser = true; })()`, [id]);
+  await openHost(m, "banque.test");
+  await expect.poll(() => noted("rec", "banque.test"), { timeout: 15_000 }).toBe(true);
 });
