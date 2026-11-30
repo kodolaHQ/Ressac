@@ -157,6 +157,7 @@ const hostWriter = (o: {
   chosen?: "claude" | "codex" | "own" | null;
   own?: Partial<OwnEngine>;
   ownKey?: { secret: string; origin: string };
+  now?: () => number;
 }) => {
   const requests: { url: string; headers: Record<string, string>; body: any }[] = [];
   const cli = vi.fn((a: "claude" | "codex") => async () => `from the ${a} cli`);
@@ -175,6 +176,7 @@ const hostWriter = (o: {
       return (await o.answer?.(url, init)) ?? Response.json({});
     }) as typeof fetch,
     locale: () => "fr",
+    now: o.now,
   });
   return { w, requests, cli };
 };
@@ -340,9 +342,12 @@ describe("host writer", () => {
     expect(a.requests[0]!.url).toBe("https://llm.example.com/v1/chat/completions");
     expect(a.requests[0]!.headers).toMatchObject({ authorization: `Bearer ${KEY}` });
     expect(a.requests[0]!.body).toMatchObject({ model: "m", messages: [{ role: "system" }, { role: "user", content: "P" }] });
+    // A key saved for another origin is not sent, and the write is not sent unauthenticated either: it says why.
     const elsewhere = hostWriter({ chosen: "own", own: api, ownKey: { secret: KEY, origin: "https://other.example.com" }, answer });
-    await elsewhere.w({ prompt: "P" });
-    expect(JSON.stringify(elsewhere.requests[0]!.headers)).not.toContain(KEY);
+    await expect(elsewhere.w({ prompt: "P" })).rejects.toThrow("n'est pas envoyée à llm.example.com");
+    expect(elsewhere.requests).toEqual([]);
+    // No key saved at all: asked without one (a local server may need none).
+    expect(await hostWriter({ chosen: "own", own: api, answer }).w({ prompt: "P" })).toBe("Résumé");
     // « Automatique » takes « Votre modèle » last, and only on this Mac: an online one writes only when chosen.
     const local = { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" } as const;
     expect((await hostWriter({ own: local }).w.shown()).path).toMatchObject({ agent: "own", via: "ollama" });
@@ -365,7 +370,9 @@ describe("host writer", () => {
       }
       return Response.json({ message: { content: "local" } });
     };
-    const s = hostWriter({ chosen: "codex", clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, answer: (u) => (u.includes("/responses") ? answer("https://llm.example.com") : answer(u)) });
+    // Each step past the minute the dead writer is left alone (tested below).
+    let t = 0;
+    const s = hostWriter({ chosen: "codex", clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, now: () => (t += 60_000), answer: (u) => (u.includes("/responses") ? answer("https://llm.example.com") : answer(u)) });
     expect((await s.w.shown()).unavailable).toBeNull();
     // Refused: Claude (« Automatique ») writes this one, the row says Codex is unavailable.
     expect(await s.w({ prompt: "P" })).toBe("from the claude cli");
@@ -384,6 +391,50 @@ describe("host writer", () => {
     const alone = hostWriter({ chosen: "codex", codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, fetchFails: new TypeError("fetch failed") });
     await expect(alone.w({ prompt: "P" })).rejects.toThrow("L'IA n'a pas pu rédiger");
     expect(alone.requests).toHaveLength(1);
+  });
+  it("a local chosen writer that does not answer never yields to an online one: another local writer, else it says so", async () => {
+    const own = { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" } as const;
+    const refused = (u: string) => {
+      if (u.startsWith("http://127.0.0.1:11434")) throw new TypeError("fetch failed");
+      return Response.json({ message: { content: "autre local" } });
+    };
+    // Claude signed in online, Codex with a key online: neither writes this prompt.
+    const alone = hostWriter({ chosen: "own", own, clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://api.openai.com/v1" }, keys: { codex: KEY }, answer: refused });
+    await expect(alone.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    expect(alone.cli).not.toHaveBeenCalled();
+    expect(alone.requests.map((r) => r.url)).toEqual(["http://127.0.0.1:11434/api/chat"]);
+    // A 5xx too.
+    const busy = hostWriter({ chosen: "own", own, clis: { claude: "signed-in" }, answer: () => new Response("busy", { status: 503 }) });
+    await expect(busy.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    expect(busy.cli).not.toHaveBeenCalled();
+    // Another local writer (Codex on an Ollama of this Mac) takes it.
+    const other = hostWriter({ chosen: "own", own, clis: { claude: "signed-in" }, codex: { kind: "ollama", ollamaUrl: "http://host.docker.internal:11500", ollamaModel: "g" }, answer: refused });
+    expect(await other.w({ prompt: "P" })).toBe("autre local");
+    expect(other.requests.at(-1)!.url).toBe("http://127.0.0.1:11500/api/chat");
+    // An agent's local Ollama chosen: « Votre modèle » on this Mac takes it, Claude's subscription never.
+    const agent = hostWriter({ chosen: "codex", codex: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "g" }, own: { ...own, ollamaUrl: "http://127.0.0.1:11500" }, clis: { claude: "signed-in" }, answer: refused });
+    expect(await agent.w({ prompt: "P" })).toBe("autre local");
+    expect(agent.cli).not.toHaveBeenCalled();
+    // An Ollama cloud model is not local: chosen, it yields to « Automatique » as before.
+    const cloud = hostWriter({ chosen: "codex", codex: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "gpt-oss:120b-cloud" }, clis: { claude: "signed-in" }, answer: refused });
+    expect(await cloud.w({ prompt: "P" })).toBe("from the claude cli");
+  });
+  it("a chosen writer that did not answer is not asked again for a minute, then is", async () => {
+    let t = 0;
+    let up = false;
+    const s = hostWriter({ chosen: "own", own: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" }, now: () => t, answer: () => {
+      if (!up) throw new TypeError("fetch failed");
+      return Response.json({ message: { content: "revenu" } });
+    } });
+    await expect(s.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    up = true;
+    t += 59_000;
+    await expect(s.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    expect(s.requests).toHaveLength(1);
+    t += 1_000;
+    expect(await s.w({ prompt: "P" })).toBe("revenu");
+    expect(s.requests).toHaveLength(2);
+    expect((await s.w.shown()).unavailable).toBeNull();
   });
   it("shown() names the path", async () => {
     expect((await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.shown()).path).toEqual({ agent: "claude", via: "api" });

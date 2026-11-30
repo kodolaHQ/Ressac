@@ -88,7 +88,7 @@ function keyFor(base: string, k: OwnKey | null): { secret: string | null; elsewh
   return { secret: null, elsewhere: hostSay("own-key-elsewhere", { saved, host: u.host }) };
 }
 /** Throws when a key is saved for another address: the key is not sent, and asking without it would only fail later. */
-function keyOrThrow(base: string, k: OwnKey | null): string | null {
+export function keyOrThrow(base: string, k: OwnKey | null): string | null {
   const { secret, elsewhere } = keyFor(base, k);
   if (elsewhere) throw new Error(elsewhere);
   return secret;

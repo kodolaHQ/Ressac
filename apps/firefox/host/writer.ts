@@ -2,10 +2,12 @@ import { CODEX_WRITER_MODEL, WRITER_TIMEOUT_MS, parseWriterJson, say, writerSyst
 import type { Writer } from "../../../packages/kernel/src/ai/writer.ts";
 import { apiUrlProblem, isOnMac, macSideUrl, remoteHost, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
 import { withoutV1 } from "./claude-engine.ts";
-import { ollamaBase, type OwnKey } from "./own-model.ts";
+import { keyOrThrow, ollamaBase, type OwnKey } from "./own-model.ts";
 import { AGENT_ACCOUNTS, startedWithin } from "./settings.ts";
 
 const TTL_MS = 5 * 60_000;
+/** A chosen writer that got no answer is not asked again for this long: each write would first wait for its timeout. */
+const SILENT_BACKOFF_MS = 60_000;
 
 /**
  * Which agent writes: the preferred one if signed in, else the other, else none; "workshop-stopped" when its accounts
@@ -83,8 +85,8 @@ const hostOf = (url: string) => {
  * The writer with the agents' engines (Réglages › Agent). « Automatique »: first a path known to work on either agent
  * (its API key, its Ollama, its signed-in CLI), the preferred agent first; then a CLI whose machine can wake; then
  * « Votre modèle » when it is set and runs on this Mac (an online one writes only when chosen). A writer chosen in Réglages (`chosen`) goes first while usable; unusable, the write
- * goes on « Automatique » (never refused for the choice). The key goes in a header only, and is cut out of any answer
- * quoted in an error; « Votre modèle »'s key only to the origin it was saved for.
+ * goes on « Automatique » (never refused for the choice); not answering, see `writer`. The key goes in a header only, and
+ * is cut out of any answer quoted in an error; « Votre modèle »'s key only to the origin it was saved for.
  */
 export function createHostWriter(o: {
   preferred(): WriterAgent;
@@ -102,6 +104,7 @@ export function createHostWriter(o: {
   ownOnline?(e: OwnEngine): boolean;
   fetch?: typeof fetch;
   locale(): string;
+  now?(): number;
 }): Writer & {
   /** For Réglages: the path a write takes now, every usable writer (the choice), and the chosen one when it is unusable. */
   shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>;
@@ -139,6 +142,17 @@ export function createHostWriter(o: {
     const p = ownPath();
     return p?.agent === "own" && !online(p.e) ? p : null;
   };
+  /** The path keeps the prompt on this Mac: a loopback address, and not an Ollama cloud model. */
+  const isLocal = (p: Path): boolean =>
+    p.agent === "own" ? !online(p.e) : p.via === "ollama" ? isOnMac(p.e.ollamaUrl) && !/[-:]cloud$/.test(p.e.ollamaModel) : p.via === "api" && isOnMac(p.e.apiUrl);
+  /** For a local chosen writer that does not answer: another local writer only (never online, never a waking CLI). */
+  const localFallback = async (not: WriterChoice): Promise<Path | null> => {
+    for (const agent of agentsInOrder()) {
+      const p = agent === not ? null : await pathOf(agent);
+      if (p && typeof p === "object" && isLocal(p)) return p;
+    }
+    return not === "own" ? null : localOwn();
+  };
   const automatic = async (): Promise<Path | "workshop-stopped" | null> => {
     const clis = new Map<WriterAgent, CliState>();
     for (const agent of agentsInOrder()) {
@@ -157,6 +171,9 @@ export function createHostWriter(o: {
   };
   /** The chosen writer whose last write got no answer, until one through it succeeds: Réglages says it is unavailable. */
   let unanswered: WriterChoice | null = null;
+  let unansweredAt = 0;
+  let unansweredErr: unknown = null;
+  const now = o.now ?? Date.now;
 
   const call = async (p: Path, prompt: string, json: boolean, caller?: AbortSignal): Promise<unknown> => {
     const { agent, via, e } = p;
@@ -208,33 +225,38 @@ export function createHostWriter(o: {
     return json ? parseWriterJson(text) : text;
   };
 
-  /** « Votre modèle »'s key, only toward the origin it was saved for ("" otherwise: asked without it). */
-  const ownKey = async (url: string): Promise<string> => {
-    const k = await o.readOwnKey?.();
-    try {
-      return k && new URL(url).origin === k.origin ? k.secret : "";
-    } catch {
-      return "";
-    }
-  };
+  /** « Votre modèle »'s key, only toward the origin it was saved for: saved for another one, the write fails and says so ("" when none is saved). */
+  const ownKey = async (url: string): Promise<string> => keyOrThrow(url, (await o.readOwnKey?.()) ?? null) ?? "";
   const write = (p: Path, r: Parameters<Writer>[0]) => (p.agent !== "own" && p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal));
   const writer = async (r: Parameters<Writer>[0]) => {
     if (r.images?.length) throw t("kernel-writer-images");
     const c = o.chosen?.() ?? null;
     const chosen = c ? await chosenPath(c) : null;
     if (chosen) {
+      // A local choice never yields to an online writer (the prompt holds widget data, mail summaries): only to another
+      // local one, else the write fails and says so. An online choice yields to « Automatique » (never an online « Votre modèle »).
+      const fallback = async (err: unknown) => {
+        if (isLocal(chosen)) {
+          const l = await localFallback(c!);
+          if (!l) throw t("kernel-writer-local-silent");
+          return write(l, r);
+        }
+        const a = await automatic();
+        if (!a || a === "workshop-stopped" || a.agent === chosen.agent) throw err;
+        return write(a, r);
+      };
+      // shortcut: a fixed back-off, not exponential; enough for a stopped Ollama, upgrade if a server flaps for minutes.
+      if (unanswered === c && now() - unansweredAt < SILENT_BACKOFF_MS) return fallback(unansweredErr);
       try {
         const out = await write(chosen, r);
         if (unanswered === c) unanswered = null;
         return out;
       } catch (err) {
-        // Configured but not answering (refused, timeout, 5xx): this write goes once through « Automatique » (never an
-        // online model), unless that is the same writer. An answer about the request (4xx, bad JSON) stays its error.
+        // Configured but not answering (refused, timeout, 5xx): this write, and the next ones for a minute, take the
+        // fallback. An answer about the request (4xx, bad JSON) stays its error.
         if (!(err as { unanswered?: boolean }).unanswered || r.signal?.aborted) throw err;
-        unanswered = c;
-        const a = await automatic();
-        if (!a || a === "workshop-stopped" || a.agent === chosen.agent) throw err;
-        return write(a, r);
+        [unanswered, unansweredAt, unansweredErr] = [c, now(), err];
+        return fallback(err);
       }
     }
     const p = await automatic();
