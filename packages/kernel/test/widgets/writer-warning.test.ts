@@ -15,6 +15,10 @@ describe("writerWarning", () => {
     expect(w).toBe(say("en", "kernel-writer-failed-badge"));
     expect(w).not.toMatch(/secret/);
   });
+  it("a local model that does not answer (refused or too slow): « Pas à jour », never a silent success", () => {
+    expect(writerWarning(run(`élément 1 : ${say("fr", "kernel-writer-local-silent")}`), "fr")).toBe(say("fr", "kernel-writer-local-badge"));
+    expect(writerWarning(run(`élément 3 : ${say("en", "kernel-writer-local-slow", { minutes: "5" })}`), "fr")).toBe(say("fr", "kernel-writer-local-badge"));
+  });
   it("ignores any other item error (it may carry account data) and clean runs", () => {
     expect(writerWarning(run("élément 1 : secret@example.com a échoué"), "fr")).toBeUndefined();
     expect(writerWarning(run(`élément 1 : ${say("fr", "kernel-writer-images")}`), "fr")).toBeUndefined();

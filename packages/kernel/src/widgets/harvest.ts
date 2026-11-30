@@ -90,6 +90,12 @@ export type HarvestResult = { state: WidgetState; data?: unknown; run?: string; 
 const ID = /^[a-z0-9-]+$/;
 const loc = (o: Pick<HarvestOptions, "locale">) => o.locale?.() ?? "en";
 
+/** The local writer's own texts (down or too slow), in every language: a widget's failure that only says « Votre modèle » did not answer. */
+const localWriterTexts = () => ["fr", "en"].flatMap((l) => [say(l, "kernel-writer-local-silent"), say(l, "kernel-writer-local-slow", { minutes: "@@" }).split("@@")[0]!]);
+/** A widget's error or warning that comes from the local writer not answering (its own fixed texts only). */
+export const localWriterFailure = (text: string | null | undefined): boolean =>
+  !!text && (localWriterTexts().some((f) => text.includes(f)) || ["fr", "en"].some((l) => text === say(l, "kernel-writer-local-badge")));
+
 /**
  * The kernel's writer message (no account / limit) that failed items of this run, in the current language, or undefined.
  * Matched by comparing the item log lines to the localized texts, so only our own fixed text is ever returned.
@@ -98,9 +104,12 @@ export function writerWarning(run: Execution, locale: string): string | undefine
   const texts = ["kernel-writer-none", "kernel-writer-limit", "kernel-writer-limit-api"].flatMap((k) => [say("fr", k), say("en", k)].map((m) => [m, say(locale, k)]));
   // The failed text carries the CLI's own words: only a fixed badge is shown, the log keeps the detail.
   const failed = ["fr", "en"].map((l) => say(l, "kernel-writer-failed", { reason: "@@" }).split("@@")[0]!);
+  const local = localWriterTexts();
   for (const b of run.blocks) for (const line of b.log) {
     for (const [m, shown] of texts) if (line.endsWith(` : ${m}`)) return shown;
     if (failed.some((f) => line.includes(` : ${f}`))) return say(locale, "kernel-writer-failed-badge");
+    // A local model down or too slow: nothing went online in its place, the widget is just not up to date.
+    if (local.some((f) => line.includes(` : ${f}`))) return say(locale, "kernel-writer-local-badge");
   }
   return undefined;
 }
