@@ -1,6 +1,7 @@
 import type { PasswordResult, SavedLogin } from "../../shared/api";
 import { reauth } from "../agent/reauth";
 import { macScreenLocked, testTimes } from "../passport/settings";
+import { testEnv } from "../test-env";
 
 /** The origin of the calendar addresses kept in the login manager (chrome/connections/store.ts). */
 export const CONNECTIONS_ORIGIN = "chrome://ressac-connections";
@@ -53,7 +54,7 @@ export function createPasswordSettings(o: {
   /** Reads and empties the clipboard, to clear a copied password later. */
   clipboard?: { read(): string | null; clear(): void };
   now?: () => number;
-  times?: { unlockMs: number; showMs: number };
+  times?: { unlockMs: number; showMs: number; clearMs?: number };
   /** Polled while a token lives; the platform has no screen-lock notification. */
   screenLocked?: () => boolean;
 }) {
@@ -62,6 +63,7 @@ export function createPasswordSettings(o: {
   const tokens = new Map<string, number>();
   const listeners = new Set<() => void>();
   let poll: ReturnType<typeof setTimeout> | undefined;
+  let clearing: ReturnType<typeof setTimeout> | undefined;
 
   const live = (token: unknown) => {
     const until = typeof token === "string" ? tokens.get(token) : undefined;
@@ -143,8 +145,9 @@ export function createPasswordSettings(o: {
       const l = live(token) ? await find(guid) : undefined;
       if (!l) return false;
       o.copy(l.password, true);
-      // Compared first, so a later copy of something else is never wiped.
-      if (o.clipboard) setTimeout(() => o.clipboard!.read() === l.password && o.clipboard!.clear(), CLEAR_MS);
+      // Compared first, so a later copy of something else is never wiped; a new copy restarts the wait.
+      clearTimeout(clearing);
+      if (o.clipboard) clearing = setTimeout(() => o.clipboard!.read() === l.password && o.clipboard!.clear(), times.clearMs ?? CLEAR_MS);
       return true;
     },
     /** No token: the username is listed already. */
@@ -246,7 +249,8 @@ export function passwordSettings(): PasswordSettings {
       },
       clear: () => Services.clipboard.emptyClipboard(Ci.nsIClipboard.kGlobalClipboard),
     },
-    times: testTimes() ?? { unlockMs: UNLOCK_MS, showMs: SHOW_MS },
+    // RESSAC_TEST_PASSWORD_CLEAR_MS (dev builds): a short clear, so an e2e sees the real clipboard emptied.
+    times: { ...(testTimes() ?? { unlockMs: UNLOCK_MS, showMs: SHOW_MS }), clearMs: Number(testEnv("RESSAC_TEST_PASSWORD_CLEAR_MS")) || CLEAR_MS },
     screenLocked: macScreenLocked(),
   }));
   Services.obs.addObserver(() => s.lockAll(), "sleep_notification");

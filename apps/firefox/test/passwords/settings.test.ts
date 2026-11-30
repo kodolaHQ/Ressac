@@ -143,6 +143,14 @@ describe("password settings (chrome)", () => {
     vi.advanceTimersByTime(60_000);
     expect(clear).toHaveBeenCalledTimes(1);
     expect(held).toBe("autre chose");
+    // Copied again 50 s later: the wait restarts from the second copy.
+    await s.copyPassword(token, "g2");
+    vi.advanceTimersByTime(50_000);
+    await s.copyPassword(token, "g2");
+    vi.advanceTimersByTime(59_000);
+    expect(held).toBe("mot-de-passe-test-2");
+    vi.advanceTimersByTime(1_000);
+    expect(held).toBeNull();
   });
 
   it("add: the origin normalised; bad origins, an empty password and a duplicate refused", async () => {
