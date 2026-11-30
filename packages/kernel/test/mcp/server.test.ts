@@ -189,16 +189,16 @@ test("read_tab marks the tab running while it reads, not after (the window's hal
   await vi.waitFor(() => expect(policy.state().gmail?.running).toBe(true));
   release();
   expect(text(await call)).toContain("Texte de Gmail");
-  expect(policy.state().gmail?.running).toBe(false);
+  expect(policy.state().gmail?.running ?? false).toBe(false);
 });
 
-test("« Toujours » through the main token (no discussion) → the conversation's grant, no second request", async () => {
-  await client.close();
-  await server.stop();
-  await start(true);
+test("the main token (no discussion) is not offered « Toujours »: a yes reads once, a forged « always » grants nothing", async () => {
+  const offered: unknown[] = [];
+  bridge.askPermission = async (_o, _signal, always) => (offered.push(always), "always");
   expect(text(await client.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
+  expect(policy.state().gmail).toBeUndefined();
   await client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
-  expect(requests()).toBe(1);
+  expect(offered).toEqual([false, false]);
 });
 
 test("list_tabs hides the inaccessible tabs", async () => {
@@ -335,20 +335,46 @@ test("open_tab on an outside site then read_tab → authorization request", asyn
   expect(requests()).toBe(1);
 });
 
-test("two simultaneous reads of a private tab → a single request", async () => {
-  let release!: (v: boolean) => void;
+test("two simultaneous reads: one card at a time; « Autoriser une fois » reads for the call that put it up, the other asks its own; a refusal answers both", async () => {
+  const answers: ((v: boolean | "always") => void)[] = [];
   bridge.askPermission = async (o) => {
     bridge.calls.push({ method: "askPermission", args: [o.id] });
-    return new Promise<boolean>((ok) => (release = ok));
+    return new Promise((ok) => answers.push(ok));
   };
   const a = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
   const b = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
-  await new Promise((r) => setTimeout(r, 100));
-  release(true);
-  const [ra, rb] = await Promise.all([a, b]);
-  expect(text(ra)).toContain("Texte de Gmail");
-  expect(text(rb)).toContain("Texte de Gmail");
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await new Promise((r) => setTimeout(r, 50));
   expect(requests()).toBe(1);
+  answers[0]!(true);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(false);
+  const texts = (await Promise.all([a, b])).map(text);
+  expect(texts.filter((t) => t.includes("Texte de Gmail"))).toHaveLength(1);
+  expect(texts.filter((t) => t === DENIAL_TEXT)).toHaveLength(1);
+  // A refusal answers every call waiting on the card.
+  const c = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  const d = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  await vi.waitFor(() => expect(answers).toHaveLength(3));
+  await new Promise((r) => setTimeout(r, 50));
+  answers[2]!(false);
+  expect((await Promise.all([c, d])).map(text)).toEqual([DENIAL_TEXT, DENIAL_TEXT]);
+  expect(requests()).toBe(3);
+});
+
+test("read_tab and navigate on the same tab at once: « Autoriser une fois » covers one of them, the other asks its own card", async () => {
+  const answers: ((v: boolean | "always") => void)[] = [];
+  bridge.askPermission = async () => new Promise((ok) => answers.push(ok));
+  const read = client.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+  const moved = client.callTool({ name: "navigate", arguments: { id: "gmail", url: "https://mail.google.com/compte" } });
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await new Promise((r) => setTimeout(r, 50));
+  answers[0]!(true);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!(false);
+  const [r, n] = await Promise.all([read, moved]).then((x) => x.map(text));
+  // Exactly one went through.
+  expect([r!.includes("Texte de Gmail"), !n!.includes(DENIAL_TEXT)].filter(Boolean)).toHaveLength(1);
 });
 
 test("the browser's navigation during navigate (did-navigate) does not remove access to the demo", async () => {

@@ -8,7 +8,7 @@ import { startDesignServers } from "./design";
 import { dispatch, state, waitFor, waitReady, windowHandles } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { callTool } from "./mcp";
+import { callSessionTool } from "./mcp";
 import { startServer } from "./server";
 import { resolveLocalHosts, siteWindowExpr, startSitesServer, writeSite } from "./sites";
 import { click, inUi, keyDown, keyUp, pressKeys, startAgentSession, typeText, waitUi } from "./ui";
@@ -90,7 +90,8 @@ describe("aura tour", () => {
       const tabs = Object.values((await state(m)).tabs);
       const notes = tabs.find((t) => t.url.endsWith("/notes"))!.id;
       const vols = tabs.find((t) => t.url.endsWith("/vols"))!.id;
-      const reading = callTool(w.dataDir, "read_tab", { id: notes });
+      // As the panel's agent session: « Toujours » is offered to a discussion, not to the main token.
+      const reading = callSessionTool(w.dataDir, "read_tab", { id: notes });
       reading.catch(() => {});
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"request-modal\"][data-armed]')");
       await shoot(m, `6-access-card-${theme}`);

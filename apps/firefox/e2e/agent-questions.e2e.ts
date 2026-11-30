@@ -5,7 +5,7 @@ import type { Action } from "../shared/api";
 import { dispatch, inWindow, newWindow, pressClosing, state, waitFor, waitWindowCount } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { callTool } from "./mcp";
+import { callSessionTool, callTool } from "./mcp";
 import { startServer } from "./server";
 import { click, inUi, missingApi, pressKeys, startAgentSession, typeText, waitUi } from "./ui";
 
@@ -41,6 +41,8 @@ async function windowWithSession(): Promise<string> {
 }
 
 const call = (name: string, args: Record<string, unknown> = {}) => callTool(w.dataDir, name, args);
+/** As the panel's agent session: its card offers « Toujours pour cet onglet » (the main token's does not). */
+const asSession = (name: string, args: Record<string, unknown> = {}) => callSessionTool(w.dataDir, name, args);
 /** Opens a user tab (not the agent's) and returns its id once its page is loaded. */
 async function openTab(path: string, enable = true): Promise<string> {
   const before = new Set(Object.keys((await state(m)).tabs));
@@ -97,12 +99,12 @@ it("Autoriser une fois: that read only, the next one asks again; « Toujours pou
   await answer("Autoriser une fois");
   expect((await reading).text).toContain("Le chat dort");
   await cardGone();
-  const again = call("read_tab", { id });
+  const again = asSession("read_tab", { id });
   await cardText();
   await answer("Toujours pour cet onglet");
   expect((await again).text).toContain("Le chat dort");
   await cardGone();
-  expect((await call("read_tab", { id })).text).toContain("Le chat dort");
+  expect((await asSession("read_tab", { id })).text).toContain("Le chat dort");
   expect(await inUi(m, `return !!doc.querySelector(${JSON.stringify(CARD)})`)).toBe(false);
 });
 
@@ -141,7 +143,7 @@ it("the access badge shows on a tab the agent reads and Couper removes it", asyn
   const id = await openTab("/texte.html");
   const badge = `[data-testid="tab-${id}"] [data-testid="access-pill"]`;
   expect(await inUi(m, `return !!doc.querySelector(arguments[0])`, [badge])).toBe(false);
-  const reading = call("read_tab", { id });
+  const reading = asSession("read_tab", { id });
   await cardText();
   await answer("Toujours pour cet onglet");
   await reading;
@@ -197,12 +199,12 @@ it("sending a message from a tab does not share it: current_page asks, and « To
   await typeText(m, "salut");
   await pressKeys(m, "Enter");
   await waitUi(m, "return doc.querySelector('.xterm-rows')?.textContent.replace(/\\u00a0/g, ' ').includes('received: salut')", [], 10_000, "agent");
-  const reading = call("current_page");
+  const reading = asSession("current_page");
   expect(await cardText()).toContain("L'agent veut lire l'onglet « Texte »");
   await answer("Toujours pour cet onglet");
   expect((await reading).text).toContain("Le chat dort");
   await cardGone();
-  expect((await call("current_page")).text).toContain("Le chat dort");
+  expect((await asSession("current_page")).text).toContain("Le chat dort");
   expect(await inUi(m, `return !!doc.querySelector(${JSON.stringify(CARD)})`)).toBe(false);
 });
 

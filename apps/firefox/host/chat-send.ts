@@ -164,7 +164,7 @@ export function createChatSend(o: {
         pages.push(r);
         continue;
       }
-      // A site app window reads only through its app's card: never pointed (the composer never offers one).
+      // A site app (window or essential) reads only through its app's card: never pointed (the composer does not offer one).
       const t = listed.find((x) => x.id === r.tab && x.site === undefined);
       if (!t) return { ok: false, error: say("host-chat-reference-gone") };
       points.push({ tab: t, cuts: o.cuts?.(t.id) ?? 0 });

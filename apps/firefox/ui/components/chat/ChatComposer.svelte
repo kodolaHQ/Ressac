@@ -9,7 +9,7 @@
   import Icon, { type IconName } from "../Icon.svelte";
   import { chat, maskedName, newChat, switchChat } from "./chat.svelte";
   import ChatModelPicker from "./ChatModelPicker.svelte";
-  import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, suggestedPage, withoutToken, type CommandId, type MenuState, type RefId } from "./commands";
+  import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, pointable, suggestedPage, withoutToken, type CommandId, type MenuState, type RefId } from "./commands";
   import { shiftRanges } from "./draft";
 
   /**
@@ -76,10 +76,10 @@
   /** A tab matches anywhere in its title or address; a mode or an agent by the start of its name. */
   const has = (q: string, ...s: string[]) => s.some((x) => x.toLowerCase().includes(q.toLowerCase().trim()));
   const starts = (q: string, ...names: string[]) => matching([{ aliases: names }], q.trim()).length > 0;
-  /** The tabs the agent can see (the host checks again at send): no private space's, no Ressac page. */
+  /** The tabs the agent can be given (the host checks again at send): no private space's, no Ressac page, no site app. */
   const openTabs = $derived.by(() => {
     const st = appState.value;
-    return st ? Object.values(st.tabs).filter((o) => !o.url.startsWith("ressac:") && !privateTab(st, o)) : [];
+    return st ? Object.values(st.tabs).filter((o) => pointable(o) && !privateTab(st, o)) : [];
   });
   const shown = $derived.by(() => {
     const f = currentWindow();

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { domainToUnicode } from "node:url";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -260,6 +261,12 @@ function urlWeb(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Tabs answered « Autoriser une fois » in this tool call, by origin: each call runs in its own store, so the grant reads
+ * that tab in the call that put the card up and is gone after it.
+ */
+const readOnce = new AsyncLocalStorage<Map<string, string>>();
 
 export function originOf(url: string): string | null {
   try {
@@ -664,12 +671,7 @@ export function createToolsServer(
   const zoned: Zoned = (x, account) => (account ? wrap(json(x), "sources", null) : json(x));
   const labels = masker.table(session);
   /** This session may read the tab: a tab grant, or the user pointed it with @ in this discussion (no card for it). */
-  /**
-   * Tabs answered « Autoriser une fois » in this request, by origin: the server is built per request (one tool call), so
-   * the grant reads that tab once and is gone; the next call asks again.
-   */
-  const readOnce = new Map<string, string>();
-  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o)) || (readOnce.get(o.id) === originOf(o.url) && o.site === undefined);
+  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o)) || (readOnce.getStore()?.get(o.id) === originOf(o.url) && o.site === undefined);
   /** A tab's last link list, if this conversation read it: another one's links are unknown here (read the tab again). */
   const ownList = (id: string) => {
     const l = listed.get(id);
@@ -1004,7 +1006,7 @@ export function createToolsServer(
       return { content, ...(r.isError ? { isError: true } : {}) };
     };
     // The approval log names the tool a card was asked from (mcp/asks.ts).
-    const masked = (...a: unknown[]) => askScope.run({ ...askScope.getStore(), tool: name }, () => guarded(...a));
+    const masked = (...a: unknown[]) => readOnce.run(new Map(), () => askScope.run({ ...askScope.getStore(), tool: name }, () => guarded(...a)));
     masker.covered.add(name);
     return registerTool(name, config as never, masked as never);
   }) as unknown as typeof server.registerTool;
@@ -1041,13 +1043,16 @@ export function createToolsServer(
     if (mayRead(o)) return true;
     // Like for a tab: site.json may have been rewritten (window re-read) during the card; today's window counts.
     if (o.site !== undefined) return (await siteAccess(o.site, o.title, o.hash)) && mayRead(await tab(o.id));
-    // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it); the
-    // main token has no discussion, so the conversation's grant.
-    const always = () => (session !== null ? policy.pointTab(session, o, true) : policy.grant(o));
-    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, true), Boolean, signal), (a) => void (a && always())))) return false;
-    // Set here, not in the card's grant: a call sharing another's pending card reads once too.
+    // A call that finds another's card up waits for it: a refusal answers it too, a yes was for that call only.
+    const joined = requests.has(o.id);
+    // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it). Not
+    // offered to the main token, which has no discussion.
+    const always = (a: boolean) => void (a && session !== null && policy.pointTab(session, o, true));
+    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, session !== null), Boolean, signal), always))) return false;
+    // Its own card now, unless that yes was « Toujours » for this discussion (mayRead at the top).
+    if (joined) return access(await tab(o.id));
     const org = originOf(o.url);
-    if (org) readOnce.set(o.id, org);
+    if (org) readOnce.getStore()?.set(o.id, org);
     // The user may have changed site during the question: their grant is for the site they saw.
     return mayRead(await tab(o.id));
   }

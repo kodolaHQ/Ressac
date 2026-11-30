@@ -1,3 +1,4 @@
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { callMcpTool } from "../test/mcp";
 import type { Marionette } from "./marionette";
@@ -5,6 +6,16 @@ import { click, waitUi } from "./ui";
 
 /** Calls a tool of the kernel's MCP server of a launched Ressac (config at `<dataDir>/workspace/.ressac/mcp.json`). */
 export const callTool = (dataDir: string, name: string, args: Record<string, unknown> = {}) => callMcpTool(join(dataDir, "workspace"), name, args);
+/**
+ * Calls a tool as the newest agent session (its own token, `.ressac/sessions/<session>.json`): the main token has no
+ * discussion, so its read card never offers « Toujours pour cet onglet ».
+ */
+export function callSessionTool(dataDir: string, name: string, args: Record<string, unknown> = {}) {
+  const folder = join(dataDir, "workspace", ".ressac", "sessions");
+  const newest = readdirSync(folder).filter((f) => f.endsWith(".json")).map((f) => join(folder, f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  if (!newest) throw new Error("no agent session config");
+  return callMcpTool(join(dataDir, "workspace"), name, args, newest);
+}
 
 const HISTORY_CARD = '[data-testid="widget-data-request"]';
 /** The history card, put up by a first history read and answered with `button` (once per conversation); resolves with that read. */

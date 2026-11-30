@@ -75,6 +75,9 @@ export function nextIndex(i: number, n: number, key: string): number {
   return i;
 }
 
+/** A tab « @onglet » or « @page » may point (privacy aside): no Ressac page, no site app's essential (read through its app's card). */
+export const pointable = (o: { url: string; site?: string }) => !o.url.startsWith("ressac:") && o.site === undefined;
+
 /**
  * The page the composer suggests as « @page » (never inserted until clicked): the tab on screen when the agent could be
  * given it (`shown`, already filtered as @onglet's tabs: no private space, no Ressac page), unless the draft cites it already.

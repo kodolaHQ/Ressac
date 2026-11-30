@@ -10,7 +10,7 @@ import type { Action } from "../shared/api";
 import { dispatch, state, waitFor } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { callTool } from "./mcp";
+import { callSessionTool, callTool } from "./mcp";
 import { cleanupXpis, installAddon, uninstallAddon } from "./addons";
 import { click, inUi, pressKeys, waitUi, agentPanelReady } from "./ui";
 import { TEXT_CUT, SITE_CHANGED_TEXT } from "../../../packages/kernel/src/mcp/devtools";
@@ -446,7 +446,8 @@ it("Cookie and Authorization masked on a third-party tab", async () => {
 it("read granted (Toujours pour cet onglet): 👁 badge on the tab and in the address bar", async () => {
   const id = await openThird();
   expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [tabBadge(id)])).toBe(false);
-  const reading = call("read_tab", { id });
+  // As the window's agent session: « Toujours » is offered to a discussion, not to the main token.
+  const reading = callSessionTool(w.dataDir, "read_tab", { id });
   await waitUi(m, `return !!doc.querySelector('${READ_CARD}')`);
   await click(m, `${READ_CARD} button`, { text: "Toujours pour cet onglet" });
   await reading;
@@ -728,9 +729,8 @@ it("the host restarts: the new kernel does not see the old messages", async () =
   // The new kernel knows nothing of this tab: given to the agent on its read card, then navigated by it (same page), it is its demo again.
   const url = `${demo.url}/`;
   const given = tool("navigate", { id, url });
-  await click(m, '[data-testid="permission-request"] button', { text: "Toujours pour cet onglet" });
-  await given;
-  await poll(() => tool("navigate", { id, url }), (t) => t.includes("→"));
+  await click(m, '[data-testid="permission-request"] button', { text: "Autoriser une fois" });
+  expect(await given).toContain("→");
   await poll(() => tool("run_js", { id, code: "console.log('new kernel'); 1" }), (t) => t === "1");
   const text = await poll(() => tool("read_console", { id }), (t) => t.includes("new kernel"));
   expect(text).not.toContain("old kernel");

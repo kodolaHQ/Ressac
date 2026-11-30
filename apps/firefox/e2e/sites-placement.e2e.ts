@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { testActor } from "./actors";
-import { dispatch, state, waitReady } from "./firefox";
+import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { SITE_HOME, grantSite, homePoint, inBrowser, inHomeFrame, resolveLocalHosts, siteWindowCount, startSitesServer, writeSite } from "./sites";
-import { click, killFrames, missingApi, pressKeys, waitUi } from "./ui";
+import { click, inUi, killFrames, missingApi, pressKeys, waitUi } from "./ui";
 
 // Plan 76 Task 3: where a site app lives — an essential (its own container), the sidebar bar, or nowhere.
 
@@ -72,7 +72,7 @@ beforeAll(async () => {
   writeSite(dataDir, "piege", { declaration: { name: "Piège", url: url("/?d=secret"), domains: ["vidola-a.localhost"], login: [] }, startAccepted: false });
   await grantSite(dataDir, "vidola", vidola());
   const actor = testActor(profile);
-  w = await launchRessac({ dataDir, profile, env: { RESSAC_TEST_LOCAL_ADDRESSES: "1", ...actor.env }, prefs: actor.prefs });
+  w = await launchRessac({ dataDir, profile, env: { RESSAC_TEST_LOCAL_ADDRESSES: "1", ...actor.env }, prefs: actor.prefs, agentView: "chat" });
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
@@ -118,6 +118,15 @@ describe("site app placement", () => {
     await expect
       .poll(() => inBrowser<string | null>(m, `${xulTab(tab)}.linkedBrowser`, "return document.documentElement?.dataset.retouche ?? null;").catch(() => null), { timeout: 15_000 })
       .toBe("oui");
+    // The agent's composer never suggests it as « @page »: an app is read through its own card.
+    await click(m, '[data-testid="agent-button"]');
+    await waitUi(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], 20_000, "agent");
+    expect(await shownLink()).toBe(favorite.id);
+    // Must not appear: a short window after the composer rendered from the state that would show it.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await inUi(m, "return !!doc.querySelector('[data-testid=\"chat-page-suggestion\"]')", [], "agent")).toBe(false);
+    await click(m, '[data-testid="agent-button"]');
+    await waitFor(m, "return document.getElementById('ressac-agent').hidden", (v) => v === true);
   });
 
   it("« Dans la barre »: the essential goes, an icon in the bar opens the app's window and shows it open", async () => {

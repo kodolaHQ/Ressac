@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, suggestedPage, withoutToken } from "../../ui/components/chat/commands";
+import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, pointable, suggestedPage, withoutToken } from "../../ui/components/chat/commands";
 
 const ids = (l: readonly { id: string }[]) => l.map((c) => c.id);
 
@@ -70,4 +70,10 @@ test("suggestedPage: the eligible tab on screen, unless the draft cites it alrea
   expect(suggestedPage(shown, ["page:https://a.test/", "tab:t2"])).toBe(shown);
   expect(suggestedPage(shown, ["tab:t1"])).toBeUndefined();
   expect(suggestedPage(undefined, [])).toBeUndefined();
+});
+
+test("pointable: a web tab; never a Ressac page nor a site app's essential", () => {
+  expect(pointable({ url: "https://a.test/" })).toBe(true);
+  expect(pointable({ url: "ressac://settings" })).toBe(false);
+  expect(pointable({ url: "https://web.whatsapp.com/", site: "whatsapp" })).toBe(false);
 });

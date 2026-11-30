@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { dispatch, inWindow, newWindow, pressClosing, state, waitFor, waitReady, waitWindowCount } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { callTool } from "./mcp";
+import { callSessionTool, callTool } from "./mcp";
 import { startServer } from "./server";
 import { click, inUi, pressKeys, typeText, waitUi } from "./ui";
 
@@ -599,7 +599,8 @@ it("opening the panel on a tab gives it nothing: current_page puts up the read c
   await toggleWithButton();
   await shown();
   await terminalShows("fake agent ready>");
-  const reading = callTool(w!.dataDir, "current_page");
+  // As the window's agent session: the main token has no discussion, its card offers no « Toujours ».
+  const reading = callSessionTool(w!.dataDir, "current_page");
   await waitUi(m, `return !!doc.querySelector('${CARD} [data-testid="read-tab-always"]')`);
   await click(m, `${CARD} button`, { text: "Refuser" });
   expect((await reading).text).toBe("Accès refusé par l'utilisateur à cet onglet.");
