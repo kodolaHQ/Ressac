@@ -51,7 +51,7 @@ describe("add-on strip, sidebar", () => {
     await installAddon(m, button());
     await open("/texte.html");
     await waitUi(m, `const b = doc.querySelector('[data-testid="extensions-bar"] ${BTN}'); return b && !b.disabled`);
-    const b = await inUi<any>(m, `const b = doc.querySelector(${JSON.stringify(BTN)}); return { title: b.title, image: b.style.backgroundImage, noIcon: b.classList.contains("no-icon") };`);
+    const b = await inUi<any>(m, `const b = doc.querySelector(${JSON.stringify(BTN)}); return { title: b.title, image: b.querySelector(".icon")?.style.backgroundImage, noIcon: b.classList.contains("no-icon") };`);
     expect(b.title).toBe("Bouton de test");
     expect(b.image).toContain("moz-extension://");
     expect(b.noIcon).toBe(false);

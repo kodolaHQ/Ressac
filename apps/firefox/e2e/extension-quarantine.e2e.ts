@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { cleanupXpis, installAddon, type Fixture } from "./addons";
+import { button, cleanupXpis, installAddon, type Fixture } from "./addons";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { startServer } from "./server";
-import { click, waitUi } from "./ui";
+import { click, inUi, waitUi } from "./ui";
 
 // Réglages › Confidentialité: Firefox's quarantine keeps every extension off the sensitive sites, on by default. And the
 // one-time cleanup of the agent-written extensions (removed in 0.1.27).
@@ -173,6 +173,74 @@ it("an add-on Mozilla recommends is quarantined until its own switch allows it",
   await m.execute(`return (async () => { ${addon} a.quarantineIgnoredByUser = true; })()`, [id]);
   await openHost(m, "banque.test");
   await expect.poll(() => noted("rec", "banque.test"), { timeout: 15_000 }).toBe(true);
+});
+
+it("the button of an add-on stopped on the displayed site is dimmed, locked, without badge, with how to allow it; its popup still opens", async () => {
+  const id = "button@ressac.test";
+  const prefs = { [LIST]: "banque.test", "network.dns.localDomains": "banque.test,autre.test", "ressac.extensions.pinned": JSON.stringify([id]) };
+  w = await launchRessac({ prefs });
+  const m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await installAddon(m, button({ badge: "3" }));
+  const BTN = `[data-testid="extensions-bar"] [data-testid="action-extension"][data-id="${id}"]`;
+  const TIP =
+    "Bouton de test est arrêtée sur ce site sensible. Pour l'autoriser : Gérer les extensions › « … » sur l'extension › « Gérer » › « Exécuter sur les sites avec restrictions » › « Autoriser ».";
+  /** Waits until the bar's button is in the wanted state: its class, tooltip, badge and the window's answer agree. */
+  const stopped = (want: boolean) =>
+    waitUi(
+      m,
+      `const b = doc.querySelector(arguments[0]);
+       if (!b || b.disabled) return false;
+       const api = window.ressacWindow.addons.buttons().find((x) => x.id === arguments[1]);
+       const ok = b.classList.contains("stopped") === arguments[2] && !!b.querySelector(".badge") === !arguments[2] && api.stopped === arguments[2];
+       return ok && b.title === (arguments[2] ? arguments[3] : "Bouton de test");`,
+      [BTN, id, want, TIP],
+      15_000,
+    );
+
+  // Positive control: on a normal site, nothing is stopped and the badge shows.
+  await openHost(m, "autre.test");
+  await stopped(false);
+  await openHost(m, "banque.test");
+  await stopped(true);
+  // The lock is shown, the icon dimmed (computed once the transition ran).
+  await waitUi(
+    m,
+    `const b = doc.querySelector(arguments[0]); const cs = (e) => doc.defaultView.getComputedStyle(e);
+     return cs(b.querySelector(".stop")).opacity === "1" && cs(b.querySelector(".icon")).opacity === "0.45" && cs(b.querySelector(".icon")).filter.includes("grayscale");`,
+    [BTN],
+  );
+  expect(await inUi(m, `return doc.querySelector(arguments[0]).getAttribute("aria-label")`, [BTN])).toBe(TIP);
+
+  // A tab switch back to the normal site, then to the quarantined one.
+  const tabOf = async (host: string) => Object.values((await state(m)).tabs).find((t) => t.url.includes(`//${host}:`))!.id;
+  await dispatch(m, { type: "activateTab", id: await tabOf("autre.test") });
+  await stopped(false);
+  await dispatch(m, { type: "activateTab", id: await tabOf("banque.test") });
+  await stopped(true);
+
+  // Its popup still opens.
+  await click(m, BTN);
+  await waitFor(m, `const p = document.querySelector("browser.webextension-popup-browser"); return p?.contentTitle === "Popup de test prête" && p.closest("panel")?.state === "open"`, (v) => v === true, 15_000);
+  await m.execute(`document.querySelector("browser.webextension-popup-browser")?.closest("panel")?.hidePopup()`);
+
+  // The add-on's own switch (« Autoriser » sets this pref), then the host leaving the list, each lift it on the same page.
+  const exempt = `extensions.quarantineIgnoredByUser.${id}`;
+  await m.execute(`Services.prefs.setBoolPref(arguments[0], true)`, [exempt]);
+  await stopped(false);
+  await m.execute(`Services.prefs.clearUserPref(arguments[0])`, [exempt]);
+  await stopped(true);
+  const setList = (f: string) => m.execute(`const p = arguments[0]; Services.prefs.setStringPref(p, (${f})(Services.prefs.getStringPref(p, "").split(",")).join(","))`, [LIST]);
+  await setList(`(l) => l.filter((h) => h !== "banque.test")`);
+  await stopped(false);
+  await setList(`(l) => [...l, "banque.test"]`);
+  await stopped(true);
+
+  // A navigation in the tab to the normal site.
+  const url = `http://autre.test:${server.port}/cache.html?nav`;
+  await m.execute(`gBrowser.selectedBrowser.fixupAndLoadURIString(arguments[0], { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() })`, [url]);
+  await stopped(false);
 });
 
 /**
