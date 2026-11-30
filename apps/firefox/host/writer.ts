@@ -8,6 +8,8 @@ import { AGENT_ACCOUNTS, startedWithin } from "./settings.ts";
 const TTL_MS = 5 * 60_000;
 /** A chosen writer that got no answer is not asked again for this long: each write would first wait for its timeout. */
 const SILENT_BACKOFF_MS = 60_000;
+/** A writer on this Mac or the local network: a big model's cold load (20 GB read into memory) and a thinking model's hidden reasoning come before its first word. */
+const LOCAL_WRITER_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Which agent writes: the preferred one if signed in, else the other, else none; "workshop-stopped" when its accounts
@@ -100,6 +102,8 @@ export function createHostWriter(o: {
   /** « Votre modèle » (Réglages › Agent) and its key with the origin it was saved for. */
   own?(): OwnEngine;
   readOwnKey?(): Promise<OwnKey | null>;
+  /** « Modèle de rédaction »: the model « Votre modèle » writes with; "" (or absent): the agent's. */
+  ownWriterModel?(): string;
   /** « Votre modèle » sends its messages off this Mac (the own agent's « en ligne »); default: by its address or cloud name. */
   ownOnline?(e: OwnEngine): boolean;
   fetch?: typeof fetch;
@@ -107,7 +111,7 @@ export function createHostWriter(o: {
   now?(): number;
 }): Writer & {
   /** For Réglages: the path a write takes now, every usable writer (the choice), and the chosen one when it is unusable. */
-  shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>;
+  shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null; silentLocal?: true }>;
 } {
   const t = (id: string, args?: Record<string, string>) => new Error(say(o.locale(), id, args));
   const agentsInOrder = () => {
@@ -129,8 +133,10 @@ export function createHostWriter(o: {
   };
   /** « Votre modèle » when set: Ollama on this Mac (its own rule), or an API with a valid address and a model. */
   const ownPath = (): Path | null => {
-    const e = o.own?.();
-    if (!e) return null;
+    const agentOwn = o.own?.();
+    if (!agentOwn) return null;
+    const model = o.ownWriterModel?.();
+    const e = model ? { ...agentOwn, [agentOwn.kind === "ollama" ? "ollamaModel" : "apiModel"]: model } : agentOwn;
     if (e.kind === "ollama") return e.ollamaModel && isOnMac(e.ollamaUrl) ? { agent: "own", via: "ollama", e } : null;
     return e.apiModel && !apiUrlProblem(e.apiUrl) ? { agent: "own", via: "api", e } : null;
   };
@@ -190,6 +196,8 @@ export function createHostWriter(o: {
   /** The settings the silent writer had: changed in Réglages, it is asked again at once. */
   let unansweredEngine = "";
   const now = o.now ?? Date.now;
+  /** The chosen writer is in its minute of silence, with the settings it had then. */
+  const silent = (c: WriterChoice, p: Path) => unanswered === c && unansweredEngine === JSON.stringify(p.e) && now() - unansweredAt < SILENT_BACKOFF_MS;
 
   const call = async (p: Path, prompt: string, json: boolean, caller?: AbortSignal): Promise<unknown> => {
     const { agent, via, e } = p;
@@ -207,7 +215,7 @@ export function createHostWriter(o: {
         : agent === "claude"
           ? [`${trim(withoutV1(e.apiUrl))}/v1/messages`, { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: hostOf(e.apiUrl) === "api.anthropic.com" ? "claude-haiku-4-5" : e.apiModel, max_tokens: 4096, system, messages: [{ role: "user", content: prompt }] }]
           : [`${trim(e.apiUrl)}/responses`, { authorization: `Bearer ${key}` }, { model: hostOf(e.apiUrl) === "api.openai.com" ? CODEX_WRITER_MODEL : e.apiModel, instructions: system, input: prompt }];
-    const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(WRITER_TIMEOUT_MS)]);
+    const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(isLocal(p) ? LOCAL_WRITER_TIMEOUT_MS : WRITER_TIMEOUT_MS)]);
     // Only the status and a key-free tail of the answer are quoted.
     const failed = (reason: string) => t("kernel-writer-failed", { reason: (key ? reason.split(key).join("…") : reason).trim().slice(-300) });
     let status = 0;
@@ -223,7 +231,7 @@ export function createHostWriter(o: {
       // A caller's stop stays a stop; a timeout, a network error or an unreadable body reads as a failure.
       if (caller?.aborted) throw caller.reason ?? err;
       // No answer at all (refused, timed out): the chosen writer may yield to « Automatique ».
-      throw Object.assign(failed(err instanceof Error ? err.message : String(err)), { unanswered: status === 0 });
+      throw Object.assign(failed(err instanceof Error ? err.message : String(err)), { unanswered: status === 0, timedOut: (err as Error)?.name === "TimeoutError" });
     }
     if (status === 401 || status === 403) throw failed(say(o.locale(), "kernel-writer-key-refused"));
     if (status === 429) throw t("kernel-writer-limit-api");
@@ -254,7 +262,7 @@ export function createHostWriter(o: {
       const fallback = async (err: unknown) => {
         if (isLocal(chosen)) {
           const l = await localFallback(c!);
-          if (!l) throw t("kernel-writer-local-silent");
+          if (!l) throw (err as { timedOut?: boolean }).timedOut ? t("kernel-writer-local-slow", { minutes: String(LOCAL_WRITER_TIMEOUT_MS / 60_000) }) : t("kernel-writer-local-silent");
           return write(l, r);
         }
         const a = await automatic();
@@ -263,7 +271,7 @@ export function createHostWriter(o: {
       };
       // shortcut: a fixed back-off, not exponential; enough for a stopped Ollama, upgrade if a server flaps for minutes.
       const engine = JSON.stringify(chosen.e);
-      if (unanswered === c && unansweredEngine === engine && now() - unansweredAt < SILENT_BACKOFF_MS) return fallback(unansweredErr);
+      if (silent(c!, chosen)) return fallback(unansweredErr);
       try {
         const out = await write(chosen, r);
         if (unanswered === c) unanswered = null;
@@ -285,8 +293,12 @@ export function createHostWriter(o: {
     shown: async () => {
       const c = o.chosen?.() ?? null;
       const usable = c ? await chosenPath(c) : null;
-      const chosen = usable && unanswered !== c ? usable : null;
-      const path = chosen ?? (await automatic());
+      // As the writes: silent only for its minute and with the settings it had (another model is asked at once).
+      const quiet = !!usable && silent(c!, usable);
+      const chosen = usable && !quiet ? usable : null;
+      // A silent local choice yields only to another local writer (see `writer`), never to « Automatique ».
+      const silentLocal = quiet && isLocal(usable!);
+      const path = chosen ?? (silentLocal ? await localFallback(c!) : await automatic());
       const choices: WriterShown[] = [];
       for (const agent of agentsInOrder()) {
         const p = await chosenPath(agent);
@@ -294,7 +306,7 @@ export function createHostWriter(o: {
       }
       const own = ownPath();
       if (own) choices.push(shownOf(own));
-      return { path: path && typeof path === "object" ? shownOf(path) : path, choices, unavailable: c && !chosen ? c : null };
+      return { path: path && typeof path === "object" ? shownOf(path) : path, choices, unavailable: c && !chosen ? c : null, ...(silentLocal ? { silentLocal: true as const } : {}) };
     },
   });
 }

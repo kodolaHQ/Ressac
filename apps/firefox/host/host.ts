@@ -364,6 +364,8 @@ let defaultProfile = "claude";
 const preferredWriter = (): "claude" | "codex" => profileAgents.get(defaultProfile) ?? (defaultProfile === "codex" ? "codex" : "claude");
 /** « Rédaction » chosen in Réglages › Agent; null: « Automatique ». */
 let writerSetting: WriterChoice | null = null;
+/** « Modèle de rédaction »: the model « Votre modèle » writes with; "": the agent's. */
+let writerModel = "";
 const writerChoice = createWriterChoice({ workshop, preferred: preferredWriter, installed: cli.installed });
 // Each agent's engine (Réglages › Agent): its API key or its Ollama first, its CLI only on its subscription.
 const engineOf = (a: "claude" | "codex"): ClaudeEngine | CodexEngine => (a === "claude" ? claudeEngine : engine);
@@ -391,6 +393,7 @@ const hostWriter = createHostWriter({
   cliUsable: writerChoice.usable,
   chosen: () => writerSetting,
   own: () => ownSetting,
+  ownWriterModel: () => writerModel,
   readOwnKey: readOwn,
   // As the own agent's « en ligne »: the last check's cloud host, else the cloud name.
   ownOnline: (e) => remoteOf(e) !== null || (e.kind === "ollama" && /[-:]cloud$/.test(e.ollamaModel)),
@@ -1303,9 +1306,11 @@ const rpc = createRpc({
     "settings.saveMemory": (p: { on?: unknown }) => {
       saveMemory = p?.on === true;
     },
-    "settings.writer": (p: { writer: unknown }) => {
+    "settings.writer": (p: { writer: unknown; model?: unknown }) => {
       const r = WriterChoiceSchema.nullable().safeParse(p?.writer);
       writerSetting = r.success ? r.data : null;
+      const m = modelField.safeParse(p?.model);
+      writerModel = m.success ? m.data : "";
     },
     "settings.machineIdle": (p: { minutes: unknown }) => {
       const r = MachineIdleSchema.safeParse(p?.minutes);

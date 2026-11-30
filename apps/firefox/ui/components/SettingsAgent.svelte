@@ -9,6 +9,7 @@
   import type { QuarantinedFile } from "../../shared/api";
   import SettingsEngine from "./SettingsEngine.svelte";
   import SettingsOwnModel from "./SettingsOwnModel.svelte";
+  import SettingsWriterModel from "./SettingsWriterModel.svelte";
   import SettingsRow from "./SettingsRow.svelte";
   import type { WriterShownWire, WriterView } from "../../shared/api";
   import type { WriterChoice } from "../../shared/settings";
@@ -107,8 +108,14 @@
   let writer = $state<WriterView | undefined>(undefined);
   $effect(() => {
     const st = appState.value?.settings;
-    void [st?.claudeEngine, st?.codexEngine, st?.ownEngine, st?.writer, agents];
+    void [st?.claudeEngine, st?.codexEngine, st?.ownEngine, st?.writer, st?.writerModel, agents];
     if (aiOn()) void s.writer().then((r) => (writer = r));
+  });
+  // A writer that did not answer is left alone for a minute (host/writer.ts): read again after it.
+  $effect(() => {
+    if (!writer?.unavailable) return;
+    const x = setTimeout(() => void s.writer().then((r) => (writer = r)), 61_000);
+    return () => clearTimeout(x);
   });
   const writerName = (w: WriterShownWire) =>
     w.agent === "own" ? t("settings-ai-writer-via-own", { model: w.model ?? "" }) + (w.online ? ` · ${t("chat-engine-own-remote")}` : "") : t(`settings-ai-writer-via-${w.via}`, { agent: w.agent === "claude" ? "Claude" : "Codex" });
@@ -249,10 +256,17 @@
         {#snippet below()}
           {#if writer?.unavailable}
             {@const name = writer.unavailable === "own" ? t("settings-ai-writer-own") : writer.unavailable === "claude" ? "Claude" : "Codex"}
-            <span class="pill appear" data-tone="warn" data-testid="ai-writer-unavailable" out:fade={{ duration: 150 }}>{t("settings-ai-writer-unavailable", { writer: name })}</span>
+            <span class="pill appear" data-tone="warn" data-testid="ai-writer-unavailable" out:fade={{ duration: 150 }}
+              >{!writer.silentLocal
+                ? t("settings-ai-writer-unavailable", { writer: name })
+                : "via" in writer
+                  ? t("settings-ai-writer-silent-local", { writer: name, fallback: writerName(writer) })
+                  : t("settings-ai-writer-silent-none", { writer: name })}</span
+            >
           {/if}
         {/snippet}
       </SettingsRow>
+      {#if chosenWriter === "own"}<SettingsWriterModel />{/if}
     </div>
   {/if}
   {#if aiOn()}

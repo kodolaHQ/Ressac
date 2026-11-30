@@ -157,6 +157,7 @@ const hostWriter = (o: {
   chosen?: "claude" | "codex" | "own" | null;
   own?: Partial<OwnEngine>;
   ownKey?: { secret: string; origin: string };
+  writerModel?: string;
   now?: () => number;
 }) => {
   const requests: { url: string; headers: Record<string, string>; body: any }[] = [];
@@ -170,6 +171,7 @@ const hostWriter = (o: {
     chosen: () => o.chosen ?? null,
     own: () => ({ ...DEFAULT_OWN_ENGINE, ...o.own }),
     readOwnKey: async () => o.ownKey ?? null,
+    ownWriterModel: () => o.writerModel ?? "",
     fetch: (async (url: string, init: RequestInit) => {
       requests.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
       if (o.fetchFails) throw o.fetchFails;
@@ -360,7 +362,7 @@ describe("host writer", () => {
     expect((await hostWriter({ own: api }).w.shown()).choices).toEqual([{ agent: "own", via: "api", model: "m", online: true }]);
     expect((await hostWriter({ own: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "" } }).w.shown()).path).toBeNull();
   });
-  it("a chosen writer that does not answer (refused, timeout, 5xx) yields once to « Automatique », and Réglages says so until it answers", async () => {
+  it("a chosen writer that does not answer (refused, timeout, 5xx) yields once to « Automatique », and Réglages says so for that minute", async () => {
     let down: "refused" | 500 | 400 | null = "refused";
     const answer = (url: string) => {
       if (url.startsWith("https://llm.example.com")) {
@@ -370,21 +372,22 @@ describe("host writer", () => {
       }
       return Response.json({ message: { content: "local" } });
     };
-    // Each step past the minute the dead writer is left alone (tested below).
+    // Each write past the minute the dead writer is left alone (tested below).
     let t = 0;
-    const s = hostWriter({ chosen: "codex", clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, now: () => (t += 60_000), answer: (u) => (u.includes("/responses") ? answer("https://llm.example.com") : answer(u)) });
+    const s = hostWriter({ chosen: "codex", clis: { claude: "signed-in" }, codex: { kind: "api", apiUrl: "https://llm.example.com/v1", apiModel: "m" }, keys: { codex: KEY }, now: () => t, answer: (u) => (u.includes("/responses") ? answer("https://llm.example.com") : answer(u)) });
     expect((await s.w.shown()).unavailable).toBeNull();
     // Refused: Claude (« Automatique ») writes this one, the row says Codex is unavailable.
-    expect(await s.w({ prompt: "P" })).toBe("from the claude cli");
+    const write = () => ((t += 60_000), s.w({ prompt: "P" }));
+    expect(await write()).toBe("from the claude cli");
     expect(await s.w.shown()).toMatchObject({ path: { agent: "claude" }, unavailable: "codex" });
     // A 5xx too; a 4xx answer about the request stays its error, no fallback.
     down = 500;
-    expect(await s.w({ prompt: "P" })).toBe("from the claude cli");
+    expect(await write()).toBe("from the claude cli");
     down = 400;
-    await expect(s.w({ prompt: "P" })).rejects.toThrow("L'IA n'a pas pu rédiger");
+    await expect(write()).rejects.toThrow("L'IA n'a pas pu rédiger");
     // Back: the chosen one writes again and the row forgets the failure.
     down = null;
-    await s.w({ prompt: "P" }).catch(() => {});
+    await write().catch(() => {});
     expect((await s.w.shown()).unavailable).toBeNull();
     expect(s.cli).toHaveBeenCalledTimes(2);
     // « Automatique » never takes an online model on a fallback: nothing else, the chosen writer's error stays.
@@ -468,6 +471,67 @@ describe("host writer", () => {
     own.ollamaUrl = "http://127.0.0.1:11500";
     expect(await w({ prompt: "P" })).toBe("corrigé");
     expect(requests).toEqual(["http://127.0.0.1:11434/api/chat", "http://127.0.0.1:11500/api/chat"]);
+  });
+  it("Réglages' « ne répond pas » lasts the minute of the skip, and ends at once when the settings change", async () => {
+    let t = 0;
+    let up = false;
+    const own = { kind: "ollama" as const, ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "ornith:35b" };
+    const s = hostWriter({ chosen: "own", own, now: () => t, answer: () => {
+      if (!up) throw new TypeError("fetch failed");
+      return Response.json({ message: { content: "ok" } });
+    } });
+    // Ollama not started yet when a background write ran (Ressac's launch): refused.
+    await expect(s.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    // Local and no other local writer: no « Automatique » to name, the row says so.
+    expect(await s.w.shown()).toMatchObject({ path: null, unavailable: "own", silentLocal: true });
+    up = true;
+    // Another model picked: asked again, so not shown as silent.
+    own.ollamaModel = "ornith:9b";
+    expect((await s.w.shown()).unavailable).toBeNull();
+    own.ollamaModel = "ornith:35b";
+    // Same settings: silent for the minute only, as the writes.
+    t += 60_000;
+    expect((await s.w.shown()).unavailable).toBeNull();
+    expect(s.requests).toHaveLength(1);
+  });
+  it("a silent local choice with another local writer: the row names that one, never « Automatique »", async () => {
+    const s = hostWriter({
+      chosen: "own",
+      own: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" },
+      codex: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11500", ollamaModel: "g" },
+      clis: { claude: "signed-in" },
+      answer: (u) => (u.includes(":11434") ? Promise.reject(new TypeError("fetch failed")) : Response.json({ message: { content: "autre" } })),
+    });
+    expect(await s.w({ prompt: "P" })).toBe("autre");
+    expect(await s.w.shown()).toMatchObject({ path: { agent: "codex", via: "ollama" }, unavailable: "own", silentLocal: true });
+  });
+  it("a local writer gets 5 minutes (a big model's cold load), an online one 2; a local timeout says so", async () => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+      const local = hostWriter({ chosen: "own", own: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "ornith:35b" }, clis: { claude: "signed-in" }, fetchFails: timeout });
+      await expect(local.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-slow", { minutes: "5" }));
+      expect(spy).toHaveBeenLastCalledWith(300_000);
+      // Skipped for the minute: the same clear message.
+      await expect(local.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-slow", { minutes: "5" }));
+      await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w({ prompt: "P" });
+      expect(spy).toHaveBeenLastCalledWith(120_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("« Modèle de rédaction »: « Votre modèle » writes with it, the agent's model untouched; unset, the agent's", async () => {
+    const own = { kind: "ollama" as const, ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "ornith:35b" };
+    const small = hostWriter({ chosen: "own", own, writerModel: "ornith:9b", answer: () => Response.json({ message: { content: "ok" } }) });
+    expect(await small.w({ prompt: "P" })).toBe("ok");
+    expect(small.requests[0]!.body.model).toBe("ornith:9b");
+    expect((await small.w.shown()).choices).toEqual([{ agent: "own", via: "ollama", model: "ornith:9b" }]);
+    const api = hostWriter({ chosen: "own", own: { kind: "api", apiUrl: "http://127.0.0.1:8080/v1", apiModel: "grand" }, writerModel: "petit", answer: () => Response.json({ choices: [{ message: { content: "ok" } }] }) });
+    await api.w({ prompt: "P" });
+    expect(api.requests[0]!.body.model).toBe("petit");
+    const same = hostWriter({ chosen: "own", own, answer: () => Response.json({ message: { content: "ok" } }) });
+    await same.w({ prompt: "P" });
+    expect(same.requests[0]!.body.model).toBe("ornith:35b");
   });
   it("shown() names the path", async () => {
     expect((await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.shown()).path).toEqual({ agent: "claude", via: "api" });

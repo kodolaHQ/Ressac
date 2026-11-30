@@ -85,6 +85,16 @@ settings-ai-writer-via-own = Votre modèle ({ $model })
 settings-ai-writer-own = Votre modèle
 settings-ai-writer-auto = Automatique
 settings-ai-writer-unavailable = { $writer } indisponible, Automatique utilisé
+settings-ai-writer-silent-local = { $writer } ne répond pas, { $fallback } utilisé à sa place
+settings-ai-writer-silent-none = { $writer } ne répond pas : la rédaction échoue, rien n'est envoyé à un modèle en ligne à sa place
+settings-ai-writer-model = Modèle de rédaction
+settings-ai-writer-model-help = Le modèle de Votre modèle qui rédige. Un petit modèle répond plus vite ; celui de l'agent ne change pas.
+settings-ai-writer-model-same = { $model ->
+    [none] Le même que l'agent
+   *[other] Le même que l'agent ({ $model })
+}
+settings-ai-writer-model-unlisted = { $name } (absent de la liste)
+settings-ai-writer-model-gone = { $name } n'est plus proposé : la rédaction échouera. Choisissez un autre modèle.
 settings-ai-writer-help = L'IA qui trie et résume pour vos widgets et vos veilles.
 
 settings-pill-installed = installé

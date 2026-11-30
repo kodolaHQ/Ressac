@@ -214,6 +214,7 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
   z.object({ type: z.literal("chooseMachineIdle"), minutes: MachineIdleSchema }),
   z.object({ type: z.literal("chooseWriter"), writer: WriterChoiceSchema.nullable() }),
+  z.object({ type: z.literal("chooseWriterModel"), model: modelField }),
   z.object({ type: z.literal("setSidebarSide"), side: z.enum(["left", "right"]) }),
   z.object({ type: z.literal("setStartOnHome"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentView"), view: z.enum(["chat", "terminal"]) }),
@@ -1067,7 +1068,12 @@ export type WriterShownWire = { agent: "claude" | "codex" | "own"; via: "subscri
  * « Rédaction » (Réglages › Agent): the writer a write takes now ("workshop-stopped": a CLI path with the workshop off;
  * null: none), every usable writer (a choice from two), and the chosen one when it is unusable (« Automatique » writes).
  */
-export type WriterView = ({ agent: "workshop-stopped" | null } | WriterShownWire) & { choices?: WriterShownWire[]; unavailable?: "claude" | "codex" | "own" | null };
+export type WriterView = ({ agent: "workshop-stopped" | null } | WriterShownWire) & {
+  choices?: WriterShownWire[];
+  unavailable?: "claude" | "codex" | "own" | null;
+  /** The chosen writer is local and did not answer: only another local writer (the path) writes, never « Automatique ». */
+  silentLocal?: true;
+};
 export interface LocalAiStateShown {
   state: AiState;
   error?: string;

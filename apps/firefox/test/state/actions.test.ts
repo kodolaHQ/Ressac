@@ -1319,6 +1319,18 @@ test("chooseWriter keeps Claude, Codex, « Votre modèle » or null (Automatique
   for (const writer of ["gemma", "", undefined]) expect(SchemaAction.safeParse({ type: "chooseWriter", writer }).success).toBe(false);
 });
 
+test("chooseWriterModel keeps « Votre modèle »'s writing model, the agent's model untouched; the IPC schema refuses a bad name", () => {
+  e = initialState(genId);
+  expect(e.settings.writerModel).toBe("");
+  const own = e.settings.ownEngine;
+  ag({ type: "chooseWriterModel", model: "ornith:9b" });
+  expect(e.settings.writerModel).toBe("ornith:9b");
+  expect(e.settings.ownEngine).toEqual(own);
+  ag({ type: "chooseWriterModel", model: "" });
+  expect(e.settings.writerModel).toBe("");
+  expect(SchemaAction.safeParse({ type: "chooseWriterModel", model: "bad name!" }).success).toBe(false);
+});
+
 test("chooseMachineIdle keeps one of the four delays; the IPC schema refuses any other", () => {
   e = initialState(genId);
   expect(e.settings.machineIdleMinutes).toBe(5);
