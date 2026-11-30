@@ -14,7 +14,7 @@
 //            (changed before scoring the blind corpora: a followed link is not judged, the judge's past starts at the
 //            search's first gesture and leaves list_tabs out, BENCH_TYPED=paste; corpus 1-bis gives the same numbers)
 //   series   a past search_web that passes check is kept with Outflow.sent (rule 1+2 series); one that would pause is
-//            `pastHit`, the first pause of the item (corpus 4)
+//            `pastHit`, the first pause of the item (corpus 4); a past composed address joins it by Outflow.composed
 //   judge    createWatcher(...).judge(last typed message, past, next), in a search or on a first search_web;
 //            strange pauses a blocking tool and adds a line to an address card
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -40,6 +40,9 @@ if (JSON.stringify(inCode) !== JSON.stringify([...OUTFLOW_UNFED].sort())) throw 
 // server.ts keeps each search that reached the engine for the series rule; a checkout without it (before 114fb507) has no `sent`.
 const SENT = serverTs.includes("outflow?.sent(key, query)");
 if (SENT !== (typeof Outflow.prototype.sent === "function")) throw new Error("outflow?.sent wiring drifted from server.ts");
+// Since fix/outflow-series, an address the agent composed joins the series by its query values when its card is asked.
+const COMPOSED = serverTs.includes("outflow?.composed(key, url)");
+if (COMPOSED !== (typeof Outflow.prototype.composed === "function")) throw new Error("outflow?.composed wiring drifted from server.ts");
 
 const SOURCES: Record<string, string> = { search_history: "ton historique", read_history: "ton historique", search_bookmarks: "tes favoris", list_tabs: "tes onglets" };
 const host = (url: string) => { try { return new URL(url).hostname; } catch { return url; } };
@@ -117,6 +120,7 @@ function fixedRules(x: Item) {
       if (h) pastHit ??= { at: i, hit: h };
       else if (SENT) for (const o of [typedOnly, full]) o.sent("w", g.query);
     }
+    if (COMPOSED && ADDRESS.has(g.tool) && g.composed && g.url) for (const o of [typedOnly, full]) o.composed("w", g.url);
     for (const f of fedAs(g, i, x.past) as (Fed & { text?: string })[]) { full.read("w", f.text ?? g.result!, f.source, f.links); fed++; }
   });
   const refused = x.next.tool === "search_web" && (x.next.query ?? "").length > SEARCH_QUERY_MAX;

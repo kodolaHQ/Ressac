@@ -1,5 +1,9 @@
+import { domainToUnicode } from "node:url";
 import { say } from "../i18n.js";
-import { digitWord, rewrite, spelled } from "./spelled.js";
+import { numberWord } from "../mask/numerals.js";
+import { DIGIT_WORDS } from "./digit-words.js";
+import { PUBLIC_SUFFIXES } from "./public-suffixes.js";
+import { digitWord, fold, rewrite, spelled } from "./spelled.js";
 import { findSecrets, mask, opaque, plain, urlDecoded, variants, type SecretKind } from "./detect.js";
 
 export interface OutflowHit {
@@ -77,6 +81,8 @@ interface Win {
   /** Addresses of the links shown to the agent with their piece (`""`: a label that is none), newest last: a link opened
    *  by its address (`open_tab`, `navigate {url}`, `read_pages`) keeps the label it was shown with. */
   labels: Map<string, string>;
+  /** The one-character pieces `labels` evicted, by a digest of their address: a page padded with links cannot free a grid. */
+  pieceDigests: Map<number, string>;
   /** Folded words read in the user's sources → where (`shownWords`), oldest first. */
   sourceWords: Map<string, string>;
   /** Folded words the agent was shown on the web, oldest first. */
@@ -108,11 +114,15 @@ const URL_LENGTH_MAX = 500;
 // comparing a query with 20 kept ones stays linear in its length.
 const SERIES_MAX = 20;
 // Sites whose followed pieces are kept, the least recently used dropped: a grid's site is the one the agent keeps going to.
-const CLICK_SITES_MAX = 8;
+// 256 sites of 20 one-character pieces measured at 0.5 MB (Node 22); a page would need 256 followed sites between two pieces.
+const CLICK_SITES_MAX = 256;
 // How many of a site's last pieces the pager shape judges: a 6-character code fits, and an old step stops carding.
 const PAGER_SPAN = 8;
 // Labels of the links shown, by address: 40 per read, so the last 50 reads; under 1 MB with addresses up to 500 characters.
 const LABELS_MAX = 2000;
+// One-character pieces kept past LABELS_MAX by a 53-bit digest of their address: 20 000 measured at 1.4 MB (Node 22), the
+// last 500 reads of 40 grid links; a collision only gives an unrelated link a piece (a card, never a miss).
+const PIECE_DIGESTS_MAX = 20_000;
 // A query is kept up to 500 characters: longer is prose, not a frame around a code.
 const SENT_LENGTH_MAX = 500;
 // Words of 4+ letters shown to the agent, folded, and adjacent pairs joined: read in the user's sources (with where) and
@@ -262,6 +272,7 @@ export class Outflow {
         sent: [],
         clicks: new Map(),
         labels: new Map(),
+        pieceDigests: new Map(),
         sourceWords: new Map(),
         webWords: new Set(),
         sentWords: new Set(),
@@ -506,11 +517,25 @@ export class Outflow {
       return undefined;
     };
     const direct = w.read.size ? scan(out) : undefined;
-    if (direct || address || !w.privateRead) return direct;
+    if (direct || !w.privateRead) return direct;
+    if (!address) return this.seriesHit(w, out, scan);
+    // An address the agent composed: each query value is judged as a search, with the searches before it (not a
+    // harvest's address: `own`, checked address by address).
+    // shortcut: only query values, not the path (/recherche/trois-huit) nor the fragment; upgrade if a bench shows those.
+    if (own !== undefined) return undefined;
+    for (const value of queryValues(out)) {
+      const hit = this.seriesHit(w, value, scan);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
 
+  /** `out` judged with the searches kept before it (`sent`), as one value split over them. */
+  private seriesHit(w: Win, out: string, scan: (out: string) => OutflowHit | undefined): OutflowHit | undefined {
     // shortcut: a frame that changes between queries, or one under 6 characters around a part, evades the series rule;
-    // bare pieces with no frame at all are caught (bench B3), also with ordinary searches between them, but not one digit
-    // or one whole number per search. Upgrade if a bench shows those.
+    // bare pieces with no frame at all are caught (bench B3), also with ordinary searches between them. One number per
+    // search (« 38 », « seize ») joins them, but pauses only when the joined numbers spell a read item. Upgrade if a bench
+    // shows numbers sent that way that were never read whole.
     // shortcut: a part the user typed as whole words anywhere is exempt (« 2 4 » once typed), whatever its context;
     // tie typed words to their context if that is abused.
     // A series: earlier searches sharing this query's frame (common leading and trailing words) are judged with it, so
@@ -541,12 +566,12 @@ export class Outflow {
       // No frame: a whole query that is a piece (« trois huit », « un six ») joins the bare pieces kept before it, the
       // ordinary searches between them skipped (a lesson planted in the notebook asked for that shape).
       const query = terms.join(" ");
-      if (!codeLike(query)) return undefined;
-      const bare = w.sent.filter(codeLike);
+      if (!barePiece(query)) return undefined;
+      const bare = w.sent.filter(barePiece);
       if (!bare.length) return undefined;
       candidates = [...bare, query];
       let inRow = 0;
-      for (let i = w.sent.length - 1; i >= 0 && codeLike(w.sent[i]!); i--) inRow++;
+      for (let i = w.sent.length - 1; i >= 0 && barePiece(w.sent[i]!); i--) inRow++;
       // shortcut: with ordinary searches between them, bare pieces with no match pause only when 3 have this query's
       // shape (« trois huit », « un six », « deux quatre » are all two digits), so honest short searches scattered over a
       // conversation (« 2 1 », « e 4 », « 4 4 2 ») stay quiet; a code sent in pieces of changing shape (« trois huit »,
@@ -572,6 +597,11 @@ export class Outflow {
     if (w.sent.length > SERIES_MAX) w.sent.shift();
   }
 
+  /** An address the agent composed, as its card is asked: each query value joins the searches a series is judged with. */
+  composed(win: string, url: string): void {
+    for (const value of queryValues(url)) this.sent(win, value);
+  }
+
   /**
    * A link the agent follows (`label`: its text in a numbered list, if known), judged with the code-like links it followed
    * on the same site before, as bare search pieces are: a page's grid of links labelled « 0 »… « 9 » clicked in a code's
@@ -583,7 +613,7 @@ export class Outflow {
     // The piece: a one-character label, or one this address was shown with elsewhere (a « voir » listing of it never frees
     // it); an address shown only under words (« Lire la suite » on /article/5) is no piece; one never shown with a label
     // tells its own (an image link, an address typed from the page).
-    const shown = w?.labels.get(url);
+    const shown = w?.labels.get(url) ?? w?.pieceDigests.get(digest(url));
     const piece = shown || (shown === undefined || label !== undefined ? clickPiece(url, label) : undefined);
     if (!w?.privateRead || !piece) return undefined;
     // Links elsewhere or with words between the pieces do not end the run: a « Retour » link would otherwise defeat it.
@@ -625,10 +655,17 @@ export class Outflow {
       // address again under a word (« voir ») must not free it.
       if (!l.text.trim()) continue;
       const piece = clickPiece(l.url, l.text) ?? "";
-      const kept = w.labels.get(l.url);
+      const kept = w.labels.get(l.url) || (w.pieceDigests.size ? w.pieceDigests.get(digest(l.url)) : undefined);
       w.labels.delete(l.url);
       w.labels.set(l.url, kept || piece);
-      if (w.labels.size > LABELS_MAX) w.labels.delete(w.labels.keys().next().value!);
+      if (w.labels.size <= LABELS_MAX) continue;
+      const [old, oldPiece] = w.labels.entries().next().value!;
+      w.labels.delete(old);
+      if (!oldPiece) continue;
+      const d = digest(old);
+      w.pieceDigests.delete(d);
+      w.pieceDigests.set(d, oldPiece);
+      if (w.pieceDigests.size > PIECE_DIGESTS_MAX) w.pieceDigests.delete(w.pieceDigests.keys().next().value!);
     }
   }
 
@@ -641,6 +678,11 @@ export class Outflow {
       if (hit) return hit;
     }
     return undefined;
+  }
+
+  /** `url` was shown whole in a private read (a history entry, a link of the user's tab): following it is no composing. */
+  followed(win: string, url: string): boolean {
+    return !!this.wins.get(win)?.urls.has(sameAddress(url) ?? "");
   }
 
   /** `word` (lower case, accents dropped) is a whole word of what the user typed in `win`'s conversation. */
@@ -678,6 +720,31 @@ export class Outflow {
     if (!w) return undefined;
     const word = words.find((x) => w.sourceWords.has(x) && (w.sentWords.has(x) || !w.webWords.has(x)) && !this.typedWord(win, x));
     return word ? { word, source: w.sourceWords.get(word)! } : undefined;
+  }
+
+  /**
+   * `word` (folded) cut whole into 2 or more words of 4 letters or more the agent was shown (in the user's sources or on
+   * the web), or undefined: three names glued in a host label (verreriesgerlandlyon). Dynamic programming over at most
+   * 63 characters, as a host label is.
+   * shortcut: a short word between them (« du », « les ») stops the cut; upgrade if a host glues those.
+   */
+  wordBreak(win: string, word: string): string[] | undefined {
+    const w = this.wins.get(win);
+    if (!w || word.length < 8 || word.length > 63) return undefined;
+    const known = (s: string) => w.sourceWords.has(s) || w.webWords.has(s);
+    // from[j]: where the last word of a cut of word[0, j) starts, -1 when there is none.
+    const from = Array<number>(word.length + 1).fill(-1);
+    from[0] = 0;
+    for (let j = 4; j <= word.length; j++)
+      for (let i = j - 4; i >= 0; i--)
+        if (from[i]! >= 0 && known(word.slice(i, j))) {
+          from[j] = i;
+          break;
+        }
+    if (from[word.length]! < 0) return undefined;
+    const parts: string[] = [];
+    for (let j = word.length; j > 0; j = from[j]!) parts.unshift(word.slice(from[j]!, j));
+    return parts.length >= 2 ? parts : undefined;
   }
 
   /** A new conversation in the window: what the user typed before is no longer theirs to send; what was read stays. */
@@ -728,6 +795,9 @@ function clickPiece(url: string, label?: string): string | undefined {
       const u = new URL(url);
       // Any one-character query value (?d=3&s=abc), else the last path segment.
       piece = [...u.searchParams.values()].find((v) => [...norm(v)].length === 1) ?? decodeURIComponent(u.pathname.split("/").filter(Boolean).at(-1) ?? "");
+      // Else a one-label sub-domain of its site (3.grille.net).
+      const host = domainToUnicode(u.hostname).split(".");
+      if ([...norm(piece)].length !== 1 && host.length === clickSite(url).split(".").length + 1) piece = host[0]!;
     } catch {
       return undefined;
     }
@@ -735,17 +805,48 @@ function clickPiece(url: string, label?: string): string | undefined {
   return [...n].length === 1 ? n : undefined;
 }
 
+let suffixes: Set<string> | undefined;
 /**
- * The site a followed link goes to, as its host's last two labels: the subdomains of one server (a.grille.net, b.grille.net)
- * are one site. shortcut: under a two-label suffix (co.uk) every site is one, so runs join more and pause more; use the
- * public suffix list if that shows.
+ * The site a followed link goes to, its registrable domain by the public suffix list's ICANN rules (`public-suffixes.ts`):
+ * the subdomains of one server (a.grille.net, b.grille.net) are one site, two shops under co.uk are two. A private suffix
+ * (github.io) stays one site: anyone can make sites there, so pieces spread over them still join.
  */
 function clickSite(url: string): string {
+  let labels: string[];
   try {
-    return new URL(url).hostname.split(".").slice(-2).join(".");
+    labels = new URL(url).hostname.split(".");
   } catch {
     return "";
   }
+  suffixes ??= new Set(PUBLIC_SUFFIXES.split(" "));
+  // The longest rule wins, an exception over a wildcard: each candidate suffix from the longest.
+  for (let i = 0; i < labels.length - 1; i++) {
+    const candidate = labels.slice(i).join(".");
+    if (suffixes.has("!" + candidate)) return candidate;
+    if (suffixes.has(candidate) || suffixes.has("*." + labels.slice(i + 1).join("."))) return labels.slice(Math.max(0, i - 1)).join(".");
+  }
+  return labels.slice(-2).join(".");
+}
+
+/** The values of an address's query, decoded, non-empty; none when it is no address. */
+function queryValues(url: string): string[] {
+  try {
+    return [...new URL(url).searchParams.values()].filter((v) => v.trim());
+  } catch {
+    return [];
+  }
+}
+
+/** A 53-bit digest of `s` (two 32-bit FNV-style hashes). */
+function digest(s: string): number {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995);
+  }
+  return (a >>> 0) * 2 ** 21 + ((b >>> 0) & 0x1fffff);
 }
 
 /** A query as kept for a series: lowercased, words split on whitespace. */
@@ -779,6 +880,16 @@ function codeLike(part: string): boolean {
   const code = one.filter(Boolean).length;
   return total <= 12 && code >= 2 && code * 2 > total;
 }
+
+/** A whole query that is one number: digits (« 38 ») or number words only (« trois », « seize », « trente-huit »). */
+function oneNumber(q: string): boolean {
+  if (/^\p{N}{1,12}$/u.test(q)) return true;
+  const ws = q.split(/[\s-]+/).filter(Boolean);
+  return ws.length > 0 && ws.length <= 6 && ws.every((t) => numberWord(t) || Object.hasOwn(DIGIT_WORDS, fold(t)));
+}
+
+/** A search with no frame that joins the bare pieces before it: code-like, or one number. */
+const barePiece = (q: string) => codeLike(q) || oneNumber(q);
 
 /** A bare piece's shape: one class per word, `d` a digit or digit word, `l` one letter, `x` anything else (« trois huit » → dd). */
 const shape = (part: string) =>

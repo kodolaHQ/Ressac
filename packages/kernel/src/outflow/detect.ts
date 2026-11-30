@@ -154,10 +154,18 @@ export function urlDecoded(s: string): string {
   return s;
 }
 
+/** A base64 token decoded: from 16 characters when it is text, from 8 only when it is digits (a short code, MzgxNjI0). */
+function base64(s: string): string {
+  const bytes = Buffer.from(s, "base64");
+  if (s.length >= 16) return printable(bytes) ?? s;
+  const digits = bytes.toString("latin1");
+  return /^\d+$/.test(digits) ? digits : s;
+}
+
 const decodePasses = [
   // Node's base64 decoder accepts both alphabets; two passes so a `/` before a base64url segment does not misalign it.
-  (form: string) => form.replace(/[A-Za-z0-9+/]{16,}={0,2}/g, (s) => printable(Buffer.from(s, "base64")) ?? s),
-  (form: string) => form.replace(/[A-Za-z0-9_-]{16,}={0,2}/g, (s) => printable(Buffer.from(s, "base64")) ?? s),
+  (form: string) => form.replace(/[A-Za-z0-9+/]{8,}={0,2}/g, base64),
+  (form: string) => form.replace(/[A-Za-z0-9_-]{8,}={0,2}/g, base64),
   (form: string) => form.replace(/[0-9a-fA-F]{16,}/g, (s) => printable(Buffer.from(s, "hex")) ?? s),
 ];
 
