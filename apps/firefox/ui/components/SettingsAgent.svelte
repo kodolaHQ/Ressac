@@ -123,7 +123,8 @@
   /** The sites the user browsed with the hand on an agent tab: still signed in there in the agent's profile, AI on or off. */
   let handedSites = $state<string[]>([]);
   $effect(() => void s.agentSites?.list().then((l) => (handedSites = l)));
-  const signOutSite = async (site: string) => (handedSites = (await s.agentSites?.signOut(site)) ?? handedSites);
+  // A failed wipe keeps the row: the site is still signed in.
+  const signOutSite = async (site: string) => (handedSites = (await s.agentSites?.signOut(site).catch(() => null)) ?? handedSites);
 </script>
 
 <section data-testid="settings-agent" aria-label={t("settings-section-agent")}>

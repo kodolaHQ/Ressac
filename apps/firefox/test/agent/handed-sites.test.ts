@@ -35,6 +35,12 @@ describe("handed sites (P-17a)", () => {
     expect(cleared).toEqual(["zeta.com"]);
   });
 
+  it("a failed wipe keeps the site listed", async () => {
+    const sites = handedSites({ read: () => '["zeta.com"]', write: () => {}, site: (h) => h, clear: async () => { throw new Error("cookies not cleared"); } });
+    await expect(sites.signOut("zeta.com")).rejects.toThrow();
+    expect(sites.list()).toEqual(["zeta.com"]);
+  });
+
   it("a damaged pref reads as no site", () => {
     const sites = handedSites({ read: () => "{oops", write: () => {}, site: (h) => h, clear: async () => {} });
     expect(sites.list()).toEqual([]);

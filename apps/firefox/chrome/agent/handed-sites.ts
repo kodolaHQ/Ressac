@@ -68,8 +68,11 @@ export function chromeHandedSites(container: () => number | null): HandedSites {
     clear: (site) => {
       const userContextId = container();
       if (userContextId === null) return Promise.resolve();
-      return new Promise<void>((ok) =>
-        Services.clearData.deleteDataFromSite(site, { userContextId }, true, Ci.nsIClearDataService.CLEAR_COOKIES_AND_SITE_DATA, { onDataDeleted: () => ok() }),
+      // A failed cookie wipe rejects, so the site stays listed: the row must not claim a sign-out that did not happen.
+      return new Promise<void>((ok, bad) =>
+        Services.clearData.deleteDataFromSite(site, { userContextId }, true, Ci.nsIClearDataService.CLEAR_COOKIES_AND_SITE_DATA, {
+          onDataDeleted: (failed: number) => (failed & Ci.nsIClearDataService.CLEAR_COOKIES ? bad(new Error("cookies not cleared")) : ok()),
+        }),
       );
     },
   });
