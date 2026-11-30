@@ -79,7 +79,7 @@
   /** The tabs the agent can be given (the host checks again at send): no private space's, no Ressac page, no site app. */
   const openTabs = $derived.by(() => {
     const st = appState.value;
-    return st ? Object.values(st.tabs).filter((o) => pointable(o) && !privateTab(st, o)) : [];
+    return st ? Object.values(st.tabs).filter((o) => pointable(st, o) && !privateTab(st, o)) : [];
   });
   const shown = $derived.by(() => {
     const f = currentWindow();

@@ -1,4 +1,8 @@
 import { expect, test } from "vitest";
+import { apply } from "../../core/state/actions";
+import { initialState } from "../../core/state/initial-state";
+import type { Action } from "../../shared/api";
+import type { BrowserState } from "../../shared/model";
 import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, pointable, suggestedPage, withoutToken } from "../../ui/components/chat/commands";
 
 const ids = (l: readonly { id: string }[]) => l.map((c) => c.id);
@@ -72,8 +76,18 @@ test("suggestedPage: the eligible tab on screen, unless the draft cites it alrea
   expect(suggestedPage(undefined, [])).toBeUndefined();
 });
 
-test("pointable: a web tab; never a Ressac page nor a site app's essential", () => {
-  expect(pointable({ url: "https://a.test/" })).toBe(true);
-  expect(pointable({ url: "ressac://settings" })).toBe(false);
-  expect(pointable({ url: "https://web.whatsapp.com/", site: "whatsapp" })).toBe(false);
+test("pointable: a web tab; never a Ressac page nor a site app's essential (a real state)", () => {
+  let n = 0;
+  const g = () => `g${++n}`;
+  let e: BrowserState = initialState(g);
+  const ag = (a: Action) => (e = apply(e, a, g));
+  const F = e.windows[0]!.id;
+  ag({ type: "openTab", windowId: F, url: "https://a.test/" });
+  ag({ type: "openTab", windowId: F, url: "ressac://settings" });
+  ag({ type: "placeSite", id: "whatsapp", placement: "essentials", url: "https://web.whatsapp.com/", title: "WhatsApp", favicon: null });
+  ag({ type: "openFavorite", windowId: F, kind: "essential", id: e.essentials[0]!.id });
+  const byUrl = (u: string) => Object.values(e.tabs).find((o) => o.url === u)!;
+  expect(pointable(e, byUrl("https://a.test/"))).toBe(true);
+  expect(pointable(e, byUrl("ressac://settings"))).toBe(false);
+  expect(pointable(e, byUrl("https://web.whatsapp.com/"))).toBe(false);
 });

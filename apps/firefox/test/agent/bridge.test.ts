@@ -32,6 +32,19 @@ test("tabInfos: all tabs of all windows, espace = name", () => {
   expect(tabInfos(e())[0]).toEqual({ id: expect.any(String), title: "https://a.test/", url: "https://a.test/", space: "Perso", agentReached: true, profile: "default" });
 });
 
+test("tabInfos: a site app's essential is the app (site, the app's name and domain, never the page's title); a web tab is not", () => {
+  const { e, ag, F } = prepare();
+  ag({ type: "placeSite", id: "whatsapp", placement: "essentials", url: "https://web.whatsapp.com/", title: "WhatsApp", favicon: null });
+  ag({ type: "openFavorite", windowId: F, kind: "essential", id: e().essentials[0]!.id });
+  const ess = Object.values(e().tabs).find((o) => o.url === "https://web.whatsapp.com/")!;
+  ag({ type: "updateTab", id: ess.id, fields: { title: "(3) Messages de Camille" } } as Action);
+  const o = tabInfos(e()).find((x) => x.id === ess.id)!;
+  expect(o).toMatchObject({ site: "whatsapp", title: "WhatsApp", domain: "web.whatsapp.com" });
+  expect(tabInfos(e()).find((x) => x.url === "https://a.test/")!.site).toBeUndefined();
+  // current_page on it is the app too.
+  expect(activeTabOf(e(), F)).toMatchObject({ id: ess.id, site: "whatsapp", title: "WhatsApp" });
+});
+
 test("tabInfos: profile is the tab's login profile (its space's, or its own: `agent` for an agent search tab)", () => {
   const { e, ag, F } = prepare();
   ag({ type: "createSpace", name: "Boulot", icon: "💼", private: false, profile: "new", windowId: F });

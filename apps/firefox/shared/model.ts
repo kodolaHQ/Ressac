@@ -394,6 +394,15 @@ export function siteProfile(id: string): ProfileId {
   return `site-${id}`;
 }
 
+/**
+ * The site app a tab stands for: an app's essential (its favorite's app, or the app's container it lives in), else
+ * undefined. Such a tab is the app, read only through the app's card: never pointed with « @ », never suggested.
+ */
+export function tabSite(state: BrowserState, tab: Tab): string | undefined {
+  const fromLink = tab.link?.type === "essential" ? state.essentials.find((e) => e.id === tab.link!.id)?.site : undefined;
+  return fromLink ?? (tab.profile?.startsWith("site-") ? tab.profile.slice("site-".length) : undefined);
+}
+
 /** Where a site app sits: an essential, the sidebar bar, or nowhere. */
 export function sitePlacement(state: BrowserState, id: string): "essentials" | "bar" | "none" {
   return state.essentials.some((x) => x.site === id) ? "essentials" : state.siteBar.includes(id) ? "bar" : "none";

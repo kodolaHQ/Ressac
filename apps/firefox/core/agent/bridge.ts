@@ -1,6 +1,6 @@
 import type { DevRight, PageBlock, PageField, PageLink, TabInfo, TabRead, Zone } from "@ressac/kernel";
 import { CARRIER_TEXT_MAX, FIELDS_MAX } from "../../../../packages/kernel/src/mcp/bridge";
-import { AGENT_PROFILE, URL_SETTINGS, privateTab, tabProfile, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
+import { AGENT_PROFILE, URL_SETTINGS, privateTab, tabProfile, tabSite, recapOfUrl, type PendingRequest, type Outcome, type WindowState, type BrowserState, type SpaceId, type WindowId, type Tab } from "../../shared/model";
 
 const activeOf = (state: BrowserState, o: Tab): { activeProfile?: string } => {
   if (tabProfile(state, o) !== AGENT_PROFILE) return {};
@@ -9,10 +9,26 @@ const activeOf = (state: BrowserState, o: Tab): { activeProfile?: string } => {
   return space && !space.private ? { activeProfile: space.profile } : {};
 };
 
+/**
+ * A site app's essential is the app (`site`): titled by the app's name and its start's domain, never the page's (as its
+ * window, `siteTab`); the chrome adds today's declaration hash, which the app's grant is tied to.
+ */
+const essentialOf = (state: BrowserState, o: Tab): Partial<Pick<TabInfo, "site" | "title" | "domain">> => {
+  const site = tabSite(state, o);
+  if (site === undefined) return {};
+  const e = state.essentials.find((x) => x.site === site);
+  let domain = "";
+  try {
+    domain = e ? new URL(e.url).host : "";
+  } catch {}
+  return { site, title: e?.title ?? "", domain };
+};
+
 const info = (state: BrowserState, o: Tab): TabInfo => ({
   id: o.id,
-  title: o.title,
   url: o.url,
+  title: o.title,
+  ...essentialOf(state, o),
   space: state.spaces.find((e) => e.id === o.spaceId)?.name ?? "",
   // The agent's own profile (its search tab, a hand_over sign-in) is never the user's.
   agentReached: o.agentReached !== false || o.profile === AGENT_PROFILE || !!o.tweakScript,

@@ -58,7 +58,7 @@ export function bridgeHandlers(
   windows: WindowRegistry,
   devtools: DevTools,
   host: () => AgentHost,
-  sites: Pick<SiteApps, "forAgent" | "viewFor" | "navigateForAgent">,
+  sites: Pick<SiteApps, "forAgent" | "essentialFacts" | "viewFor" | "navigateForAgent">,
   apps: Pick<AgentApps, "forAgent" | "viewFor" | "navigateForAgent">,
 ): Record<string, Handler> {
   const lastShown = new Map<WindowId, string>();
@@ -140,7 +140,14 @@ export function bridgeHandlers(
     if (!view) throw new TabNotFound(id);
     return view.browser;
   };
-  const listed = () => [...tabInfos(store.state), ...apps.forAgent().map(appTab), ...sites.forAgent().map(siteTab)];
+  /** An app essential takes its app's name, domain and today's hash (unread yet: no hash, so no earlier grant covers it). */
+  const withApp = (o: TabInfo): TabInfo => {
+    if (o.site === undefined) return o;
+    const f = sites.essentialFacts(o.site);
+    return f ? { ...o, title: f.name, domain: f.domain, hash: f.hash } : { ...o, hash: "" };
+  };
+  const agentTabs = () => tabInfos(store.state).map(withApp);
+  const listed = () => [...agentTabs(), ...apps.forAgent().map(appTab), ...sites.forAgent().map(siteTab)];
   // Unknown counts as reached by the agent: the fill card then asks for Touch ID (fail closed).
   const fill = createFill({
     browserOf,
@@ -200,7 +207,7 @@ export function bridgeHandlers(
         throw e;
       }
     }
-    return tabInfos(store.state).find((o) => o.id === id)!;
+    return agentTabs().find((o) => o.id === id)!;
   };
 
   // A JSON null `space` (sent with an `o`) is no space.
@@ -209,7 +216,10 @@ export function bridgeHandlers(
   return {
     // Decision 3: no window open (the last one kept), no active tab.
     // The kernel's current_page (`readActiveTab`).
-    activeTab: ([win]: [(WindowId | null)?] = []) => readActiveTab(store.state, win ?? windows.active(), lastShown),
+    activeTab: ([win]: [(WindowId | null)?] = []) => {
+      const o = readActiveTab(store.state, win ?? windows.active(), lastShown);
+      return o && withApp(o);
+    },
     listTabs: listed,
     openTab: openTab,
     navigate: async ([id, url, o]: [string, string, HostLoad?]) => {
@@ -241,7 +251,7 @@ export function bridgeHandlers(
         if (chat) store.dispatch({ type: "updateTab", id: reuse, fields: { chat } });
         await windowOf(reuse).controller.navigateForAgentLoaded(reuse, url, o?.allow ?? null);
         // Closed during the load: nothing to return.
-        const info = tabInfos(store.state).find((o) => o.id === reuse);
+        const info = agentTabs().find((o) => o.id === reuse);
         if (!info) throw new TabNotFound(reuse);
         return info;
       }
