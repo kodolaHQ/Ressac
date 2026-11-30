@@ -1,6 +1,6 @@
 import { shortcutLabel } from "../../shared/shortcuts";
 import { DEFAULT_AURA } from "../../shared/aura";
-import { keptLoaded, privateTab, tabProfile, profilesInUse, permissionProfiles, siteProfile, type BrowserState, type Tab, type Decision, type AccessState, type WindowId, type ProfileId, type Appearance, type Notice } from "../../shared/model";
+import { AGENT_PROFILE, keptLoaded, privateTab, tabProfile, profilesInUse, permissionProfiles, siteProfile, type BrowserState, type Tab, type Decision, type AccessState, type WindowId, type ProfileId, type Appearance, type Notice } from "../../shared/model";
 import type { ReportedError } from "../../shared/telemetry";
 import type { Action } from "../../shared/api";
 import { checkDataFormat } from "../../core/state/format";
@@ -40,6 +40,7 @@ import type { BrowserImportApi, ImportSourceId } from "../../shared/api";
 import { searchBookmarks } from "./bookmarks";
 import { registerHomeNotifications } from "./notifications";
 import { containerFor, existingContainer, isAppContainer, isSiteContainer, removeContainer } from "./containers";
+import { chromeHandedSites, type HandedSites } from "../agent/handed-sites";
 import { installCallPlayer } from "./call-player";
 import { registerPermissionHooks } from "./permission-hooks";
 import { createSitePermissions, fileOf, parse as parseDecisions, type SitePermission, type SitePermissions } from "./site-permissions";
@@ -103,6 +104,8 @@ export interface RessacStore extends Store {
   readonly passwords: PasswordSettings;
   /** Réglages › Connexions: list, add, remove; never a calendar's address, and never `readCalendars` (the host's harvest). */
   readonly calendars: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
+  /** Réglages › Agent: the sites the user browsed with the hand on an agent tab, and their « Se déconnecter ». */
+  readonly handedSites: Pick<HandedSites, "list" | "signOut">;
   /** The « non couverte » tooltip's names and masked displays (chrome/passport/store.ts passportShown). */
   passportShown(refs: readonly { profile: string; id: string }[]): { field: string | null; display: string | null }[];
   /** The noted visits, kept by the kernel host. */
@@ -600,6 +603,8 @@ async function start(): Promise<RessacStore> {
   // Only a tab gone from the state drops its record: a window closed but kept (or a tab torn off) keeps its tabs, whose
   // pending agent load is judged when TabSync loads them again.
   store.subscribe((s, p) => s.tabs !== p.tabs && pruneAgentLoads((id) => id in s.tabs));
+  const handed = chromeHandedSites(() => existingContainer(AGENT_PROFILE));
+  store.subscribe((s, p) => s.tabs !== p.tabs && handed.note(s));
   installAgentLoadGuard((bc) => tabIdOf(bc, TAB_ID, PARKING));
   const agent = createHost({
     dataDir,
@@ -762,6 +767,7 @@ async function start(): Promise<RessacStore> {
     passportShown: (refs) => passportShown(passportFiles(), refs),
     passwords: passwordSettings(),
     calendars: (({ listCalendars, addCalendar, removeCalendar }) => ({ listCalendars, addCalendar, removeCalendar }))(calendars()),
+    handedSites: { list: handed.list, signOut: handed.signOut },
     history,
     ask,
     downloads,
