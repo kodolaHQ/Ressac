@@ -1,0 +1,51 @@
+diff --git a/toolkit/components/extensions/WebExtensionPolicy.cpp b/toolkit/components/extensions/WebExtensionPolicy.cpp
+index d8333d67f43304df816150906bf6a437af573389..3538bdaf9e592d95badc27f4f53281c62ed82965 100644
+--- a/toolkit/components/extensions/WebExtensionPolicy.cpp
++++ b/toolkit/components/extensions/WebExtensionPolicy.cpp
+@@ -17,6 +17,7 @@
+ #include "mozilla/Try.h"
+ #include "nsAboutProtocolUtils.h"
+ #include "nsContentUtils.h"
++#include "nsEffectiveTLDService.h"
+ #include "nsEscape.h"
+ #include "nsGlobalWindowInner.h"
+ #include "nsIConsoleService.h"
+@@ -685,7 +686,37 @@ bool WebExtensionPolicy::IsQuarantinedURI(const URLInfo& aURI) {
+   RefPtr<AtomSet> quarantinedDomains =
+       ExtensionPolicyService::QuarantinedDomains();
+ 
+-  return quarantinedDomains && quarantinedDomains->Contains(aURI.HostAtom());
++  if (!quarantinedDomains) {
++    return false;
++  }
++  if (quarantinedDomains->Contains(aURI.HostAtom())) {
++    return true;
++  }
++  // Ressac: a sub-domain of a quarantined host is quarantined too, up to its
++  // registrable domain (eTLD+1), never a public suffix, so a listed "co.uk"
++  // quarantines no other site. A trailing dot ("bank.com.") is the same site.
++  // The parents are looked up first, so the eTLD service only runs on a hit:
++  // the longest one decides, as any shorter hit is shorter than it.
++  nsAutoCString host(aURI.Host());
++  if (StringEndsWith(host, "."_ns)) {
++    host.Truncate(host.Length() - 1);
++    if (quarantinedDomains->Contains(host)) {
++      return true;
++    }
++  }
++  for (int32_t dot = host.FindChar('.'); dot != kNotFound;
++       dot = host.FindChar('.', dot + 1)) {
++    const nsDependentCSubstring parent = Substring(host, dot + 1);
++    if (!quarantinedDomains->Contains(parent)) {
++      continue;
++    }
++    nsCOMPtr<nsIEffectiveTLDService> tld =
++        nsEffectiveTLDService::GetXPCOMSingleton();
++    nsAutoCString base;
++    return tld && NS_SUCCEEDED(tld->GetBaseDomainFromHost(host, 0, base)) &&
++           parent.Length() >= base.Length();
++  }
++  return false;
+ }
+ 
+ nsCString WebExtensionPolicy::BackgroundPageHTML() const {

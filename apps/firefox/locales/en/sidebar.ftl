@@ -210,6 +210,7 @@ sidebar-extensions-unpin = Unpin
 sidebar-extensions-update-pending = { $name }: an update is waiting for your approval.
 sidebar-extensions-update-review = Review the update
 sidebar-extensions-manage = Manage extensions
+sidebar-extensions-stopped = { $name } is stopped on this sensitive site. To allow it: Manage extensions › « … » on the extension › « Manage » › « Run on sites with restrictions » › « Allow ».
 
 sidebar-api-widgets-down = The widgets service is not responding (agent stopped?)
 sidebar-api-profile-grant = This profile can't be used for a grant

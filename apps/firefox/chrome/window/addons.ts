@@ -27,6 +27,8 @@ export interface AddonButton {
   badgeTextColor: string | null;
   /** False while no web page is displayed (empty window, internal page), when the add-on disabled its action for the tab, or when it has none. */
   enabled: boolean;
+  /** The displayed page's site is quarantined for this add-on (engine's answer: the list, the add-on's own switch, privileged add-ons): it does not run there. */
+  stopped: boolean;
   pinned: boolean;
 }
 export interface PendingUpdate {
@@ -160,10 +162,12 @@ function addonsCore(o: {
   const buttons = (): AddonButton[] => {
     const tab = o.gBrowser.selectedTab;
     const page = o.page();
+    const uri = o.gBrowser.selectedBrowser.currentURI;
     const pins = pinned();
     return w.gUnifiedExtensions.getActivePolicies().flatMap((policy: any) => {
       const ba = actionOf(policy);
       const { extension } = policy;
+      const stopped = page && !!uri && policy.quarantinedFromURI(uri);
       // As Firefox's own panel: an add-on without a button (content scripts only) is listed, greyed.
       if (!ba)
         return [
@@ -176,6 +180,7 @@ function addonsCore(o: {
             badgeColor: null,
             badgeTextColor: null,
             enabled: false,
+            stopped,
             pinned: pins.includes(policy.id),
           },
         ];
@@ -190,6 +195,7 @@ function addonsCore(o: {
           badgeColor: rgba(data.badgeBackgroundColor),
           badgeTextColor: data.badgeBackgroundColor ? rgba(ba.action.getTextColor(data)) : null,
           enabled: page && !!data.enabled,
+          stopped,
           pinned: pins.includes(policy.id),
         },
       ];
@@ -197,7 +203,8 @@ function addonsCore(o: {
   };
 
   // Firefox opens the panel leftward from the anchor's right edge (bottomright topright): ours starts at the button.
-  const onShown = (e: Event) => {
+  // Placed while showing: moving an open panel blanks its remote popup on macOS (an empty black panel).
+  const onShowing = (e: Event) => {
     const panel = e.target as any;
     if (panel.anchorNode === o.anchors.action) panel.moveToAnchor(o.anchors.action, "bottomleft topleft");
   };
@@ -206,16 +213,23 @@ function addonsCore(o: {
     unwatch(extension.id);
     notify();
   };
-  const addonListener = { onEnabled: notify, onDisabled: notify, onUninstalled: notify };
+  // onPropertyChanged: the add-on's « Exécuter sur les sites avec restrictions » switch (quarantineIgnoredByUser).
+  const addonListener = { onEnabled: notify, onDisabled: notify, onUninstalled: notify, onPropertyChanged: notify };
   const prefObserver = { observe: notify };
+  // A navigation in the selected tab can enter or leave a quarantined site.
+  const progressListener = { onLocationChange: notify };
+  /** The quarantine's list and switch; the engine's own pref callback updates first, our notify runs in a microtask. */
+  const QUARANTINE_PREFS = "extensions.quarantinedDomains.";
   ExtensionParent.apiManager.on("ready", extensionListener);
   ExtensionParent.apiManager.on("shutdown", shutdownListener);
   AddonManager.addAddonListener(addonListener);
   ExtensionsUI.on("change", extensionListener);
   Services.prefs.addObserver(PINNED_PREF, prefObserver);
+  Services.prefs.addObserver(QUARANTINE_PREFS, prefObserver);
+  o.gBrowser.addProgressListener(progressListener);
   o.gBrowser.tabContainer.addEventListener("TabSelect", notify);
   const offs = o.watch.map((watch) => watch(notify));
-  w.addEventListener("popupshown", onShown, true);
+  w.addEventListener("popupshowing", onShowing, true);
   w.addEventListener(
     "unload",
     () => {
@@ -224,6 +238,8 @@ function addonsCore(o: {
       AddonManager.removeAddonListener(addonListener);
       ExtensionsUI.off("change", extensionListener);
       Services.prefs.removeObserver(PINNED_PREF, prefObserver);
+      Services.prefs.removeObserver(QUARANTINE_PREFS, prefObserver);
+      o.gBrowser.removeProgressListener(progressListener);
       for (const off of offs) off();
       for (const id of [...watched.keys()]) unwatch(id);
       listeners.clear();

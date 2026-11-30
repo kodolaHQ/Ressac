@@ -1,0 +1,15 @@
+diff --git a/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs b/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs
+index 1e15dba8105182e776da2ee360065ddb94df8dc0..220645f3b303571532921b687d6a39f4d5e3335c 100644
+--- a/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs
++++ b/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs
+@@ -897,7 +897,9 @@ export class AddonWrapper {
+   }
+ 
+   get quarantineIgnoredByApp() {
+-    return this.isPrivileged || !!this.recommendationStates?.length;
++    // Ressac: an extension Mozilla recommends is quarantined like any other;
++    // the user can still allow it in about:addons.
++    return this.isPrivileged;
+   }
+ 
+   get quarantineIgnoredByUser() {

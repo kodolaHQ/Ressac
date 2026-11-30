@@ -102,15 +102,19 @@ describe("add-on strip, window side", () => {
     await installAddon(m, button());
     await open("/texte.html");
     await waitFor(m, `return ${A}.buttons()[0]?.enabled`, (v) => v === true);
+    // Moving an open panel blanks its remote popup on macOS (a black or white empty panel): it must be placed before it opens.
+    await m.execute(`window.movedOpen = 0; const move = XULPopupElement.prototype.moveToAnchor;
+      XULPopupElement.prototype.moveToAnchor = function (...a) { if (this.state === "open") window.movedOpen++; return move.apply(this, a); };`);
     const r = await clickAndWait({ x: 10, y: 80, width: 24, height: 24 });
     expect(r).toMatchObject({ title: "Popup de test prête", anchorId: "ressac-action-anchor" });
     r.anchor.forEach((v: number, i: number) => expect(Math.abs(v - r.expected[i])).toBeLessThanOrEqual(1));
     expect(Math.abs(r.panelLeft - r.anchorScreenLeft)).toBeLessThanOrEqual(2);
     await m.execute(CLOSE_POPUP);
-    // Away from the window's edge, where Firefox would open it leftward: realigned as soon as it is shown.
+    // Away from the window's edge, where Firefox would open it leftward: realigned before it is shown.
     const far = await clickAndWait({ x: 200, y: 80, width: 24, height: 24 });
     expect(far.title).toBe("Popup de test prête");
     expect(Math.abs(far.panelLeft - far.anchorScreenLeft)).toBeLessThanOrEqual(2);
+    expect(await m.execute("return window.movedOpen")).toBe(0);
     await m.execute(CLOSE_POPUP);
   });
 

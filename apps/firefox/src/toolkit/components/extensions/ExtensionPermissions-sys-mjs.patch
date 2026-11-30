@@ -1,0 +1,49 @@
+diff --git a/toolkit/components/extensions/ExtensionPermissions.sys.mjs b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
+index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db59146142e 100644
+--- a/toolkit/components/extensions/ExtensionPermissions.sys.mjs
++++ b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
+@@ -961,6 +961,44 @@ export var QuarantinedDomains = {
+   clearUserPref(addonId) {
+     Services.prefs.clearUserPref(this.getUserAllowedAddonIdPrefName(addonId));
+   },
++  // Ressac: a test of the cookie hosts `policy` must neither read nor change,
++  // as its content scripts are kept off those sites: a cookie sent to a site
++  // quarantined for it (its own host or, for a domain cookie like
++  // ".google.com", any listed host under it, mail.google.com). Null when the
++  // extension sees every cookie. The cookies API and webRequest share it.
++  cookieHostFilter(policy) {
++    if (
++      policy.ignoreQuarantine ||
++      !WebExtensionPolicy.quarantinedDomainsEnabled
++    ) {
++      return null;
++    }
++    const quarantined = host => {
++      try {
++        return policy.quarantinedFromURI(
++          Services.io.newURI(
++            `https://${host.includes(":") ? `[${host}]` : host}/`
++          )
++        );
++      } catch (e) {
++        return true;
++      }
++    };
++    const listed = [...this.currentDomainsList.set];
++    const known = new Map();
++    return host => {
++      if (!known.has(host)) {
++        const bare = host.replace(/^\./, "").toLowerCase();
++        known.set(
++          host,
++          quarantined(bare) ||
++            (host.startsWith(".") &&
++              listed.some(d => d.endsWith(`.${bare}`) && quarantined(d)))
++        );
++      }
++      return known.get(host);
++    };
++  },
+ 
+   // Implementation internals.
+ 
