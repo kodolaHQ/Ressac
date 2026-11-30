@@ -89,7 +89,7 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     const stale = dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b));
     // A ready update with no staged app could only be judged by update.xml's unsigned version: refused, the DMG link stays.
     if (stale || (phase === "ready" && staged === null)) {
-      // shortcut: Firefox's timer offers it again every app.update.interval and it is dropped again; fine for test builds.
+      // shortcut: a refused update (stale, or not staged) downloads again every app.update.interval; stop the timer after a refusal if testers report it.
       dispatch({ type: "setUpdate", update: { phase: stale ? "idle" : "failed", version: null, progress: null } });
       updater.stop();
       discard();
