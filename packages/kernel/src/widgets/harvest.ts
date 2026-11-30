@@ -153,6 +153,10 @@ export function kernelError(error: string): boolean {
   return FIXED_ERRORS.has(error) || ERROR_PATTERNS.some((m) => m.test(error));
 }
 
+/** A kernel error saying the widget's workflow.json is invalid: no run can succeed until it is fixed. */
+export const invalidWorkflowError = (state: Pick<WidgetState, "error" | "kernelError">): boolean =>
+  !!state.kernelError && !!state.error && inEveryLanguage("workflows-invalid-prefix").some((p) => state.error!.startsWith(p));
+
 /** A widget's workflow: `workflow.json`, or `harvest.mjs` alone (implicit workflow). */
 type WidgetWorkflow =
   | { t: "ok"; valid: ValidWorkflow; hash: string | null; declaration: DeclarationWidget }

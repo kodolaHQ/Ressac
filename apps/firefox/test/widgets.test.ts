@@ -199,6 +199,10 @@ describe("widgets that feed « Votre journée »", () => {
     }
     // Global or passing states do not keep it shown.
     for (const status of ["ok", "running", "workshop-stopped", "error"] as const) expect(named(show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })]), "peche").hidden).toBe(true);
+    // An invalid workflow.json (kernel's own text) cannot update until the user fixes it: it shows its card, a widget's own copy does not.
+    const invalid = { ...DEFAULT_WIDGET_STATE, status: "error" as const, error: `${say("fr", "workflows-invalid-prefix")} tri : bloc inconnu` };
+    expect(named(show([tile, peche({ state: { ...invalid, kernelError: true } })]), "peche").hidden).toBeUndefined();
+    expect(named(show([tile, peche({ state: invalid })]), "peche").hidden).toBe(true);
   });
 
   it("a source whose summary yields no item stays on the grid", () => {

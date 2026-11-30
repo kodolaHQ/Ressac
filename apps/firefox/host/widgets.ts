@@ -32,6 +32,7 @@ import {
   readWidgetText,
   say,
   localWriterFailure,
+  invalidWorkflowError,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
@@ -173,9 +174,9 @@ function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
   const inTile = new Set(sources.filter((s) => Object.values(s.items).some((v) => Array.isArray(v) && v.length > 0)).map((s) => s.id));
   // An unconnected Agenda or Mails brings nothing either, but the home menu offers it back (« Ajouter … »).
   for (const w of state.widgets) if (!("error" in w) && UNCONNECTED_HIDES.has(w.id) && w.declaration.builtin === w.id && w.data === null && w.example === null) inTile.add(w.id);
-  // One that needs the user (a grant, the lab) shows it on its grid card only, so it is never hidden. A failed update
-  // stays under the tile: its « pas à jour » pill says it at the top of the home, not a card popping up below.
-  return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id) && !NEEDS_USER.has(w.state.status)).map((w) => w.id));
+  // One that needs the user (a grant, the lab, an invalid workflow.json) shows it on its grid card only, so it is never hidden. A
+  // failed update stays under the tile: its « pas à jour » pill says it at the top of the home, not a card popping up below.
+  return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id) && !NEEDS_USER.has(w.state.status) && !invalidWorkflowError(w.state)).map((w) => w.id));
 }
 
 const UNCONNECTED_HIDES: ReadonlySet<string> = new Set(["agenda", "mails"]);
