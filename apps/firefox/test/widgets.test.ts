@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WIDGET_STATE, Resume, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
+import { DEFAULT_WIDGET_STATE, Resume, say, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
 import { dismissMigration, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
 
@@ -58,6 +58,15 @@ describe("toShownWidgets", () => {
         canHide: false,
       },
     ]);
+  });
+
+  it("writerDown: only a failure from the local writer's own texts (error or partial warning), never another error", () => {
+    const shown = (st: Partial<typeof DEFAULT_WIDGET_STATE>) => toShownWidgets({ state: state([widget({ state: { ...DEFAULT_WIDGET_STATE, ...st } })]), placements: [], mtimes: {} }).widgets[0]!;
+    expect(shown({ status: "error", error: `tri : ${say("fr", "kernel-writer-local-silent")}` })).toMatchObject({ writerDown: true });
+    expect(shown({ status: "error", error: say("en", "kernel-writer-local-slow", { minutes: "5" }) })).toMatchObject({ writerDown: true });
+    expect(shown({ status: "ok", warning: say("fr", "kernel-writer-local-badge") })).toMatchObject({ writerDown: true });
+    expect(shown({ status: "error", error: "boum" })).not.toHaveProperty("writerDown");
+    expect(shown({ status: "error", error: say("fr", "kernel-writer-none") })).not.toHaveProperty("writerDown");
   });
 
   it("without a display, src is null and the date is not read", () => {
@@ -181,15 +190,15 @@ describe("widgets that feed « Votre journée »", () => {
     expect(journee.summary).toEqual([{ text: "Belle mer.", widget: "peche" }]);
   });
 
-  it("a widget that needs the user (grant, error, lab) stays on the grid until it is back to ok", () => {
-    for (const status of ["grant-required", "error", "lab-required"] as const) {
+  it("a widget that needs the user (grant, lab) stays on the grid until it is back to ok; a failed update stays hidden (the tile says it)", () => {
+    for (const status of ["grant-required", "lab-required"] as const) {
       const needs = [tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })];
       expect(named(show(needs), "peche").hidden).toBeUndefined();
       expect(named(show(needs), "peche").canHide).toBe(false);
       expect(hiddenIds(state(needs), new Date()).size).toBe(0);
     }
     // Global or passing states do not keep it shown.
-    for (const status of ["ok", "running", "workshop-stopped"] as const) expect(named(show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })]), "peche").hidden).toBe(true);
+    for (const status of ["ok", "running", "workshop-stopped", "error"] as const) expect(named(show([tile, peche({ state: { ...DEFAULT_WIDGET_STATE, status } })]), "peche").hidden).toBe(true);
   });
 
   it("a source whose summary yields no item stays on the grid", () => {

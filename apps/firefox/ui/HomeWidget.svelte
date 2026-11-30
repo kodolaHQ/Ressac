@@ -58,6 +58,34 @@
 
   let menuOpen = $state(false);
 
+  /** Today: the time only; another day: the short date and time. */
+  const since = (iso: string) => {
+    const d = new Date(iso);
+    const locale = appState.value?.locale ?? "fr";
+    return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(locale, { timeStyle: "short" }) : d.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
+  };
+  type Named = Extract<ShownWidget, { name: string }>;
+  /** « Votre journée »: every other widget whose last update failed or was partly written. */
+  const failures = $derived(
+    widgets.filter((w): w is Named => !("error" in w) && !("journee" in w && w.journee) && (w.state.status === "error" || w.state.status === "workshop-stopped" || !!w.state.warning)),
+  );
+  const reasonOf = (w: Named) =>
+    w.state.status === "error" ? (w.state.error ?? t("home-widget-unknown-error")) : w.state.status === "workshop-stopped" ? t("home-widget-workshop-stopped") : (w.state.warning ?? "");
+  /** All of them because « Votre modèle » does not answer: the cause, once, and Réglages › Agent to fix it. */
+  const writerDown = $derived(failures.length > 0 && failures.every((w) => w.writerDown));
+  let journeeView = $state<{ openSource(id: string): void }>();
+  function toFailure() {
+    if (writerDown) {
+      showSection("agent");
+      return api.dispatch({ type: "openSettings", windowId: api.windowId });
+    }
+    const first = failures[0]!;
+    const card = document.querySelector(`[data-testid="widget-${CSS.escape(first.id)}"]`);
+    // Not on the grid (hidden under the tile): its detail in the tile.
+    if (!card) return journeeView?.openSource(first.id);
+    card.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+  }
+
   /** The built-in « Votre journée » tile's model; null for any other widget. */
   const journee = $derived("journee" in widget && widget.journee ? widget.journee : null);
   const pinned = $derived("error" in widget ? undefined : widget.state.pinned);
@@ -119,6 +147,12 @@
       <p class="unreadable">{t("home-widget-unreadable", { id: widget.id, error: widget.error })}</p>
     {:else}
       <h2 data-testid="widget-title">{journee ? t("home-journee-back") : widget.name}</h2>
+      {#if journee && failures.length}
+        <!-- Every widget's failed update, hidden or below the fold: said once at the top of the home. -->
+        <button class="pill appear" data-tone="warn" data-testid="journee-failures" title={failures.map((w) => `${w.name} : ${reasonOf(w)}`).join("\n")} onclick={toFailure} out:fade={{ duration: 150 }}
+          >{writerDown ? t("home-journee-failed-writer") : failures.length === 1 ? t("home-journee-failed-one", { name: failures[0]!.name }) : t("home-journee-failed-many", { n: String(failures.length) })}</button
+        >
+      {/if}
       {#if widget.state.status === "running"}
         {#if widget.state.progress}
           <span class="badge" data-testid="progress">{t("home-widget-progress", { done: String(widget.state.progress.done), total: String(widget.state.progress.total) })}</span>
@@ -126,15 +160,20 @@
           <span class="badge">{t("home-widget-updating")}</span>
         {/if}
       {:else if widget.state.status === "error"}
-        <span class="badge failure" title={widget.state.log ?? ""}
-          >{t("home-widget-failed", { date: date(widget.state.lastAttempt), error: widget.state.error ?? t("home-widget-unknown-error") })}</span
+        <!-- Short, never squeezing the title: the full message in the tooltip. -->
+        <span
+          class="pill appear"
+          data-tone="warn"
+          data-testid="widget-failed"
+          title={t("home-widget-failed", { date: date(widget.state.lastAttempt), error: widget.state.error ?? t("home-widget-unknown-error") })}
+          out:fade={{ duration: 150 }}>{widget.state.lastUpdate ? t("home-widget-stale-since", { date: since(widget.state.lastUpdate) }) : t("home-widget-stale")}</span
         >
       {:else if widget.state.status === "workshop-stopped"}
-        <span class="badge failure">{t("home-widget-workshop-stopped")}</span>
+        <span class="pill appear" data-tone="warn" title={t("home-widget-workshop-stopped")} out:fade={{ duration: 150 }}>{t("home-widget-workshop-stopped")}</span>
       {:else if widget.state.status === "lab-required"}
         <span class="badge muted lab" data-testid="lab-required" out:fade={{ duration: 150 }}>{t("home-widget-lab-required")}</span>
       {:else if widget.state.warning}
-        <span class="badge failure" data-testid="widget-warning">{widget.state.warning}</span>
+        <span class="pill appear" data-tone="warn" data-testid="widget-warning" title={widget.state.warning} out:fade={{ duration: 150 }}>{widget.state.warning}</span>
       {:else if next}
         <span class="badge muted" data-testid="next-run">{t("home-widget-next", { next })}</span>
       {/if}
@@ -183,7 +222,7 @@
     </div>
   </header>
   {#if journee}
-    <Journee id={widget.id} {journee} {widgets} {size} harvest={harvestOf} remove={removeOf} />
+    <Journee bind:this={journeeView} id={widget.id} {journee} {widgets} {size} harvest={harvestOf} remove={removeOf} />
   {:else if !("error" in widget)}
     <!-- Approved, its harvest queued: the banner gives way, the state stays grant-required until the harvest runs. -->
     {#if widget.state.status === "grant-required" && !denied && queued}
@@ -191,7 +230,7 @@
     {:else if widget.state.status === "grant-required" && !denied}
       <div class="banner" data-testid="grant-banner" out:fade={{ duration: 150 }}>
         <span
-          >{#if widget.state.codeChanged}<strong data-testid="grant-code-changed">{t("home-widget-code-changed")}</strong> {/if}{widget.account.length === 0
+          >{#if widget.state.codeChanged}<strong data-testid="grant-code-changed">{t("home-widget-code-changed")}</strong>{" "}{/if}{widget.account.length === 0
             ? widget.web
               ? widget.public.length
                 ? t("home-widget-reads-public-web", { public: widget.public.join(", ") })
@@ -201,8 +240,11 @@
               ? t("home-widget-grant-public", { account: widget.account.join(", "), public: widget.public.join(", ") })
               : t("home-widget-grant-private", { account: widget.account.join(", ") })}</span
         >
-        <button onclick={allow}>{t(widget.account.length ? "home-widget-allow" : "home-widget-reads-allow")}</button>
-        <button onclick={deny}>{t("home-deny")}</button>
+        <!-- The two choices wrap together, never one alone. -->
+        <span class="choices">
+          <button onclick={allow}>{t(widget.account.length ? "home-widget-allow" : "home-widget-reads-allow")}</button>
+          <button onclick={deny}>{t("home-deny")}</button>
+        </span>
       </div>
     {/if}
     {#if warning}<p class="warning">{warning}</p>{/if}
@@ -254,14 +296,23 @@
   .list .group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--home-text-muted); }
   .list [role="group"] { display: flex; flex-direction: column; }
   .check { display: inline-block; width: 16px; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: grab; user-select: none; min-height: 20px; }
-  h2 { margin: 0; font: 650 14px/1.2 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Wraps instead of squeezing: the title keeps its width, a state that does not fit goes under it. The menu stays top right. */
+  header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 40px 8px 12px; cursor: grab; user-select: none; min-height: 20px; }
+  h2 { margin: 0; min-width: 0; max-width: 100%; font: 650 14px/1.2 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* As Réglages' pills (Settings.svelte). */
+  .pill { --tone: var(--stopped); display: inline-block; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--home-text); font: 11px/1.35 var(--font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; border-radius: 50%; background: var(--tone); }
+  .pill[data-tone="warn"] { --tone: var(--in-progress); }
+  button.pill { cursor: pointer; transition: transform var(--tap), background var(--tap); }
+  button.pill:hover { background: color-mix(in srgb, var(--tone) 22%, transparent); }
+  button.pill:active { transform: scale(0.97); }
+  .appear { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .badge { font-size: 11px; color: var(--home-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .badge.muted { color: var(--home-text-muted); }
   .badge.lab { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
-  .badge.failure, .unreadable, .warning { color: var(--in-error); }
+  .unreadable, .warning { color: var(--in-error); }
   .unreadable { margin: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-  .actions { position: relative; margin-left: auto; }
+  .actions { position: absolute; top: 7px; right: 10px; }
   .menu { all: unset; width: 22px; height: 22px; display: grid; place-content: center; border-radius: 4px; color: var(--home-text-muted); cursor: pointer; }
   .menu:hover { background: var(--bg-hover); }
   .list { position: absolute; right: 0; top: 24px; z-index: 3; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
@@ -269,6 +320,7 @@
   .list button:hover { background: var(--bg-hover); }
   .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; background: var(--bg-hover); }
   .banner.queued { color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  .banner .choices { display: inline-flex; gap: 8px; flex: none; }
   .banner button { padding: 3px 10px; border-radius: 8px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font-size: 12px; cursor: pointer; }
   .banner button:first-of-type { background: var(--home-accent); border-color: var(--home-accent); color: var(--accent-ink); }
   .warning { margin: 0; padding: 4px 12px; font-size: 12px; }

@@ -404,8 +404,11 @@ it("without a Claude Code or Codex account the sort fails with the connect messa
   expect(blockStatus(run, "tri")).toBe("failed");
   expect(blockStatus(run, "avis")).not.toBe("succeeded");
   expect(JSON.stringify(run)).toContain("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés");
-  // The widget says it too, in clear.
-  await until(() => widgetText(m, "voitures"), (t) => t.includes("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés"));
+  // The widget says it too: « Pas à jour » on the card, the message in full in its tooltip.
+  await until(
+    () => inUi<string>(m, `return doc.querySelector('[data-testid="widget-voitures"] [data-testid="widget-failed"]')?.title ?? "";`),
+    (t) => t.includes("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés"),
+  );
 }, 120_000);
 
 it("« Votre modèle » chosen and down: the run fails without going online, Réglages says so; its writing model is asked at once and writes", async () => {

@@ -1016,6 +1016,8 @@ export type ShownWidget =
       hidden?: true;
       /** It feeds « Votre journée », so it can be hidden (« Masquer de l'accueil »). */
       canHide: boolean;
+      /** Its last update failed only because « Votre modèle » (local) did not answer. */
+      writerDown?: true;
       sizes: DeclarationWidget["sizes"];
       /** `ressac-widget://<id>/display.html?v=<mtime>`, or null until the agent has written the display. */
       src: string | null;
