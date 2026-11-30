@@ -59,13 +59,17 @@ export function revealLocal(masker: Pick<Masker, "lookupForSession" | "sessionOf
 /**
  * A paste into the window's terminal, masked as the user's own data (the sources zone, no origin) with what it hid named
  * for the bubble; the original never comes back from here. Waits for the passports (design § 5.2), at most `ms`. null
- * without a kernel or at the cap: the UI then never pastes on its own.
+ * without a kernel or at the cap: the UI then never pastes on its own. `early`: the window has no session yet, so the
+ * labels go into the main table, which the agent's coming session never resolves (the bubble says so).
  */
-export async function maskPaste(masker: () => Pick<Masker, "maskTyped"> | null, passport: Pick<PassportStore, "ready">, win: unknown, text: unknown, ms?: number): Promise<{ text: string; names: string[] } | null> {
+export async function maskPaste(masker: () => Pick<Masker, "maskTyped" | "sessionOf"> | null, passport: Pick<PassportStore, "ready">, win: unknown, text: unknown, ms?: number): Promise<{ text: string; names: string[]; early?: true } | null> {
   if (typeof win !== "string" || typeof text !== "string" || !masker()) return null;
   if (!(await passportReady(passport, ms))) return null;
   // Read again: the kernel may have restarted while the passports came.
-  return masker()?.maskTyped(win, text) ?? null;
+  const m = masker();
+  if (!m) return null;
+  const r = m.maskTyped(win, text);
+  return r.names.length && m.sessionOf(win) === null ? { ...r, early: true } : r;
 }
 
 // shortcut: a refresh sends a page's visible text only, these caps keep a bad call cheap; raise them if long pages lose marks.

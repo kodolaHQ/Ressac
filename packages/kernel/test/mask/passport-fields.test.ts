@@ -134,6 +134,17 @@ describe("adresse", () => {
   it("needs a number and a word", () => {
     expect(codes(text("adresse", "rue Saint-Jean"))).toEqual(["address"]);
   });
+  it("knows Spanish and Italian types before the name, English and German ones after it", () => {
+    expect(folded(text("adresse", "Calle Mayor, 5\n28013 Madrid"))).toEqual(expect.arrayContaining(["calle mayor 5", "c mayor 5", "5 calle mayor"]));
+    expect(folded(text("adresse", "Avenida de la Constitución 12"))).toEqual(expect.arrayContaining(["avda de la constitucion 12", "av de la constitucion 12"]));
+    expect(folded(text("adresse", "Piazza Navona 10\n00186 Roma"))).toEqual(expect.arrayContaining(["p za navona 10", "pza navona 10"]));
+    expect(folded(text("adresse", "C.so Vittorio Emanuele 21"))).toEqual(expect.arrayContaining(["corso vittorio emanuele 21", "cso vittorio emanuele 21"]));
+    expect(folded(text("adresse", "10 Downing Street\nLondon SW1A 2AA"))).toEqual(expect.arrayContaining(["10 downing street", "10 downing st"]));
+    expect(folded(text("adresse", "Hauptstraße 5\n10115 Berlin"))).toEqual(expect.arrayContaining(["hauptstrasse 5", "hauptstr 5", "5 hauptstr"]));
+    expect(folded(text("adresse", "Berliner Str. 7"))).toEqual(expect.arrayContaining(["berliner strasse 7"]));
+    // A French street keeps its own writings, with no English one added after its name.
+    expect(folded(text("adresse", "14 rue du Port"))).not.toContain("14 rue du port st");
+  });
 });
 
 describe("naissance", () => {

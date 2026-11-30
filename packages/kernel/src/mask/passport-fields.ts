@@ -88,11 +88,38 @@ function nameForms(given: string, family: string): FoldedForm[] {
   return out;
 }
 
+/** Street types written before the name (French, Spanish, Italian), folded: a word may be in several groups (« av »). */
 const STREET_TYPES = [
   ["rue", "r"], ["avenue", "av", "ave"], ["boulevard", "bd", "bld", "boul"], ["place", "pl"], ["chemin", "ch", "chem"],
   ["allee", "all"], ["impasse", "imp"], ["route", "rte"], ["square", "sq"], ["cours", "crs"], ["faubourg", "fbg"],
   ["residence", "res"], ["passage", "pass"], ["esplanade", "esp"],
+  ["calle", "c", "cl"], ["avenida", "avda", "av"], ["plaza", "pza", "pl"], ["paseo", "po"], ["carretera", "ctra"], ["camino", "cmno"],
+  ["via", "v"], ["viale", "vle", "v le"], ["piazza", "pza", "p za", "p zza"], ["corso", "cso", "c so"], ["largo", "lgo", "l go"], ["vicolo", "vic", "v lo"],
 ];
+/** Street types written after the name (English, German as a word), folded. */
+const TRAILING_TYPES = [
+  ["street", "st"], ["road", "rd"], ["avenue", "ave", "av"], ["drive", "dr"], ["lane", "ln"], ["court", "ct"], ["place", "pl"],
+  ["boulevard", "blvd"], ["square", "sq"], ["terrace", "terr"], ["crescent", "cres"], ["close", "cl"], ["gardens", "gdns"],
+  ["highway", "hwy"], ["parkway", "pkwy"], ["strasse", "str"], ["platz", "pl"],
+];
+/** German glues the type to the name (« Hauptstraße », « Hauptstr. »); ß folds to ss. */
+const GLUED_STREET = /^(.+?)(strasse|str)$/;
+
+/** The type a folded street (number cut off) starts with, as written then its writings, and the name after it. */
+function leadingType(rest: string): { types: string[]; name: string } {
+  let best = "";
+  for (const g of STREET_TYPES) for (const w of g) if ((rest === w || rest.startsWith(`${w} `)) && w.length > best.length) best = w;
+  return best ? { types: dedupe([best, ...STREET_TYPES.find((g) => g.includes(best))!]), name: rest.slice(best.length + 1) } : { types: [""], name: rest };
+}
+
+/** A street name with its trailing type (English, German) in each writing, as written first. */
+function trailingTypes(name: string): string[] {
+  const words = name.split(" ");
+  const last = words.pop() ?? "";
+  const glued = GLUED_STREET.exec(last);
+  const ends = TRAILING_TYPES.some((g) => g.includes(last)) ? TRAILING_TYPES.filter((g) => g.includes(last)).flat() : glued ? ["strasse", "str"].map((t) => glued[1] + t) : [];
+  return dedupe([name, ...ends.map((t) => [...words, t].join(" "))]);
+}
 const NAME_WORDS = [["saint", "st"], ["sainte", "ste"], ["general", "gal"], ["marechal", "mal"], ["docteur", "dr"]];
 const INDICES = [["bis", "b"], ["ter", "t"], ["quater", "q"]];
 // On the folded street line: number [index] rest, or rest number [index] (Belgian order).
@@ -102,7 +129,7 @@ const dedupe = <T>(xs: T[]) => [...new Set(xs)];
 
 /**
  * Design § 6.3 « Adresse »: the street line only, in its writings, most like the written one first (a cap drops the
- * others). Never the postcode, the city or a street without its number. Only French abbreviations are known.
+ * others). Never the postcode, the city or a street without its number. French, Spanish, Italian, English and German street types.
  */
 function addressForms(text: string): string[] {
   const street = parseAddress(text).street;
@@ -118,12 +145,11 @@ function addressForms(text: string): string[] {
     index ? `${num}${sep}${index}` : num,
     ...(group ? [`${num} ${group[0]}`, `${num}${group[0]}`, `${num} ${group[1]}`, `${num}${group[1]}`] : []),
   ]);
-  const words = rest.split(" ");
-  const type = STREET_TYPES.find((g) => g.includes(words[0]!));
-  const types = type ? dedupe([words[0]!, ...type]) : [""];
-  const nameWords = type ? words.slice(1) : words;
+  const { types, name } = leadingType(rest);
+  const nameWords = name.split(" ");
   const swap = (k: number) => nameWords.map((w) => NAME_WORDS.find((g) => g.includes(w))?.[k] ?? w).join(" ");
-  const names = dedupe([nameWords.join(" "), swap(0), swap(1)]);
+  // A type after the name only when none comes before it (« 10 Baker St », « Hauptstraße 5 »).
+  const names = dedupe([...(types[0] ? [name] : trailingTypes(name)), swap(0), swap(1)]);
   const out: { form: string; changes: number }[] = [];
   for (const numberFirst of first ? [true, false] : [false, true])
     for (const n of numbers)

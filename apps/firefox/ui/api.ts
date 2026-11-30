@@ -177,8 +177,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
       passportShown: async (refs) => structuredClone(win.store.passportShown(refs.map((r) => ({ profile: String(r.profile), id: String(r.id) })))),
       revealLocal: (label) => host.request<unknown>("agent.revealLocal", { window: windowId, label: String(label) }).then((v) => (typeof v === "string" ? v : null), () => null),
       maskPaste: (text) =>
-        host.request<{ text?: unknown; names?: unknown } | null>("agent.maskPaste", { window: windowId, text: String(text) }).then(
-          (r) => (r && typeof r.text === "string" && Array.isArray(r.names) ? { text: r.text, names: r.names.map(String) } : null),
+        host.request<{ text?: unknown; names?: unknown; early?: unknown } | null>("agent.maskPaste", { window: windowId, text: String(text) }).then(
+          (r) => (r && typeof r.text === "string" && Array.isArray(r.names) ? { text: r.text, names: r.names.map(String), early: r.early === true } : null),
           () => null,
         ),
       lock: {
