@@ -415,6 +415,15 @@ describe("host writer", () => {
     const agent = hostWriter({ chosen: "codex", codex: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "g" }, own: { ...own, ollamaUrl: "http://127.0.0.1:11500" }, clis: { claude: "signed-in" }, answer: refused });
     expect(await agent.w({ prompt: "P" })).toBe("autre local");
     expect(agent.cli).not.toHaveBeenCalled();
+    // A model on the local network (or another loopback writing) is local too: down, it never yields to Claude online.
+    for (const ollamaUrl of ["http://192.168.1.20:11434", "http://mac-studio.local:11434", "http://127.0.0.2:11434", "http://[::ffff:127.0.0.1]:11434"]) {
+      const lan = hostWriter({ chosen: "codex", codex: { kind: "ollama", ollamaUrl, ollamaModel: "g" }, clis: { claude: "signed-in" }, fetchFails: new TypeError("fetch failed") });
+      await expect(lan.w({ prompt: "P" }), ollamaUrl).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+      expect(lan.cli).not.toHaveBeenCalled();
+    }
+    const lanApi = hostWriter({ chosen: "own", own: { kind: "api", apiUrl: "https://nas.local/v1", apiModel: "m" }, clis: { claude: "signed-in" }, fetchFails: new TypeError("fetch failed") });
+    await expect(lanApi.w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    expect(lanApi.cli).not.toHaveBeenCalled();
     // An Ollama cloud model is not local: chosen, it yields to « Automatique » as before.
     const cloud = hostWriter({ chosen: "codex", codex: { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "gpt-oss:120b-cloud" }, clis: { claude: "signed-in" }, answer: refused });
     expect(await cloud.w({ prompt: "P" })).toBe("from the claude cli");
@@ -435,6 +444,30 @@ describe("host writer", () => {
     expect(await s.w({ prompt: "P" })).toBe("revenu");
     expect(s.requests).toHaveLength(2);
     expect((await s.w.shown()).unavailable).toBeNull();
+  });
+  it("a silent writer whose settings change in Réglages is asked again at once", async () => {
+    const own: { kind: "ollama"; ollamaUrl: string; ollamaModel: string } = { kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen" };
+    const requests: string[] = [];
+    const w = createHostWriter({
+      preferred: () => "claude",
+      engine: (a) => (a === "claude" ? DEFAULT_CLAUDE_ENGINE : DEFAULT_CODEX_ENGINE),
+      readKey: async () => null,
+      cli: () => async () => "cli",
+      cliUsable: async () => "signed-out",
+      chosen: () => "own",
+      own: () => ({ ...DEFAULT_OWN_ENGINE, ...own }),
+      now: () => 0,
+      fetch: (async (url: string) => {
+        requests.push(url);
+        if (url.includes(":11434")) throw new TypeError("fetch failed");
+        return Response.json({ message: { content: "corrigé" } });
+      }) as typeof fetch,
+      locale: () => "fr",
+    });
+    await expect(w({ prompt: "P" })).rejects.toThrow(say("fr", "kernel-writer-local-silent"));
+    own.ollamaUrl = "http://127.0.0.1:11500";
+    expect(await w({ prompt: "P" })).toBe("corrigé");
+    expect(requests).toEqual(["http://127.0.0.1:11434/api/chat", "http://127.0.0.1:11500/api/chat"]);
   });
   it("shown() names the path", async () => {
     expect((await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.shown()).path).toEqual({ agent: "claude", via: "api" });

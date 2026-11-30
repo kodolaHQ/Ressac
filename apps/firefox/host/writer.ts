@@ -1,6 +1,6 @@
 import { CODEX_WRITER_MODEL, WRITER_TIMEOUT_MS, parseWriterJson, say, writerSystemPrompt, type Workshop, type WriterAgent } from "../../../packages/kernel/src/index.ts";
 import type { Writer } from "../../../packages/kernel/src/ai/writer.ts";
-import { apiUrlProblem, isOnMac, macSideUrl, remoteHost, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
+import { apiUrlProblem, isOnMac, macSideUrl, onLan, remoteHost, type ClaudeEngine, type CodexEngine, type OwnEngine, type WriterChoice } from "../shared/settings.ts";
 import { withoutV1 } from "./claude-engine.ts";
 import { keyOrThrow, ollamaBase, type OwnKey } from "./own-model.ts";
 import { AGENT_ACCOUNTS, startedWithin } from "./settings.ts";
@@ -142,16 +142,30 @@ export function createHostWriter(o: {
     const p = ownPath();
     return p?.agent === "own" && !online(p.e) ? p : null;
   };
-  /** The path keeps the prompt on this Mac: a loopback address, and not an Ollama cloud model. */
+  /** This Mac or the local network (`onLan`: .local, private and loopback addresses, by name and literal address only). */
+  const localUrl = (url: string): boolean => {
+    try {
+      return isOnMac(url) || onLan(new URL(url).host);
+    } catch {
+      return false;
+    }
+  };
+  /** The path keeps the prompt off the internet: this Mac or the local network, and not an Ollama cloud model. */
   const isLocal = (p: Path): boolean =>
-    p.agent === "own" ? !online(p.e) : p.via === "ollama" ? isOnMac(p.e.ollamaUrl) && !/[-:]cloud$/.test(p.e.ollamaModel) : p.via === "api" && isOnMac(p.e.apiUrl);
+    p.agent === "own"
+      ? !online(p.e) || (p.via === "api" && localUrl(p.e.apiUrl))
+      : p.via === "ollama"
+        ? // shortcut: an agent's cloud model is known by its name only (« Votre modèle » has the host's real check); a cloud model copied under another name counts as local, check /api/show if that matters.
+          localUrl(p.e.ollamaUrl) && !/[-:]cloud$/.test(p.e.ollamaModel)
+        : p.via === "api" && localUrl(p.e.apiUrl);
   /** For a local chosen writer that does not answer: another local writer only (never online, never a waking CLI). */
   const localFallback = async (not: WriterChoice): Promise<Path | null> => {
     for (const agent of agentsInOrder()) {
       const p = agent === not ? null : await pathOf(agent);
       if (p && typeof p === "object" && isLocal(p)) return p;
     }
-    return not === "own" ? null : localOwn();
+    const own = not === "own" ? null : ownPath();
+    return own && isLocal(own) ? own : null;
   };
   const automatic = async (): Promise<Path | "workshop-stopped" | null> => {
     const clis = new Map<WriterAgent, CliState>();
@@ -173,6 +187,8 @@ export function createHostWriter(o: {
   let unanswered: WriterChoice | null = null;
   let unansweredAt = 0;
   let unansweredErr: unknown = null;
+  /** The settings the silent writer had: changed in Réglages, it is asked again at once. */
+  let unansweredEngine = "";
   const now = o.now ?? Date.now;
 
   const call = async (p: Path, prompt: string, json: boolean, caller?: AbortSignal): Promise<unknown> => {
@@ -246,7 +262,8 @@ export function createHostWriter(o: {
         return write(a, r);
       };
       // shortcut: a fixed back-off, not exponential; enough for a stopped Ollama, upgrade if a server flaps for minutes.
-      if (unanswered === c && now() - unansweredAt < SILENT_BACKOFF_MS) return fallback(unansweredErr);
+      const engine = JSON.stringify(chosen.e);
+      if (unanswered === c && unansweredEngine === engine && now() - unansweredAt < SILENT_BACKOFF_MS) return fallback(unansweredErr);
       try {
         const out = await write(chosen, r);
         if (unanswered === c) unanswered = null;
@@ -255,7 +272,7 @@ export function createHostWriter(o: {
         // Configured but not answering (refused, timeout, 5xx): this write, and the next ones for a minute, take the
         // fallback. An answer about the request (4xx, bad JSON) stays its error.
         if (!(err as { unanswered?: boolean }).unanswered || r.signal?.aborted) throw err;
-        [unanswered, unansweredAt, unansweredErr] = [c, now(), err];
+        [unanswered, unansweredAt, unansweredErr, unansweredEngine] = [c, now(), err, engine];
         return fallback(err);
       }
     }
