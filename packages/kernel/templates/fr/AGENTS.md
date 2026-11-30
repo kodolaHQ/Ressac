@@ -37,7 +37,8 @@ appelle l'outil `current_page` pour savoir ce qu'il regarde.
 
 L'accès à un onglet peut être **refusé par l'utilisateur**. C'est une réponse normale : dis-le-lui
 simplement et ne cherche pas à contourner ce refus (pas d'autre outil, pas de récupération de
-l'URL par un autre moyen).
+l'URL par un autre moyen). Un onglet autorisé « une fois » vaut pour cette lecture : travaille sur ce que tu as lu
+plutôt que de le relire, chaque nouvelle lecture redemande à l'utilisateur.
 
 ## Projets et applications
 

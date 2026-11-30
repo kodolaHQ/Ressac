@@ -9,7 +9,7 @@ import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { writePassport } from "./passport-file";
 import { startServer } from "./server";
-import { click, pressKeys, typeText, waitUi } from "./ui";
+import { click, inUi, pressKeys, typeText, waitUi } from "./ui";
 
 // The agent panel's chat (agent view « Discussion »): the fake docker runs test/tools/fake-claude-stream.mjs or
 // fake-codex-app-server.cjs for a pipe session; each logs its argv and every line it receives to the workspace
@@ -560,6 +560,46 @@ it("@onglet : une puce dans le message, l'agent lit cet onglet sans carte dans c
   await waitUi(m, "return doc.querySelector(arguments[0])?.textContent.includes('L\\'agent veut lire')", [CARD], 30_000);
   await click(m, `${CARD} button`, { text: "Refuser" });
   expect((await again).text).toContain("Accès refusé");
+});
+
+it("@page proposée : la page à l'écran est suggérée sans être ajoutée, suit l'onglet actif, disparaît sur une page Ressac ; un clic l'ajoute comme « @page »", { timeout: 90_000 }, async () => {
+  w = await launchRessac({ agentView: "chat", writer: "claude" });
+  m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  const win = (await state(m)).windows[0]!.id;
+  const tabOf = async (title: string) => {
+    await expect.poll(async () => Object.values((await state(m)).tabs).some((t) => t.title === title), { timeout: 20_000 }).toBe(true);
+    return Object.values((await state(m)).tabs).find((t) => t.title === title)!.id;
+  };
+  await dispatch(m, { type: "openTab", windowId: win, url: `${pages.url}/autre`, agentReached: false });
+  const other = await tabOf("Page voisine");
+  await dispatch(m, { type: "openTab", windowId: win, url: `${pages.url}/ici`, agentReached: false });
+  const here = await tabOf("Page ici");
+  await dispatch(m, { type: "activateTab", id: here });
+  await click(m, '[data-testid="agent-button"]');
+  // Read once (inUi, not waitUi): an empty answer is a state the polls below wait for.
+  const suggestion = () => inUi<string>(m, "return doc.querySelector('[data-testid=\"chat-page-suggestion\"]')?.textContent ?? ''", [], "agent");
+  await expect.poll(suggestion, { timeout: 20_000 }).toContain("Page ici");
+  // Offered, not given: no chip in the message.
+  expect(await waitAgent<boolean>("return doc.querySelectorAll('[data-testid=\"chat-ref\"]').length === 0")).toBe(true);
+  await dispatch(m, { type: "activateTab", id: other });
+  await expect.poll(suggestion, { timeout: 20_000 }).toContain("Page voisine");
+  // A Ressac page is never given to the agent: no suggestion.
+  await dispatch(m, { type: "openTab", windowId: win, url: "ressac://settings" });
+  await expect.poll(suggestion, { timeout: 20_000 }).toBe("");
+  await dispatch(m, { type: "activateTab", id: here });
+  await expect.poll(suggestion, { timeout: 20_000 }).toContain("Page ici");
+  await click(m, '[data-testid="chat-page-suggestion"]', { frame: "agent" });
+  // The same chip as « @page », and the suggestion goes once the page is in the message.
+  await expect.poll(() => textOf("chat-ref"), { timeout: 10_000 }).toContain("Page ici");
+  await expect.poll(suggestion, { timeout: 10_000 }).toBe("");
+  await expect.poll(() => trace().some((l) => l.argv), { timeout: 30_000 }).toBe(true);
+  await typeText(m, "resume");
+  await pressKeys(m, "Enter");
+  await expect.poll(() => said().at(-1) ?? "", { timeout: 20_000 }).toContain(`"tab":"${here}","title":"Page ici"`);
+  // Sent: the page is the discussion's, so its suggestion is back for the next message.
+  await expect.poll(suggestion, { timeout: 10_000 }).toContain("Page ici");
 });
 
 const chipText = () => waitAgent<string>("return doc.querySelector('[data-testid=\"chat-mode-chip\"]')?.textContent ?? ''");

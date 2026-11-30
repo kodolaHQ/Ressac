@@ -62,7 +62,7 @@ test("a card asked through the MCP server is logged with its tool and its conver
   try {
     await client.callTool({ name: "read_tab", arguments: { id: "mail" } });
     expect(lines[0]).toMatchObject({ kind: "read-tab", rule: "tab-not-granted", tool: "read_tab", window: "w1", chat: "chat-1", mode: "browser", site: "mail.example.com", path: "/mail/u/0/" });
-    expect(lines[1]).toMatchObject({ id: lines[0]!.id, answer: "allow-once" });
+    expect(lines[1]).toMatchObject({ id: lines[0]!.id, answer: "allow-always" });
     const json = JSON.stringify(lines);
     for (const leak of ["from", "bank", "inbox", "Inbox"]) expect(json).not.toContain(leak);
   } finally {

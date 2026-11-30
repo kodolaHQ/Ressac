@@ -90,12 +90,17 @@ it("the card covers the whole window, agent panel included, and gives the termin
   await waitFor(m, "return document.activeElement?.id", (v) => v === "ressac-agent");
 });
 
-it("Autoriser une fois: the page is read and the question does not come back for the same site", async () => {
+it("Autoriser une fois: that read only, the next one asks again; « Toujours pour cet onglet » does not ask again", async () => {
   const id = await openTab("/texte.html");
   const reading = call("read_tab", { id });
   await cardText();
   await answer("Autoriser une fois");
   expect((await reading).text).toContain("Le chat dort");
+  await cardGone();
+  const again = call("read_tab", { id });
+  await cardText();
+  await answer("Toujours pour cet onglet");
+  expect((await again).text).toContain("Le chat dort");
   await cardGone();
   expect((await call("read_tab", { id })).text).toContain("Le chat dort");
   expect(await inUi(m, `return !!doc.querySelector(${JSON.stringify(CARD)})`)).toBe(false);
@@ -138,7 +143,7 @@ it("the access badge shows on a tab the agent reads and Couper removes it", asyn
   expect(await inUi(m, `return !!doc.querySelector(arguments[0])`, [badge])).toBe(false);
   const reading = call("read_tab", { id });
   await cardText();
-  await answer("Autoriser une fois");
+  await answer("Toujours pour cet onglet");
   await reading;
   await waitUi(m, `return !!doc.querySelector(arguments[0])`, [badge]);
   await click(m, badge);

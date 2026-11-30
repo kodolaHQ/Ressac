@@ -94,7 +94,7 @@ describe("aura tour", () => {
       reading.catch(() => {});
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"request-modal\"][data-armed]')");
       await shoot(m, `6-access-card-${theme}`);
-      await click(m, '[data-testid="request-modal"] button', { text: "Autoriser une fois" });
+      await click(m, '[data-testid="request-modal"] button', { text: "Toujours pour cet onglet" });
       await reading;
       await click(m, `[data-testid="tab-${notes}"] [data-testid="access-pill"]`);
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"access-bubble\"]')");

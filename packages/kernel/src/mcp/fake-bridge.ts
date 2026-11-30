@@ -607,8 +607,9 @@ export class FakeBridge implements BrowserBridge {
     return PNG;
   }
 
-  async askPermission(o: TabInfo, _signal?: AbortSignal, _always?: boolean): Promise<boolean | "always"> {
+  /** `allow`: the user answers « Toujours pour cet onglet » where the card offers it (a lasting yes), else yes. */
+  async askPermission(o: TabInfo, _signal?: AbortSignal, always?: boolean): Promise<boolean | "always"> {
     this.note("askPermission", o.id);
-    return this.allow;
+    return this.allow && always ? "always" : this.allow;
   }
 }

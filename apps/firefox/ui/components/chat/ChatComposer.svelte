@@ -9,7 +9,7 @@
   import Icon, { type IconName } from "../Icon.svelte";
   import { chat, maskedName, newChat, switchChat } from "./chat.svelte";
   import ChatModelPicker from "./ChatModelPicker.svelte";
-  import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, withoutToken, type CommandId, type MenuState, type RefId } from "./commands";
+  import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, suggestedPage, withoutToken, type CommandId, type MenuState, type RefId } from "./commands";
   import { shiftRanges } from "./draft";
 
   /**
@@ -152,11 +152,20 @@
 
   /** The references the message points to: a tab by id, or a history or bookmark page. */
   let refs = $state<{ key: string; ref: ChatRef; label: string; icon: IconName; tab: boolean }[]>([]);
-  async function addRef(ref: ChatRef, label: string, kind: RefId) {
+  function pushRef(ref: ChatRef, label: string, kind: RefId) {
     const key = "tab" in ref ? `tab:${ref.tab}` : `page:${ref.url}`;
     if (!refs.some((r) => r.key === key)) refs = [...refs, { key, ref, label, icon: REF_ICONS[kind], tab: "tab" in ref }];
+  }
+  async function addRef(ref: ChatRef, label: string, kind: RefId) {
+    pushRef(ref, label, kind);
     const r = dropToken();
     await setText(r.text, r.caret);
+  }
+  /** « @page » offered for the tab on screen, inserted only on a click: opening the panel gives the agent nothing. */
+  const suggestion = $derived(suggestedPage(shown, refs.map((r) => r.key)));
+  function takeSuggestion() {
+    if (suggestion) pushRef({ tab: suggestion.id }, suggestion.title || suggestion.url, "page");
+    box?.focus();
   }
   const removeRef = (key: string) => {
     refs = refs.filter((r) => r.key !== key);
@@ -314,6 +323,13 @@
       <button type="button" class="icon" aria-label={t("chat-prefix-drop")} title={t("chat-prefix-drop")} data-testid="chat-prefix-drop" onclick={() => api.chat.dropPrefix()}><Icon name="close" size={13} /></button>
     </div>
   {/if}
+  {#if suggestion}
+    {#key suggestion.id}
+      <button type="button" class="suggest" data-testid="chat-page-suggestion" title={t("chat-page-suggestion-title")} out:fade={{ duration: chat.visible ? 150 : 0 }} onclick={takeSuggestion}>
+        <Icon name="plus" size={11} /><span class="at">@{t("chat-ref-page")}</span><span class="ref-name">{suggestion.title || suggestion.url}</span>
+      </button>
+    {/key}
+  {/if}
   {#if menu && items.length}
     <div class="menu" id="chat-composer-menu" role="listbox" data-testid="chat-command-menu" aria-label={t(menu.kind === "command" || menu.kind === "option" ? "chat-commands" : "chat-refs")} out:fade={{ duration: chat.visible ? 150 : 0 }}>
       {#each items as it, i (it.key)}
@@ -402,6 +418,11 @@
   .chip-menu { position: absolute; z-index: 3; left: 0; bottom: calc(100% + 4px); display: flex; padding: 4px; border-radius: 10px; background: var(--glass-dense); box-shadow: var(--float), inset 0 0 0 1px var(--glass-edge); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .chip-menu button { padding: 5px 10px; border-radius: 8px; border: 0; background: transparent; color: var(--text); font: 12.5px var(--font-ui); white-space: nowrap; cursor: pointer; }
   .chip-menu button:hover { background: var(--bg-hover); }
+  /* The suggested « @page »: lighter than a chip, it is not in the message yet. */
+  .suggest { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px dashed var(--border); background: transparent; color: var(--text-muted); font: 12px/1.4 var(--font-ui); cursor: pointer; transition: background var(--tap), color var(--tap); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  .suggest:hover { background: var(--bg-hover); color: var(--text); }
+  .suggest:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .suggest .at { font-weight: 600; }
   .chip.ref { max-width: 100%; background: var(--bg-active); color: var(--text); }
   .ref-name { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Opens upward over the thread, as wide as the composer. */

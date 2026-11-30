@@ -74,3 +74,11 @@ export function nextIndex(i: number, n: number, key: string): number {
   if (key === "End") return n - 1;
   return i;
 }
+
+/**
+ * The page the composer suggests as « @page » (never inserted until clicked): the tab on screen when the agent could be
+ * given it (`shown`, already filtered as @onglet's tabs: no private space, no Ressac page), unless the draft cites it already.
+ */
+export function suggestedPage<T extends { id: string }>(shown: T | undefined, refKeys: readonly string[]): T | undefined {
+  return shown && !refKeys.includes(`tab:${shown.id}`) ? shown : undefined;
+}

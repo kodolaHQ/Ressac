@@ -664,7 +664,12 @@ export function createToolsServer(
   const zoned: Zoned = (x, account) => (account ? wrap(json(x), "sources", null) : json(x));
   const labels = masker.table(session);
   /** This session may read the tab: a tab grant, or the user pointed it with @ in this discussion (no card for it). */
-  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o));
+  /**
+   * Tabs answered « Autoriser une fois » in this request, by origin: the server is built per request (one tool call), so
+   * the grant reads that tab once and is gone; the next call asks again.
+   */
+  const readOnce = new Map<string, string>();
+  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o)) || (readOnce.get(o.id) === originOf(o.url) && o.site === undefined);
   /** A tab's last link list, if this conversation read it: another one's links are unknown here (read the tab again). */
   const ownList = (id: string) => {
     const l = listed.get(id);
@@ -1028,19 +1033,21 @@ export function createToolsServer(
   };
 
   /**
-   * Checks access; failing that, asks the user and remembers a yes. A site app's window (`o.site`) has its own
+   * Checks access; failing that, asks the user: « Autoriser une fois » reads in this call only, « Toujours pour cet onglet »
+   * for the discussion (as a @). A site app's window (`o.site`) has its own
    * card (« L'agent veut voir l'appli de site … »), one at a time per app, whose grant is valid for the conversation.
    */
   async function access(o: TabInfo): Promise<boolean> {
     if (mayRead(o)) return true;
     // Like for a tab: site.json may have been rewritten (window re-read) during the card; today's window counts.
     if (o.site !== undefined) return (await siteAccess(o.site, o.title, o.hash)) && mayRead(await tab(o.id));
-    const grant = (always: boolean) => {
-      policy.grant(o);
-      // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it).
-      if (always && session !== null) policy.pointTab(session, o, true);
-    };
-    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, true), Boolean, signal), grant))) return false;
+    // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it); the
+    // main token has no discussion, so the conversation's grant.
+    const always = () => (session !== null ? policy.pointTab(session, o, true) : policy.grant(o));
+    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, true), Boolean, signal), (a) => void (a && always())))) return false;
+    // Set here, not in the card's grant: a call sharing another's pending card reads once too.
+    const org = originOf(o.url);
+    if (org) readOnce.set(o.id, org);
     // The user may have changed site during the question: their grant is for the site they saw.
     return mayRead(await tab(o.id));
   }
@@ -1594,7 +1601,8 @@ export function createToolsServer(
       const unlisted = asked.find((r) => r.listed === undefined);
       if (unlisted) return text(`Champ ${unlisted.field} inconnu : relis l'onglet avec read_tab.`, true);
       if (!bridge.fill || !bridge.askFill) return text("Ce navigateur ne remplit pas de champ.", true);
-      if (!searching?.sessions.owns(id) && !mayRead(o)) return text(DENIAL_TEXT);
+      // A read « Autoriser une fois » ended with its call: the fill asks the read card again rather than a silent refusal.
+      if (!searching?.sessions.owns(id) && !(await access(o))) return text(DENIAL_TEXT);
       const usedOf = (v: string | undefined) => [...new Set(v?.match(BRACKETED) ?? [])];
       const used = [...new Set(asked.flatMap((r) => usedOf(r.value)))];
       // The main token resolves no label (spec § 9 bis, invariant 8).

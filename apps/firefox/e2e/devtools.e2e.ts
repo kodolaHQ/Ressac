@@ -443,12 +443,12 @@ it("Cookie and Authorization masked on a third-party tab", async () => {
   expect(detail).toMatch(/set-cookie: «masqué»/i);
 });
 
-it("read granted (Autoriser une fois): 👁 badge on the tab and in the address bar", async () => {
+it("read granted (Toujours pour cet onglet): 👁 badge on the tab and in the address bar", async () => {
   const id = await openThird();
   expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [tabBadge(id)])).toBe(false);
   const reading = call("read_tab", { id });
   await waitUi(m, `return !!doc.querySelector('${READ_CARD}')`);
-  await click(m, `${READ_CARD} button`, { text: "Autoriser une fois" });
+  await click(m, `${READ_CARD} button`, { text: "Toujours pour cet onglet" });
   await reading;
   await waitUi(m, `return doc.querySelector(arguments[0])?.dataset.level === "read"`, [tabBadge(id)]);
   await waitUi(m, `return doc.querySelector('form ${BADGE}')?.dataset.level === "read"`);
@@ -728,7 +728,7 @@ it("the host restarts: the new kernel does not see the old messages", async () =
   // The new kernel knows nothing of this tab: given to the agent on its read card, then navigated by it (same page), it is its demo again.
   const url = `${demo.url}/`;
   const given = tool("navigate", { id, url });
-  await click(m, '[data-testid="permission-request"] button', { text: "Autoriser une fois" });
+  await click(m, '[data-testid="permission-request"] button', { text: "Toujours pour cet onglet" });
   await given;
   await poll(() => tool("navigate", { id, url }), (t) => t.includes("→"));
   await poll(() => tool("run_js", { id, code: "console.log('new kernel'); 1" }), (t) => t === "1");

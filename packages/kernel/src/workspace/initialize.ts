@@ -115,6 +115,9 @@ export const OLD_AGENTS = new Set([
   // Before the home theme was removed: fr, en.
   "23247542a05adb260ce94bbbaeb4660f1cd9709891d07b9c47c2322896b5b4d9",
   "ed0105fb88cc1b3ada49b3a036cbb71be9e74ad2010ca8487e0de0fcc191bf6a",
+  // Before « Autoriser une fois » read once: fr, en.
+  "d0244c5ae34e137f4e1228d685730ab6ad42821dfecb8f0a78abeb2a7b0fa6cd",
+  "73e897ab4b07aada17ca4030679ff7b2160c70c580bcd95a1d3b769108ad1d94",
 ]);
 
 const hash = (content: Buffer) => createHash("sha256").update(content).digest("hex");

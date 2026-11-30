@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, withoutToken } from "../../ui/components/chat/commands";
+import { COMMANDS, REFS, matching, menuAt, nextIndex, parseCommand, suggestedPage, withoutToken } from "../../ui/components/chat/commands";
 
 const ids = (l: readonly { id: string }[]) => l.map((c) => c.id);
 
@@ -62,4 +62,12 @@ test("nextIndex: ↑ and ↓ wrap, Home and End jump", () => {
   expect(nextIndex(1, 3, "End")).toBe(2);
   expect(nextIndex(1, 3, "x")).toBe(1);
   expect(nextIndex(0, 0, "ArrowDown")).toBe(0);
+});
+
+test("suggestedPage: the eligible tab on screen, unless the draft cites it already; none without one", () => {
+  const shown = { id: "t1", title: "A", url: "https://a.test/" };
+  expect(suggestedPage(shown, [])).toBe(shown);
+  expect(suggestedPage(shown, ["page:https://a.test/", "tab:t2"])).toBe(shown);
+  expect(suggestedPage(shown, ["tab:t1"])).toBeUndefined();
+  expect(suggestedPage(undefined, [])).toBeUndefined();
 });

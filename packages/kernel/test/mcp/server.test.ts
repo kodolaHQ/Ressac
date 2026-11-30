@@ -192,7 +192,7 @@ test("read_tab marks the tab running while it reads, not after (the window's hal
   expect(policy.state().gmail?.running).toBe(false);
 });
 
-test("request accepted → access remembered (no second request)", async () => {
+test("« Toujours » through the main token (no discussion) → the conversation's grant, no second request", async () => {
   await client.close();
   await server.stop();
   await start(true);
@@ -3864,7 +3864,7 @@ test("a tab pointed with @ reads with no card in its session only; another tab o
   }
 });
 
-test("« Toujours pour cet onglet » on the read card: that session reads the tab after a new conversation's reset, as a @; « Autoriser une fois » does not", async () => {
+test("« Autoriser une fois » reads once: the next read, list_tabs and a fill ask again; « Toujours pour cet onglet » keeps the tab for that session, after a reset too", async () => {
   const s1 = server.openSession("W1", "claude", "S1", "browser");
   const s2 = server.openSession("W1", "claude", "S2", "browser");
   const as = async (t: string) => {
@@ -3873,20 +3873,24 @@ test("« Toujours pour cet onglet » on the read card: that session reads the ta
     return c;
   };
   const offered: unknown[] = [];
-  let answer: boolean | "always" = "always";
+  let answer: boolean | "always" = true;
   bridge.askPermission = async (_o, _signal, always) => (offered.push(always), answer);
   const [c1, c2] = [await as(s1), await as(s2)];
   try {
-    // The active tab, never given by talking: its card offers « Toujours ».
-    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
-    expect(offered).toEqual([true]);
-    expect(policy.sharedByUser("github", github.url)).toBe(false);
-    answer = true;
+    // Once: this call reads, the next asks again (refused here); nothing is left for list_tabs.
     expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toContain("Texte de Gmail");
-    policy.reset();
-    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
+    expect(policy.state().gmail).toBeUndefined();
+    expect(text(await c2.callTool({ name: "list_tabs", arguments: {} }))).not.toContain("mail.google.com");
     answer = false;
     expect(text(await c2.callTool({ name: "read_tab", arguments: { id: "gmail" } }))).toBe(DENIAL_TEXT);
+    expect(offered).toEqual([true, true]);
+    // The active tab, never given by talking: « Toujours ».
+    answer = "always";
+    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
+    expect(policy.sharedByUser("github", github.url)).toBe(false);
+    policy.reset();
+    answer = false;
+    expect(text(await c1.callTool({ name: "current_page", arguments: {} }))).toContain("Texte de sveltejs/svelte");
     expect(text(await c2.callTool({ name: "current_page", arguments: {} }))).toBe(DENIAL_TEXT);
     expect(offered).toEqual([true, true, true, true]);
   } finally {

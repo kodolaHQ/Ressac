@@ -84,6 +84,19 @@ test("a read lists the page's fields; a code label filled into a text field goes
   });
 });
 
+test("after « Autoriser une fois », a fill asks the read card again (its read ended with its call); refused, nothing prepared", async () => {
+  await serve({}, async ({ call, bridge, of }) => {
+    let answer: boolean | "always" = true;
+    bridge.askPermission = async () => answer;
+    const l = (await call("read_tab", { id: "mail" })).text.match(/⟨code-[a-z0-9]{8}⟩/)![0];
+    answer = false;
+    expect(await call("fill_field", { id: "mail", field: 0, value: l })).toEqual({ text: "Accès refusé par l'utilisateur à cet onglet.", isError: false });
+    expect(of("fill.prepare")).toEqual([]);
+    answer = true;
+    expect((await call("fill_field", { id: "mail", field: 0, value: l })).text).toBe("Champ rempli.");
+  });
+});
+
 test("a code label into a password field is allowed after its card", async () => {
   await serve({}, async ({ call, label, of }) => {
     const r = await call("fill_field", { id: "mail", field: 1, value: await label() });

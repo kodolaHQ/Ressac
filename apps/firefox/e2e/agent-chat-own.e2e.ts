@@ -333,6 +333,9 @@ it("un modèle cloud d'Ollama remplit un champ avec le passeport, après la cart
   await ownDiscussion();
   await send("Remplis mon e-mail");
   await approveRead();
+  // « Autoriser une fois » covered the read only: the fill asks the read card again before its own.
+  await waitUi(m, "return !doc.querySelector(arguments[0])", [CARD], 30_000);
+  await approveRead();
   await waitUi(m, "const c = doc.querySelector(arguments[0]); return c?.dataset.kind === 'mask-fill'", [MASK_CARD], 30_000);
   await click(m, `${MASK_CARD} button`, { text: "Remplir" });
   await agentSays("Rempli.");

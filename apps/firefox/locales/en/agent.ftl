@@ -395,6 +395,7 @@ chat-ref-bookmark = bookmark
 chat-ref-bookmark-hint = One of your bookmarks
 chat-ref-tab-title = The agent may read this tab in this conversation without asking you. Click to remove it.
 chat-ref-page-title = The agent gets this page's title and address. Click to remove it.
+chat-page-suggestion-title = Add this page to your message: the agent may then read it in this conversation. Without this click, it does not read it without asking you.
 chat-user-pages = Pages sent with the message
 chat-unsent = not sent
 chat-copy = Copy
