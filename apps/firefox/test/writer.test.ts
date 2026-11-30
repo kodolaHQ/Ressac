@@ -158,6 +158,7 @@ const hostWriter = (o: {
   own?: Partial<OwnEngine>;
   ownKey?: { secret: string; origin: string };
   writerModel?: string;
+  ownCloud?: (e: OwnEngine) => Promise<string | null>;
   now?: () => number;
 }) => {
   const requests: { url: string; headers: Record<string, string>; body: any }[] = [];
@@ -172,6 +173,7 @@ const hostWriter = (o: {
     own: () => ({ ...DEFAULT_OWN_ENGINE, ...o.own }),
     readOwnKey: async () => o.ownKey ?? null,
     ownWriterModel: () => o.writerModel ?? "",
+    ownCloud: o.ownCloud,
     fetch: (async (url: string, init: RequestInit) => {
       requests.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
       if (o.fetchFails) throw o.fetchFails;
@@ -532,6 +534,22 @@ describe("host writer", () => {
     const same = hostWriter({ chosen: "own", own, answer: () => Response.json({ message: { content: "ok" } }) });
     await same.w({ prompt: "P" });
     expect(same.requests[0]!.body.model).toBe("ornith:35b");
+  });
+  it("a writing model that Ollama says is a cloud model (renamed, no -cloud) is online: never local, never « Automatique »", async () => {
+    const checked: string[] = [];
+    const ownCloud = async (e: OwnEngine) => (checked.push(e.ollamaModel), e.ollamaModel === "renomme" ? "ollama.com" : null);
+    const own = { kind: "ollama" as const, ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "grand:35b" };
+    const cloud = hostWriter({ own, writerModel: "renomme", ownCloud });
+    expect(await cloud.w.shown()).toMatchObject({ path: null, choices: [{ agent: "own", model: "renomme", online: true }] });
+    // Chosen and down: online, so it yields to « Automatique » (Claude), never the local-only rule.
+    const chosen = hostWriter({ chosen: "own", own, writerModel: "renomme", ownCloud, clis: { claude: "signed-in" }, fetchFails: new TypeError("fetch failed") });
+    expect(await chosen.w({ prompt: "P" })).toBe("from the claude cli");
+    // Checked once per setting; a local writing model stays local.
+    const local = hostWriter({ own, writerModel: "petit:9b", ownCloud });
+    await local.w.shown();
+    await local.w.shown();
+    expect((await local.w.shown()).path).toMatchObject({ agent: "own", model: "petit:9b" });
+    expect(checked.filter((m) => m === "petit:9b")).toHaveLength(1);
   });
   it("shown() names the path", async () => {
     expect((await hostWriter({ claude: { kind: "api", apiUrl: "https://api.anthropic.com" }, keys: { claude: KEY } }).w.shown()).path).toEqual({ agent: "claude", via: "api" });

@@ -113,7 +113,8 @@
   });
   // A writer that did not answer is left alone for a minute (host/writer.ts): read again after it.
   $effect(() => {
-    if (!writer?.unavailable) return;
+    // Only a usable choice in its minute of silence can come back; one unusable for good waits for a settings change.
+    if (!writer?.unavailable || !writer.choices?.some((c) => c.agent === writer!.unavailable)) return;
     const x = setTimeout(() => void s.writer().then((r) => (writer = r)), 61_000);
     return () => clearTimeout(x);
   });

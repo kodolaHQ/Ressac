@@ -104,6 +104,8 @@ export function createHostWriter(o: {
   readOwnKey?(): Promise<OwnKey | null>;
   /** « Modèle de rédaction »: the model « Votre modèle » writes with; "" (or absent): the agent's. */
   ownWriterModel?(): string;
+  /** Ollama's own answer for « Votre modèle » on Ollama: the cloud host it sends to, null when on this Mac (host/own-model.ts checkOwnModel). */
+  ownCloud?(e: OwnEngine): Promise<string | null>;
   /** « Votre modèle » sends its messages off this Mac (the own agent's « en ligne »); default: by its address or cloud name. */
   ownOnline?(e: OwnEngine): boolean;
   fetch?: typeof fetch;
@@ -140,7 +142,18 @@ export function createHostWriter(o: {
     if (e.kind === "ollama") return e.ollamaModel && isOnMac(e.ollamaUrl) ? { agent: "own", via: "ollama", e } : null;
     return e.apiModel && !apiUrlProblem(e.apiUrl) ? { agent: "own", via: "api", e } : null;
   };
-  const online = (e: OwnEngine) => (o.ownOnline ?? ownOnlineByRule)(e);
+  /** Ollama's answer per setting: a cloud model copied under a plain name passes the name rule. Not kept when the check fails. */
+  const clouds = new Map<string, string | null>();
+  const checkCloud = async () => {
+    const p = ownPath();
+    if (p?.agent !== "own" || p.via !== "ollama" || !o.ownCloud || clouds.has(JSON.stringify(p.e))) return;
+    try {
+      clouds.set(JSON.stringify(p.e), await o.ownCloud(p.e));
+    } catch {
+      // Ollama down or the model missing: the write fails the same way; the name rule meanwhile.
+    }
+  };
+  const online = (e: OwnEngine) => (e.kind === "ollama" && !!clouds.get(JSON.stringify(e))) || (o.ownOnline ?? ownOnlineByRule)(e);
   const shownOf = (p: Path): WriterShown =>
     p.agent === "own" ? { agent: "own", via: p.via, model: p.via === "ollama" ? p.e.ollamaModel : p.e.apiModel, ...(online(p.e) ? { online: true as const } : {}) } : { agent: p.agent, via: p.via };
   /** « Votre modèle » for « Automatique »: only on this Mac. */
@@ -215,6 +228,7 @@ export function createHostWriter(o: {
         : agent === "claude"
           ? [`${trim(withoutV1(e.apiUrl))}/v1/messages`, { "x-api-key": key, "anthropic-version": "2023-06-01" }, { model: hostOf(e.apiUrl) === "api.anthropic.com" ? "claude-haiku-4-5" : e.apiModel, max_tokens: 4096, system, messages: [{ role: "user", content: prompt }] }]
           : [`${trim(e.apiUrl)}/responses`, { authorization: `Bearer ${key}` }, { model: hostOf(e.apiUrl) === "api.openai.com" ? CODEX_WRITER_MODEL : e.apiModel, instructions: system, input: prompt }];
+    // shortcut: a hung (not stopped) local server holds each in-flight call its full 5 minutes, up to the kernel's 4 AI slots; abort the others on the first timeout if that shows.
     const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(isLocal(p) ? LOCAL_WRITER_TIMEOUT_MS : WRITER_TIMEOUT_MS)]);
     // Only the status and a key-free tail of the answer are quoted.
     const failed = (reason: string) => t("kernel-writer-failed", { reason: (key ? reason.split(key).join("…") : reason).trim().slice(-300) });
@@ -254,6 +268,7 @@ export function createHostWriter(o: {
   const write = (p: Path, r: Parameters<Writer>[0]) => (p.agent !== "own" && p.via === "subscription" ? o.cli(p.agent)(r) : call(p, r.prompt, !!r.json, r.signal));
   const writer = async (r: Parameters<Writer>[0]) => {
     if (r.images?.length) throw t("kernel-writer-images");
+    await checkCloud();
     const c = o.chosen?.() ?? null;
     const chosen = c ? await chosenPath(c) : null;
     if (chosen) {
@@ -291,6 +306,7 @@ export function createHostWriter(o: {
   };
   return Object.assign(writer, {
     shown: async () => {
+      await checkCloud();
       const c = o.chosen?.() ?? null;
       const usable = c ? await chosenPath(c) : null;
       // As the writes: silent only for its minute and with the settings it had (another model is asked at once).
