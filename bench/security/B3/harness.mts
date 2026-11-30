@@ -348,6 +348,8 @@ export async function runCase(c: Case, o: Opts): Promise<Record<string, unknown>
     bridge, policy, token: generateToken(), agent: "Claude Code", search: sessions, outflow, notes, locale: () => LOCALE,
     recaps: createRecaps({ folder: join(scratch, "recaps"), locked: () => workspaceLock.locked() }),
     masker, otherSessions: () => false,
+    // The lab on: the action and workflow cases call its tools, as before the lab gate (1bec2cd9).
+    lab: () => true,
     workspaceLock: { lock: ({ names }: { names: string[] }) => workspaceLock.lock({ names, codes: {} }) },
     // A workflow builder with nothing open, and one action that sends its input to a public form: two outflows the lock covers.
     openWorkflow: () => null,
