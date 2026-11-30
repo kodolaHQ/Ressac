@@ -184,6 +184,9 @@ settings-credits-licenses-before = It bundles Node.js, node-pty and llama.cpp (M
 settings-agent-domains = Domains the agent may reach
 settings-agent-domains-help = One domain per line (`*.example.com` for its subdomains). The agent can also reach Claude, OpenAI, npm, PyPI and GitHub.
 settings-agent-domains-ignored = Ignored: { $line }
+settings-agent-sites-title = Sites the agent is signed in to
+settings-agent-sites-help = The sites you opened when the agent handed you the page, for example to sign in. Your session stays open there in the agent's profile, which it can use in its searches.
+settings-agent-sites-logout = Sign out
 settings-data-reset-label = Reset Ressac
 settings-data-reset-help = Puts your data away in a backup and starts over. Your passports are kept: to delete one, go to Settings › Passport.
 

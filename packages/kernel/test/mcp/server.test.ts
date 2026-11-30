@@ -2379,6 +2379,24 @@ test("hand_over on the search tab waits, then returns the path and the page is b
   });
 });
 
+test("hand_over masks a phone and an e-mail in the addresses the user went through (shapes only); the last stays followable", async () => {
+  await withSearch(async ({ call, search, bands }) => {
+    await call("search_web", { query: "x" });
+    const pending = handOver(call);
+    await vi.waitFor(() => expect(bands.at(-1)![1]?.state).toBe("yours"));
+    search.tabNavigated("search-1", "https://exemple.fr/compte?tel=0612345678");
+    search.tabNavigated("search-1", "https://exemple.fr/fin?mail=camille.aubrac@exemple.fr");
+    search.continue("search-1");
+    const r = await pending;
+    expect(r.text).not.toContain("0612345678");
+    expect(r.text).not.toContain("camille.aubrac");
+    const last = /https:\/\/exemple\.fr\/fin\S*/.exec(r.text)![0];
+    expect(last).toMatch(/⟨email-/);
+    expect(r.text).toMatch(/https:\/\/exemple\.fr\/compte\?tel=⟨tel-/);
+    expect(search.isFree("search-1", last)).toBe(true);
+  });
+});
+
 test("hand_over without any move says the user did not change page", async () => {
   await withSearch(async ({ call, search, bands }) => {
     await call("search_web", { query: "x" });

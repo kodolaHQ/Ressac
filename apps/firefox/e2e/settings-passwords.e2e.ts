@@ -8,7 +8,8 @@ import type { Marionette } from "./marionette";
 import { click, inUi, missingApi, waitUi } from "./ui";
 
 // Réglages › Mots de passe: Firefox's saved logins, Touch ID through RESSAC_TEST_REAUTH, a short « Afficher » through
-// RESSAC_TEST_PASSPORT_TIMES (the passport's seam, shared). Passwords are obviously fake.
+// RESSAC_TEST_PASSPORT_TIMES (the passport's seam, shared), a short clipboard clear through
+// RESSAC_TEST_PASSWORD_CLEAR_MS. Passwords are obviously fake.
 
 let w: LaunchedRessac | undefined;
 let m: Marionette;
@@ -22,7 +23,7 @@ afterEach(async () => {
 });
 
 async function launch(reauth: "pass" | "fail", logins: [string, string, string][]) {
-  w = await launchRessac({ profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")), env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_PASSPORT_TIMES: "600000,1500" } });
+  w = await launchRessac({ profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")), env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_PASSPORT_TIMES: "600000,1500", RESSAC_TEST_PASSWORD_CLEAR_MS: "5000" } });
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
@@ -46,8 +47,10 @@ const saved = (origin: string) =>
 const clipboardText = () =>
   m.execute<string>(`const t = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
     t.init(null); t.addDataFlavor("text/plain");
-    Services.clipboard.getData(t, Ci.nsIClipboard.kGlobalClipboard, window.browsingContext.currentWindowContext);
-    const o = {}; try { t.getTransferData("text/plain", o); } catch { return ""; }
+    const o = {}; try {
+      Services.clipboard.getData(t, Ci.nsIClipboard.kGlobalClipboard, window.browsingContext.currentWindowContext);
+      t.getTransferData("text/plain", o);
+    } catch { return ""; }
     return o.value.QueryInterface(Ci.nsISupportsString).data;`);
 
 const tid = (id: string) => `[data-testid="${id}"]`;
@@ -103,6 +106,8 @@ describe("Réglages › Mots de passe", () => {
     await click(m, `${row("zeta.test")} ${tid("password-copy")}`);
     await expect.poll(clipboardText, { timeout: 10_000 }).toBe("mot-de-passe-test-2");
     await shows(tid("passwords-notice"), "Copié");
+    // The test's 5 s clear (long enough for the first poll under load): the real clipboard is read and emptied.
+    await expect.poll(clipboardText, { timeout: 20_000 }).toBe("");
 
     // Add, then the same again: refused as a duplicate, nothing more stored.
     await click(m, tid("passwords-add"));

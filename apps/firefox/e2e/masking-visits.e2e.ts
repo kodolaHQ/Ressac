@@ -11,7 +11,7 @@ import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { answerHistory, callTool } from "./mcp";
 import { startServer } from "./server";
-import { agentPanelReady, click, inUi } from "./ui";
+import { agentPanelReady, click, inUi, waitUi } from "./ui";
 
 // Spec § 5.3: only the pages the user reached are their masking sources. A phone is masked in the sources and stays in
 // clear on the rest of the web, so a read shows which zone the kernel put the page in.
@@ -26,6 +26,8 @@ const routes = {
   "/compte/suite.html": (_req: unknown, res: ServerResponse) => html(res, `<title>Suite</title><p>Tél : ${PHONE}</p>`),
   "/compte/connexion.html": (_req: unknown, res: ServerResponse) => html(res, `<title>Connexion</title><form action="/compte/espace.html"><input name="u" value="moi"><button id="entrer">Entrer</button></form>`),
   "/compte/espace.html": (_req: unknown, res: ServerResponse) => html(res, `<title>Espace</title><p>Tél : ${PHONE}</p>`),
+  "/compte/session.html": (_req: unknown, res: ServerResponse) =>
+    void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": "session=ouverte; Path=/; Max-Age=3600" }).end("<title>Session</title><p>connecté</p>"),
   "/contact.html": (_req: unknown, res: ServerResponse) => html(res, `<title>Contact ${PHONE}</title><p>Écrivez-nous</p>`),
   "/repere.html": (_req: unknown, res: ServerResponse) => html(res, "<title>Repère</title><p>repère</p>"),
   // A load that never commits: the page in front stays.
@@ -195,6 +197,42 @@ it("hand_over: the user signs in in the search tab, which stays the agent's; its
   await m.execute(`document.querySelector('[data-testid="search-band"] [data-testid="search-continue"]').click();`);
   expect((await handing).text).toContain("La page est de nouveau à toi");
   expect(await reached(id)).toBe(true);
+});
+
+it("a site signed in to during a hand-over is listed in Réglages › Agent, and « Se déconnecter » wipes its cookie in the agent's profile only", async () => {
+  await start();
+  const id = /Onglet : (\S+)/.exec((await callTool(w!.dataDir, "search_web", { query: "x", goal: "se connecter" })).text)![1]!;
+  const handing = callTool(w!.dataDir, "hand_over", { id, reason: "Connectez-vous", kind: "verification" });
+  await until(async () => (await state(m)).tabs[id]?.agentSearch?.state, (v) => v === "yours");
+  await loaded(`${server.url}/compte/connexion.html?q=x`);
+  await inPage(id, `location.href = "/compte/session.html"`);
+  await loaded(`${server.url}/compte/session.html`);
+  // The search tab's container is the agent profile's; the same cookie in the user's own profile must survive.
+  const agentContext = await m.execute<number>(
+    `return gBrowser.tabs.find((t) => t.getAttribute("ressac-tab-id") === arguments[0]).linkedBrowser.contentPrincipal.originAttributes.userContextId`,
+    [id],
+  );
+  expect(agentContext).toBeGreaterThan(0);
+  const mine = await userTab(`${server.url}/compte/session.html`);
+  expect(mine).toBeTruthy();
+  const cookies = (userContextId: number) => m.execute<number>(`return Services.cookies.getCookiesFromHost("127.0.0.1", { userContextId: arguments[0] }).filter((c) => c.name === "session").length`, [userContextId]);
+  await until(() => cookies(agentContext), (n) => n === 1);
+  await until(() => cookies(0), (n) => n === 1);
+  await dispatch(m, { type: "activateTab", id });
+  await waitFor(m, `return !!document.querySelector('[data-testid="search-band"]')?.hasAttribute("data-shown")`, (v) => v === true);
+  await m.execute(`document.querySelector('[data-testid="search-band"] [data-testid="search-continue"]').click();`);
+  await handing;
+
+  const row = '[data-testid="settings-agent-site"][data-site="127.0.0.1"]';
+  await click(m, '[data-testid="settings-button"]');
+  await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="settings-page"]']);
+  await click(m, '[data-testid="settings-nav-agent"]');
+  await waitUi(m, "return !!doc.querySelector(arguments[0])", [row]);
+  await click(m, `${row} [data-testid="settings-agent-site-logout"]`);
+  // The row fades out (out:fade), then leaves the DOM.
+  await waitUi(m, "return !doc.querySelector(arguments[0])", [row]);
+  await until(() => cookies(agentContext), (n) => n === 0);
+  expect(await cookies(0)).toBe(1);
 });
 
 it("a page the agent opened is never the user's in search_history, in this conversation and after a restart", async () => {

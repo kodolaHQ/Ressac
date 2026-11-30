@@ -77,7 +77,19 @@ test("a bracketed paste is not exempt", () => {
 });
 
 test("a pasted write is not exempt", () => {
-  expect(pastedThenRead(["code 4815B", { pasted: true }], "\r").check("w", "code 4815B")).toMatchObject({ source: "mail.example.fr" });
+  // Read in the mail, then pasted: the paste is its latest read.
+  expect(pastedThenRead(["code 4815B", { pasted: true }], "\r").check("w", "code 4815B")).toMatchObject({ source: "your paste" });
+});
+
+test("a pasted write is remembered as a private read of that window (rule 2), labels blanked", () => {
+  const o = new Outflow(() => "fr");
+  o.typed("w", "\x1b[200~Dossier 4815B, voir ‹e-mail 1›\x1b[201~", { pasted: true });
+  expect(o.check("w", "code 4815B")).toMatchObject({ source: "votre collage" });
+  expect(o.check("other", "code 4815B")).toBeUndefined();
+  // Not a flagged paste: typed by the user, theirs to send.
+  const t = new Outflow();
+  t.typed("w", "code 4815B");
+  expect(t.check("w", "code 4815B")).toBeUndefined();
 });
 
 test("a paste split across chunks is not exempt, its markers cut anywhere", () => {

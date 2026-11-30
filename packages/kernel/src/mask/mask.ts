@@ -4,7 +4,8 @@ import type { PassportRef, PassportStore } from "./passport.js";
 import { foldedProjections, foldWords, originalSpan, projections, type Projection } from "./projections.js";
 import { LABEL_SOURCE, LABELS, type Entry, type LabelTable } from "./table.js";
 
-export type MaskContext = { table: LabelTable; zone: Zone; origin: string | null };
+/** `shapes`: the sources zone's detectors in this zone (no passport, no sources entry): every value of a shape masks, so none tells a guess. */
+export type MaskContext = { table: LabelTable; zone: Zone; origin: string | null; shapes?: boolean };
 type Span = { start: number; end: number; label: string };
 
 const LABEL_OR_BRACKET = new RegExp(`${LABEL_SOURCE}|[⟨⟩]`, "g");
@@ -431,7 +432,7 @@ function maskSpans(s: string, ctx: MaskContext, label: Labeler, known: () => Loo
   let foldedOnce: Projection[] | undefined;
   // The folded projection costs a pass: built only when a passport form is searched (ruling F19).
   const folded = () => (foldedOnce ??= foldedProjections(s, projs));
-  const finds = findAll(s, zone);
+  const finds = findAll(s, ctx.shapes ? "sources" : zone);
   const byStart = [...finds].sort((a, b) => a.start - b.start);
   const longestFind = finds.reduce((m, f) => Math.max(m, f.end - f.start), 0);
   const passport = zone === "sources" && table.passport ? passportHits(s, table.passport, projs, folded).flatMap((h) => outside(s, h, near(byStart, longestFind, h))) : [];

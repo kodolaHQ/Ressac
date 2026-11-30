@@ -4,6 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { AgentPanelState } from "../../shared/api";
 import { api } from "../state.svelte";
 import { labelsOn, withoutPasteMarkers } from "./terminalLabels";
+import { osc52Write, selectionRelease } from "./osc52";
 
 /**
  * The window's agent terminal: **a single** xterm, subscribed only once to the session's data. The side panel and
@@ -156,17 +157,25 @@ function create(hostName: HTMLElement): void {
     void navigator.clipboard.writeText(terminal!.getSelection()).catch(() => {});
     return false;
   });
-  // OSC 52: a TUI that captures the mouse (Claude Code) selects text itself and copies it this way. Writes only: a
-  // read request ("?") is ignored, the agent never reads the clipboard.
+  // OSC 52: a TUI that captures the mouse (Claude Code) selects text itself and copies it this way. Writes only, and
+  // only right after a selection ends in this terminal (osc52.ts): the agent never reads the clipboard nor fills it alone.
+  // A drag that starts in the terminal may end outside it: the press is taken here, its release anywhere. Only a
+  // selection gesture counts (a drag, or a double/triple click): a plain focus click, which the TUI is told of through
+  // its mouse reporting, does not open the window.
+  let press: { x: number; y: number } | null = null;
+  let mouseUp = -Infinity;
+  element.addEventListener("mousedown", (e) => (press = { x: e.screenX, y: e.screenY }), true);
+  element.ownerDocument.addEventListener(
+    "mouseup",
+    (e) => {
+      if (press && selectionRelease(press, { x: e.screenX, y: e.screenY, detail: e.detail })) mouseUp = performance.now();
+      press = null;
+    },
+    true,
+  );
   terminal.parser.registerOscHandler(52, (data) => {
-    const b64 = data.slice(data.indexOf(";") + 1);
-    if (!b64 || b64 === "?") return true;
-    try {
-      const text = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-      void navigator.clipboard.writeText(text).catch(() => {});
-    } catch {
-      // Not base64: dropped.
-    }
+    const text = osc52Write(data, performance.now() - mouseUp);
+    if (text !== null) void navigator.clipboard.writeText(text).catch(() => {});
     return true;
   });
   adjustment = new FitAddon();

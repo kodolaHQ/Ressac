@@ -9,6 +9,7 @@ import type { PassportSettings } from "../chrome/passport/settings";
 import type { PassportImporter } from "../chrome/passport/import";
 import type { PasswordSettings } from "../chrome/passwords/settings";
 import type { Calendars } from "../chrome/connections/store";
+import type { HandedSites } from "../chrome/agent/handed-sites";
 import { passportName, type Space } from "../shared/model";
 
 /** The site permissions Settings lists, with their message ids. */
@@ -38,6 +39,8 @@ export function createSettingsApi(o: {
   passwords?: PasswordSettings;
   /** Only in the document showing the settings page, like `passwords`: list, add, remove (never the calendars' reads). */
   calendars?: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
+  /** Only in the document showing the settings page, like `passwords`. */
+  handedSites?: Pick<HandedSites, "list" | "signOut">;
   /** The spaces, read at each call: they name the passports. */
   spaces(): readonly Pick<Space, "name" | "profile" | "private">[];
   /** Ends a chrome subscription with this document (api.ts): the chrome outlives a closed settings page. */
@@ -76,9 +79,16 @@ export function createSettingsApi(o: {
   const mine = (token: unknown) => (typeof token === "string" && pageTokens.has(token) ? token : "");
   const importer = o.passportImport;
   const cal = o.calendars;
+  const handed = o.handedSites;
   /** A profile's connections changed: harvested again in the background. */
   const refresh = (profile: string) => void ask("connections.refresh", { profile }, undefined);
   return {
+    ...(handed && {
+      agentSites: {
+        list: async () => structuredClone(handed.list()),
+        signOut: (site) => handed.signOut(String(site)).then((r) => structuredClone(r)),
+      },
+    }),
     ...(cal && {
       connections: {
         calendars: () => cal.listCalendars().then((r) => structuredClone(r)),

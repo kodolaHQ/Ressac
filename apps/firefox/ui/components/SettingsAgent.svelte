@@ -120,6 +120,11 @@
   let labCard = $state(false);
   // Claude on Ollama or an API starts without its subscription: no nudge to sign in.
   const claudeSubscription = $derived((appState.value?.settings.claudeEngine.kind ?? "subscription") === "subscription");
+  /** The sites the user browsed with the hand on an agent tab: still signed in there in the agent's profile, AI on or off. */
+  let handedSites = $state<string[]>([]);
+  $effect(() => void s.agentSites?.list().then((l) => (handedSites = l)));
+  // A failed wipe keeps the row: the site is still signed in.
+  const signOutSite = async (site: string) => (handedSites = (await s.agentSites?.signOut(site).catch(() => null)) ?? handedSites);
 </script>
 
 <section data-testid="settings-agent" aria-label={t("settings-section-agent")}>
@@ -302,5 +307,18 @@
         {#if restoreError}<span class="alert appear">{t("settings-error", { error: restoreError })}</span>{/if}
       </div>
     {/if}
+  {/if}
+  {#if handedSites.length}
+    <h3 class="group-title appear" out:fade={{ duration: 150 }}>{t("settings-agent-sites-title")}</h3>
+    <div class="group appear" data-testid="settings-agent-sites" out:fade={{ duration: 150 }}>
+      <p class="help">{t("settings-agent-sites-help")}</p>
+      {#each handedSites as site (site)}
+        <div class="appear" data-testid="settings-agent-site" data-site={site} out:fade={{ duration: 150 }}>
+          <SettingsRow label={site}>
+            <button data-testid="settings-agent-site-logout" onclick={() => void signOutSite(site)}>{t("settings-agent-sites-logout")}</button>
+          </SettingsRow>
+        </div>
+      {/each}
+    </div>
   {/if}
 </section>

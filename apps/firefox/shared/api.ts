@@ -737,6 +737,8 @@ export interface SettingsApi {
   passportImport?: PassportImportApi;
   /** Réglages › Connexions: only in the document showing ressac://settings, like `passwords`. */
   connections?: ConnectionsSettingsApi;
+  /** Réglages › Agent's signed-in sites (base domains): only in the document showing ressac://settings, like `passwords`. */
+  agentSites?: { list(): Promise<string[]>; signOut(site: string): Promise<string[]> };
 }
 
 /** A calendar as Réglages › Connexions lists it: never its address, only its host. */

@@ -433,7 +433,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
       switchAgent,
       dataDir: win.store.dataDir,
       locale: () => win.store.state.locale,
-      ...(o.settingsPage ? { passport: win.store.passport, passwords: win.store.passwords, calendars: win.store.calendars, passportImport: win.store.passportImport } : {}),
+      ...(o.settingsPage ? { passport: win.store.passport, passwords: win.store.passwords, calendars: win.store.calendars, handedSites: win.store.handedSites, passportImport: win.store.passportImport } : {}),
       spaces: () => win.store.state.spaces,
       untilUnload,
     }),
