@@ -55,7 +55,7 @@ export * from "./widgets/scheduler.js";
 export * from "./widgets/hours.js";
 export { isTier3Widget } from "./widgets/tier.js";
 export { notificationText } from "./widgets/novelties.js";
-export { validationContext } from "./widgets/harvest.js";
+export { validationContext, localWriterFailure, invalidWorkflowError } from "./widgets/harvest.js";
 export { localUrl } from "./workflows/access.js";
 export * from "./kernel.js";
 export * from "./workflows/schema.js";

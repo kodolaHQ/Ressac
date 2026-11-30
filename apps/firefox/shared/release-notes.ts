@@ -15,6 +15,12 @@ export const RELEASE_NOTES: { version: string; date: string; items: string[]; vi
       "Sécurité : sur un site sensible, une extension ne voit plus les requêtes de la page, ni celles qu'elle fait vers d'autres sites, ni ses cookies (même ceux que le site partage avec ses voisins, comme google.com pour Gmail, dans les requêtes qu'elle observe), ni une redirection vers ce site, et ne peut plus en faire de capture d'écran. Un bloqueur de pub comme uBlock Origin ne bloque donc plus rien sur ces sites tant que vous ne l'autorisez pas, de la même façon.",
       "Sur un site sensible, le bouton d'une extension arrêtée est grisé et porte un petit cadenas ; son infobulle dit comment l'autoriser. Son compteur (celui d'uBlock Origin, par exemple) est masqué tant qu'elle est arrêtée.",
       "Correction : la fenêtre d'une extension (uBlock Origin, un gestionnaire de mots de passe…) ne devient plus un cadre noir vide quand vous cliquez sur son bouton.",
+      "Réglages › Agent : quand Votre modèle rédige, choisissez son « Modèle de rédaction », par exemple un petit modèle rapide pour les widgets et les veilles et un grand pour l'agent. Par défaut, c'est celui de l'agent.",
+      "Correction : « Votre modèle indisponible, Automatique utilisé » ne reste plus affiché une fois votre modèle revenu. Quand votre modèle local ne répond pas, la ligne dit ce qui se passe vraiment : rien n'est envoyé à un modèle en ligne à sa place. Pour les widgets et les veilles, un modèle local a maintenant 5 minutes pour répondre, le temps qu'un grand modèle se charge.",
+      "Correction : un mot de passe copié depuis Réglages › Mots de passe quitte le presse-papiers dès que l'écran se verrouille, même si vous avez changé d'onglet entre-temps.",
+      "Un widget dont la mise à jour a échoué garde son contenu et affiche une pastille « Pas à jour depuis … » à côté de son titre, sans plus le tronquer ; survolez-la pour lire la raison.",
+      "« Votre journée » signale en haut de l'accueil les widgets qui ne sont plus à jour, même cachés ou plus bas : un clic ouvre le premier. Quand c'est parce que votre modèle ne répond pas, elle le dit une fois et ouvre Réglages › Agent.",
+      "Correction : le bandeau « Le code a changé depuis votre accord. » a retrouvé son espace entre les deux phrases, et ses deux boutons restent ensemble.",
     ],
   },
   {

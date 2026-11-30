@@ -294,6 +294,8 @@ export interface BrowserState {
     ownEngine: OwnEngine;
     /** The model new chat discussions take on Claude's and Codex's subscription ("" : the engine's default), the last one picked in the chat. */
     chatModels: { claude: string; codex: string };
+    /** « Modèle de rédaction » (Réglages › Agent): the model « Votre modèle » writes with; "": the agent's model. */
+    writerModel: string;
     /** False until the first-launch welcome is finished (or skipped). */
     onboarded: boolean;
     /** The Ressac version of the last launch; null before any launch that records it. */

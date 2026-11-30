@@ -102,6 +102,9 @@ kernel-writer-images = Les images ne sont pas prises en charge par la rédaction
 kernel-writer-failed-badge = La rédaction par l'IA a échoué : voir le journal du widget
 kernel-writer-failed = L'IA n'a pas pu rédiger : { $reason }
 kernel-writer-key-refused = clé refusée
+kernel-writer-local-silent = Votre modèle local ne répond pas : rien n'est envoyé à un modèle en ligne à sa place. Vérifiez qu'il tourne (Réglages › Agent)
+kernel-writer-local-slow = Votre modèle local n'a pas répondu en { $minutes } minutes : rien n'est envoyé à un modèle en ligne à sa place. Un grand modèle met du temps à se charger : réessayez, ou choisissez un modèle de rédaction plus petit (Réglages › Agent)
+kernel-writer-local-badge = Pas à jour : votre modèle ne répond pas
 kernel-sort-invalid = Le modèle n'a pas rendu une note par élément.
 
 # Masquage : comment une carte nomme une valeur masquée sans la montrer (vos sources, puis le reste du web).

@@ -85,6 +85,16 @@ settings-ai-writer-via-own = Your model ({ $model })
 settings-ai-writer-own = Your model
 settings-ai-writer-auto = Automatic
 settings-ai-writer-unavailable = { $writer } unavailable, Automatic used
+settings-ai-writer-silent-local = { $writer } not answering, { $fallback } used instead
+settings-ai-writer-silent-none = { $writer } not answering: writing fails, nothing is sent to an online model instead
+settings-ai-writer-model = Writing model
+settings-ai-writer-model-help = The model of Your model that writes. A small model answers faster; the agent's stays the same.
+settings-ai-writer-model-same = { $model ->
+    [none] Same as the agent
+   *[other] Same as the agent ({ $model })
+}
+settings-ai-writer-model-unlisted = { $name } (not in the list)
+settings-ai-writer-model-gone = { $name } is no longer offered: writing will fail. Choose another model.
 settings-ai-writer-help = The AI that sorts and summarizes for your widgets and watches.
 
 settings-pill-installed = installed

@@ -66,7 +66,7 @@ const settings = {
 };
 
 let site: Server;
-let ollama: Server & { prompts: string[] };
+let ollama: Server & { prompts: string[]; models: string[] };
 
 beforeAll(async () => {
   site = await listen((req, res) => {
@@ -91,9 +91,13 @@ beforeAll(async () => {
   // Fake Ollama: every ad matches the criteria in the sort; the writer gives a short opinion (after `gemmaDelayMs`) and
   // logs each opinion prompt.
   const prompts: string[] = [];
+  const models: string[] = [];
   const ollamaServer = await listen((req, res, body) => {
     if (req.url !== "/api/chat") return void res.writeHead(200, { "Content-Type": "application/json" }).end('{"models":[]}');
-    const prompt = String((JSON.parse(body) as { messages: { content: string }[] }).messages[0]?.content);
+    const chat = JSON.parse(body) as { model: string; messages: { content: string }[] };
+    models.push(chat.model);
+    // The last message: « Votre modèle » sends the writer's system prompt first.
+    const prompt = String(chat.messages.at(-1)?.content);
     const sorted = sortAnswer(prompt, () => 0.9);
     if (sorted) return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ message: { content: sorted } }));
     prompts.push(prompt);
@@ -102,7 +106,7 @@ beforeAll(async () => {
       settings.gemmaDelayMs,
     );
   });
-  ollama = Object.assign(ollamaServer, { prompts });
+  ollama = Object.assign(ollamaServer, { prompts, models });
 });
 afterAll(async () => {
   await Promise.all([site, ollama].map((s) => s?.close()));
@@ -400,9 +404,48 @@ it("without a Claude Code or Codex account the sort fails with the connect messa
   expect(blockStatus(run, "tri")).toBe("failed");
   expect(blockStatus(run, "avis")).not.toBe("succeeded");
   expect(JSON.stringify(run)).toContain("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés");
-  // The widget says it too, in clear.
-  await until(() => widgetText(m, "voitures"), (t) => t.includes("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés"));
+  // The widget says it too: « Pas à jour » on the card, the message in full in its tooltip.
+  await until(
+    () => inUi<string>(m, `return doc.querySelector('[data-testid="widget-voitures"] [data-testid="widget-failed"]')?.title ?? "";`),
+    (t) => t.includes("Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés"),
+  );
 }, 120_000);
+
+it("« Votre modèle » chosen and down: the run fails without going online, Réglages says so; its writing model is asked at once and writes", async () => {
+  ollama.models.length = 0;
+  await writeWatch();
+  // Claude signed in online: never used for this local choice.
+  const m = await launchWatch("claude");
+  const dispatch = (action: object) => inUi(m, "window.ressacWindow.store.dispatch(arguments[0]);", [action]);
+  // Nothing listens on port 9: refused, as an Ollama not started yet.
+  await dispatch({ type: "chooseOwnEngine", engine: { kind: "ollama", ollamaUrl: "http://127.0.0.1:9", ollamaModel: "grand:35b", apiUrl: "", apiModel: "" } });
+  await dispatch({ type: "chooseWriter", writer: "own" });
+  const failed = await runWatch(m);
+  expect(failed.status).toBe("failed");
+  expect(JSON.stringify(failed)).toContain("Votre modèle local ne répond pas");
+  expect(ollama.models).toEqual([]);
+
+  await click(m, '[data-testid="settings-button"]');
+  await click(m, '[data-testid="settings-nav-agent"]');
+  const pill = () => inUi<string | null>(m, `return doc.querySelector('[data-testid="ai-writer-unavailable"]')?.textContent.replace(/\\s+/g, " ").trim() ?? null;`);
+  await untilEqual(pill, "Votre modèle ne répond pas : la rédaction échoue, rien n'est envoyé à un modèle en ligne à sa place");
+  // « Modèle de rédaction »: Ollama unreachable, a name typed; another model is asked at once, the row forgets the silence.
+  const field = '[data-testid="ai-writer-model"] [data-testid="ollama-model"]';
+  await until(() => inUi<string | null>(m, "return doc.querySelector(arguments[0])?.placeholder ?? null;", [field]), (v) => v === "Le même que l'agent (grand:35b)");
+  await inUi(m, "const f = doc.querySelector(arguments[0]); f.value = 'petit:9b'; f.dispatchEvent(new ui.Event('change', { bubbles: true }));", [field]);
+  await until(() => inUi<string>(m, "return window.ressacWindow.store.state.settings.writerModel;"), (v) => v === "petit:9b");
+  await untilEqual(pill, null);
+  expect((await inUi<{ ollamaModel: string }>(m, "return window.ressacWindow.store.state.settings.ownEngine;")).ollamaModel).toBe("grand:35b");
+
+  // Ollama up: the writing model writes, the agent's never. Back on the home page (the settings tab closed).
+  await dispatch({ type: "chooseOwnEngine", engine: { kind: "ollama", ollamaUrl: ollama.url, ollamaModel: "grand:35b", apiUrl: "", apiModel: "" } });
+  await inUi(m, "const s = window.ressacWindow.store; const t = Object.entries(s.state.tabs).find(([, t]) => t.url === 'ressac://settings'); if (t) s.dispatch({ type: 'closeTab', id: t[0] });");
+  await until(() => inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"widget-voitures\"]');"), (v) => v, 15_000);
+  const run = await runWatch(m);
+  expect(blockStatus(run, "avis")).toBe("succeeded");
+  expect(watchData()!.every((a) => a.avis === "Bonne affaire.")).toBe(true);
+  expect(new Set(ollama.models)).toEqual(new Set(["petit:9b"]));
+}, 150_000);
 
 it("with only Codex signed in, the opinions come back through codex exec", async () => {
   await writeWatch();

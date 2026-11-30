@@ -98,7 +98,8 @@
     } else if (e.key === "Enter") {
       // Card not visible yet, or only for too short a time: Enter does nothing, even on a button.
       if (!armed) return e.preventDefault();
-      // A focused button keeps its own action; everywhere else (checkboxes included), Enter authorizes.
+      // A focused button keeps its own action; everywhere else (checkboxes included), Enter presses the card's [data-main]
+      // (« Refuser » on every card but the devtools one).
       if (e.target instanceof HTMLElement && e.target.closest("button")) return;
       e.preventDefault();
       if (!e.repeat) card.querySelector<HTMLButtonElement>("[data-main]")?.click();
@@ -207,8 +208,9 @@
         <div class="reading" data-testid="permission-request">
           <p>{t("home-request-tab", { title: request.title ?? site })}</p>
           <div class="actions">
-            <button onclick={deny}>{t("home-deny")}</button>
-            <button class="allow" data-main onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-allow-once")}</button>
+            <!-- Enter refuses: giving the agent a tab takes a real click. -->
+            <button data-main onclick={deny}>{t("home-deny")}</button>
+            <button class="allow" onclick={() => api.permissions.answer(request.id, "allow")}>{t("home-request-allow-once")}</button>
             <!-- The lasting answer is not the highlighted one, as on a widget's card. -->
             {#if request.always}<button onclick={() => api.permissions.answer(request.id, "allow", undefined, { always: true })} data-testid="read-tab-always">{t("home-request-tab-always")}</button>{/if}
           </div>

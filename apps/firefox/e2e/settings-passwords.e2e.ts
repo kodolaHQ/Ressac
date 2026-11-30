@@ -22,8 +22,8 @@ afterEach(async () => {
   }
 });
 
-async function launch(reauth: "pass" | "fail", logins: [string, string, string][]) {
-  w = await launchRessac({ profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")), env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_PASSPORT_TIMES: "600000,1500", RESSAC_TEST_PASSWORD_CLEAR_MS: "5000" } });
+async function launch(reauth: "pass" | "fail", logins: [string, string, string][], clearMs = "5000") {
+  w = await launchRessac({ profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")), env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_PASSPORT_TIMES: "600000,1500", RESSAC_TEST_PASSWORD_CLEAR_MS: clearMs } });
   m = w.marionette;
   await m.setContext("chrome");
   await waitReady(m);
@@ -144,6 +144,19 @@ describe("Réglages › Mots de passe", () => {
     await gone(row("exemple.test"));
     expect(await saved("https://exemple.test")).toEqual([]);
     expect(await hosts()).toEqual(["alpha.test", "zeta.test"]);
+  });
+
+  it("sleep and quit clear a copied password at once (the chrome's observers)", { timeout: 90_000 }, async () => {
+    // A 10-minute clear: only the observers can empty the clipboard within this test.
+    await launch("pass", [["https://alpha.test", "camille", "mot-de-passe-test-1"]], "600000");
+    await openPasswords();
+    for (const topic of ["sleep_notification", "quit-application"]) {
+      await click(m, `${row("alpha.test")} ${tid("password-copy")}`);
+      await expect.poll(clipboardText, { timeout: 10_000 }).toBe("mot-de-passe-test-1");
+      // A locked screen has no Gecko notification (polled, see the unit tests); sleep and quit do.
+      await m.execute("Services.obs.notifyObservers(null, arguments[0]);", [topic]);
+      await expect.poll(clipboardText, { timeout: 20_000 }).toBe("");
+    }
   });
 
   it("Touch ID refused: « Afficher » says so and shows nothing", { timeout: 60_000 }, async () => {

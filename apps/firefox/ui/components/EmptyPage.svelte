@@ -17,7 +17,8 @@
   onMount(() => field.focus());
   // The command bar closed onto home gives the keyboard back to it.
   $effect(() => {
-    if (focusEmptyPage.n > 0) untrack(() => field?.focus());
+    // Without scrolling: the click that focused the window may have just scrolled the home to a widget.
+    if (focusEmptyPage.n > 0) untrack(() => field?.focus({ preventScroll: true }));
   });
 
   // Actions are not available with the lab off nor in a private space (a missing space counts as private): the list is then

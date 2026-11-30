@@ -80,6 +80,7 @@ const SchemaSession = z.object({
     agentDomains: z.array(z.unknown()).transform(cleanAgentDomains).catch([]),
     machineIdleMinutes: MachineIdleSchema.catch(5),
     writer: WriterChoiceSchema.nullable().catch(null),
+    writerModel: modelField.catch(""),
     chatModels: z.object({ claude: modelField.catch(""), codex: modelField.catch("") }).catch(() => ({ claude: "", codex: "" })),
     // A session saved before the setting existed already had AI: it stays on.
     aiEnabled: z.boolean().catch(true),

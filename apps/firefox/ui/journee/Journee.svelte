@@ -66,6 +66,10 @@
     openerKey = clickedKey;
     opened = { widget, day };
   }
+  /** The home's « pas à jour » pill: a hidden source's detail, from the top of its day. */
+  export function openSource(widget: string) {
+    open(widget, j.range.from);
+  }
   async function back() {
     // Only a keyboard left in the tile (or nowhere, after a confirmation closed) comes back to it.
     const ours = document.activeElement === document.body || !!tile?.contains(document.activeElement);

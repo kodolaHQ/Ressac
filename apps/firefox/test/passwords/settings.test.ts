@@ -153,6 +153,50 @@ describe("password settings (chrome)", () => {
     expect(held).toBeNull();
   });
 
+  it("lockAll (sleep, locked screen, quit) clears a copied password at once, only if the clipboard still holds it", async () => {
+    vi.useFakeTimers();
+    const x = setup();
+    let held: string | null = null;
+    const clear = vi.fn(() => void (held = null));
+    const s = createPasswordSettings({ logins: x.logins, reauth: x.reauth, copy: (t) => void (held = t), clipboard: { read: () => held, clear } });
+    await s.copyPassword((await s.unlock("r"))!.token, "g2");
+    s.lockAll();
+    expect(held).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(1);
+    // The timer is gone with it: nothing more 60 s later.
+    vi.advanceTimersByTime(60_000);
+    expect(clear).toHaveBeenCalledTimes(1);
+    // Something else copied since: kept; a lock with nothing copied reads nothing.
+    await s.copyPassword((await s.unlock("r"))!.token, "g2");
+    held = "autre chose";
+    s.lockAll();
+    s.lockAll();
+    expect(held).toBe("autre chose");
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("a locked screen clears a copied password even after the page dropped its token (hidden, left, relocked)", async () => {
+    vi.useFakeTimers();
+    const x = setup();
+    let held: string | null = null;
+    let locked = false;
+    const clear = vi.fn(() => void (held = null));
+    const s = createPasswordSettings({ logins: x.logins, reauth: x.reauth, copy: (t) => void (held = t), clipboard: { read: () => held, clear }, screenLocked: () => locked });
+    const { token } = (await s.unlock("r"))!;
+    await s.copyPassword(token, "g2");
+    // The Réglages tab hides (another tab, the window occluded): the page relocks, its token goes.
+    s.lock(token);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(held).toBe("mot-de-passe-test-2");
+    locked = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(held).toBeNull();
+    expect(clear).toHaveBeenCalledOnce();
+    // Nothing copied, no token: the poll stopped.
+    const polls = vi.getTimerCount();
+    expect(polls).toBe(0);
+  });
+
   it("add: the origin normalised; bad origins, an empty password and a duplicate refused", async () => {
     const { s, store, snapshot } = setup();
     const { token } = (await s.unlock("r"))!;

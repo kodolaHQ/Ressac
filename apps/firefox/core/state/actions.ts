@@ -853,6 +853,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       d.settings.writer = a.writer;
       return true;
     }
+    case "chooseWriterModel": {
+      if (d.settings.writerModel === a.model) return false;
+      d.settings.writerModel = a.model;
+      return true;
+    }
     case "chooseMachineIdle": {
       if (d.settings.machineIdleMinutes === a.minutes) return false;
       d.settings.machineIdleMinutes = a.minutes;

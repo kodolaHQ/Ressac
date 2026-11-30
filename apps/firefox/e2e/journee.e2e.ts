@@ -560,3 +560,68 @@ describe("widgets written before the style kit", () => {
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="home-migration"]');`)).toBe(false);
   });
 });
+
+describe("Votre journée, every widget's failed update said at the top", () => {
+  let dataDir: string;
+  let w: LaunchedRessac;
+  let m: Marionette;
+  const PILL = '[data-testid="widget-journee"] [data-testid="journee-failures"]';
+  const LOCAL = "tri : Votre modèle local ne répond pas : rien n'est envoyé à un modèle en ligne à sa place. Vérifiez qu'il tourne (Réglages › Agent)";
+  /** A widget's last update, as the kernel writes it; the layout write makes the home read it. */
+  async function setState(id: string, s: { status: "ok" } | { status: "error"; error: string }) {
+    const at = new Date().toISOString();
+    await mkdir(WIDGET_DATA(dataDir, id), { recursive: true });
+    // Pêche hidden under the tile (« Masquer de l'accueil »), Matchs on the grid.
+    await writeFile(path.join(WIDGET_DATA(dataDir, id), "state.json"), JSON.stringify({ ...s, lastUpdate: "2026-11-27T22:00:00.000Z", lastAttempt: at, onHome: id !== "peche" }));
+  }
+  const pill = () => inUi<{ text: string; title: string } | null>(m, `const p = doc.querySelector(arguments[0]); return p ? { text: p.textContent.trim(), title: p.title } : null;`, [PILL]);
+
+  beforeAll(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-journee-echecs-"));
+    await writeTile(dataDir);
+    for (const id of ["peche", "matchs"]) await writeFixture(dataDir, id);
+    await writeLayout(dataDir, []);
+    w = await launch(dataDir);
+    m = w.marionette;
+  });
+  afterAll(async () => {
+    await w?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("two hidden widgets fail: one pill counts them, lists each in its tooltip and opens the first; one left names it and opens its detail; the local writer's cause once, to Réglages; a success clears", async () => {
+    await waitUi(m, `return doc.querySelector('[data-testid="journee-title"]')?.textContent === arguments[0];`, [TODAY_TITLE], 15_000);
+    expect(await pill()).toBeNull();
+    await setState("matchs", { status: "error", error: "boum" });
+    await setState("peche", { status: "error", error: "plouf" });
+    await writeLayout(dataDir, []);
+    await expect.poll(pill, { timeout: 15_000 }).toMatchObject({ text: "2 widgets pas à jour" });
+    expect((await pill())!.title.split("\n").sort()).toEqual(["Matchs : boum", "Pêche : plouf"]);
+    // The first one is on the grid, below the fold: the click brings its card into view.
+    await click(m, PILL);
+    await waitUi(m, `const r = doc.querySelector('[data-testid="widget-matchs"]')?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= ui.innerHeight;`, [], 15_000);
+
+    // One left, hidden under the tile: named, and the click opens its detail.
+    await setState("matchs", { status: "ok" });
+    await writeLayout(dataDir, []);
+    await expect.poll(pill, { timeout: 15_000 }).toMatchObject({ text: "Pêche pas à jour" });
+    await expect.poll(() => inUi<boolean>(m, `return !doc.querySelector('[data-testid="widget-peche"]');`)).toBe(true);
+    await click(m, PILL);
+    await waitUi(m, `return (doc.querySelector('[data-testid="journee-detail"] .crumb')?.textContent ?? "").startsWith("Pêche · ");`, [], 15_000);
+    await click(m, '[data-testid="journee-back"]');
+    await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);
+
+    // Only « Votre modèle » not answering: said once, and the click opens Réglages › Agent.
+    await setState("peche", { status: "error", error: LOCAL });
+    await writeLayout(dataDir, []);
+    await expect.poll(pill, { timeout: 15_000 }).toMatchObject({ text: "Pas à jour : votre modèle ne répond pas" });
+    await click(m, PILL);
+    await waitUi(m, `return !!doc.querySelector('[data-testid="settings-agent"]');`, [], 15_000);
+    const settings = Object.entries((await state(m)).tabs).find(([, t]) => t.url === "ressac://settings")?.[0];
+    if (settings) await dispatch(m, { type: "closeTab", id: settings });
+
+    await setState("peche", { status: "ok" });
+    await writeLayout(dataDir, []);
+    await expect.poll(pill, { timeout: 15_000 }).toBeNull();
+  });
+});

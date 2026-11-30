@@ -471,6 +471,8 @@ describe("the home page", () => {
     await writeHarvest(dataDir, "compte", `export default async (w) => { if (w.config?.lire) await w.readPage(w.config.url, { account: true }); return { vu: "réécrit" }; };`);
     await harvest(m, "compte");
     await waitUi(m, `return !!doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-code-changed"]');`, [], 20_000);
+    // Two sentences, a space between them.
+    expect(await inUi<string>(m, `return doc.querySelector('[data-testid="widget-compte"] [data-testid="grant-banner"] span').textContent;`)).toMatch(/^Le code a changé depuis votre accord\. \S/);
     expect(await readJson(DATA(dataDir, "compte"))).toEqual({ vu: "compte" });
     await click(m, '[data-testid="widget-compte"] [data-testid="grant-banner"] button', { text: "Autoriser…" });
     await click(m, '[data-testid="grant-card"] button', { text: "Autoriser" });
@@ -583,9 +585,17 @@ describe("the home page", () => {
     for (const id of ["lent", "alpha"]) expect(await inWidget(m, id, kept), id).toBe(true);
   });
 
-  it("a failed harvest says so and leaves no data", async () => {
-    const text = await wait(() => widgetText(m, "echec"), (t) => t.includes("échec du") && t.includes("boum"), "l'échec de la récolte", 20_000);
-    expect(text).toContain("échec du");
+  it("a failed harvest says so in a short pill (the full message in its tooltip, the title whole) and leaves no data", async () => {
+    const pill = await waitUi<{ text: string; title: string; fits: boolean } | null>(
+      m,
+      `const p = doc.querySelector('[data-testid="widget-echec"] [data-testid="widget-failed"]'); const h = doc.querySelector('[data-testid="widget-echec"] h2');
+      return p && p.title.includes("boum") ? { text: p.textContent.trim(), title: p.title, fits: h.scrollWidth <= h.clientWidth } : null;`,
+      [],
+      20_000,
+    );
+    expect(pill!.text).toMatch(/^Pas à jour/);
+    expect(pill!.title).toMatch(/^échec du .* : boum$/);
+    expect(pill!.fits).toBe(true);
     expect(existsSync(DATA(dataDir, "echec"))).toBe(false);
     expect(await readJson<{ status: string; error: string }>(STATE(dataDir, "echec"))).toMatchObject({ status: "error", error: "boum" });
   });

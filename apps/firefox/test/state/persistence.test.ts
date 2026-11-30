@@ -556,6 +556,15 @@ test("writer: a chosen writer kept; missing or unknown, null (Automatique)", asy
   }
 });
 
+test("writerModel: a model name kept; missing or bad, \"\" (the agent's model)", async () => {
+  const d = folder();
+  const saved = initialState();
+  for (const [v, want] of [["ornith:9b", "ornith:9b"], ["bad name!", ""], [undefined, ""]] as const) {
+    writeFileSync(join(d, "session.json"), JSON.stringify({ ...saved, settings: { ...saved.settings, writerModel: v } }));
+    expect((await loadSession(d)).settings.writerModel).toBe(want);
+  }
+});
+
 test("chatModels: a model name kept; missing or bad, the engine's default", async () => {
   const d = folder();
   const saved = initialState();

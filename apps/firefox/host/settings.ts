@@ -107,7 +107,7 @@ export interface SettingsOptions {
   /** The agents' CLIs, downloaded into the workshop's .ressac (host/agent-cli.ts). */
   cli: Pick<AgentCli, "installed" | "ensure">;
   /** Who writes and how (the account check is cached): reset whenever an account may have changed. */
-  writer: { shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null }>; reset(): void };
+  writer: { shown(): Promise<{ path: WriterShown | "workshop-stopped" | null; choices: WriterShown[]; unavailable: WriterChoice | null; silentLocal?: true }>; reset(): void };
   ai: Pick<LocalAi, "check" | "cancelInstall"> & { embed: Pick<LlamaModel, "install" | "state"> };
   docker: DockerRuntime;
   /** The workshop machine (host/machine.ts); `install` also hands the workshop over to it once installed. */
@@ -465,9 +465,9 @@ export function createSettingsHandlers(o: SettingsOptions): Record<(typeof SETTI
     "settings.pullProgress": () => pull,
     // The CLI path while the workshop is off (a machine that will wake for a write): say so.
     "ai.writer": async (): Promise<WriterView> => {
-      const { path, choices, unavailable } = await o.writer.shown();
+      const { path, choices, unavailable, silentLocal } = await o.writer.shown();
       const stopped = path === "workshop-stopped" || (path?.via === "subscription" && (await o.workshop.state()) !== "started");
-      return { ...(stopped ? { agent: "workshop-stopped" as const } : (path ?? { agent: null })), choices, unavailable };
+      return { ...(stopped ? { agent: "workshop-stopped" as const } : (path ?? { agent: null })), choices, unavailable, ...(silentLocal ? { silentLocal } : {}) };
     },
     "ai.state": async (): Promise<LocalAiStateShown> => {
       const v = await o.ai.check().catch(() => undefined);
