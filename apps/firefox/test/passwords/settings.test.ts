@@ -153,6 +153,28 @@ describe("password settings (chrome)", () => {
     expect(held).toBeNull();
   });
 
+  it("lockAll (sleep, locked screen, quit) clears a copied password at once, only if the clipboard still holds it", async () => {
+    vi.useFakeTimers();
+    const x = setup();
+    let held: string | null = null;
+    const clear = vi.fn(() => void (held = null));
+    const s = createPasswordSettings({ logins: x.logins, reauth: x.reauth, copy: (t) => void (held = t), clipboard: { read: () => held, clear } });
+    await s.copyPassword((await s.unlock("r"))!.token, "g2");
+    s.lockAll();
+    expect(held).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(1);
+    // The timer is gone with it: nothing more 60 s later.
+    vi.advanceTimersByTime(60_000);
+    expect(clear).toHaveBeenCalledTimes(1);
+    // Something else copied since: kept; a lock with nothing copied reads nothing.
+    await s.copyPassword((await s.unlock("r"))!.token, "g2");
+    held = "autre chose";
+    s.lockAll();
+    s.lockAll();
+    expect(held).toBe("autre chose");
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
   it("add: the origin normalised; bad origins, an empty password and a duplicate refused", async () => {
     const { s, store, snapshot } = setup();
     const { token } = (await s.unlock("r"))!;

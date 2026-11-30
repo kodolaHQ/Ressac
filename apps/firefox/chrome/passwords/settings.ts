@@ -64,6 +64,14 @@ export function createPasswordSettings(o: {
   const listeners = new Set<() => void>();
   let poll: ReturnType<typeof setTimeout> | undefined;
   let clearing: ReturnType<typeof setTimeout> | undefined;
+  /** The password last copied, until it is cleared. */
+  let copied: string | null = null;
+  // Compared first, so a later copy of something else is never wiped.
+  const clearCopied = () => {
+    clearTimeout(clearing);
+    if (copied !== null && o.clipboard?.read() === copied) o.clipboard.clear();
+    copied = null;
+  };
 
   const live = (token: unknown) => {
     const until = typeof token === "string" ? tokens.get(token) : undefined;
@@ -73,7 +81,9 @@ export function createPasswordSettings(o: {
     clearTimeout(poll);
     poll = undefined;
   };
+  /** Sleep, a locked screen, quitting: every token revoked and a copied password cleared at once. */
   function lockAll() {
+    clearCopied();
     tokens.clear();
     stopPoll();
     for (const cb of listeners)
@@ -145,9 +155,10 @@ export function createPasswordSettings(o: {
       const l = live(token) ? await find(guid) : undefined;
       if (!l) return false;
       o.copy(l.password, true);
-      // Compared first, so a later copy of something else is never wiped; a new copy restarts the wait.
+      // A new copy restarts the wait.
       clearTimeout(clearing);
-      if (o.clipboard) clearing = setTimeout(() => o.clipboard!.read() === l.password && o.clipboard!.clear(), times.clearMs ?? CLEAR_MS);
+      copied = l.password;
+      clearing = setTimeout(clearCopied, times.clearMs ?? CLEAR_MS);
       return true;
     },
     /** No token: the username is listed already. */
@@ -254,5 +265,6 @@ export function passwordSettings(): PasswordSettings {
     screenLocked: macScreenLocked(),
   }));
   Services.obs.addObserver(() => s.lockAll(), "sleep_notification");
+  Services.obs.addObserver(() => s.lockAll(), "quit-application");
   return s;
 }
