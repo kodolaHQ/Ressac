@@ -120,7 +120,7 @@ describe("RessacHide actor", () => {
     expect(await seenAfter()).toEqual([]);
   });
 
-  it("a frame of another site answers for itself: its text, a rect in top-window px inside the frame, the top page's origin; offsetOf adds up", async () => {
+  it("a frame of another site answers for itself: its text, a rect in top-window px inside the frame, the top page's origin; quadsOf places the frame", async () => {
     await open();
     const at = await center(m, B, "#loin", 0);
     const frameBox = await rectOf("#cadre");
@@ -131,7 +131,7 @@ describe("RessacHide actor", () => {
     expect(picked?.origin).toBe(new URL(page.url).origin);
     expect(inside(picked!.rect, frameBox)).toBe(true);
     expect(picked!.rect).toEqual({ ...inner, x: inner.x + frameBox.x, y: inner.y + frameBox.y });
-    expect(await hide("H.offsetOf(b.browsingContext.children[0])")).toEqual({ x: frameBox.x, y: frameBox.y });
+    expect(await hide("H.quadsOf(b.browsingContext.children[0]).then((q) => q?.[0]?.p1)")).toEqual([frameBox.x, frameBox.y]);
     expect(await seenAfter()).toEqual([]);
   });
 
@@ -152,14 +152,21 @@ describe("RessacHide actor", () => {
     expect(await seenAfter()).toEqual([]);
   });
 
-  it("pieces + rects: the visible text only, and the span's slice measured inside its box", async () => {
+  it("pieces + rects: what a person sees apart from what only the agent reads, and the span's slice measured inside its box", async () => {
     await open();
-    const pieces = await hide<{ text: string; block: boolean }[]>(`${top}.pieces()`);
-    const all = pieces.map((p) => p.text).join("");
-    expect(all).toContain("Camille Aubrac");
-    expect(all).toContain("Calque sans pointeur");
-    expect(all).not.toMatch(/Leurre|Couvercle|Couleur transparente|MutationObserver|Lucie/);
-    expect(pieces.map((p) => p.text)).not.toContain("X");
+    const pieces = await hide<{ text: string; block: boolean; hidden?: true }[]>(`${top}.pieces()`);
+    const shown = pieces.filter((p) => !p.hidden).map((p) => p.text);
+    expect(shown.join("")).toContain("Camille Aubrac");
+    expect(shown.join("")).toContain("Calque sans pointeur");
+    expect(shown.join("")).not.toMatch(/Leurre|Couvercle|Couleur transparente|MutationObserver|Lucie/);
+    expect(shown).not.toContain("X");
+    // Text a person cannot see stays in the text the kernel masks, as in the agent's page read; display:none, scripts
+    // and another site's frame never.
+    const hidden = pieces.filter((p) => p.hidden).map((p) => p.text);
+    expect(hidden.join("")).toMatch(/Couvercle transparent/);
+    expect(hidden.join("")).toMatch(/Couleur transparente/);
+    expect(hidden).toContain("X");
+    expect(pieces.map((p) => p.text).join("")).not.toMatch(/Leurre|MutationObserver|Lucie/);
     const i = pieces.findIndex((p) => p.text === "Camille Aubrac");
     expect(i).toBeGreaterThanOrEqual(0);
     const rects = await hide<Rect[][]>(`${top}.rects(args[0])`, [[[{ piece: i, from: 0, to: 7 }]]]);

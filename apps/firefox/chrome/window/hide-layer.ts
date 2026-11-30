@@ -3,7 +3,7 @@ import { auraVariables, DEFAULT_AURA, type AuraId } from "../../shared/aura";
 import { format } from "../../shared/i18n";
 import { siteOf, tabProfile, type TabId, type WindowId } from "../../shared/model";
 import { tabInfos } from "../../core/agent/bridge";
-import { joinPieces, runsToPieces } from "../../core/hide/text-map";
+import { drawnSlices, fromFrame, joinPieces, rectFromFrame } from "../../core/hide/text-map";
 import { commonRuns, createMarks, MARKS_EVERY_MS, runsMemo, whileLive } from "../../core/hide/marks";
 import { cleanOrigin, FIELD_LABEL, originMatches, PASSPORT_FIELDS, PASSPORT_LIMITS, splitName, type MaskedRun, type PassportField } from "../shims/kernel";
 import type { RessacHideParent } from "../agent/hide-actor";
@@ -329,7 +329,8 @@ export function mountHideLayer(win: Window, store: RessacStore, windowId: Window
     const z = b.fullZoom || 1;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? b.getBoundingClientRect().height : 1;
     const g = gen;
-    await actorOf(b.browsingContext?.currentWindowGlobal)?.scrollBy((e.deltaX * unit) / z, (e.deltaY * unit) / z);
+    // The pointer's place too: the page's inner scrolling box under it scrolls, as a person's wheel would.
+    await actorOf(b.browsingContext?.currentWindowGlobal)?.scrollBy((e.deltaX * unit) / z, (e.deltaY * unit) / z, e.clientX / z, e.clientY / z);
     if (g === gen && lastPointer) void hover(...lastPointer);
   }
   function listen(w: Window) {
@@ -484,18 +485,20 @@ export function mountHideLayer(win: Window, store: RessacStore, windowId: Window
   const item = doc.createXULElement("menuitem");
   item.id = "ressac-context-hide";
   let facts: { browser: any; got: Promise<Got | null> } | null = null;
-  /** What the menu's point or selection holds, in the top window's px (a frame's answers shifted by its place). */
+  /** What the menu's point or selection holds, in the top window's px (a frame's answers mapped through its quads). */
   async function menuTarget(browser: any, bc: any, selection: boolean, x: number, y: number): Promise<Got | null> {
     const top = actorOf(browser.browsingContext?.currentWindowGlobal);
     const own = actorOf(bc?.currentWindowGlobal);
-    const offset = own ? await (own.constructor as typeof RessacHideParent).offsetOf(bc).catch(() => null) : null;
-    if (!top || !own || !offset) return null;
+    const quads = own ? await (own.constructor as typeof RessacHideParent).quadsOf(bc).catch(() => null) : null;
+    if (!top || !own || !quads) return null;
     if (selection) {
       const s = await own.selection();
-      return s && { text: s.text, rect: { ...s.rect, x: s.rect.x + offset.x, y: s.rect.y + offset.y }, origin: s.origin };
+      const rect = s && quads.reduce<HideRect | null>((r, q) => r && rectFromFrame(q, r), s.rect);
+      return s && rect && { text: s.text, rect, origin: s.origin };
     }
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    const r = await top.at("pickAt", x + offset.x, y + offset.y).catch(() => null);
+    const p = quads.reduce((p, q) => fromFrame(q, p.x, p.y), { x, y });
+    const r = await top.at("pickAt", p.x, p.y).catch(() => null);
     return r && { text: r.text, rect: r.rect, origin: r.origin };
   }
   const onMenu = (e: Event) => {
@@ -577,9 +580,8 @@ const TEXT_CAP = 200_000;
  * by the RessacHide actor). Page-proof: the actor only answers; nothing listens in the page. The parent re-measures the
  * masked slices' rects every MARKS_EVERY_MS (a scroll or a resize shows within it, the page sends nothing), walks the
  * text and asks mask.runs again every RUNS_FRESH_MS, and starts over at each new document. Any window's conversation may run the tool behind the aura, so only what every conversation masks is
- * hatched (commonRuns).
- * shortcut: frames are not marked (their text is not in the top document's pieces); upgrade by walking the tab's
- * browsing contexts with RessacHideParent.offsetOf and clipping to each frame's box.
+ * hatched (commonRuns). A same-origin frame's text is in the top document's pieces, as in the agent's read; another
+ * origin's frame is not in that read, so it has nothing to hatch.
  */
 export function mountMarks(win: Window, store: RessacStore, o: { agentReached(tab: string): boolean; aura(): AuraId }): { start(tab: string): void; stop(): void; dispose(): void } {
   const doc = win.document;
@@ -670,13 +672,14 @@ export function mountMarks(win: Window, store: RessacStore, o: { agentReached(ta
     walked = actor;
     const pieces = await whileLive(live, () => actor.pieces(), release);
     if (!pieces) return null;
-    const { text, starts } = joinPieces(pieces);
+    const joined = joinPieces(pieces);
+    const { text } = joined;
     if (text.length > TEXT_CAP) tooLong = true;
     // `key` holds the windows, tab, url and agentReached the ask uses: equal key and text, same answer.
     const runs = !text.trim() || tooLong ? [] : await whileLive(live, () => memo.get(key, text, () => runsForAll((m, q) => store.agent.request(m, q), store.state.windows.map((w) => w.id), { tab: t, url: String(b.currentURI?.spec ?? ""), agentReached: o.agentReached(t), text })), release);
     if (!runs) return null;
     // Same actor as `pieces`: its slices index into that answer's text nodes.
-    const made = { actor, key, at: Date.now(), slices: runs.length ? runsToPieces(runs, starts, pieces.map((p) => p.text.length)) : [] };
+    const made = { actor, key, at: Date.now(), slices: runs.length ? drawnSlices(runs, joined, pieces) : [] };
     if (e === epoch) plan = made;
     return made;
   }
