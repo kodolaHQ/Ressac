@@ -1,0 +1,15 @@
+diff --git a/toolkit/components/extensions/parent/ext-tabs-base.js b/toolkit/components/extensions/parent/ext-tabs-base.js
+index 522a443d669ad590ece90677ff2d280a35b98a74..fba9dcf0136adfc50b44d906f3e3471073115b56 100644
+--- a/toolkit/components/extensions/parent/ext-tabs-base.js
++++ b/toolkit/components/extensions/parent/ext-tabs-base.js
+@@ -95,6 +95,10 @@ class TabBase {
+    * @returns {Promise<string>}
+    */
+   async capture(context, zoom, options) {
++    // Ressac: no picture of a page the extension is quarantined from.
++    if (context.extension.policy.quarantinedFromURI(this.browser.currentURI)) {
++      throw new ExtensionError("Missing host permission for the tab");
++    }
+     let win = this.browser.documentGlobal;
+     let scale = options?.scale || win.devicePixelRatio;
+     let rect = options?.rect && win.DOMRect.fromRect(options.rect);

@@ -1,73 +1,63 @@
 diff --git a/toolkit/components/extensions/parent/ext-cookies.js b/toolkit/components/extensions/parent/ext-cookies.js
-index c812810cecbbf7f7ec61e83e5ed0b49030fe552c..4459cb26ba2ac1a7c1e0ce500818b63c55f9d73b 100644
+index c812810cecbbf7f7ec61e83e5ed0b49030fe552c..5ff371c6bcaf20e826f559b7471e711c995d2dc3 100644
 --- a/toolkit/components/extensions/parent/ext-cookies.js
 +++ b/toolkit/components/extensions/parent/ext-cookies.js
-@@ -156,6 +156,33 @@ const convertCookie = ({ cookie, isPrivate }) => {
+@@ -156,6 +156,10 @@ const convertCookie = ({ cookie, isPrivate }) => {
    return result;
  };
  
-+// Ressac: whether `extension` is quarantined on a site this cookie goes to:
-+// its own host, or for a domain cookie (".google.com") any listed host under
-+// it (mail.google.com), as content scripts are kept off those sites.
-+const quarantinedCookie = (extension, host) => {
-+  const policy = extension.policy;
-+  const quarantined = h => {
-+    try {
-+      return policy.quarantinedFromURI(
-+        Services.io.newURI(`https://${isIPv6(h) ? `[${h}]` : h}/`)
-+      );
-+    } catch (e) {
-+      return true;
-+    }
-+  };
-+  const bare = host.replace(/^\./, "");
-+  if (quarantined(bare)) {
-+    return true;
-+  }
-+  return (
-+    host.startsWith(".") &&
-+    Services.prefs
-+      .getStringPref("extensions.quarantinedDomains.list", "")
-+      .split(",")
-+      .some(d => d.trim().endsWith(`.${bare}`) && quarantined(d.trim()))
-+  );
-+};
++ChromeUtils.defineESModuleGetters(this, {
++  QuarantinedDomains: "resource://gre/modules/ExtensionPermissions.sys.mjs",
++});
 +
  // Checks that the given extension has permission to set the given cookie for
  // the given URI.
  const checkSetCookiePermissions = (extension, uri, cookie) => {
-@@ -494,7 +521,10 @@ const query = function* (detailsIn, props, context, allowPattern) {
+@@ -431,6 +435,8 @@ const query = function* (detailsIn, props, context, allowPattern) {
+   }
+ 
+   // Based on CookieService::GetCookieStringFromHttp
++  // Ressac: the quarantined sites' cookies, read once per query.
++  const hidden = QuarantinedDomains.cookieHostFilter(context.extension.policy);
+   function matches(cookie) {
+     function domainMatches(host) {
+       return (
+@@ -494,7 +500,10 @@ const query = function* (detailsIn, props, context, allowPattern) {
      }
  
      // Check that the extension has permissions for this host.
 -    if (!context.extension.allowedOrigins.matchesCookie(cookie)) {
 +    if (
 +      !context.extension.allowedOrigins.matchesCookie(cookie) ||
-+      quarantinedCookie(context.extension, cookie.host)
++      hidden?.(cookie.host)
 +    ) {
        return false;
      }
  
-@@ -549,7 +579,10 @@ this.cookies = class extends ExtensionAPIPersistent {
+@@ -549,7 +558,12 @@ this.cookies = class extends ExtensionAPIPersistent {
          let notify = (removed, cookie, cause) => {
            cookie.QueryInterface(Ci.nsICookie);
  
 -          if (this.extension.allowedOrigins.matchesCookie(cookie)) {
 +          if (
 +            this.extension.allowedOrigins.matchesCookie(cookie) &&
-+            !quarantinedCookie(this.extension, cookie.host)
++            !QuarantinedDomains.cookieHostFilter(this.extension.policy)?.(
++              cookie.host
++            )
 +          ) {
              fire.async({
                removed,
                cookie: convertCookie({
-@@ -690,7 +723,10 @@ this.cookies = class extends ExtensionAPIPersistent {
+@@ -690,7 +704,12 @@ this.cookies = class extends ExtensionAPIPersistent {
              path: path,
              isSecure: secure,
            };
 -          if (!checkSetCookiePermissions(extension, uri, cookieAttrs)) {
 +          if (
 +            !checkSetCookiePermissions(extension, uri, cookieAttrs) ||
-+            quarantinedCookie(extension, cookieAttrs.host)
++            QuarantinedDomains.cookieHostFilter(extension.policy)?.(
++              cookieAttrs.host
++            )
 +          ) {
              return Promise.reject({
                message: `Permission denied to set cookie ${JSON.stringify(

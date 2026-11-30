@@ -1,0 +1,207 @@
+diff --git a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
+index e4b66e9e12f75346ff2f53684e9749670b11c683..52e2d55030fcf5a9b13f83a130063080e60b6065 100644
+--- a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
++++ b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
+@@ -10,6 +10,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
+   ExtensionDocumentId: "resource://gre/modules/ExtensionDocumentId.sys.mjs",
+   ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
+   ExtensionUtils: "resource://gre/modules/ExtensionUtils.sys.mjs",
++  QuarantinedDomains: "resource://gre/modules/ExtensionPermissions.sys.mjs",
+   SecurityInfo: "resource://gre/modules/SecurityInfo.sys.mjs",
+   WebRequestUpload: "resource://gre/modules/WebRequestUpload.sys.mjs",
+ });
+@@ -128,6 +129,126 @@ function verifyRedirect(channel, redirectUri, finalUrl, addonId) {
+   }
+ }
+ 
++// Ressac: the Cookie pairs and Set-Cookie lines an extension must neither read
++// nor change in a request's headers: those of a cookie sent to a site
++// quarantined for it (QuarantinedDomains.cookieHostFilter, the cookies API's
++// rule). Null when it may see them all.
++function quarantinedCookieGuard(channel, policy) {
++  const hides = policy && lazy.QuarantinedDomains.cookieHostFilter(policy);
++  const host = channel.finalURI?.host;
++  if (!hides || !host) {
++    return null;
++  }
++  let names;
++  // A Cookie header carries no domain: the names of the jar's cookies this
++  // extension may not see (a name shared with a visible cookie hides both).
++  const hiddenNames = () => {
++    if (!names) {
++      const { userContextId = 0, privateBrowsingId = 0 } =
++        channel.loadInfo?.originAttributes ?? {};
++      names = new Set(
++        Services.cookies
++          .getCookiesWithOriginAttributes(
++            JSON.stringify({ userContextId, privateBrowsingId }),
++            host
++          )
++          .filter(c => hides(c.host))
++          .map(c => c.name)
++      );
++    }
++    return names;
++  };
++  const setCookieHost = line => {
++    const domain = /;\s*domain\s*=\s*\.?([^;\s]+)/i.exec(line)?.[1];
++    return domain ? `.${domain}` : host;
++  };
++  const value = h =>
++    h.binaryValue ? String.fromCharCode(...h.binaryValue) : h.value;
++  const parts = (name, v) =>
++    name === "cookie"
++      ? v
++          .split(";")
++          .map(p => p.trim())
++          .filter(Boolean)
++      : v.split("\n").filter(Boolean);
++  // One Cookie header; one entry per Set-Cookie (applyChanges merges them).
++  const entries = (name, header, list) =>
++    name === "cookie"
++      ? [{ name: header, value: list.join("; ") }]
++      : list.map(v => ({ name: header, value: v }));
++  const isHidden = (name, part) =>
++    name === "cookie"
++      ? hiddenNames().has(part.split("=")[0].trim())
++      : hides(setCookieHost(part));
++  const kinds = ["cookie", "set-cookie"];
++  return {
++    // The headers as a listener sees them.
++    hide(headers) {
++      return headers.flatMap(h => {
++        const name = h.name.toLowerCase();
++        if (!kinds.includes(name)) {
++          return [h];
++        }
++        const kept = parts(name, value(h)).filter(p => !isHidden(name, p));
++        return kept.length ? entries(name, h.name, kept) : [];
++      });
++    },
++    // A listener's headers with the hidden cookies put back as they were:
++    // it can neither drop, add nor change them.
++    restore(headers, original) {
++      const result = headers.filter(
++        h => !kinds.includes(h.name.toLowerCase())
++      );
++      for (const name of kinds) {
++        const kept = headers
++          .filter(h => h.name.toLowerCase() === name)
++          .flatMap(h => parts(name, value(h)).filter(p => !isHidden(name, p)));
++        const hidden = original
++          .filter(h => h.name.toLowerCase() === name)
++          .flatMap(h => parts(name, value(h)).filter(p => isHidden(name, p)));
++        const all = [...kept, ...hidden];
++        if (all.length) {
++          result.push(
++            ...entries(name, name === "cookie" ? "Cookie" : "Set-Cookie", all)
++          );
++        }
++      }
++      return result;
++    },
++  };
++}
++
++// Ressac: whether this event shows a hop to a site quarantined for the
++// extension (onBeforeRedirect's redirectUrl, a 3xx's Location): the hop is the
++// site's own, so the listener neither sees nor cancels it.
++function quarantinedHop(channel, kind, extraData, policy) {
++  let target = kind === "onBeforeRedirect" ? extraData?.redirectUrl : null;
++  if (
++    !target &&
++    kind === "onHeadersReceived" &&
++    channel.statusCode >= 300 &&
++    channel.statusCode < 400
++  ) {
++    try {
++      target = channel.channel
++        .QueryInterface(Ci.nsIHttpChannel)
++        .getResponseHeader("Location");
++    } catch (e) {
++      return false;
++    }
++  }
++  if (!target) {
++    return false;
++  }
++  try {
++    return policy.quarantinedFromURI(
++      Services.io.newURI(target, null, channel.finalURI)
++    );
++  } catch (e) {
++    return false;
++  }
++}
++
+ class HeaderChanger {
+   constructor(channel) {
+     this.channel = channel;
+@@ -895,6 +1016,12 @@ HttpObserverManager = {
+         if (!channel.matches(opts.filter, opts.policy, extraData)) {
+           return;
+         }
++        if (
++          opts.policy &&
++          quarantinedHop(channel, kind, extraData, opts.policy)
++        ) {
++          return;
++        }
+ 
+         let extension = opts.policy?.extension;
+         // TODO: Move this logic to ChannelWrapper::matches, see bug 1699481
+@@ -921,16 +1048,23 @@ HttpObserverManager = {
+           channel.registerTraceableChannel(opts.policy);
+         }
+ 
++        const guard =
++          (opts.requestHeaders || opts.responseHeaders) &&
++          quarantinedCookieGuard(channel, opts.policy);
+         if (opts.requestHeaders) {
+           requestHeaders = requestHeaders || new RequestHeaderChanger(channel);
+-          data.requestHeaders = requestHeaders.toArray();
++          data.requestHeaders = guard
++            ? guard.hide(requestHeaders.toArray())
++            : requestHeaders.toArray();
+         }
+ 
+         if (opts.responseHeaders) {
+           try {
+             responseHeaders =
+               responseHeaders || new ResponseHeaderChanger(channel);
+-            data.responseHeaders = responseHeaders.toArray();
++            data.responseHeaders = guard
++              ? guard.hide(responseHeaders.toArray())
++              : responseHeaders.toArray();
+           } catch (e) {
+             /* headers may not be available on some redirects */
+           }
+@@ -1118,12 +1252,26 @@ HttpObserverManager = {
+           }
+         }
+ 
++        const guard =
++          ((opts.requestHeaders && result.requestHeaders) ||
++            (opts.responseHeaders && result.responseHeaders)) &&
++          quarantinedCookieGuard(channel, opts.policy);
+         if (opts.requestHeaders && result.requestHeaders && requestHeaders) {
+-          requestHeaders.applyChanges(result.requestHeaders, opts);
++          requestHeaders.applyChanges(
++            guard
++              ? guard.restore(result.requestHeaders, requestHeaders.toArray())
++              : result.requestHeaders,
++            opts
++          );
+         }
+ 
+         if (opts.responseHeaders && result.responseHeaders && responseHeaders) {
+-          responseHeaders.applyChanges(result.responseHeaders, opts);
++          responseHeaders.applyChanges(
++            guard
++              ? guard.restore(result.responseHeaders, responseHeaders.toArray())
++              : result.responseHeaders,
++            opts
++          );
+         }
+       }
+ 

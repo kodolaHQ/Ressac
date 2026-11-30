@@ -251,3 +251,116 @@ it("an add-on quarantined on a site sees none of its requests, nor its pages' th
   await expect.poll(() => server.paths.some((p) => p.startsWith("/note/wr-banque.test_sous-ressources")) && seen("wr-autre.test_q2_image") && server.paths.some((p) => p.startsWith("/note/ck-autre.test_q2_cookies-")), { timeout: 15_000 }).toBe(true);
   expect(server.paths.find((p) => p.startsWith("/note/ck-autre.test_q2_cookies-"))).toMatch(/^\/note\/ck-autre\.test_q2_cookies-[12]-1-1-ok$/);
 });
+
+/**
+ * webRequest, captureVisibleTab and redirects around a quarantined `mail.banque.test`. The add-on notes to the test server:
+ * - `hdr-<path>-<cookie names>` for each request to www.banque.test (a sibling, not quarantined), then rewrites its Cookie
+ *   to `propre=change; parent=faux` (the quarantined site's `parent` must stay as it was);
+ * - `set-<path>-<Set-Cookie names>` for each response of www.banque.test, then drops every Set-Cookie (the quarantined
+ *   site's must still be set);
+ * - `cap-<tag>-<ok|denied>`, its screenshot of the selected tab, when it sees a request for `/capture-<tag>`;
+ * - `redir-<target host>` on onBeforeRedirect and `30x-<path>` on onHeadersReceived of a redirect.
+ */
+const sibling = (): Fixture => {
+  const id = "sibling@ressac.test";
+  const bg = `
+    const note = (what) => fetch(${JSON.stringify(server.url)} + "/note/" + what).catch(() => {});
+    // Cookie pairs split on ";", Set-Cookie lines on newlines (each line's first pair is its cookie).
+    const names = (v, sep) => v.split(sep).map((p) => p.split(";")[0].split("=")[0].trim()).filter(Boolean).sort().join("+");
+    const ours = (d) => !d.url.startsWith(${JSON.stringify(server.url)});
+    browser.webRequest.onBeforeSendHeaders.addListener((d) => {
+      const u = new URL(d.url);
+      if (!ours(d) || u.hostname !== "www.banque.test") return;
+      note("hdr-" + u.pathname.slice(1) + "-" + names(d.requestHeaders.find((h) => h.name.toLowerCase() === "cookie")?.value ?? "", ";"));
+      return { requestHeaders: [...d.requestHeaders.filter((h) => h.name.toLowerCase() !== "cookie"), { name: "Cookie", value: "propre=change; parent=faux" }] };
+    }, { urls: ["<all_urls>"] }, ["blocking", "requestHeaders"]);
+    browser.webRequest.onHeadersReceived.addListener((d) => {
+      const u = new URL(d.url);
+      if (!ours(d)) return;
+      if (d.statusCode >= 300 && d.statusCode < 400) note("30x-" + u.hostname + u.pathname.replaceAll("/", "_"));
+      if (u.hostname !== "www.banque.test") return;
+      note("set-" + u.pathname.slice(1) + "-" + names(d.responseHeaders.filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => h.value).join("\\n"), "\\n"));
+      return { responseHeaders: d.responseHeaders.filter((h) => h.name.toLowerCase() !== "set-cookie") };
+    }, { urls: ["<all_urls>"] }, ["blocking", "responseHeaders"]);
+    browser.webRequest.onBeforeRedirect.addListener((d) => { if (ours(d)) note("redir-" + new URL(d.redirectUrl).hostname); }, { urls: ["<all_urls>"] });
+    browser.webRequest.onBeforeRequest.addListener(async (d) => {
+      const tag = new URL(d.url).pathname.split("/capture-")[1];
+      if (tag) note("cap-" + tag + "-" + (await browser.tabs.captureVisibleTab().then(() => "ok", () => "denied")));
+    }, { urls: ["<all_urls>"] });`;
+  return {
+    id,
+    manifest: { manifest_version: 2, version: "1.0", name: "Voisin", browser_specific_settings: { gecko: { id } }, permissions: ["webRequest", "webRequestBlocking", "<all_urls>"], background: { scripts: ["bg.js"] } },
+    files: { "bg.js": bg },
+  };
+};
+
+it("a quarantined site's cookies stay hidden in a sibling's headers; no screenshot of it; no redirect to it is seen", async () => {
+  const prefs = { [LIST]: "mail.banque.test", "network.dns.localDomains": "mail.banque.test,www.banque.test,autre.test" };
+  w = await launchRessac({ prefs });
+  const m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await waitFor(m, HAS_OURS, (v) => v === true, 15_000);
+  // `parent` goes to mail.banque.test (quarantined) and to www.banque.test; `propre` only to www.banque.test.
+  const add = (host: string, name: string) =>
+    m.execute(`Services.cookies.add(arguments[0], "/", arguments[1], "1", false, false, false, Date.now() + 3600e3, {}, Ci.nsICookie.SAMESITE_LAX, Ci.nsICookie.SCHEME_HTTP)`, [host, name]);
+  await add(".banque.test", "parent");
+  await add("www.banque.test", "propre");
+  const cookies: string[] = [];
+  const site = await startServer({
+    routes: {
+      "/echo": (req, res) => {
+        cookies.push(req.headers.cookie ?? "");
+        res.writeHead(200, { "Content-Type": "text/html" }).end("<title>echo</title>");
+      },
+      "/pose": (_, res) => res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": ["pose=1; Domain=banque.test; Path=/", "visible=1; Path=/"] }).end("<title>pose</title>"),
+    },
+  });
+  try {
+    await installAddon(m, sibling());
+    const open = async (url: string) => dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url });
+    const seen = (what: string) => server.paths.includes(`/note/${what}`);
+    const www = `http://www.banque.test:${site.port}`;
+
+    // Headers: the add-on reads only `propre`, and its rewrite keeps the quarantined site's `parent` as it was.
+    await open(`${www}/echo`);
+    await expect.poll(() => cookies.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => server.paths.some((p) => p.startsWith("/note/hdr-echo-")), { timeout: 15_000 }).toBe(true);
+    expect(server.paths.filter((p) => p.startsWith("/note/hdr-echo-"))).toEqual(["/note/hdr-echo-propre"]);
+    expect(cookies[0]!.split("; ").sort()).toEqual(["parent=1", "propre=change"]);
+    // Set-Cookie: it sees only `visible`, and dropping them all still sets the quarantined site's `pose`.
+    await open(`${www}/pose`);
+    await expect.poll(() => server.paths.some((p) => p.startsWith("/note/set-pose-")), { timeout: 15_000 }).toBe(true);
+    expect(server.paths.filter((p) => p.startsWith("/note/set-pose-"))).toEqual(["/note/set-pose-visible"]);
+    const jar = () => m.execute<string[]>(`return Services.cookies.getCookiesFromHost("www.banque.test", {}).map((c) => c.host + ":" + c.name).sort()`);
+    await expect.poll(jar, { timeout: 15_000 }).toContain(".banque.test:pose");
+    expect(await jar()).not.toContain("www.banque.test:visible");
+
+    // Screenshots: refused on the quarantined tab, taken on another one. The test asks for them with a request from
+    // autre.test's origin, outside any tab.
+    const capture = async (host: string) => {
+      const url = `http://${host}:${server.port}/cache.html`;
+      await open(url);
+      await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec === ${JSON.stringify(url)} && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
+      await m.execute(
+        `const { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs");
+         const loadingPrincipal = Services.scriptSecurityManager.createContentPrincipal(Services.io.newURI(arguments[0]), {});
+         NetUtil.asyncFetch({ uri: arguments[0] + "/capture-" + arguments[1], loadingPrincipal, securityFlags: Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL, contentPolicyType: Ci.nsIContentPolicy.TYPE_OTHER }, () => {});`,
+        [`http://autre.test:${server.port}`, host],
+      );
+      await expect.poll(() => server.paths.find((p) => p.startsWith(`/note/cap-${host}-`)), { timeout: 15_000 }).toBeTruthy();
+      return server.paths.find((p) => p.startsWith(`/note/cap-${host}-`));
+    };
+    expect(await capture("mail.banque.test")).toBe("/note/cap-mail.banque.test-denied");
+    expect(await capture("autre.test")).toBe("/note/cap-autre.test-ok");
+
+    // Redirects: the hop to the quarantined site is not seen; the hop to autre.test, after it, is.
+    await open(`http://autre.test:${server.port}/redirige?vers=${encodeURIComponent(`http://mail.banque.test:${server.port}/cache.html`)}`);
+    await waitFor(m, `return gBrowser.selectedBrowser.currentURI.spec.startsWith("http://mail.banque.test:") && !gBrowser.selectedBrowser.webProgress.isLoadingDocument`, (v) => v === true, 15_000);
+    await open(`http://autre.test:${server.port}/redirige?vers=${encodeURIComponent(`http://autre.test:${server.port}/cache.html`)}`);
+    await expect.poll(() => seen("redir-autre.test"), { timeout: 15_000 }).toBe(true);
+    expect(server.paths.filter((p) => p.startsWith("/note/redir-") || p.startsWith("/note/30x-"))).toEqual(["/note/30x-autre.test_redirige", "/note/redir-autre.test"]);
+  } finally {
+    await site.close();
+  }
+});
