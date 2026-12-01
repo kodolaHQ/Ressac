@@ -54,6 +54,11 @@ describe("maskUrl, login codes", () => {
       "https://x.fr/cb?code=«masqué»&state=«masqué»&pwd=«masqué»&pass=«masqué»&ticket=«masqué»&otp=«masqué»&jwt=«masqué»&csrf=«masqué»&nonce=«masqué»&q=chat",
     );
   });
+  it("splits camelCase names: verificationCode, smsCode, otpCode, passcode", () => {
+    expect(maskUrl("https://x.fr/v?verificationCode=1&smsCode=2&otpCode=3&passcode=4&zipCode=75001")).toBe(
+      "https://x.fr/v?verificationCode=«masqué»&smsCode=«masqué»&otpCode=«masqué»&passcode=«masqué»&zipCode=«masqué»",
+    );
+  });
   it("matches those names as words, not inside another (zipcode, statement, passenger)", () => {
     expect(maskUrl("https://x.fr/p?zipcode=75001&statement=1&passenger=2&auth_code=a")).toBe("https://x.fr/p?zipcode=75001&statement=1&passenger=2&auth_code=«masqué»");
   });

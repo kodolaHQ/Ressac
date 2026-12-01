@@ -5,7 +5,8 @@ export const LENGTH_MAX = 2000;
 const MASK = "«masqué»";
 const SECRET_HEADER = /cookie|auth|token|key|secret|session|csrf|xsrf|signature/i;
 // The short names as words only (zipcode, statement, passenger are not secrets); the long ones anywhere in the name.
-const SECRET_PARAM = /token|key|secret|password|auth|session|sig|(^|[^a-z])(code|ticket|pwd|pass|otp|jwt|csrf|xsrf|nonce|state)([^a-z]|$)/i;
+// Matched on the name with camelCase split by `_` (smsCode → sms_Code), so zipCode is masked too: a small price.
+const SECRET_PARAM = /token|key|secret|password|auth|session|sig|(^|[^a-z])(code|passcode|ticket|pwd|pass|otp|jwt|csrf|xsrf|nonce|state)([^a-z]|$)/i;
 
 /** Cuts a string that is too long and reports the cut. */
 export function truncate(s: string, max = LENGTH_MAX): string {
@@ -30,7 +31,7 @@ function hidePairs(text: string): string {
     } catch {
       // badly encoded name: compared as it is
     }
-    return SECRET_PARAM.test(parsed) ? `${sep}${name}=${MASK}` : all;
+    return SECRET_PARAM.test(parsed.replace(/([a-z])([A-Z])/g, "$1_$2")) ? `${sep}${name}=${MASK}` : all;
   });
 }
 
