@@ -279,6 +279,7 @@ home-feed-manage = Gérer les flux
 home-feed-remove = Retirer
 home-feed-none = Aucun flux pour le moment.
 home-feed-failed = Le flux n'a pas pu être ajouté. Réessayez.
+home-feed-remove-named = Retirer { $title }
 home-city-ask = Votre ville ?
 home-city-placeholder = Rechercher une ville
 home-city-none = Aucune ville trouvée

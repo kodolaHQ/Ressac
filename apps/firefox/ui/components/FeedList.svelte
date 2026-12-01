@@ -20,7 +20,7 @@
   {#each feeds as f (f.url)}
     <div class="row" data-testid="feed-row" out:fade={{ duration: 150 }}>
       <span class="what"><strong>{f.title}</strong><span class="from">{host(f.url)}</span></span>
-      <button data-testid="feed-remove" onclick={() => api.home.flux.remove(f.url)}>{t("home-feed-remove")}</button>
+      <button data-testid="feed-remove" aria-label={t("home-feed-remove-named", { title: f.title })} onclick={() => api.home.flux.remove(f.url)}>{t("home-feed-remove")}</button>
     </div>
   {:else}
     <p class="none">{t("home-feed-none")}</p>

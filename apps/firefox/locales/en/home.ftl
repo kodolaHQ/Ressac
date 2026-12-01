@@ -279,6 +279,7 @@ home-feed-manage = Manage feeds
 home-feed-remove = Remove
 home-feed-none = No feed yet.
 home-feed-failed = The feed could not be added. Try again.
+home-feed-remove-named = Remove { $title }
 home-city-ask = Your city?
 home-city-placeholder = Search for a city
 home-city-none = No city found
