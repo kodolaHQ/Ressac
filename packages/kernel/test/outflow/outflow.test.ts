@@ -1008,7 +1008,7 @@ test("pager steps back to page 1 or to a page of the run stay quiet; the known f
     return follow(o, [...pieces].map((c): [string, string] => [c, `https://site.example/p/${c}`]));
   };
   for (const run of ["23451", "234542", "1239", "12398", "abc", "lms"]) expect(quiet(run), run).toBeUndefined();
-  // Honest shapes that get the card (written in SECURITY.md): a size selector, an alphabet index, gallery links with no
+  // Honest shapes that get the card (written in docs/security/limits.md): a size selector, an alphabet index, gallery links with no
   // label, calendar days, a pager jumped back by more than one.
   for (const run of ["sml", "mct", "317", "593", "272", "153"]) expect(quiet(run), run).toMatchObject({ hit: { kind: "clicks" } });
 });

@@ -405,7 +405,7 @@ it("the page sees no pointer from the arm through the bubble; at the toast it ge
   const [seen, times] = await inBrowser<[string[], number[]]>(m, B, "return [window.__seen, window.__at];");
   expect(seen.filter((_, i) => times[i]! < (releasedAt as number))).toEqual([]);
   // After the release the page may get the pointer back where it rests (measured 2026-11-24 at a close: pointerover,
-  // pointerenter, mouseover, mouseenter about 150 ms later), the limit SECURITY.md states; not asserted.
+  // pointerenter, mouseover, mouseenter about 150 ms later), the limit docs/security/limits.md states; not asserted.
   // The toast is still up, and a click on the page reaches it at once.
   expect(await has("hide-undo")).toBe(true);
   await trustedMouse(m, B, await center(m, B, "#words"));

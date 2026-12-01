@@ -135,7 +135,7 @@ describe("detect", () => {
     const code = "482" + "913";
     expect(found(`Votre code : https://exemple.fr/verifier?code=${code}`, "web")).toEqual([["code", code, code]]);
     expect(found(`Votre code : https://exemple.fr/verify/${code}`, "web")).toEqual([["code", code, code]]);
-    // Over-masking an ordinary number in a path beside a code word is accepted (SECURITY.md): it fails safe.
+    // Over-masking an ordinary number in a path beside a code word is accepted (docs/security/limits.md): it fails safe.
     expect(found("Code — https://git.example.com/pull/123456", "web")).toEqual([["code", "123456", "123456"]]);
   });
 

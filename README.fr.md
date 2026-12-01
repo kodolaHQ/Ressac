@@ -53,7 +53,7 @@ Le *ressac*, c'est la vague qui revient vers le rivage. Tu envoies l'agent sur l
 
 ## Niveau 3, le Labo (expérimental)
 
-Éteint par défaut ; il s'allume dans Réglages › Agent › Niveau d'usage, après avoir lu ce qu'il expose. Ses protections ont des limites connues, publiées dans [SECURITY.md](SECURITY.md).
+Éteint par défaut ; il s'allume dans Réglages › Agent › Niveau d'usage, après avoir lu ce qu'il expose. Ses protections ont des limites connues, publiées dans [docs/security/limits.md](docs/security/limits.md#tier-3-labo-experimental).
 
 - **L'Atelier** : l'agent a un terminal, pour construire et lancer des applis de projet.
 - Des **workflows** et des **veilles**, et des **actions** à lancer depuis <kbd>⌘T</kbd>, avec du code écrit par l'agent.

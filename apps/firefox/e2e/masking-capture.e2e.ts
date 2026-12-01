@@ -13,7 +13,7 @@ import { agentPanelReady, click, inUi, waitUi } from "./ui";
 // Test values built at run time: a Luhn-valid card, a French IBAN.
 import { CARD, IBAN } from "../../../packages/kernel/test/mask/values";
 
-// What a capture shows and a read leaves out (SECURITY.md « Carrier tabs »): a field's typed value, a frame of another
+// What a capture shows and a read leaves out (docs/security/masking.md « Carrier tabs »): a field's typed value, a frame of another
 // site. And a tab that moves within its site while its access card is up is read as the page it moved to.
 const REFUSED = "Capture refusée : cet onglet montre vos données.";
 const PHONE = "06 12 34 56 78";
