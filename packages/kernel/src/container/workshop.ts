@@ -349,11 +349,16 @@ export class Workshop {
     }
   }
 
-  async state(): Promise<WorkshopState> {
+  /** For display and polls: a failed probe reads as absent. What acts on the container uses `state(true)`. */
+  async state(strict = false): Promise<WorkshopState> {
     const down = await this.down();
     if (down) return down;
     const r = await this.launch(["inspect", "-f", "{{.State.Running}}", containerName()], PROBE_DELAY_MS);
-    if (r.code !== 0) return "absent";
+    if (r.code !== 0) {
+      // Only a real « no such » answer means absent: a slow (124) or failed probe would lead to `rm -f` of a running workshop.
+      if (!strict || /no such (container|object)/i.test(r.stderr)) return "absent";
+      throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
+    }
     return r.stdout.trim() === "true" ? "started" : "stopped";
   }
 
@@ -377,11 +382,13 @@ export class Workshop {
   private async containerUpToDate(hash: string): Promise<boolean> {
     const format = `{{range .Mounts}}{{if eq .Destination "${CONTAINER_PATH}"}}{{.Source}}{{end}}{{end}}|{{index .Config.Labels "${HASH_LABEL}"}}|{{.HostConfig.Memory}}|{{index .Config.Labels "${SHAPE_LABEL}"}}`;
     const r = await this.launch(["inspect", "-f", format, containerName()], PROBE_DELAY_MS);
+    // A failed probe is a doubt, never « outdated »: the caller would remove a running workshop.
+    if (r.code !== 0) throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     const [source = "", label = "", memory = "", shape = ""] = r.stdout.trim().split("|");
     // Under the lock the shape waits for the lift: the reveal stamp lives in the container (the kernel refuses the sessions meanwhile).
     const shapeOk = shape === this.shape() || this.network?.().locked === true;
     // A cap that no longer fits (the machine resized) recreates only the container: the image and the volumes stay.
-    return r.code === 0 && normalize(source) === normalize(this.paths.root) && label === hash && Number(memory) === this.memory() && shapeOk;
+    return normalize(source) === normalize(this.paths.root) && label === hash && Number(memory) === this.memory() && shapeOk;
   }
 
   /** The existing container was made for the other mode (false when there is none). */
@@ -399,7 +406,8 @@ export class Workshop {
    */
   async removeOutdated(): Promise<void> {
     if (!this.docker || (await this.launch(["inspect", "-f", "{{.State.Running}}", containerName()], OUTDATED_PROBE_MS)).code !== 0) return;
-    if (!(await this.containerUpToDate(dockerfileHash(this.dockerFolder)))) await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
+    // A failed probe skips it too (a doubt removes nothing; the kernel still starts): startContainer checks again.
+    if (!(await this.containerUpToDate(dockerfileHash(this.dockerFolder)).catch(() => true))) await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
   }
 
   ensureStarted(): Promise<WorkshopState> {
@@ -629,7 +637,7 @@ export class Workshop {
 
   /** An agent session or app process lives in the workshop (a doubt counts as one). */
   async agentRunning(): Promise<boolean> {
-    if (!this.docker || (await this.state()) !== "started") return false;
+    if (!this.docker || (await this.state(true)) !== "started") return false; // a failed probe throws: a doubt
     const found = await this.launch(["exec", containerName(), "sh", "-c", `${marks(`${VARIABLE_SESSION}=.*`)}; ${marks(`${VARIABLE_APPLICATION}=.*`)}; true`], PROBE_DELAY_MS);
     return found.code !== 0 || found.stdout.trim() !== "";
   }
@@ -693,7 +701,7 @@ export class Workshop {
   }
 
   private async startContainer(o: { fresh?: boolean }): Promise<WorkshopState> {
-    let state = await this.state();
+    let state = await this.state(true);
     if (state === "docker-absent" || state === "machine-stopped") return state;
     const hash = dockerfileHash(this.dockerFolder);
     // A container created on another folder or with an old Dockerfile is recreated; /workspace and

@@ -130,7 +130,7 @@ test("container start failure: createKernel succeeds, the session throws Worksho
   const root = await tempFolder();
   const { run } = fakeRunner([
     [/ info$/, { code: 0 }],
-    [/ inspect -f/, { code: 1 }],
+    [/ inspect -f/, { code: 1, stderr: "No such object" }],
     [/ image inspect /, { code: 0 }],
     [/ run /, { code: 125, stderr: "Bind for 127.0.0.1:5280 failed: port is already allocated" }],
   ]);
@@ -145,7 +145,7 @@ test("build failed at launch: the first session returns that failure without reb
   const { run, calls } = fakeRunner([
     [/ info$/, { code: 0 }],
     [/ image inspect /, { code: 1 }],
-    [/ inspect -f/, { code: 1 }],
+    [/ inspect -f/, { code: 1, stderr: "No such object" }],
     [/ build /, { code: 1, stderr: "réseau coupé" }],
   ]);
   kernel = await createKernel({ lab: () => true, maskingFolder: `${root}-masking`, locale: () => "fr", widgetsFolder: `${root}-widgets`, actionsFolder: `${root}-actions`, bridge: new FakeBridge([], { active: null, allow: false }), root: root, run: run, workshop: await workshopWithoutDocker(root, run) });

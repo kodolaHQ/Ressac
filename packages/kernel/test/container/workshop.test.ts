@@ -58,11 +58,44 @@ test("etat selon docker inspect", async () => {
   }
 });
 
+describe("a failed probe never removes the running workshop", () => {
+  const removed = (calls: { args: string[] }[]) => calls.filter((c) => c.args[0] === "rm" || c.args[0] === "run");
+
+  test("ensureStarted: the state's inspect times out (124) → throws, nothing removed nor run", async () => {
+    const { run: runCall, calls } = fakeRunner([[/ inspect /, { code: 124, stderr: "" }]]);
+    await expect(new Workshop({ paths, docker: "docker", run: runCall }).ensureStarted()).rejects.toThrow(/code 124/);
+    expect(removed(calls)).toEqual([]);
+  });
+
+  test("ensureStarted: the container's up-to-date inspect fails (socket) → throws, nothing removed", async () => {
+    const { run: runCall, calls } = fakeRunner([
+      [/ inspect -f .*Mounts/, { code: 1, stderr: "Cannot connect to the Docker daemon" }],
+      [/ inspect /, { code: 0, stdout: "true\n" }],
+    ]);
+    await expect(new Workshop({ paths, docker: "docker", run: runCall }).ensureStarted()).rejects.toThrow(/Cannot connect/);
+    expect(removed(calls)).toEqual([]);
+  });
+
+  test("removeOutdated: the up-to-date inspect times out → skipped (the kernel still starts), nothing removed", async () => {
+    const { run: runCall, calls } = fakeRunner([
+      [/ inspect -f .*Mounts/, { code: 124 }],
+      [/ inspect /, { code: 0, stdout: "true\n" }],
+    ]);
+    await new Workshop({ paths, docker: "docker", run: runCall }).removeOutdated();
+    expect(removed(calls)).toEqual([]);
+  });
+
+  test("state() for display still reads a failed probe as absent", async () => {
+    const { run: runCall } = fakeRunner([[/ inspect /, { code: 124 }]]);
+    expect(await new Workshop({ paths, docker: "docker", run: runCall }).state()).toBe("absent");
+  });
+});
+
 test("ensureStarted on absent: build if the image is missing then run with the right arguments", async () => {
   let launched = false;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 1 }],
-    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
     [/ run /, () => ((launched = true), { code: 0 })],
   ]);
   expect(await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted()).toBe("started");
@@ -120,7 +153,7 @@ test("the docker probes have a timeout (Docker Desktop stuck at startup)", async
 test("the published ports avoid Vite's (5173…): 5280-5299", async () => {
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 0 }],
-    [/ inspect -f/, { code: 1 }],
+    [/ inspect -f/, { code: 1, stderr: "No such object" }],
   ]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted();
   expect(calls.find((a) => a.args[0] === "run")!.args).toContain("127.0.0.1:5280-5299:5280-5299");
@@ -164,9 +197,9 @@ test("docker run never mounts a .ressac linked again after initSpace (a process 
   let internalAtRun: boolean | undefined;
   const e = dockerfileHash();
   const { run: runCall } = fakeRunner([
-    [/ inspect -f \{\{json \.Mounts/, { code: 1 }],
+    [/ inspect -f \{\{json \.Mounts/, { code: 1, stderr: "No such object" }],
     [/ image inspect /, { code: 0, stdout: `${e}\n` }],
-    [/ inspect /, { code: 1 }],
+    [/ inspect /, { code: 1, stderr: "No such object" }],
     [/ run /, () => ((internalAtRun = lstatSync(c.internal).isDirectory() && existsSync(c.logs)), { code: 0 })],
   ]);
   await new Workshop({ paths: c, docker: "docker", run: runCall }).ensureStarted();
@@ -175,7 +208,7 @@ test("docker run never mounts a .ressac linked again after initSpace (a process 
 });
 
 test("browser shape mounts the three tier-3 folders read-only", async () => {
-  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1 }]]);
+  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted();
   const run = calls.find((a) => a.args[0] === "run")!.args;
   expect(run.join(" ")).toContain("--label ressac.shape=2-browser");
@@ -183,7 +216,7 @@ test("browser shape mounts the three tier-3 folders read-only", async () => {
 });
 
 test("workshop shape has no such mount", async () => {
-  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1 }]]);
+  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall, browserMode: () => false }).ensureStarted();
   const run = calls.find((a) => a.args[0] === "run")!.args.join(" ");
   expect(run).toContain("--label ressac.shape=2-workshop");
@@ -191,7 +224,7 @@ test("workshop shape has no such mount", async () => {
 });
 
 test("the run puts the downloaded CLIs first on PATH", async () => {
-  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1 }]]);
+  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted();
   const run = calls.find((a) => a.args[0] === "run")!.args;
   expect(run[run.indexOf("PATH=/workspace/.ressac/cli/claude:/workspace/.ressac/cli/codex:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") - 1]).toBe("-e");
@@ -221,7 +254,7 @@ test("a linked actions folder refuses the start", async () => {
   const root = mkdtempSync(join(tmpdir(), "ressac-linked-actions-"));
   const c = spacePaths(root);
   symlinkSync(mkdtempSync(join(tmpdir(), "ressac-outside-")), c.actions);
-  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1 }]]);
+  const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
   await expect(new Workshop({ paths: c, docker: "docker", run: runCall, locale: () => "fr" }).ensureStarted()).rejects.toThrow(`${c.actions} n'est pas un vrai dossier (un lien, par exemple) : remplacez-le par un dossier.`);
   expect(calls.some((a) => a.args[0] === "run")).toBe(false);
 });
@@ -268,7 +301,7 @@ test("two starts at the same time: a single image build and a single container",
   let launched = false;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 1 }],
-    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
     [/ build /, () => new Promise((ok) => (finishBuild = () => ok({ code: 0 })))],
     [/ run /, () => ((launched = true), { code: 0 })],
   ]);
@@ -286,7 +319,7 @@ test("after a failure, a new start retries", async () => {
   let failures = 0;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 1 }],
-    [/ inspect /, { code: 1 }],
+    [/ inspect /, { code: 1, stderr: "No such object" }],
     [/ build /, () => (failures++, { code: 1, stderr: "réseau" })],
   ]);
   const workshop = new Workshop({ paths: paths, docker: "docker", run: runCall });
@@ -299,7 +332,7 @@ test("a failed build keeps only the tail of its output in the error", async () =
   const stderr = ["#1 [internal] load build definition", ...Array.from({ length: 200 }, (_, i) => `#${i} step ${"x".repeat(40)}`), "ERROR: failed to solve: npm install exited with 1"].join("\n");
   const { run: runCall } = fakeRunner([
     [/ image inspect /, { code: 1 }],
-    [/ inspect /, { code: 1 }],
+    [/ inspect /, { code: 1, stderr: "No such object" }],
     [/ build /, { code: 1, stderr }],
   ]);
   const error: Error = await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted().then(() => { throw new Error("no failure"); }, (e) => e);
@@ -312,7 +345,7 @@ test("building and launching the container have a maximum timeout", async () => 
   let launched = false;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 1 }],
-    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
     [/ run /, () => ((launched = true), { code: 0 })],
   ]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted();
@@ -469,7 +502,7 @@ async function quotedNames(): Promise<string[]> {
   let launched = false;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 0 }],
-    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+    [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
     [/ run /, () => ((launched = true), { code: 0 })],
   ]);
   const workshop = new Workshop({ paths: paths, docker: "docker", run: runCall });
@@ -503,7 +536,7 @@ test("RESSAC_CONTAINER_PORTS gives the published range and tells it to the conta
   const runArgs = async () => {
     const { run: runCall, calls } = fakeRunner([
       [/ image inspect /, { code: 0 }],
-      [/ inspect -f/, { code: 1 }],
+      [/ inspect -f/, { code: 1, stderr: "No such object" }],
     ]);
     await new Workshop({ paths: paths, docker: "docker", run: runCall }).ensureStarted();
     return calls.find((a) => a.args[0] === "run")!.args;
@@ -526,7 +559,7 @@ test("a failed docker run removes the half-created container, so the next start 
   let runs = 0;
   const { run: runCall, calls } = fakeRunner([
     [/ image inspect /, { code: 0 }],
-    [/ inspect -f/, { code: 1 }],
+    [/ inspect -f/, { code: 1, stderr: "No such object" }],
     [/ run /, () => (++runs === 1 ? { code: 125, stderr: "port is already allocated" } : { code: 0 })],
   ]);
   const workshop = new Workshop({ paths: paths, docker: "docker", run: runCall });
@@ -558,7 +591,7 @@ describe("restart, rebuild, exec", () => {
     let launched = false;
     return fakeRunner([
       [/ image inspect /, { code: 0, stdout: dockerfileHash() + "\n" }],
-      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
       [/ run /, () => ((launched = true), { code: 0 })],
     ]);
   };
@@ -649,7 +682,7 @@ describe("first build progress", () => {
       }
       if (args[0] === "run") launched = true;
       if (args[0] === "image") return { code: 1, stdout: "", stderr: "" };
-      if (args[0] === "inspect") return { code: launched ? 0 : 1, stdout: "true\n", stderr: "" };
+      if (args[0] === "inspect") return { code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" };
       return { code: 0, stdout: "", stderr: "" };
     }) as never;
     const w = new Workshop({ paths: paths, docker: "docker", run });
@@ -671,7 +704,7 @@ describe("the container from before the rename to Ressac", () => {
       let launched = false;
       const { run: runCall, calls } = fakeRunner([
         [/ image inspect /, { code: 0, stdout: `${dockerfileHash()}\n` }],
-        [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+        [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
         [/ run /, () => ((launched = true), { code: 0 })],
         [/ rm -f webaios-/, { code: 1, stderr: "Error: No such container" }],
       ]);
@@ -711,7 +744,7 @@ describe("agent network", () => {
     let launched = false;
     const { run, calls } = fakeRunner([
       [/ image inspect /, { code: 1 }],
-      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
       [/ run /, () => ((launched = true), { code: 0 })],
     ]);
     await new Workshop({ paths: paths, docker: "docker", run }).ensureStarted();
@@ -840,7 +873,7 @@ describe("agent network", () => {
     let launched = false;
     const absent = fakeRunner([
       [/ image inspect /, { code: 0, stdout: `${dockerfileHash()}\n` }],
-      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
       [/ run /, () => ((launched = true), { code: 0 })],
       [/curl/, { code: 7 }],
     ]);
@@ -1035,7 +1068,7 @@ describe("container engine", () => {
     let launched = false;
     return fakeRunner([
       [/ image inspect /, { code: 1 }],
-      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n" })],
+      [/ inspect /, () => ({ code: launched ? 0 : 1, stdout: "true\n", stderr: launched ? "" : "No such object" })],
       [/ run /, () => ((launched = true), { code: 0 })],
     ]);
   };
@@ -1098,7 +1131,7 @@ describe("container engine", () => {
   test("the workshop's memory cap: 2.5 GiB under Docker, the engine's own on Ressac's machine", async () => {
     const { RUN_FLAGS_VERSION } = await import("../../src/container/workshop.js");
     const runArgs = async (engine?: ContainerEngine) => {
-      const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1 }]]);
+      const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
       await new Workshop({ paths: paths, run: runCall, ...(engine ? { engine: () => engine } : { docker: "docker" }) }).ensureStarted();
       const run = calls.find((a) => a.args.includes("run"))!.args;
       return run[run.indexOf("--memory") + 1];
