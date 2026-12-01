@@ -16,6 +16,20 @@ describe("the line from 06:00 to midnight", () => {
     expect(linePos(at("01:00", "2026-11-29"), day)).toBe(100);
   });
 
+  it("follows the wall clock on daylight-saving days: 8h sits on the 8h tick", () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Europe/Paris";
+    try {
+      for (const d of ["2026-10-25", "2026-03-29"]) {
+        expect(linePos(new Date(`${d}T08:00:00`), d), d).toBeCloseTo((2 / 18) * 100);
+        expect(linePos(new Date(`${d}T23:30:00`), d), d).toBeCloseTo((17.5 / 18) * 100);
+      }
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
+  });
+
   it("gives each item a row where neither its bar nor its label overlaps; a span blocks its row to its end", () => {
     const p = placeMoments(
       [moment(at("08:00"), { end: at("10:00") }), moment(at("09:00")), moment(at("14:30")), moment(at("15:00")), moment(at("21:00"))],

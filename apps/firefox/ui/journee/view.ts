@@ -11,11 +11,15 @@ const SPAN = 24 - START;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const dayStart = (day: string) => new Date(`${day}T00:00:00`).getTime();
-
-/** Percent along `day`'s 06:00–24:00 line; earlier (another day, before 06:00) pins at 0, later at 100. */
+/**
+ * Percent along `day`'s 06:00–24:00 line; earlier (another day, before 06:00) pins at 0, later at 100. By the wall
+ * clock, not the time elapsed since midnight: on a daylight-saving day that is an hour off the fixed ticks.
+ */
 export function linePos(at: string | Date, day: string): number {
-  const h = (new Date(at).getTime() - dayStart(day)) / 3_600_000;
+  const d = new Date(at);
+  const local = localDay(d);
+  if (local !== day) return local < day ? 0 : 100;
+  const h = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
   return Math.min(100, Math.max(0, ((h - START) / SPAN) * 100));
 }
 
