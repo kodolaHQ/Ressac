@@ -30,7 +30,6 @@ const ROWS: Array<[FeedCategory, string, string, "fr" | "en"]> = [
   ["food", "Le Figaro Cuisine", "https://www.lefigaro.fr/rss/figaro_gastronomie.xml", "fr"],
   ["culture", "Konbini", "https://www.konbini.com/fr/feed/", "fr"],
   ["culture", "Le Monde Culture", "https://www.lemonde.fr/culture/rss_full.xml", "fr"],
-  ["culture", "Les Inrocks", "https://www.lesinrocks.com/feed/", "fr"],
   ["culture", "Télérama", "https://www.telerama.fr/rss/une.xml", "fr"],
   ["economy", "Alternatives Économiques", "https://www.alternatives-economiques.fr/rss.xml", "fr"],
   ["economy", "BFM Business", "https://www.bfmtv.com/rss/economie/", "fr"],
