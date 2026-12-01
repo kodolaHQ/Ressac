@@ -25,7 +25,7 @@ let dataDir: string | undefined;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-/** A forecast for today on this machine's clock and zone (the host's tile reads today's day and hours). */
+/** A forecast for today on this machine's clock and zone (the host's tile reads today's day and hours). Like open-meteo's, each day's max and min are its hours' (the headline and the curve agree). */
 function forecast() {
   const today = new Date();
   const days = Array.from({ length: 7 }, (_, i) => localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() + i)));
@@ -33,7 +33,7 @@ function forecast() {
   return {
     utc_offset_seconds: -today.getTimezoneOffset() * 60,
     current: { temperature_2m: 7.4, weather_code: 3 },
-    hourly: { time: hours, temperature_2m: hours.map((_, i) => 4 + (i % 24) / 3), weather_code: hours.map(() => 3) },
+    hourly: { time: hours, temperature_2m: hours.map((_, i) => 4 + ((i % 24) / 23) * 7.2), weather_code: hours.map(() => 3) },
     daily: { time: days, temperature_2m_max: days.map(() => 11.2), temperature_2m_min: days.map(() => 3.5), weather_code: days.map(() => 61) },
   };
 }
