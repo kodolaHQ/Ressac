@@ -74,7 +74,6 @@ const ROWS: Array<[FeedCategory, string, string, "fr" | "en"]> = [
   ["sport", "Foot Mercato", "https://www.footmercato.net/flux-rss", "fr"],
   ["sport", "RMC Sport Foot", "https://rmcsport.bfmtv.com/rss/football/", "fr"],
   ["sport", "Rugbyrama", "https://www.rugbyrama.fr/rss.xml", "fr"],
-  ["sport", "So Foot", "https://www.sofoot.com/rss", "fr"],
   ["tech", "01net", "https://www.01net.com/actualites/feed/", "fr"],
   ["tech", "Ars Technica", "https://feeds.arstechnica.com/arstechnica/index", "en"],
   ["tech", "Clubic", "https://www.clubic.com/feed/news.rss", "fr"],
