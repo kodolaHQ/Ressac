@@ -279,6 +279,10 @@ export class Workshop {
   private applying = "";
   /** The rules are known to be in place since the container's last start. */
   private secured = false;
+  /** The writer's calls in flight: a sweep of the agent's processes waits for them (they run as the same user). */
+  private readonly writing = new Set<Promise<unknown>>();
+  /** The sweep under way: a write asked meanwhile starts after it. */
+  private sweeping: Promise<void> | null = null;
   private followUp: Promise<void> | null = null;
   /** Startup in progress, shared: two windows opening an agent do not build the image twice. */
   private startup: Promise<WorkshopState> | null = null;
@@ -457,6 +461,17 @@ export class Workshop {
    */
   async execWrite(argv: string[], o: { input: string; signal: AbortSignal; delayMs: number }): Promise<RunResult> {
     if (!this.docker) return { code: 1, stdout: "", stderr: say(this.locale(), "kernel-workshop-no-engine") };
+    while (this.sweeping) await this.sweeping.catch(() => {});
+    const write = this.write(argv, o);
+    this.writing.add(write);
+    try {
+      return await write;
+    } finally {
+      this.writing.delete(write);
+    }
+  }
+
+  private async write(argv: string[], o: { input: string; signal: AbortSignal; delayMs: number }): Promise<RunResult> {
     if (!this.secured) await this.secureNetwork();
     const id = randomUUID();
     const f = `/tmp/ressac-write-${id}.pid`;
@@ -858,8 +873,26 @@ export class Workshop {
    */
   async stopAgentProcesses(): Promise<void> {
     if (!this.docker) return;
-    const r = await this.launch(["exec", "-u", "node", containerName(), "sh", "-c", "kill -KILL -1 2>/dev/null; true"], PROBE_DELAY_MS);
-    if (r.code !== 0) throw new Error(`Arrêt des processus de l'agent impossible : ${tail(r.stderr) || `code ${r.code}`}`);
+    await this.afterWrites(async () => {
+      const r = await this.launch(["exec", "-u", "node", containerName(), "sh", "-c", "kill -KILL -1 2>/dev/null; true"], PROBE_DELAY_MS);
+      if (r.code !== 0) throw new Error(`Arrêt des processus de l'agent impossible : ${tail(r.stderr) || `code ${r.code}`}`);
+    });
+  }
+
+  /**
+   * Runs a sweep once the writer's calls in flight end (WRITER_TIMEOUT_MS at most, like a sign-in the host waits for):
+   * a background sort or summary is never killed by a chat opening. Writes asked meanwhile start after it.
+   */
+  private afterWrites(sweep: () => Promise<void>): Promise<void> {
+    const run = (this.sweeping ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => Promise.allSettled([...this.writing]))
+      .then(sweep);
+    const mine: Promise<void> = run.finally(() => {
+      if (this.sweeping === mine) this.sweeping = null;
+    });
+    this.sweeping = mine;
+    return mine;
   }
 
   /**
@@ -867,7 +900,7 @@ export class Workshop {
    * crashed) have no window anymore. Only one app runs at a time on the workshop.
    */
   async stopOrphanSessions(): Promise<void> {
-    if (this.docker) await this.launch(["exec", containerName(), "sh", "-c", orphanStopScript()], PROBE_DELAY_MS);
+    if (this.docker) await this.afterWrites(async () => void (await this.launch(["exec", containerName(), "sh", "-c", orphanStopScript()], PROBE_DELAY_MS)));
   }
 
   /**

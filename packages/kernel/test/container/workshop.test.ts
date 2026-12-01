@@ -976,6 +976,31 @@ test("homeInstant: Docker RFC 3339 and Podman Go times give one instant whatever
   expect(homeInstant("")).toBe("");
 });
 
+describe("the agent sweeps spare the writer's calls in flight", () => {
+  for (const sweep of ["stopAgentProcesses", "stopOrphanSessions"] as const) {
+    test(`${sweep} waits for a write in flight; a write asked during the sweep waits for it`, async () => {
+      const order: string[] = [];
+      let finish!: () => void;
+      const { run } = fakeRunner([
+        [/ressac-write/, () => (order.push("write"), order.length === 1 ? new Promise((ok) => (finish = () => ok({ code: 0, stdout: "ok" }))) : { code: 0 })],
+        [/kill|RESSAC_SESSION/, () => (order.push("sweep"), { code: 0 })],
+      ]);
+      const workshop = new Workshop({ paths, docker: "docker", run });
+      const write = workshop.execWrite(["claude"], { input: "", signal: new AbortController().signal, delayMs: 5000 });
+      await vi.waitFor(() => expect(order).toEqual(["write"]));
+      const swept = workshop[sweep]();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(order).toEqual(["write"]); // the sweep waits for the write
+      finish();
+      expect((await write).code).toBe(0);
+      const later = workshop.execWrite(["claude"], { input: "", signal: new AbortController().signal, delayMs: 5000 });
+      await swept;
+      await later;
+      expect(order).toEqual(["write", "sweep", "write"]);
+    });
+  }
+});
+
 describe("execWrite", () => {
   const ac = () => new AbortController();
   const scriptOf = (args: string[]) => args[args.indexOf("ressac-write") - 1]!;
