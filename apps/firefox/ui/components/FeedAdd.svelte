@@ -21,11 +21,17 @@
     if (!a || busy) return;
     busy = true;
     error = "";
-    const r = await api.home.flux.add(a);
-    busy = false;
-    if (!r.ok) return void (error = r.error);
-    address = "";
-    added?.(r.feed);
+    try {
+      const r = await api.home.flux.add(a);
+      if (!r.ok) return void (error = r.error);
+      address = "";
+      added?.(r.feed);
+    } catch {
+      // The host failed (a feed list it could not write): the field must not stay on « Lecture… ».
+      error = t("home-feed-failed");
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
