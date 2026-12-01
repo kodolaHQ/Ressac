@@ -63,6 +63,12 @@
   const empties = $derived(emptySources(widgets, j));
   const EMPTY_TEXT = $derived({ agenda: `home-journee-none-agenda-${j.period}`, mails: "home-journee-none-mails" } as const);
   let addingFeed = $state(false);
+  /** « Annuler » or Escape in the feed field: back to the invitation, the focus on its button. */
+  async function closeFeed() {
+    addingFeed = false;
+    await tick();
+    tile?.querySelector<HTMLElement>('[data-testid="journee-invite-flux-go"]')?.focus();
+  }
   function connect() {
     showSection("connections");
     api.dispatch({ type: "openSettings", windowId: api.windowId });
@@ -223,7 +229,7 @@
       {#each invites as k (k)}
         <div class="invite" data-testid="journee-invite-{k}" out:fade={{ duration: 150 }}>
           {#if k === "flux" && addingFeed}
-            <div class="feed"><FeedAdd focus feeds={widgets.find((w) => "flux" in w)?.flux?.feeds} added={() => (addingFeed = false)} /></div>
+            <div class="feed"><FeedAdd focus feeds={widgets.find((w) => "flux" in w)?.flux?.feeds} added={() => (addingFeed = false)} cancel={closeFeed} /></div>
           {:else}
             <p>{t(INVITE_TEXT[k])}</p>
             <button data-testid="journee-invite-{k}-go" onclick={() => (k === "flux" ? (addingFeed = true) : connect())}

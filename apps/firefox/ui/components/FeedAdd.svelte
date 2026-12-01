@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Feed } from "../../host/home-sources";
+  import { tick } from "svelte";
   import { fade } from "svelte/transition";
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
@@ -7,9 +8,9 @@
 
   /**
    * « Ajouter un flux »: a feed's address or a site's (the host finds the feed it declares), or a known source found by
-   * name or category (locally, no network) or picked from « Parcourir ».
+   * name or category (locally, no network) or picked from « Parcourir ». `cancel`: « Annuler » and Escape on an empty field.
    */
-  let { added, focus = false, feeds = [] }: { added?: (feed: Feed) => void; focus?: boolean; feeds?: Feed[] } = $props();
+  let { added, cancel, focus = false, feeds = [] }: { added?: (feed: Feed) => void; cancel?: () => void; focus?: boolean; feeds?: Feed[] } = $props();
 
   const uid = $props.id();
   let address = $state("");
@@ -49,6 +50,9 @@
     } finally {
       busy = false;
       adding = "";
+      // The disabled field and buttons dropped the focus to the page: it goes back to the field (if it is still shown).
+      await tick();
+      input?.focus();
     }
   }
   function submit(e: SubmitEvent) {
@@ -61,17 +65,39 @@
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && results.length) {
       e.preventDefault();
       active = (active + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
-    } else if (e.key === "Escape" && address) {
+    } else if (e.key === "Escape" && (address || cancel)) {
       // Taken here: the dialog's Escape does not close it too.
       e.preventDefault();
-      address = "";
+      if (address) address = "";
+      else cancel?.();
     }
   }
 </script>
 
-{#snippet source(f: CatalogueFeed, i: number, option: boolean)}
-  <div class="source" class:active={option && i === active} id={option ? `${uid}-result-${i}` : undefined} role={option ? "option" : undefined} aria-selected={option ? i === active : undefined} data-testid={option ? "feed-result" : "feed-source"}>
-    <span class="name">{f.name}{#if option}<span class="cat">{category(f.category)}</span>{/if}</span>
+<!-- A search result is itself the option to press (no control inside it, as in CitySearch); the focus stays in the field. -->
+{#snippet result(f: CatalogueFeed, i: number)}
+  <button
+    type="button"
+    class="source option"
+    class:active={i === active}
+    id="{uid}-result-{i}"
+    role="option"
+    aria-selected={i === active}
+    aria-disabled={isAdded(f) || busy || undefined}
+    data-testid="feed-result"
+    onmousedown={(e) => e.preventDefault()}
+    onmouseenter={() => (active = i)}
+    onclick={() => !isAdded(f) && addAddress(f.url, f.url)}
+  >
+    <span class="name">{f.name}<span class="cat">{category(f.category)}</span></span>
+    <span class="lang" title={t(`home-feed-lang-${f.lang}`)}>{f.lang.toUpperCase()}</span>
+    <span class="done">{isAdded(f) ? t("home-feed-added") : adding === f.url ? t("home-feed-adding") : t("home-feed-submit")}</span>
+  </button>
+{/snippet}
+
+{#snippet source(f: CatalogueFeed)}
+  <div class="source" data-testid="feed-source">
+    <span class="name">{f.name}</span>
     <span class="lang" title={t(`home-feed-lang-${f.lang}`)}>{f.lang.toUpperCase()}</span>
     {#if isAdded(f)}
       <span class="done" data-testid="feed-source-added">{t("home-feed-added")}</span>
@@ -94,6 +120,7 @@
       autocomplete="off"
       spellcheck="false"
       role="combobox"
+      aria-autocomplete="list"
       aria-expanded={results.length > 0}
       aria-controls="{uid}-results"
       aria-activedescendant={results.length ? `${uid}-result-${active}` : undefined}
@@ -102,10 +129,11 @@
       onkeydown={onKey}
     />
     <button type="submit" class="primary" data-testid="feed-add" disabled={busy || !address.trim()}>{busy && !adding ? t("home-feed-adding") : t("home-feed-submit")}</button>
+    {#if cancel}<button type="button" data-testid="feed-cancel" onclick={cancel}>{t("home-cancel")}</button>{/if}
   </div>
   {#if results.length}
     <div class="list" id="{uid}-results" role="listbox" aria-label={t("home-feed-known")} data-testid="feed-results" in:fade={{ duration: 150 }} out:fade={{ duration: 150 }}>
-      {#each results as f, i (f.url)}{@render source(f, i, true)}{/each}
+      {#each results as f, i (f.url)}{@render result(f, i)}{/each}
     </div>
   {/if}
   {#if error}
@@ -127,7 +155,7 @@
       </div>
       {#key shownCategory}
         <div class="list sources" in:fade={{ duration: 150 }}>
-          {#each inCategory as f, i (f.url)}{@render source(f, i, false)}{/each}
+          {#each inCategory as f (f.url)}{@render source(f)}{/each}
         </div>
       {/key}
     </div>
@@ -149,6 +177,8 @@
   .browse:hover { background: var(--bg-hover); }
   .list { display: flex; flex-direction: column; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .source { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 4px 2px 10px; border-radius: 8px; font-size: 13px; color: var(--text); }
+  .option { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 10px; border-radius: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .option[aria-disabled="true"] { cursor: default; }
   .source.active { background: var(--bg-hover); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .cat { margin-left: 8px; font-weight: 400; color: var(--text-muted); }

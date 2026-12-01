@@ -234,9 +234,17 @@ it("adding a feed address shows its articles in the tile", async () => {
 it("the tile invites to a first feed; its own field adds it and the invitation leaves", async () => {
   await launch(false);
   const invite = tid("journee-invite-flux");
+  const field = `${invite} ${tid("feed-address")}`;
+  // « Annuler », then Escape on the empty field, close it back to the invitation.
   await click(m, tid("journee-invite-flux-go"));
-  await has(`${invite} ${tid("feed-address")}`);
-  await type(`${invite} ${tid("feed-address")}`, `${web.url}/feed.xml`);
+  await click(m, `${invite} ${tid("feed-cancel")}`);
+  await has(tid("journee-invite-flux-go"));
+  await click(m, tid("journee-invite-flux-go"));
+  await inUi(m, "doc.querySelector(arguments[0]).dispatchEvent(new ui.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));", [field]);
+  await has(tid("journee-invite-flux-go"));
+  await click(m, tid("journee-invite-flux-go"));
+  await has(field);
+  await type(field, `${web.url}/feed.xml`);
   await click(m, `${invite} ${tid("feed-add")}`);
   await tileText(m, "Article RSS 1");
   await gone(invite);
@@ -248,7 +256,8 @@ it("a known source is found by name and added in one click; the catalogue then s
   await click(m, tid("home-add-flux"));
   await type(`${DIALOG} ${tid("feed-address")}`, "le fil");
   await waitUi(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.textContent).join('|').includes('Le Fil')", [`${DIALOG} ${tid("feed-result")}`]);
-  await click(m, `${DIALOG} ${tid("feed-result")} [aria-label="Ajouter Le Fil"]`);
+  // The option itself adds (no button inside it).
+  await click(m, `${DIALOG} ${tid("feed-result")}`, { text: "Le Fil" });
   await gone(DIALOG);
   await tileText(m, "Article RSS 1");
   expect((await fluxFile()).feeds).toEqual([{ url: `${web.url}/feed.xml`, title: "Le Fil" }]);
@@ -287,6 +296,8 @@ it("a page without feed says so", async () => {
   await launch(false);
   await addFeed(`${web.url}/page`);
   await waitUi(m, "return doc.querySelector(arguments[0])?.textContent.trim() === arguments[1]", [`${DIALOG} ${tid("feed-error")}`, "Aucun flux trouvé à cette adresse."]);
+  // The field, disabled while it read, has the focus back (not the page).
+  await waitUi(m, "return doc.activeElement === doc.querySelector(arguments[0])", [`${DIALOG} ${tid("feed-address")}`]);
   expect((await fluxFile())?.feeds ?? []).toEqual([]);
   expect(existsSync(WIDGET_FOLDER(dataDir!, "flux"))).toBe(false);
 });
