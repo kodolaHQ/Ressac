@@ -1060,9 +1060,10 @@ export type ShownWidget =
       journee?: Wire<Journee>;
       /**
        * The built-in Agenda and Mails only: the open space's login profile (null: a private space, or none) and whether it
-       * has nothing to show (the « Brancher » empty state). Their `data` is that profile's, their `example` always null.
+       * has nothing to show (the « Brancher » empty state); `reading`: nothing yet, its first read is in flight. Their
+       * `data` is that profile's, their `example` always null.
        */
-      connections?: { profile: string | null; empty: boolean };
+      connections?: { profile: string | null; empty: boolean; reading?: boolean };
       /** The built-in Météo only: its city (null: the tile and the widget ask « Votre ville ? »). */
       meteo?: { place: Place | null };
       /** The built-in Flux only: its feeds. Its `data` is their merged articles, its `example` always null. */

@@ -92,6 +92,13 @@ describe("built-in widgets", () => {
     expect(await builtinFor(copy!)).toBeNull();
   });
 
+  it("a first read in flight marks the empty entry `reading` (no « Brancher » invitation meanwhile)", async () => {
+    await placeAgenda();
+    const view = async (reading: boolean) => connectionsView(await homeOf(), "work", folder, undefined, (k, p) => reading && k === "agenda" && p === "work");
+    expect((await view(true)).connections).toEqual({ agenda: { profile: "work", empty: true, reading: true } });
+    expect((await view(false)).connections).toEqual({ agenda: { profile: "work", empty: true } });
+  });
+
   it("a modified shipped agenda display.html gets no connection data", async () => {
     await placeAgenda();
     const { h } = harvest({ work: { calendars: [{ id: "c", name: "Travail", host: "calendar.google.com", ics: ics("Point") }] } });

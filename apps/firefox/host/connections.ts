@@ -198,8 +198,9 @@ export async function connectionsView(
   profile: string | null,
   folder: string,
   models = DEFAULT_TEMPLATES,
-): Promise<{ state: HomeState; connections: Record<string, { profile: string | null; empty: boolean }> }> {
-  const connections: Record<string, { profile: string | null; empty: boolean }> = {};
+  reading: (kind: ConnectionKind, profile: string) => boolean = () => false,
+): Promise<{ state: HomeState; connections: Record<string, { profile: string | null; empty: boolean; reading?: boolean }> }> {
+  const connections: Record<string, { profile: string | null; empty: boolean; reading?: boolean }> = {};
   const widgets = await Promise.all(
     state.widgets.map(async (w): Promise<WidgetRead> => {
       // Only a widget that says it is the built-in is taken over; any other is the agent's, left whole.
@@ -213,7 +214,7 @@ export async function connectionsView(
       }
       const profiles = ((await readConnectionData(folder, kind)) as ConnectionsData<unknown> | null)?.profiles;
       const data = profile !== null && profiles && typeof profiles === "object" && Object.hasOwn(profiles, profile) ? profiles[profile] : null;
-      connections[w.id] = { profile, empty: data === null };
+      connections[w.id] = { profile, empty: data === null, ...(data === null && profile !== null && reading(kind, profile) && { reading: true }) };
       return { ...w, data: kind === "mails" && data && typeof data === "object" ? forHome(data as MailsEntry) : data, example: null };
     }),
   );
@@ -441,6 +442,21 @@ export function startConnections(o: {
   const mails = (profile: string) => Promise.all([gmail(profile), outlook(profile)]).then(() => {});
 
   const logged = (what: string) => (e: unknown) => console.error(`[ressac] ${what} not harvested:`, (e as Error).name);
+  /** The kind and profile reads in flight: the home shows no « Brancher » invitation while a first one runs. */
+  const reading = new Set<string>();
+  /** One profile's read of `kind`; without an entry yet the home hears its start and its end (the invitation goes, then comes back if nothing was found). */
+  const read = async (kind: ConnectionKind, profile: string) => {
+    const key = `${kind}\0${profile}`;
+    const had = Object.hasOwn(((await readConnectionData(o.folder, kind)) as ConnectionsData<unknown> | null)?.profiles ?? {}, profile);
+    reading.add(key);
+    if (!had) o.onChange();
+    try {
+      await (kind === "agenda" ? agenda(profile) : mails(profile));
+    } finally {
+      reading.delete(key);
+      if (!had) o.onChange();
+    }
+  };
   const running = new Map<ConnectionKind, Promise<void>>();
   /** Every readable profile of one kind; profiles gone (or now private) lose their entry. A run in flight is not doubled. */
   const all = (kind: ConnectionKind) => {
@@ -454,7 +470,7 @@ export function startConnections(o: {
           return gone.length ? p : null;
         });
         if (!(await o.shown(kind))) return;
-        await Promise.all(profiles.map((id) => (kind === "agenda" ? agenda(id) : mails(id)).catch(logged(kind))));
+        await Promise.all(profiles.map((id) => read(kind, id).catch(logged(kind))));
       })()
         .catch(logged(kind))
         .finally(() => running.delete(kind));
@@ -467,6 +483,8 @@ export function startConnections(o: {
   const started = Promise.all([all("agenda"), all("mails")]);
 
   return {
+    /** A read of `profile`'s `kind` is in flight (connected, not read yet: no invitation to connect). */
+    reading: (kind: ConnectionKind, profile: string) => reading.has(`${kind}\0${profile}`),
     /** At launch, every 10 min (Agenda) and 5 min (Mails), and here on any change of a profile's connections. */
     async refresh(profile?: string): Promise<void> {
       if (profile === undefined) {
@@ -477,8 +495,8 @@ export function startConnections(o: {
       // No Agenda tile: no read, but a changed calendar list makes the kept entry wrong, so it goes (showOnHome reads again).
       // The mails entry stays: Réglages lists the Gmail accounts from it.
       await Promise.all([
-        (withAgenda ? agenda(profile) : change("agenda", drop(profile))).catch(logged("agenda")),
-        ...(withMails ? [mails(profile).catch(logged("mails"))] : []),
+        (withAgenda ? read("agenda", profile) : change("agenda", drop(profile))).catch(logged("agenda")),
+        ...(withMails ? [read("mails", profile).catch(logged("mails"))] : []),
       ]);
     },
     /** Per readable profile, its Gmail accounts and recorded Outlook kinds (null: not connected) from the mails data: addresses only. */

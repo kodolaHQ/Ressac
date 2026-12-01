@@ -119,6 +119,8 @@ const paths = spacePaths(root);
 const widgetsFolder = join(dataDir, "widgets");
 // Agenda and Mails' data: outside the space and outside the widgets' folders (no harvest nor agent tool reads it).
 const connectionsFolder = join(dataDir, "connections");
+// Agenda and Mails' harvester (harvester() below); declared here, homeView reads its reads in flight.
+let connections: ReturnType<typeof startConnections> | undefined;
 // A 0.1.29 agent widget in a folder now reserved for Ressac's moves aside, before anything reads the home.
 await freeReservedFolders(paths, widgetsFolder).catch((e) => console.error("[ressac] reserved widget folders not freed:", e));
 // The home's clock (« Votre journée »'s day and period); an e2e fixes it.
@@ -132,7 +134,7 @@ const homeNow = () => {
  * own widgets only (`aiNeeded`: the others).
  */
 async function homeView(space: unknown) {
-  const linked = await connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder);
+  const linked = await connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder, undefined, (k, p) => connections?.reading(k, p) ?? false);
   const collected = await sourcesView(linked.state, connectionsFolder);
   const view = { state: collected.state, connections: linked.connections, sources: collected.settings };
   return aiOn ? { ...view, state: agentMeteoView(view.state) } : { ...view, ...browserHomeView(view.state) };
@@ -2053,7 +2055,6 @@ const callingChatNow = () =>
     activeChat: (w) => activeChat(w)?.id,
   });
 // Agenda and Mails, harvested per login profile outside the VM; started once the chrome answers (sites.ready).
-let connections: ReturnType<typeof startConnections> | undefined;
 const harvester = () =>
   (connections ??= startConnections({
     bridge,

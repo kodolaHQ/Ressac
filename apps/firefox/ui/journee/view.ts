@@ -111,11 +111,12 @@ export type Invitation = "agenda" | "mails" | "flux";
 
 /**
  * What the tile invites the user to set up: Agenda or Mails hidden under it with nothing connected (a private space
- * cannot connect; one on the grid shows its own « Brancher »), and a first feed while no Flux has one.
+ * cannot connect; one on the grid shows its own « Brancher »; none while a first read is in flight), and a first feed
+ * while no Flux has one.
  */
 export function invitations(widgets: ShownWidget[]): Invitation[] {
   const unconnected = (["agenda", "mails"] as const).filter((k) =>
-    widgets.some((w) => w.id === k && "connections" in w && w.hidden && w.connections?.empty && w.connections.profile !== null),
+    widgets.some((w) => w.id === k && "connections" in w && w.hidden && w.connections?.empty && !w.connections.reading && w.connections.profile !== null),
   );
   const feeds = widgets.some((w) => "flux" in w && !!w.flux?.feeds.length);
   return [...unconnected, ...(feeds ? [] : (["flux"] as const))];
