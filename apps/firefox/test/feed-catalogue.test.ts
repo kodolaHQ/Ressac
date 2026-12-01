@@ -12,8 +12,8 @@ describe("the feed catalogue", () => {
     const urls = FEED_CATALOGUE.map((f) => f.url);
     expect(new Set(urls).size).toBe(urls.length);
     for (const u of urls) expect(new URL(u).href).toBe(u);
-    // Two (CNN, Scientific American) answer only over http.
-    for (const u of urls) expect(/^https?:\/\//.test(u)).toBe(true);
+    // https only: a plain-http feed's titles and links can be rewritten on a shared network.
+    for (const u of urls) expect(u.startsWith("https://")).toBe(true);
     for (const c of FEED_CATEGORIES) expect(FEED_CATALOGUE.some((f) => f.category === c)).toBe(true);
   });
 
