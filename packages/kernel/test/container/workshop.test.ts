@@ -76,6 +76,18 @@ describe("a failed probe never removes the running workshop", () => {
     expect(removed(calls)).toEqual([]);
   });
 
+  test("ensureStarted: the container went away between the two inspects (a concurrent removal) → recreated", async () => {
+    let gone = false, launched = false;
+    const { run: runCall, calls } = fakeRunner([
+      [/ inspect -f .*Mounts/, () => ((gone = true), { code: 1, stderr: "Error: No such object: ressac-workshop" })],
+      [/ image inspect /, { code: 0, stdout: `${dockerfileHash()}\n` }],
+      [/ inspect /, () => (launched || !gone ? { code: 0, stdout: "true\n" } : { code: 1, stderr: "No such object" })],
+      [/ run /, () => ((launched = true), { code: 0 })],
+    ]);
+    expect(await new Workshop({ paths, docker: "docker", run: runCall }).ensureStarted()).toBe("started");
+    expect(calls.some((c) => c.args[0] === "run")).toBe(true);
+  });
+
   test("removeOutdated: the up-to-date inspect times out → skipped (the kernel still starts), nothing removed", async () => {
     const { run: runCall, calls } = fakeRunner([
       [/ inspect -f .*Mounts/, { code: 124 }],

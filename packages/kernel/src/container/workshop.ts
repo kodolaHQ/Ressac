@@ -386,8 +386,12 @@ export class Workshop {
   private async containerUpToDate(hash: string): Promise<boolean> {
     const format = `{{range .Mounts}}{{if eq .Destination "${CONTAINER_PATH}"}}{{.Source}}{{end}}{{end}}|{{index .Config.Labels "${HASH_LABEL}"}}|{{.HostConfig.Memory}}|{{index .Config.Labels "${SHAPE_LABEL}"}}`;
     const r = await this.launch(["inspect", "-f", format, containerName()], PROBE_DELAY_MS);
-    // A failed probe is a doubt, never « outdated »: the caller would remove a running workshop.
-    if (r.code !== 0) throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
+    // Gone meanwhile (a concurrent removal): recreated. Any other failure is a doubt, never « outdated »: the caller would
+    // remove a running workshop.
+    if (r.code !== 0) {
+      if (/no such (container|object)/i.test(r.stderr)) return false;
+      throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
+    }
     const [source = "", label = "", memory = "", shape = ""] = r.stdout.trim().split("|");
     // Under the lock the shape waits for the lift: the reveal stamp lives in the container (the kernel refuses the sessions meanwhile).
     const shapeOk = shape === this.shape() || this.network?.().locked === true;
