@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findVisio } from "../../src/connections/visio.js";
+import { cpuMs } from "../helpers/cpu.js";
 
 describe("findVisio", () => {
   it("X-GOOGLE-CONFERENCE wins over a zoom link in DESCRIPTION", () => {
@@ -34,5 +35,19 @@ describe("findVisio", () => {
     expect(findVisio({ description: "https://evilwebex.com/meet/x" })).toBeNull();
     expect(findVisio({ description: "https://meet.google.com.evil.com/abc" })).toBeNull();
     expect(findVisio({ description: "https://sub.zoom.us/j/1" })?.service).toBe("zoom");
+  });
+
+  it("entities are decoded once, in an href and in text", () => {
+    expect(findVisio({ description: "https://meet.jit.si/a&amp;quot;b" })?.url).toBe("https://meet.jit.si/a&quot;b");
+    const wrapped = "https://www.google.com/url?q=https://us02web.zoom.us/j/1&amp;sa=D";
+    expect(findVisio({ description: `<a class="x" href="${wrapped}">Rejoindre</a>` })).toEqual({ service: "zoom", url: "https://us02web.zoom.us/j/1" });
+    expect(findVisio({ description: "<A\nHREF=\"https://meet.jit.si/r2\">x</A>" })?.url).toBe("https://meet.jit.si/r2");
+  });
+
+  it("pathological tags are linear", () => {
+    // Before the fix: 6.5 s, 1.9 s and 13 s of CPU on an M5 Pro.
+    for (const description of ["<a\t".repeat(70_000), '<a\thref=""' + 'href=""'.repeat(30_000), "<".repeat(200_000)]) {
+      expect(cpuMs(() => expect(findVisio({ description })).toBeNull())).toBeLessThan(1000);
+    }
   });
 });

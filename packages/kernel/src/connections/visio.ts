@@ -25,15 +25,19 @@ function unwrap(text: string): string {
 
 function unwrapOne(raw: string, param: string): string {
   try {
-    return new URL(raw.replace(/&amp;/g, "&")).searchParams.get(param) ?? raw;
+    return new URL(raw).searchParams.get(param) ?? raw; // plain() already decoded &amp;
   } catch {
     return raw;
   }
 }
 
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'" };
+
 function plain(text: string): string {
-  // An href is the link, so it survives as text before the tags go.
-  return text.replace(/<a\s[^>]*?href="([^"]*)"[^>]*>/gi, " $1 ").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  // An href is the link, so it survives as text before the tags go. A tag stops at the next "<" (linear: no rescan to the
+  // end from every unclosed "<"), and entities decode in one pass so "&amp;quot;" gives "&quot;", never '"'.
+  return text.replace(/<([^<>]*)>/g, (_, inner: string) => (/^a\s/i.test(inner) ? ` ${/href="([^"]*)"/i.exec(inner)?.[1] ?? ""} ` : " "))
+    .replace(/&amp;|&quot;|&#39;/g, (e) => ENTITIES[e]!);
 }
 
 function match(text: string | undefined): Visio | null {
