@@ -63,7 +63,7 @@ step "Packaging Ressac $version"
 # RESSAC_SKIP_FEED_CHECK=1 for an offline build that goes to nobody.
 if [[ -z ${RESSAC_SKIP_FEED_CHECK:-} ]]; then
   step "Feed catalogue"
-  node scripts/check-feed-catalogue.ts || fail "dead feeds in the catalogue (shared/feed-catalogue.ts)"
+  node scripts/check-feed-catalogue.ts || fail "dead feeds in the catalogue (shared/feed-catalogue.ts); RESSAC_SKIP_FEED_CHECK=1 skips the check"
 fi
 
 # 2. Build. RESSAC_PACKAGE=1 blanks the dev host paths in the store bundle; the DSN is baked in here.

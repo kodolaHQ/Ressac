@@ -3,35 +3,47 @@
 // `node scripts/check-feed-catalogue.ts` (Node strips the types).
 import { FEED_CATALOGUE, type CatalogueFeed } from "../shared/feed-catalogue.ts";
 import { parseFeed } from "../../../packages/kernel/docker/engine/feed.mjs";
+// The host's own request: same headers, 20 s, 5 MB, 5 redirects, no decompression.
+import { fetch as hostFetch } from "../../../packages/kernel/src/workflows/access.ts";
 
-async function check(f: CatalogueFeed): Promise<string | null> {
+type Result = { why: string; transient: boolean } | null;
+
+async function check(f: CatalogueFeed): Promise<Result> {
+  let text: string;
   try {
-    // The host's request (packages/kernel/src/workflows/access.ts): same headers, delay and 5 MB cap.
-    const r = await fetch(f.url, { signal: AbortSignal.timeout(20_000), headers: { "user-agent": "node", accept: "*/*" } });
-    if (!r.ok) return `HTTP ${r.status}`;
-    const text = await r.text();
-    if (text.length > 5 * 1024 * 1024) return "over 5 MB";
-    if (!/<(rss|feed|rdf:RDF)\b/i.test(text.slice(0, 4096))) return "not a feed";
-    const items = parseFeed(text).filter((i: { title: string; url: string }) => i.title && i.url);
-    return items.length ? null : "no item";
+    text = (await hostFetch(f.url, "text", null, false)) as string;
   } catch (e) {
-    return (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message;
+    const why = (e as Error).message;
+    // A timeout, a 5xx or a network error (a system error code) may pass; a 4xx or too many redirects will not.
+    return { why, transient: /^Délai dépassé|^HTTP 5\d\d$/.test(why) || !!(e as NodeJS.ErrnoException).code };
+  }
+  if (!/<(rss|feed|rdf:RDF)\b/i.test(text.slice(0, 4096))) return { why: "not a feed", transient: false };
+  try {
+    const items = parseFeed(text).filter((i: { title: string; url: string }) => i.title && i.url);
+    return items.length ? null : { why: "no item", transient: false };
+  } catch (e) {
+    return { why: `parse failure: ${(e as Error).message}`, transient: false };
   }
 }
 
 const dead: string[] = [];
+const flaky: string[] = [];
 const queue = [...FEED_CATALOGUE];
 await Promise.all(
   Array.from({ length: 8 }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      // One retry: a site's passing hiccup does not block a release.
-      const why = (await check(f)) && (await check(f));
-      if (why) dead.push(`${f.name} (${f.category}) ${f.url}: ${why}`);
+      let r = await check(f);
+      // One later retry for a passing outage; one still down then only warns: a third-party site never blocks a release.
+      if (r?.transient) r = await new Promise((ok) => setTimeout(ok, 10_000)).then(() => check(f));
+      if (r) (r.transient ? flaky : dead).push(`${f.name} (${f.category}) ${f.url}: ${r.why}`);
     }
   }),
 );
+if (flaky.length) console.warn(`warning: ${flaky.length} catalogue feeds did not answer (timeout, 5xx, network), check them by hand:\n${flaky.sort().join("\n")}`);
 if (dead.length) {
-  console.error(`${dead.length} of ${FEED_CATALOGUE.length} catalogue feeds are dead (fix or remove them in shared/feed-catalogue.ts):\n${dead.sort().join("\n")}`);
+  console.error(
+    `${dead.length} of ${FEED_CATALOGUE.length} catalogue feeds are dead (fix or remove them in shared/feed-catalogue.ts, or RESSAC_SKIP_FEED_CHECK=1 for a build that goes to nobody):\n${dead.sort().join("\n")}`,
+  );
   process.exit(1);
 }
-console.log(`All ${FEED_CATALOGUE.length} catalogue feeds answer with items.`);
+console.log(`${FEED_CATALOGUE.length - flaky.length} of ${FEED_CATALOGUE.length} catalogue feeds answer with items.`);
