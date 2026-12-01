@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseGmailAtom } from "../../src/connections/gmail.js";
+import { cpuMs } from "../helpers/cpu.js";
 
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8");
 
@@ -37,5 +38,18 @@ describe("parseGmailAtom", () => {
 
   it("an empty inbox gives unread 0 and no mails, localized title", () => {
     expect(parseGmailAtom(fx("atom-empty.xml"), 0)).toEqual({ index: 0, address: "vide@gmail.com", unread: 0, mails: [] });
+  });
+
+  it("an entry without its end, or nested starts, keeps the regex semantics", () => {
+    const head = "<fullcount>2</fullcount>";
+    expect(parseGmailAtom(`${head}<entry><title>A</title></entry><entry><title>B</title>`, 0)!.mails.map((m) => m.subject)).toEqual(["A"]);
+    expect(parseGmailAtom(`${head}<entry>x<entry><title x="1">B</title></entry>`, 0)!.mails.map((m) => m.subject)).toEqual(["B"]);
+  });
+
+  it("many unclosed entries or tags are linear", () => {
+    // Before the fix: 2.2 s and 1.9 s of CPU on an M5 Pro (each start rescanned to the end).
+    const head = "<fullcount>1</fullcount><entry>";
+    expect(cpuMs(() => expect(parseGmailAtom(head + "<entry>a".repeat(125_000), 0)!.mails).toEqual([]))).toBeLessThan(1000);
+    expect(cpuMs(() => expect(parseGmailAtom(head + "<title ".repeat(30_000) + "</entry>", 0)!.mails[0]!.subject).toBe(""))).toBeLessThan(1000);
   });
 });
