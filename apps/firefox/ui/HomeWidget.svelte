@@ -6,6 +6,7 @@
   import Journee from "./journee/Journee.svelte";
   import Icon from "./components/Icon.svelte";
   import CitySearch from "./components/CitySearch.svelte";
+  import FeedList from "./components/FeedList.svelte";
   import { nextRun } from "./components/next";
   import { aiOn, api, appState, currentWindow, labOn } from "./state.svelte";
   import { showSection } from "./components/settings-section.svelte";
@@ -128,6 +129,9 @@
   /** Météo: its city (null: the card asks « Votre ville ? » itself); « Changer de ville » shows the search over the frame. */
   const meteo = $derived("meteo" in widget ? widget.meteo : undefined);
   let changingCity = $state(false);
+  /** Flux: its feeds; « Gérer les flux » shows their list above the frame. */
+  const flux = $derived("flux" in widget ? widget.flux : undefined);
+  let managingFeeds = $state(false);
   const citySearch = $derived(!!meteo && (meteo.place === null || changingCity));
   // Another space's data in the same widget: the new content fades in (the frame stays, its data changes by message).
   let body = $state<HTMLElement>();
@@ -213,6 +217,9 @@
             </div>
           {:else if !("error" in widget)}
             <button role="menuitem" onclick={() => ((menuOpen = false), harvest())}>{t("home-widget-update-now")}</button>
+            {#if flux}
+              <button role="menuitemcheckbox" aria-checked={managingFeeds} data-testid="feed-manage" onclick={() => ((menuOpen = false), (managingFeeds = !managingFeeds))}>{t("home-feed-manage")}</button>
+            {/if}
             {#if meteo?.place}
               <button role="menuitem" data-testid="city-change" onclick={() => ((menuOpen = false), (changingCity = !changingCity))}>{t("home-city-change")}</button>
             {/if}
@@ -268,6 +275,9 @@
       <p class="banner invalid appear" data-testid="workflow-invalid" title={widget.state.error} out:fade={{ duration: 150 }}>{widget.state.error}</p>
     {/if}
     {#if warning}<p class="warning">{warning}</p>{/if}
+    {#if flux && managingFeeds}
+      <div class="manage" out:fade={{ duration: 150 }}><FeedList feeds={flux.feeds} /></div>
+    {/if}
     <div class="body" bind:this={body}>
       {#if connections?.empty}
         <div class="connect" data-testid="connections-empty">
@@ -353,6 +363,7 @@
   .body { flex: 1; min-height: 0; display: flex; }
   .connect { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 13px; color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .connect p { margin: 0; }
+  .manage { padding: 4px 12px 10px; border-bottom: 1px solid var(--home-border); }
   .connect.city { align-items: stretch; justify-content: flex-start; text-align: left; }
   .connect button { padding: 6px 14px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .connect button:hover { background: var(--bg-active); }

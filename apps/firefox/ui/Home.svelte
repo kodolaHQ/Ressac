@@ -9,6 +9,7 @@
   import { t } from "./i18n.svelte";
   import { createPending } from "./pending";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
+  import FeedAdd from "./components/FeedAdd.svelte";
   import HomeWidget from "./HomeWidget.svelte";
   import Icon from "./components/Icon.svelte";
   import { moveFree, freeGuides, FREE_WIDTH, resizeFree, freeSizes, fillTile, unfillTile } from "./free-grid";
@@ -122,6 +123,8 @@
     homeMenu = false;
     api.home.addBuiltin(id);
   }
+  /** « Ajouter un flux »: its dialog, closed once a feed is added or on Échap. */
+  let addingFeed = $state(false);
   function openAgentSettings() {
     showSection("agent");
     api.dispatch({ type: "openSettings", windowId: api.windowId });
@@ -281,23 +284,23 @@
         <button data-testid="home-migration-later" onclick={() => ((migrationOffer = false), api.home.dismissMigration())}>{t("home-migration-later")}</button>
       </div>
     {/if}
-    {#if tileLess || builtinsLess.length}
-      <div class="toolbar">
-        <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
-          <Icon name="options" size={14} />
-        </button>
-        {#if homeMenu}
-          <div class="list" role="menu" out:fade={{ duration: 150 }}>
-            {#if tileLess}
-              <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
-            {/if}
-            {#each builtinsLess as id (id)}
-              <button role="menuitem" data-testid="home-add-{id}" onclick={() => addBuiltin(id)}>{t(ADD_LABEL[id])}</button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/if}
+    <!-- Always there: « Ajouter un flux » is always offered. -->
+    <div class="toolbar">
+      <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
+        <Icon name="options" size={14} />
+      </button>
+      {#if homeMenu}
+        <div class="list" role="menu" out:fade={{ duration: 150 }}>
+          {#if tileLess}
+            <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
+          {/if}
+          {#each builtinsLess as id (id)}
+            <button role="menuitem" data-testid="home-add-{id}" onclick={() => addBuiltin(id)}>{t(ADD_LABEL[id])}</button>
+          {/each}
+          <button role="menuitem" data-testid="home-add-flux" onclick={() => ((homeMenu = false), (addingFeed = true))}>{t("home-feed-add")}</button>
+        </div>
+      {/if}
+    </div>
     <div class="grid" class:gesture={inGesture} class:settled bind:this={grid} bind:clientWidth={widthPx} style:height="{height}px">
       {#each shown as widget (widget.id)}
         {@const p = placements.get(widget.id) ?? widget.placement}
@@ -339,6 +342,7 @@
       {#each builtinsLess as id (id)}
         <button data-testid="home-add-{id}" onclick={() => addBuiltin(id)}>{t(ADD_LABEL[id])}</button>
       {/each}
+      <button data-testid="home-add-flux" onclick={() => (addingFeed = true)}>{t("home-feed-add")}</button>
     </div>
   {/if}
 </section>
@@ -372,6 +376,19 @@
       );
     }}
   />
+{/if}
+
+{#if addingFeed}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="veil" out:fade={{ duration: 150 }} onkeydown={(e) => e.key === "Escape" && !e.defaultPrevented && (e.preventDefault(), (addingFeed = false))}>
+    <div class="confirmation feed" role="dialog" aria-modal="true" aria-labelledby="feed-dialog-title" data-testid="feed-dialog">
+      <p id="feed-dialog-title" class="title">{t("home-feed-add")}</p>
+      <FeedAdd focus added={() => (addingFeed = false)} />
+      <div class="buttons">
+        <button onclick={() => (addingFeed = false)}>{t("home-cancel")}</button>
+      </div>
+    </div>
+  </div>
 {/if}
 
 {#if toRemove}
@@ -454,6 +471,8 @@
   .veil { position: fixed; inset: 0; display: grid; place-content: center; background: var(--veil); backdrop-filter: blur(6px); z-index: 10; }
   .confirmation { max-width: 420px; padding: 18px 20px; border-radius: 16px; background: var(--glass-dense); border: 1px solid var(--glass-edge); box-shadow: var(--modal-shadow); color: var(--text); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
   .confirmation p { margin: 0 0 14px; }
+  .confirmation.feed { width: min(420px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; }
+  .confirmation.feed .title { margin: 0; font: 600 15px var(--font-display); }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; }
   .buttons button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 600 12.5px var(--font-ui); transition: transform var(--tap); }
   .buttons button:active { transform: scale(0.97); }

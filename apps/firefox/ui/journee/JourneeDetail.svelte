@@ -6,6 +6,7 @@
   import { fade } from "svelte/transition";
   import { api } from "../state.svelte";
   import CitySearch from "../components/CitySearch.svelte";
+  import FeedList from "../components/FeedList.svelte";
 
   /** The source widget's own display, at the tile's size, with the way back. */
   let {
@@ -64,6 +65,9 @@
     {/if}
     <button class="pin" data-testid="journee-remove" onclick={remove}>{t("home-remove")}</button>
   </nav>
+  {#if source.flux}
+    <div class="settings"><FeedList feeds={source.flux.feeds} /></div>
+  {/if}
   {#if "meteo" in source && (changingCity || source.meteo?.place === null)}
     <div class="settings" out:fade={{ duration: 150 }}>
       <CitySearch focus={changingCity} chosen={(place) => ((changingCity = false), api.home.meteo.setPlace(place))} cancel={() => (changingCity = false)} />

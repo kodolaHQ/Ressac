@@ -42,6 +42,15 @@ const PLACES: Record<string, object> = {
   Lyon: { name: "Lyon", admin1: "Auvergne-Rhône-Alpes", country: "France", latitude: 45.76, longitude: 4.84 },
 };
 
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
+const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>Le Fil</title><link>https://exemple.test/</link>${Array.from(
+  { length: 7 },
+  (_, i) => `<item><title>Article RSS ${i + 1}</title><link>https://exemple.test/rss/${i + 1}</link><pubDate>${hoursAgo(2 * i + 1).toUTCString()}</pubDate></item>`,
+).join("")}</channel></rss>`;
+const ATOM = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Le Carnet</title>${[1, 2]
+  .map((i) => `<entry><title>Billet Atom ${i}</title><link href="https://exemple.test/atom/${i}"/><updated>${hoursAgo(i * 0.5).toISOString()}</updated></entry>`)
+  .join("")}</feed>`;
+
 beforeAll(async () => {
   ollama = await listen((_req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end('{"models":[]}'));
   const json = (res: import("node:http").ServerResponse, body: unknown) => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
@@ -56,6 +65,11 @@ beforeAll(async () => {
         asked.push(req.url!);
         json(res, forecast());
       },
+      // Feeds: item links on a non-local host (the tile keeps no local link).
+      "/feed.xml": (_req, res) => res.writeHead(200, { "Content-Type": "application/rss+xml" }).end(RSS),
+      "/blog": (_req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end('<html><head><title>Blog</title><link rel="alternate" type="application/atom+xml" href="/atom.xml"></head><body>Blog</body></html>'),
+      "/atom.xml": (_req, res) => res.writeHead(200, { "Content-Type": "application/atom+xml" }).end(ATOM),
+      "/page": (_req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end("<html><head><title>Rien</title></head><body>Pas de flux</body></html>"),
     },
   });
 });
@@ -185,4 +199,61 @@ it("AI on: a home with an agent meteo offers « Ajouter la météo » and never 
   expect(asked.slice(before).filter((u) => u.startsWith("/v1/search"))).toEqual(["/v1/search?name=Lyon&count=1&language=fr&format=json"]);
   expect(await present(tid("city-search"))).toBe(false);
   expect(existsSync(join(WIDGET_DATA(dataDir!, "meteo-ressac"), "state.json"))).toBe(true);
+});
+
+const fluxFile = () => readFile(join(dataDir!, "connections", "flux.json"), "utf8").then((t) => JSON.parse(t), () => null);
+const DIALOG = tid("feed-dialog");
+/** « Ajouter un flux » from the home's menu, an address typed and sent. */
+async function addFeed(address: string): Promise<void> {
+  await click(m, tid("home-options"));
+  await click(m, tid("home-add-flux"));
+  await has(`${DIALOG} ${tid("feed-address")}`);
+  await type(`${DIALOG} ${tid("feed-address")}`, address);
+  await click(m, `${DIALOG} ${tid("feed-add")}`);
+}
+const reads = () => inUi<string[]>(m, `return [...doc.querySelectorAll('${tid("journee")} ${tid("journee-read")} .what')].map((e) => e.textContent.trim());`);
+
+it("adding a feed address shows its articles in the tile", async () => {
+  await launch(false);
+  await addFeed(`${web.url}/feed.xml`);
+  await gone(DIALOG);
+  await tileText(m, "Article RSS 1");
+  await expect.poll(reads, { timeout: 15_000 }).toEqual(["Article RSS 1", "Article RSS 2", "Article RSS 3", "Article RSS 4", "Article RSS 5"]);
+  // The widget is there, hidden under the tile: no card on the grid.
+  expect(existsSync(WIDGET_FOLDER(dataDir!, "flux"))).toBe(true);
+  expect(await present(tid("widget-flux"))).toBe(false);
+});
+
+it("adding a site finds its declared feed", async () => {
+  await launch(false);
+  const before = web.paths.length;
+  await addFeed(`${web.url}/blog`);
+  await gone(DIALOG);
+  await tileText(m, "Billet Atom 1");
+  expect(web.paths.slice(before)).toContain("/atom.xml");
+  expect((await fluxFile()).feeds).toEqual([{ url: `${web.url}/atom.xml`, title: "Le Carnet" }]);
+});
+
+it("a page without feed says so", async () => {
+  await launch(false);
+  await addFeed(`${web.url}/page`);
+  await waitUi(m, "return doc.querySelector(arguments[0])?.textContent.trim() === arguments[1]", [`${DIALOG} ${tid("feed-error")}`, "Aucun flux trouvé à cette adresse."]);
+  expect((await fluxFile())?.feeds ?? []).toEqual([]);
+  expect(existsSync(WIDGET_FOLDER(dataDir!, "flux"))).toBe(false);
+});
+
+it("the detail lists feeds and removes one", { timeout: 120_000 }, async () => {
+  await launch(false);
+  await addFeed(`${web.url}/feed.xml`);
+  await gone(DIALOG);
+  await addFeed(`${web.url}/blog`);
+  await gone(DIALOG);
+  await tileText(m, "Billet Atom 1");
+  await click(m, `${tid("journee")} ${tid("journee-heading")}`);
+  await has(`${tid("journee-detail")} ${tid("feed-row")}`);
+  expect(await inUi<number>(m, "return doc.querySelectorAll(arguments[0]).length", [`${tid("journee-detail")} ${tid("feed-row")}`])).toBe(2);
+  await click(m, `${tid("journee-detail")} ${tid("feed-remove")}`);
+  await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 1", [`${tid("journee-detail")} ${tid("feed-row")}`]);
+  await click(m, tid("journee-back"));
+  await expect.poll(reads, { timeout: 15_000 }).toEqual(["Billet Atom 1", "Billet Atom 2"]);
 });
