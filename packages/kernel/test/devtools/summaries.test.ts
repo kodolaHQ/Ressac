@@ -41,6 +41,24 @@ describe("maskHeaders", () => {
   });
 });
 
+describe("maskHeaders by pattern", () => {
+  it("masks API keys, tokens, CSRF and signature headers; leaves the others", () => {
+    const r = maskHeaders({ "x-api-key": "S1", "x-goog-api-key": "S2", "x-amz-security-token": "S3", "X-CSRF-Token": "S4", "x-xsrf-token": "S5", "x-session-id": "S6", "x-amz-signature": "S7", "Content-Type": "text/html", "Keep-Alive": "5" });
+    expect(Object.values(r)).toEqual([...Array(7).fill("«masqué»"), "text/html", "5"]);
+  });
+});
+
+describe("maskUrl, login codes", () => {
+  it("masks code, ticket, pwd, pass, otp, jwt, csrf, nonce and state params", () => {
+    expect(maskUrl("https://x.fr/cb?code=4/0Ab&state=xyz&pwd=hunter2&pass=p&ticket=ST-1&otp=123456&jwt=e.y.j&csrf=c&nonce=n&q=chat")).toBe(
+      "https://x.fr/cb?code=«masqué»&state=«masqué»&pwd=«masqué»&pass=«masqué»&ticket=«masqué»&otp=«masqué»&jwt=«masqué»&csrf=«masqué»&nonce=«masqué»&q=chat",
+    );
+  });
+  it("matches those names as words, not inside another (zipcode, statement, passenger)", () => {
+    expect(maskUrl("https://x.fr/p?zipcode=75001&statement=1&passenger=2&auth_code=a")).toBe("https://x.fr/p?zipcode=75001&statement=1&passenger=2&auth_code=«masqué»");
+  });
+});
+
 describe("masquerUrl", () => {
   it("masks the value of sensitive parameters", () => {
     expect(maskUrl("https://x.fr/p?access_token=abc&q=chat")).toBe(
@@ -49,7 +67,7 @@ describe("masquerUrl", () => {
   });
   it("also masks the fragment's parameters", () => {
     expect(maskUrl("https://x/cb#access_token=abc&state=1")).toBe(
-      "https://x/cb#access_token=«masqué»&state=1",
+      "https://x/cb#access_token=«masqué»&state=«masqué»",
     );
   });
   it("leaves an invalid URL as is", () => {

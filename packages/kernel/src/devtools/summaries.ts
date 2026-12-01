@@ -3,19 +3,20 @@
 export const LENGTH_MAX = 2000;
 
 const MASK = "«masqué»";
-const SECRET_HEADERS = new Set(["cookie", "set-cookie", "authorization", "proxy-authorization"]);
-const SECRET_PARAM = /token|key|secret|password|auth|session|sig/i;
+const SECRET_HEADER = /cookie|auth|token|key|secret|session|csrf|xsrf|signature/i;
+// The short names as words only (zipcode, statement, passenger are not secrets); the long ones anywhere in the name.
+const SECRET_PARAM = /token|key|secret|password|auth|session|sig|(^|[^a-z])(code|ticket|pwd|pass|otp|jwt|csrf|xsrf|nonce|state)([^a-z]|$)/i;
 
 /** Cuts a string that is too long and reports the cut. */
 export function truncate(s: string, max = LENGTH_MAX): string {
   return s.length <= max ? s : `${s.slice(0, max)}… [tronqué]`;
 }
 
-/** Masks the headers that carry login data. */
+/** Masks the headers that carry login data or keys, by name pattern (x-api-key, x-csrf-token, x-amz-security-token…). */
 export function maskHeaders(h: Record<string, string>): Record<string, string> {
   const r: Record<string, string> = {};
   for (const [name, value] of Object.entries(h)) {
-    r[name] = SECRET_HEADERS.has(name.toLowerCase()) ? MASK : value;
+    r[name] = SECRET_HEADER.test(name) ? MASK : value;
   }
   return r;
 }
