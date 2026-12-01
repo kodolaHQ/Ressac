@@ -59,6 +59,13 @@ update_key=${RESSAC_UPDATE_KEY:-}
 [[ -n $update_key ]] || print -ru2 -- "warning: RESSAC_UPDATE_KEY is empty, packaging without updates"
 step "Packaging Ressac $version"
 
+# 1b. « Ajouter un flux »'s catalogue ships in the app: a dead feed must be fixed before, not found by testers.
+# RESSAC_SKIP_FEED_CHECK=1 for an offline build that goes to nobody.
+if [[ -z ${RESSAC_SKIP_FEED_CHECK:-} ]]; then
+  step "Feed catalogue"
+  node scripts/check-feed-catalogue.ts || fail "dead feeds in the catalogue (shared/feed-catalogue.ts)"
+fi
+
 # 2. Build. RESSAC_PACKAGE=1 blanks the dev host paths in the store bundle; the DSN is baked in here.
 export RESSAC_PACKAGE=1
 build_id() { grep -s '^BuildID=' $objdist/bin/application.ini || true }

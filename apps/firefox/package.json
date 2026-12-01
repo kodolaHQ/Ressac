@@ -18,6 +18,7 @@
     "package": "zsh scripts/env.sh zsh scripts/package.sh",
     "release:publish": "zsh scripts/env.sh zsh scripts/publish.sh",
     "release:invite": "node scripts/invite-link.mjs",
+    "feeds:check": "node scripts/check-feed-catalogue.ts",
     "vm-driver": "zsh -c 'source scripts/vm-tools.sh && build_vm_driver dist/cache/vm-tools'"
   },
   "dependencies": {
