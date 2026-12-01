@@ -19,7 +19,14 @@ export function defaultDictionaries(macLanguages: readonly string[]): Dictionary
   return macLanguages[0]?.split(/[-_]/)[0]?.toLowerCase() === "fr" ? ["fr", "en-US"] : ["en-US"];
 }
 
-export const spellcheck = (): Dictionary[] => ordered(Services.prefs.getCharPref(CHOSEN, "").split(","));
+/** The registered dictionaries (Réglages' choice). */
+const chosen = (): Dictionary[] => ordered(Services.prefs.getCharPref(CHOSEN, "").split(","));
+
+/** What Réglages shows ticked: the registered ones a field without `lang` uses (right-click › Langues may have narrowed it). */
+export const spellcheck = (): Dictionary[] => {
+  const used = Services.prefs.getCharPref(FIREFOX, "").split(",");
+  return chosen().filter((d) => used.includes(d));
+};
 
 /**
  * A dictionary unchecked is removed, not only left out of Firefox's pref: a page that declares its language (Gmail's
@@ -43,7 +50,7 @@ export function installSpellcheck(macLanguages: readonly string[]): void {
     // Already set: a language picked in a field's right-click menu, kept.
     if (!Services.prefs.prefHasUserValue(FIREFOX)) Services.prefs.setCharPref(FIREFOX, list);
   }
-  register(spellcheck());
+  register(chosen());
 }
 
 export function setSpellcheck(list: readonly Dictionary[]): void {

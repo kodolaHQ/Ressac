@@ -50,6 +50,8 @@ describe("spellcheck languages", () => {
     installSpellcheck(["fr-FR"]);
     expect(prefs.get("spellchecker.dictionary")).toBe("en-US,");
     expect([...registered.keys()].sort()).toEqual(["en-US", "fr"]);
+    // Réglages shows what a field without `lang` uses, not French it does not use.
+    expect(spellcheck()).toEqual(["en-US"]);
   });
 
   it("follows the saved choice at later launches, whatever the Mac's language", () => {
