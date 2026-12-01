@@ -176,7 +176,7 @@ What masking does not cover, or covers only in part. See [masking.md](masking.md
 #### Names and things without a shape
 
 - **Names and postal addresses** have no shape: step 1 masks only the display name of a `Name <address>` header in your sources. The passport (step 2) covers those you put in it, under the [writings it lists](passport.md#the-writings-it-recognizes-and-nothing-else). The rest stays in clear: a name or address not in your passport, a name in a signature or a greeting (« Bonjour Camille, »), a first name alone, free text. The agent can join them to the labels beside them.
-- **First initials.** The first initial of a hyphenated first name alone (« J. Dupont » for Jean-Pierre) is masked since the release after 0.1.30. So another J. Dupont is masked too.
+- **First initials.** The first initial of a hyphenated first name alone (« J. Dupont » for Jean-Pierre) is masked since 0.1.31. So another J. Dupont is masked too.
 - **Joining a label to you.** A value you type that masking does not recognize can join what it masks: your phone typed in the terminal, then shown as `⟨tel-…⟩` beside your name in a mail. The outflow rules ignore passport values, since a pause on a guessed one would tell a page which of its candidates is yours ([the passport](#the-passport)).
 - **The terminal.** What you type in the agent's terminal (Mode avancé) key by key is not masked: the engine reads it as you type. You can: use the chat, whose composer masks everything before sending.
 
@@ -219,7 +219,7 @@ Some writings reach the agent in clear ([the full list](masking.md#not-recognize
 #### Names in hosts and with separators
 
 - A known name is never masked inside a host name or a domain (with a scheme, an `@`, or a lowercase domain ending).
-- A known name written with a dot, a hyphen or a colon between its words (« Lucie.Ferrand », « Lucie-Ferrand », « Lucie:Ferrand ») is matched since the release after 0.1.30. Except where it reads as a host (« lucie.ferrand.example »).
+- A known name written with a dot, a hyphen or a colon between its words (« Lucie.Ferrand », « Lucie-Ferrand », « Lucie:Ferrand ») is matched since 0.1.31. Except where it reads as a host (« lucie.ferrand.example »).
 
 ### Masking: guesses, reveal and fills
 
@@ -267,10 +267,10 @@ These stay in clear ([the writings it finds](passport.md#the-writings-it-recogni
 
 - a typo; a married or usage name you did not enter; a double surname written with only one part; a value the site encodes itself (base64, a hash);
 - spaced letters with a single space between the words (« C a m i l l e A u b r a c »: the two words glue into one);
-- a homoglyph outside the Cyrillic and Greek letters drawn like Latin ones, which are read as Latin since the release after 0.1.30 *([not measured again in B3 yet][t-passport])*. A name cut by a hyphen at the end of a line is found since the same release;
+- a homoglyph outside the Cyrillic and Greek letters drawn like Latin ones, which are read as Latin since 0.1.31 *([not measured again in B3 yet][t-passport])*. A name cut by a hyphen at the end of a line is found since the same release;
 - escapes nested more than 3 deep;
-- a digit value with escaped separators of 13 characters or more. Shorter ones are found since the release after 0.1.30;
-- your e-mail's domain; spellings of « at » other than the disguised writings found since the release after 0.1.30 (« [at] », « arobase »…); your local part alone, unless it is one word of 6 characters or more holding a digit (« caubrac75 »);
+- a digit value with escaped separators of 13 characters or more. Shorter ones are found since 0.1.31;
+- your e-mail's domain; spellings of « at » other than the disguised writings found since 0.1.31 (« [at] », « arobase »…); your local part alone, unless it is one word of 6 characters or more holding a digit (« caubrac75 »);
 - your name inside a host name (your personal domain). You can: add the domain as a free entry;
 - context, which sometimes gives it away: « J'habite à ⟨adresse-…⟩, la capitale. »
 
@@ -279,8 +279,8 @@ These stay in clear ([the writings it finds](passport.md#the-writings-it-recogni
 - A first name alone, a surname alone (unless you wrote it as a variant), the city, the postcode, the two together, a street without its number, an address complement, the last 4 digits of an IBAN, a date without its year. Such a piece alone beside a masked name or street, on the next line, stays in clear.
 - **Street abbreviations** are known for French, Spanish, Italian, English and German only (no Dutch, Portuguese…), and not every one of them. *([unit-tested on a few per language][t-passport])*
 - An address whose street line neither starts nor ends with its number (« Flat 2, 10 Baker Street ») is searched as its first line, as written.
-- **A phone glued to the street.** A French phone glued to the street number (« 0478123414 rue des Tanneurs ») masks the street too, since the release after 0.1.30. A phone of another country glued there leaves the street in clear. A phone glued by an extra digit run (« 047812341414 rue… ») stays in clear itself (the street is masked).
-- **Shared surnames.** Two names sharing a surname, one written over a line break beside the other (« Luc Morel, Marie⏎Morel »), are both masked, each under its own label, since the release after 0.1.30. In mail headers' names and in your passport alike.
+- **A phone glued to the street.** A French phone glued to the street number (« 0478123414 rue des Tanneurs ») masks the street too, since 0.1.31. A phone of another country glued there leaves the street in clear. A phone glued by an extra digit run (« 047812341414 rue… ») stays in clear itself (the street is masked).
+- **Shared surnames.** Two names sharing a surname, one written over a line break beside the other (« Luc Morel, Marie⏎Morel »), are both masked, each under its own label, since 0.1.31. In mail headers' names and in your passport alike.
 
 #### Timing, outflow and width
 

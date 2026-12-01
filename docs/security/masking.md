@@ -62,7 +62,7 @@ The same value seen in both zones gets two unrelated labels. So a page that prin
 
 ## More shapes
 
-Recognized since the release after 0.1.30. Unit-tested, each beside a look-alike left in clear:
+Recognized since 0.1.31. Unit-tested, each beside a look-alike left in clear:
 
 - **Phones:** written with two spaces or commas between its pairs (`06  12`, `06,12,34`) when a phone word (« Tél », « portable », « appelez »…) comes within 40 characters before it; grouped `061 234 5678`; or `+33 (6)…`.
 - **Codes:** written with `/`, `_` or a tab inside (`482/913`). A date written with `/` (`12/03/2026`) stays clear.
@@ -98,7 +98,7 @@ A header display name is not masked when it looks like an organisation:
 - it is a one-word acronym of 5 characters or fewer;
 - it starts with an organisation word (banque, service, impôts…), after an optional « la », « le », « les » or « l' », and is not followed by a two-word person's name.
 
-Since the release after 0.1.30, the address's local part tells a person apart:
+Since 0.1.31, the address's local part tells a person apart:
 
 - A name whose first word is a domain label is a person's when another of its words is in the local part with more letters (« Marceau Sven <sven.m@marceau.fr> »).
 - So is a one-word acronym the local part holds (« LEROY <leroy@…> »).
