@@ -35,6 +35,8 @@ describe("findVisio", () => {
     expect(findVisio({ description: "https://evilwebex.com/meet/x" })).toBeNull();
     expect(findVisio({ description: "https://meet.google.com.evil.com/abc" })).toBeNull();
     expect(findVisio({ description: "https://sub.zoom.us/j/1" })?.service).toBe("zoom");
+    expect(findVisio({ description: "https://acme.webex.com/meet/bob" })?.service).toBe("webex");
+    expect(findVisio({ description: "https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/x?siteurl=acme" })?.service).toBe("webex");
   });
 
   it("entities are decoded once, in an href and in text", () => {
@@ -45,9 +47,9 @@ describe("findVisio", () => {
   });
 
   it("pathological tags are linear", () => {
-    // Before the fix: 6.5 s, 1.9 s and 13 s of CPU on an M5 Pro.
-    for (const description of ["<a\t".repeat(70_000), '<a\thref=""' + 'href=""'.repeat(30_000), "<".repeat(200_000)]) {
-      expect(cpuMs(() => expect(findVisio({ description })).toBeNull())).toBeLessThan(1000);
+    // Before the fix: 6.5 s, 1.9 s, 13 s and 0.9 s (the webex pattern) of CPU on an M5 Pro.
+    for (const description of ["<a\t".repeat(70_000), '<a\thref=""' + 'href=""'.repeat(30_000), "<".repeat(200_000), "https://a.webex.com/".repeat(10_000)]) {
+      expect(cpuMs(() => expect(findVisio({ description })).toBeNull())).toBeLessThan(250);
     }
   });
 });

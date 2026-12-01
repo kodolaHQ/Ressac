@@ -5,7 +5,8 @@ export const VISIO_SERVICES: ReadonlyArray<{ service: string; pattern: RegExp }>
   { service: "meet", pattern: /https:\/\/meet\.google\.com\/[a-z0-9-]+(?:\?[^\s"'<>]*)?/i },
   { service: "zoom", pattern: /https:\/\/(?:[a-z0-9-]+\.)*zoom\.(?:us|com)\/(?:j|my|wc\/join)\/[^\s"'<>]+/i },
   { service: "teams", pattern: /https:\/\/teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join|meet)\/[^\s"'<>]+/i },
-  { service: "webex", pattern: /https:\/\/[a-z0-9.-]*\.webex\.com\/[^\s"'<>]*(?:meet|join|wbxmjs)[^\s"'<>]*/i },
+  // ":" in the first class stops a scan at the next "https:", else each start rescans to the end (quadratic).
+  { service: "webex", pattern: /https:\/\/[a-z0-9.-]*\.webex\.com\/[^\s"'<>:]*(?:meet|join|wbxmjs)[^\s"'<>]*/i },
   { service: "jitsi", pattern: /https:\/\/meet\.jit\.si\/[^\s"'<>]+/i },
   { service: "whereby", pattern: /https:\/\/whereby\.com\/[^\s"'<>]+/i },
   { service: "goto", pattern: /https:\/\/(?:global\.gotomeeting\.com\/join|meet\.goto\.com|app\.goto\.com\/meeting)\/[^\s"'<>]+/i },
@@ -36,6 +37,7 @@ const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;":
 function plain(text: string): string {
   // An href is the link, so it survives as text before the tags go. A tag stops at the next "<" (linear: no rescan to the
   // end from every unclosed "<"), and entities decode in one pass so "&amp;quot;" gives "&quot;", never '"'.
+  // shortcut: a raw ">" inside an href drops that link (invalid HTML, never seen in invites); upgrade to a real parser if one shows up.
   return text.replace(/<([^<>]*)>/g, (_, inner: string) => (/^a\s/i.test(inner) ? ` ${/href="([^"]*)"/i.exec(inner)?.[1] ?? ""} ` : " "))
     .replace(/&amp;|&quot;|&#39;/g, (e) => ENTITIES[e]!);
 }

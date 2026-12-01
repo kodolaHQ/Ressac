@@ -164,6 +164,6 @@ describe("parseWriterJson", () => {
   it("a long run of whitespace before the end is linear", () => {
     // Before the fix: 16 s of CPU on an M5 Pro (the trailing-fence regex backtracked over every tab).
     const ms = cpuMs(() => expect(() => parseWriterJson("1" + "\t".repeat(200_000) + "x")).toThrow(WRITER_JSON_INVALID));
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(250);
   });
 });

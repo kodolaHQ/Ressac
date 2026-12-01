@@ -34,7 +34,7 @@ export function parseGmailAtom(xml: string, index: number): GmailAccount | null 
   if (!count) return null;
   const inbox = `https://mail.google.com/mail/u/${index}/#inbox`;
   const mails = entries(xml).map((body) => {
-    const href = /<link\b[^>]*\bhref="([^"]*)"/.exec(body)?.[1] ?? "";
+    const href = /<link\b[^<>]*\bhref="([^"]*)"/.exec(body)?.[1] ?? "";
     // The link is rebuilt by us: only a hex message id from the feed is kept.
     const id = /[?&]message_id=([^&]*)/.exec(decode(href))?.[1] ?? "";
     return {
@@ -45,5 +45,5 @@ export function parseGmailAtom(xml: string, index: number): GmailAccount | null 
       link: /^[0-9a-f]{8,32}$/.test(id) ? `${inbox}/${id}` : inbox,
     };
   });
-  return { index, address: /[^\s<>@]+@[^\s<>@]+/.exec(tag(xml.replace(/<entry>[\s\S]*/, ""), "title"))?.[0] ?? "", unread: Number(count[1]), mails };
+  return { index, address: /[^\s<>@]+@[^\s<>@]+/.exec(tag(xml.replace(/<entry>[\s\S]*/, ""), "title").slice(0, 320))?.[0] ?? "", unread: Number(count[1]), mails };
 }

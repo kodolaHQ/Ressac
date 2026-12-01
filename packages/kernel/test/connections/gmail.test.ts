@@ -49,7 +49,9 @@ describe("parseGmailAtom", () => {
   it("many unclosed entries or tags are linear", () => {
     // Before the fix: 2.2 s and 1.9 s of CPU on an M5 Pro (each start rescanned to the end).
     const head = "<fullcount>1</fullcount><entry>";
-    expect(cpuMs(() => expect(parseGmailAtom(head + "<entry>a".repeat(125_000), 0)!.mails).toEqual([]))).toBeLessThan(1000);
-    expect(cpuMs(() => expect(parseGmailAtom(head + "<title ".repeat(30_000) + "</entry>", 0)!.mails[0]!.subject).toBe(""))).toBeLessThan(1000);
+    expect(cpuMs(() => expect(parseGmailAtom(head + "<entry>a".repeat(125_000), 0)!.mails).toEqual([]))).toBeLessThan(250);
+    expect(cpuMs(() => expect(parseGmailAtom(head + "<title ".repeat(30_000) + "</entry>", 0)!.mails[0]!.subject).toBe(""))).toBeLessThan(250);
+    expect(cpuMs(() => expect(parseGmailAtom(head + "<link ".repeat(20_000) + "</entry>", 0)!.mails[0]!.link).toContain("#inbox"))).toBeLessThan(250);
+    expect(cpuMs(() => expect(parseGmailAtom(`<fullcount>0</fullcount><title>${"a".repeat(100_000)}</title>`, 0)!.address).toBe(""))).toBeLessThan(250);
   });
 });
