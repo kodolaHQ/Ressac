@@ -65,9 +65,13 @@
     return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(locale, { timeStyle: "short" }) : d.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
   };
   type Named = Extract<ShownWidget, { name: string }>;
-  /** « Votre journée »: every other widget whose last update failed or was partly written. */
+  /** « Votre journée »: every other widget whose last update failed or was partly written. Not an invalid workflow.json:
+   * that widget is never hidden under the tile (feedingIds) and says it on its own card. */
   const failures = $derived(
-    widgets.filter((w): w is Named => !("error" in w) && !("journee" in w && w.journee) && (w.state.status === "error" || w.state.status === "workshop-stopped" || !!w.state.warning)),
+    widgets.filter(
+      (w): w is Named =>
+        !("error" in w) && !("journee" in w && w.journee) && !w.invalidWorkflow && (w.state.status === "error" || w.state.status === "workshop-stopped" || !!w.state.warning),
+    ),
   );
   const reasonOf = (w: Named) =>
     w.state.status === "error" ? (w.state.error ?? t("home-widget-unknown-error")) : w.state.status === "workshop-stopped" ? t("home-widget-workshop-stopped") : (w.state.warning ?? "");
