@@ -20,3 +20,14 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: gomod
+    directory: /apps/firefox/vm-driver
+    schedule:
+      interval: weekly
+    # Lima moves with the limactl in scripts/vm-tools.sh and the code copied into vm-driver/vz (see its README).
+    ignore:
+      - dependency-name: github.com/lima-vm/lima/v2
+  - package-ecosystem: npm
+    directory: /.claude/marketplace-local/plugins/svelte-lsp
+    schedule:
+      interval: monthly
