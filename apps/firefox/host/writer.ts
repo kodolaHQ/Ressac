@@ -48,7 +48,8 @@ export function createWriterChoice(o: { workshop: Pick<Workshop, "state" | "exec
     },
     async wakeAgent(exclude?: ReadonlySet<WriterAgent>): Promise<WriterAgent | "workshop-stopped" | null> {
       // A machine the user removed, or one failing, waits for them: a background write (a watch) never installs or boots it.
-      if ((await o.workshop.state()) === "machine-stopped" && (await o.workshop.harvestReady())) await startedWithin(o.workshop.ensureStarted(), null); // still stopped: agent says so
+      // Ressac's machine up with its container stopped (a widget's harvest woke it) starts the workshop too; Docker's never.
+      if ((await o.workshop.state()) !== "started" && (await o.workshop.harvestReady())) await startedWithin(o.workshop.ensureStarted(), null); // still stopped: agent says so
       return choice.agent(exclude);
     },
     /** For the host writer, without starting anything: signed in, unknown but the machine can wake for a write, or why not. */
@@ -59,7 +60,8 @@ export function createWriterChoice(o: { workshop: Pick<Workshop, "state" | "exec
       if (!installed && a !== o.preferred()) return "signed-out";
       if (s === "started" && !installed) return "wakeable"; // sign-in unknown, the write downloads it
       if (s === "started") return (await signedIn(a)) ? "signed-in" : "signed-out";
-      return s === "machine-stopped" && (await o.workshop.harvestReady()) ? "wakeable" : "stopped";
+      // harvestReady: Ressac's machine stopped, or up with its container stopped; never Docker's.
+      return (await o.workshop.harvestReady()) ? "wakeable" : "stopped";
     },
     reset: () => cache.clear(),
     signedOut: (a: WriterAgent) => void cache.delete(a),

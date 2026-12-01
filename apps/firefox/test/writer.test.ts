@@ -103,7 +103,7 @@ describe("writer choice", () => {
     }
   });
   it("a write on a stopped Docker workshop does not start it", async () => {
-    const s = setup("stopped", { claude: true });
+    const s = setup("stopped", { claude: true }, "claude", false);
     expect(await s.choice.wakeAgent()).toBe("workshop-stopped");
     expect(s.calls).toEqual([]);
   });
@@ -126,7 +126,16 @@ describe("writer choice", () => {
     expect(await m.choice.usable("claude")).toBe("wakeable");
     expect(m.calls).toEqual([]);
     expect(await setup("machine-stopped", {}, "claude", false).choice.usable("claude")).toBe("stopped");
-    expect(await setup("stopped", {}).choice.usable("claude")).toBe("stopped");
+    expect(await setup("stopped", {}, "claude", false).choice.usable("claude")).toBe("stopped");
+  });
+  it("Ressac's machine up with its container stopped (after a widget's harvest woke it): a write starts the workshop, never « Votre modèle » first", async () => {
+    for (const state of ["stopped", "absent"]) {
+      const s = setup(state, { claude: true });
+      expect(await s.choice.usable("claude")).toBe("wakeable");
+      expect(s.calls).toEqual([]);
+      expect(await s.choice.wakeAgent()).toBe("claude");
+      expect(s.calls).toEqual(["ensureStarted", "claude"]);
+    }
   });
   it("caches 5 minutes, then reset or signedOut check again", async () => {
     const s = setup("started", { claude: true });
