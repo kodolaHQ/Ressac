@@ -290,6 +290,17 @@ describe("host writer", () => {
     expect((await t.w.shown()).path).toEqual({ agent: "codex", via: "subscription" });
     expect(await t.w({ prompt: "P" })).toBe("from the codex cli");
   });
+  it("« Automatique »: a woken CLI found signed out (or its workshop still stopped) yields to « Votre modèle » on this Mac", async () => {
+    for (const id of ["kernel-writer-none", "kernel-writer-workshop-stopped"]) {
+      const s = hostWriter({ clis: { claude: "wakeable" }, own: { kind: "ollama", ollamaUrl: "http://localhost:11434", ollamaModel: "qwen" }, answer: () => Response.json({ message: { content: "from ollama" } }) });
+      s.cli.mockImplementation(() => async () => { throw new Error(say("fr", id)); });
+      expect(await s.w({ prompt: "P" })).toBe("from ollama");
+    }
+    const failing = hostWriter({ clis: { claude: "wakeable" }, own: { kind: "ollama", ollamaUrl: "http://localhost:11434", ollamaModel: "qwen" } });
+    failing.cli.mockImplementation(() => async () => { throw new Error("quota"); });
+    await expect(failing.w({ prompt: "P" })).rejects.toThrow("quota");
+    expect(failing.requests).toEqual([]);
+  });
   it("a workshop that cannot start, with no key, says so", async () => {
     const s = hostWriter({ clis: { claude: "stopped", codex: "stopped" } });
     expect((await s.w.shown()).path).toBe("workshop-stopped");

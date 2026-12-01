@@ -13,7 +13,7 @@ const LOCAL_WRITER_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Which agent writes: the preferred one if signed in, else the other, else none; "workshop-stopped" when its accounts
- * cannot be read. `agent` never starts the workshop; `wakeAgent`, for a write, starts it when Ressac's machine is stopped (unless removed or failing).
+ * cannot be read. `agent` never starts the workshop; `wakeAgent`, for a write, starts it when `harvestReady()` (Ressac's machine, stopped or up with its container stopped; never Docker).
  */
 export function createWriterChoice(o: { workshop: Pick<Workshop, "state" | "exec" | "ensureStarted" | "harvestReady">; preferred(): WriterAgent; installed(a: WriterAgent): Promise<boolean>; now?(): number }) {
   const now = o.now ?? Date.now;
@@ -304,7 +304,17 @@ export function createHostWriter(o: {
     const p = await automatic();
     if (p === "workshop-stopped") throw t("kernel-writer-workshop-stopped");
     if (!p) throw t("kernel-writer-none");
-    return write(p, r);
+    if (p.agent === "own" || p.via !== "subscription") return write(p, r);
+    try {
+      return await write(p, r);
+    } catch (err) {
+      // A CLI taken on its machine waking (sign-in unknown) may turn out signed out, or its workshop may not start:
+      // « Votre modèle » on this Mac writes instead. Any other failure (limit, the CLI's own error) stays.
+      const own = localOwn();
+      const msg = (err as Error)?.message;
+      if (!own || r.signal?.aborted || (msg !== t("kernel-writer-none").message && msg !== t("kernel-writer-workshop-stopped").message)) throw err;
+      return write(own, r);
+    }
   };
   return Object.assign(writer, {
     shown: async () => {
