@@ -3,6 +3,7 @@ import type { ChatModel, ChatView } from "../shared/chat";
 import type { OwnEngine } from "../shared/settings";
 import type { ChangedFile, DiffFile, QuarantinedFile, Action, ApiRessac, LocalAiStateShown, AgentPanelState, ApplicationList, MaskingStatus, ShownWidget } from "../shared/api";
 import type { Feed, Place } from "../host/home-sources";
+import type { CatalogueFeed } from "../shared/feed-catalogue";
 import type { FreePlacement } from "../../../packages/kernel/src/home/schemas.ts";
 import type { Execution, ResumeExecution } from "../../../packages/kernel/src/workflows/executions.ts";
 import { format } from "../shared/i18n";
@@ -355,6 +356,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
             (r) => structuredClone(r),
             (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
           ),
+        catalogue: () => host.request<CatalogueFeed[]>("home.flux.catalogue", {}).then((r) => structuredClone(r), () => []),
         remove: (url) => host.notify("home.flux.remove", { url }),
       },
       migrate() {

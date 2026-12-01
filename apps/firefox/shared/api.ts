@@ -13,6 +13,7 @@ import type { ActionShown } from "./actions";
 import type { ActionSite, SiteWindowState, MessageToHome, ShownSite } from "./sites";
 import type { LeftZone } from "./reveal";
 import type { Feed, Place } from "../host/home-sources.ts";
+import type { CatalogueFeed } from "./feed-catalogue.ts";
 
 const id = z.string().min(1);
 const frame = z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() });
@@ -477,6 +478,8 @@ export interface ApiRessac {
     /** Flux: a feed's address or a site's (its declared feed is found); the first feed brings the widget. */
     flux: {
       add(address: string): Promise<{ ok: true; feed: Feed } | { ok: false; error: string }>;
+      /** The known sources « Parcourir » and the field's search offer (none when the host fails). */
+      catalogue(): Promise<CatalogueFeed[]>;
       remove(url: string): void;
     };
     /** « Demander à l'agent » on the « nouveau style » card: prefills the window's agent with the request (never sent), opens its panel. */

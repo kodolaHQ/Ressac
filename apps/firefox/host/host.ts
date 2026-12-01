@@ -35,6 +35,7 @@ const { join } = await import("node:path");
 const { createInterface } = await import("node:readline");
 const { appendFileSync, existsSync, readFileSync } = await import("node:fs");
 const { mkdir, rm, stat, writeFile } = await import("node:fs/promises");
+const { FEED_CATALOGUE } = await import("../shared/feed-catalogue.ts");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
 const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, freeReservedFolders, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
@@ -1471,6 +1472,8 @@ const rpc = createRpc({
       homeChange("flux", copyBuiltinWidget(paths, "flux", hostLocale()));
       return r;
     },
+    // « Ajouter un flux »'s known sources; an e2e gives its own (local fake feeds, never the real web).
+    "home.flux.catalogue": () => (process.env.RESSAC_TEST_FEED_CATALOGUE ? JSON.parse(process.env.RESSAC_TEST_FEED_CATALOGUE) : FEED_CATALOGUE),
     "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url)),
     // The « nouveau style » card: the request names the widgets still without the kit at the click; AI off, the UI only opens the panel.
     "home.migrate": async (p: { window?: unknown }) => {

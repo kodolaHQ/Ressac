@@ -51,6 +51,13 @@ const ATOM = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><ti
   .map((i) => `<entry><title>Billet Atom ${i}</title><link href="https://exemple.test/atom/${i}"/><updated>${hoursAgo(i * 0.5).toISOString()}</updated></entry>`)
   .join("")}</feed>`;
 
+/** « Ajouter un flux »'s known sources for the run: this server's feeds, never the real web. */
+const catalogue = () => [
+  { category: "news", name: "Le Fil", url: `${web.url}/feed.xml`, lang: "fr" },
+  { category: "tech", name: "Byte Tide", url: `${web.url}/tide.xml`, lang: "en" },
+  { category: "tech", name: "Le Carnet", url: `${web.url}/atom.xml`, lang: "fr" },
+];
+
 beforeAll(async () => {
   ollama = await listen((_req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end('{"models":[]}'));
   const json = (res: import("node:http").ServerResponse, body: unknown) => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
@@ -103,7 +110,7 @@ async function launch(ai: boolean, prepare?: (dataDir: string) => Promise<void>,
     starterHarvests: !ai,
     width: 1440,
     height: 1000,
-    env: { RESSAC_OLLAMA_URL: ollama.url, RESSAC_TEST_OPEN_METEO_URL: web.url, RESSAC_TEST_LOCAL_ADDRESSES: "1" },
+    env: { RESSAC_OLLAMA_URL: ollama.url, RESSAC_TEST_OPEN_METEO_URL: web.url, RESSAC_TEST_LOCAL_ADDRESSES: "1", RESSAC_TEST_FEED_CATALOGUE: JSON.stringify(catalogue()) },
   });
   m = w.marionette;
   await m.setContext("chrome");
@@ -233,6 +240,37 @@ it("the tile invites to a first feed; its own field adds it and the invitation l
   await click(m, `${invite} ${tid("feed-add")}`);
   await tileText(m, "Article RSS 1");
   await gone(invite);
+});
+
+it("a known source is found by name and added in one click; the catalogue then shows it added", async () => {
+  await launch(false);
+  await click(m, tid("home-options"));
+  await click(m, tid("home-add-flux"));
+  await type(`${DIALOG} ${tid("feed-address")}`, "le fil");
+  await waitUi(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.textContent).join('|').includes('Le Fil')", [`${DIALOG} ${tid("feed-result")}`]);
+  await click(m, `${DIALOG} ${tid("feed-result")} [aria-label="Ajouter Le Fil"]`);
+  await gone(DIALOG);
+  await tileText(m, "Article RSS 1");
+  expect((await fluxFile()).feeds).toEqual([{ url: `${web.url}/feed.xml`, title: "Le Fil" }]);
+  // Back in the dialog, « Parcourir » opens on Actualités: Le Fil is there, added.
+  await click(m, tid("home-options"));
+  await click(m, tid("home-add-flux"));
+  await click(m, `${DIALOG} ${tid("feed-browse")}`);
+  await waitUi(m, "const r = [...doc.querySelectorAll(arguments[0])].find((e) => e.textContent.includes('Le Fil')); return !!r?.querySelector(arguments[1]);", [`${DIALOG} ${tid("feed-source")}`, tid("feed-source-added")]);
+});
+
+it("Parcourir from the tile's invitation: a category lists its sources, the UI's language first, and « Ajouter » adds one", async () => {
+  await launch(false);
+  const invite = tid("journee-invite-flux");
+  await click(m, tid("journee-invite-flux-go"));
+  await click(m, `${invite} ${tid("feed-browse")}`);
+  await click(m, `${invite} ${tid("feed-category")}`, { text: "Tech" });
+  const names = () => inUi<string[]>(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.querySelector('.name').textContent.trim());", [`${invite} ${tid("feed-source")}`]);
+  await expect.poll(names, { timeout: 10_000 }).toEqual(["Le Carnet", "Byte Tide"]);
+  await click(m, `${invite} [aria-label="Ajouter Le Carnet"]`);
+  await tileText(m, "Billet Atom 1");
+  await gone(invite);
+  expect((await fluxFile()).feeds).toEqual([{ url: `${web.url}/atom.xml`, title: "Le Carnet" }]);
 });
 
 it("adding a site finds its declared feed", async () => {

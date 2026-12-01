@@ -384,7 +384,7 @@
   <div class="veil" out:fade={{ duration: 150 }} onkeydown={(e) => e.key === "Escape" && !e.defaultPrevented && (e.preventDefault(), (addingFeed = false))}>
     <div class="confirmation feed" role="dialog" aria-modal="true" aria-labelledby="feed-dialog-title" data-testid="feed-dialog">
       <p id="feed-dialog-title" class="title">{t("home-feed-add")}</p>
-      <FeedAdd focus added={() => (addingFeed = false)} />
+      <FeedAdd focus feeds={widgets.find((w) => "flux" in w)?.flux?.feeds} added={() => (addingFeed = false)} />
       <div class="buttons">
         <button onclick={() => (addingFeed = false)}>{t("home-cancel")}</button>
       </div>

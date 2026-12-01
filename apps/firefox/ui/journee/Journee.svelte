@@ -223,7 +223,7 @@
       {#each invites as k (k)}
         <div class="invite" data-testid="journee-invite-{k}" out:fade={{ duration: 150 }}>
           {#if k === "flux" && addingFeed}
-            <div class="feed"><FeedAdd focus added={() => (addingFeed = false)} /></div>
+            <div class="feed"><FeedAdd focus feeds={widgets.find((w) => "flux" in w)?.flux?.feeds} added={() => (addingFeed = false)} /></div>
           {:else}
             <p>{t(INVITE_TEXT[k])}</p>
             <button data-testid="journee-invite-{k}-go" onclick={() => (k === "flux" ? (addingFeed = true) : connect())}

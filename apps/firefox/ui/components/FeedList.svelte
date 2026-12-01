@@ -25,7 +25,7 @@
   {:else}
     <p class="none">{t("home-feed-none")}</p>
   {/each}
-  <FeedAdd />
+  <FeedAdd {feeds} />
 </div>
 
 <style>
