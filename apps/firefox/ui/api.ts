@@ -354,7 +354,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         add: (address) =>
           host.request<{ ok: true; feed: Feed } | { ok: false; error: string }>("home.flux.add", { address }).then(
             (r) => structuredClone(r),
-            (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
+            // The host failed (a feed list it could not write): its raw message (English, a path) never reaches the user.
+            () => ({ ok: false as const, error: say("home-feed-failed") }),
           ),
         catalogue: () => host.request<CatalogueFeed[]>("home.flux.catalogue", {}).then((r) => structuredClone(r), () => []),
         remove: (url) => host.notify("home.flux.remove", { url }),
