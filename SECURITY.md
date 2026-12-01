@@ -23,7 +23,7 @@ Ressac has three usage levels, each switched on by you: **Navigateur** (no AI), 
 The design assumes **web pages are hostile**, including the ones the agent reads: a page can try to give the agent instructions (prompt injection). In short:
 
 - **The agent runs in a container inside a small Linux VM**, not on your Mac. It sees only the Ressac folder, reaches only an allowlist of domains, and never holds your API keys.
-- **It reaches your browser only through Ressac**, and reading a tab needs your consent. It opens only addresses it read, and never presses a button or submits a form. A fill always asks a card.
+- **It reaches your browser only through Ressac**, and reading a tab needs your consent. It opens freely only addresses it read; any other address asks you first. It never presses a button or submits a form itself (outside the Labo's `run_js`). A fill always asks a card, but the page sees the fill's input events, so a page that submits on them does so after your yes.
 - **What leaves is checked.** Searches and addresses the agent writes are checked for secrets and for data it read.
 - **Your identifiers are masked.** The agent gets a label (`⟨iban-…⟩`) instead of your IBAN, phone or name, and Ressac puts the real value back when it fills a field, with your consent.
 - **Your extensions are kept off sensitive sites**, such as your mail and your bank.

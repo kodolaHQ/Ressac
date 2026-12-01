@@ -222,8 +222,7 @@ What any dev tool gives from a tab is masked as a read of that tab is, in its zo
 ## The terminal
 
 - Labels in the agent's answers are underlined. A click shows the value in a Ressac bubble, outside the terminal, and sends nothing to the agent.
-- A paste holding a recognized value is held until you choose « Coller masqué » (the default) or « Coller en clair ».
-- A paste never counts as typed by you.
+- A paste holding a recognized value is held until you choose « Coller masqué » (the default) or « Coller en clair ». A paste never counts as typed ([Pastes](outflow.md#pastes)).
 - What you type key by key in the terminal is not masked, and a line under the terminal says so. This is the terminal of « Mode avancé » (see [the chat](agent.md#the-chat)), since the panel shows a discussion by default.
 
 ## Coverage

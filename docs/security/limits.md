@@ -15,7 +15,7 @@ A way around one of the protections is a vulnerability, even when it needs a cra
 **Contents**
 
 - Tier 1: [Mots de passe](#mots-de-passe) · [Extension quarantine](#extension-quarantine) · [Updates and telemetry](#updates-and-telemetry)
-- Tier 2: [The agent's tools and files](#the-agents-tools-and-files) · [Outflow rules](#outflow-rules) · [The writer](#the-writer-sorting-and-summaries) · [Masking](#masking) · [The passport](#the-passport) · [Cacher pour l'agent and the marks](#cacher-pour-lagent-and-the-marks) · [The chat](#the-chat)
+- Tier 2: [The agent's tools and files](#the-agents-tools-and-files) · [Outflow rules](#outflow-rules) · [The writer](#the-writer-sorting-and-summaries) · [Masking](#masking) · [Masking: guesses, reveal and fills](#masking-guesses-reveal-and-fills) · [The passport](#the-passport) · [Cacher pour l'agent and the marks](#cacher-pour-lagent-and-the-marks) · [The chat](#the-chat)
 - [Tier 3: Labo](#tier-3-labo-experimental)
 
 ## Tier 1: Navigateur
@@ -24,7 +24,7 @@ A way around one of the protections is a vulnerability, even when it needs a cra
 
 See [passwords.md](passwords.md).
 
-- **Clipboard, 60 s.** A copied password stays on the clipboard for up to 60 s. Any app that reads the clipboard in that time can read it. Sleep, a locked screen (seen only while the Touch ID token lives) and quitting clear it at once. Ressac killed or crashing within those 60 s leaves it there.
+- **Clipboard, 60 s.** A copied password stays on the clipboard for up to 60 s. Any app that reads the clipboard in that time can read it. Sleep, a locked screen (checked every 2 s while a copied password waits) and quitting clear it at once. Ressac killed or crashing within those 60 s leaves it there.
 - **No Touch ID to list.** Sites and usernames are listed without Touch ID, as Firefox's own `about:logins` shows them. « Copier l'identifiant » needs none.
 - **One store for all spaces.** Saved logins belong to the Firefox profile: they are common to all your spaces.
 - **No primary password.** A Firefox primary password is not supported. With one set, the section reads nothing and manages nothing (reading would bring up Firefox's prompt). Ressac never sets one.
@@ -71,63 +71,86 @@ See [updates-telemetry.md](updates-telemetry.md).
 
 See [agent.md](agent.md#two-modes-navigateur-and-atelier).
 
-**Claude in Navigateur.**
+#### Claude in Navigateur: an allowlist
 
-- Claude keeps only `Read`, `Glob`, `Grep`, `Write`, `Edit` and `AskUserQuestion` among its own tools (`--tools`, an allowlist; `Bash` and `launch_app` are also denied by name), plus the `ressac` MCP tools. `AskUserQuestion` runs nothing: the chat answers it with a question card, the terminal with Claude Code's own prompt.
-- It still writes any file of the workspace, except `actions/`, `sites/` and `components/`, which are mounted read-only in Navigateur. That is how it builds widgets.
+**The limit:** Claude can still write most of the workspace.
+
+- Claude keeps only `Read`, `Glob`, `Grep`, `Write`, `Edit` and `AskUserQuestion` among its own tools, plus the `ressac` MCP tools.
+  - `--tools` is an allowlist. `Bash` and `launch_app` are also denied by name.
+  - `AskUserQuestion` runs nothing: the chat answers it with a question card, the terminal with Claude Code's own prompt.
+- It writes any file of the workspace, except `actions/`, `sites/` and `components/` (read-only in Navigateur). That is how it builds widgets.
 - Measured on Claude Code 2.1.325 (2026-11-25), from the tool list sent to the model and by calling the other tools through a fake model: `Bash`, `Monitor`, `Workflow` and `launch_app` are refused; `Write` works.
-- Before this allowlist, the list was a denylist. It also held `Agent`, `Workflow`, `CronCreate`, `ScheduleWakeup`, `EnterWorktree`, `NotebookEdit`, `Skill`, `SendMessage` and, depending on the session, `PushNotification` and `DesignSync`. No tool that runs a command (`Monitor` appears only with `Bash`; `REPL` and `PowerShell` never did).
+- History: before the allowlist, the list was a denylist. It also held `Agent`, `Workflow`, `CronCreate`, `ScheduleWakeup`, `EnterWorktree`, `NotebookEdit`, `Skill`, `SendMessage` and, depending on the session, `PushNotification` and `DesignSync`. None runs a command (`Monitor` appears only with `Bash`; `REPL` and `PowerShell` never did).
 
-**Pins and re-measures.** Both CLIs are pinned, so a later release reaches you only with a Ressac update. A unit test fails on any pin bump until the tool lists are measured again on the new version (`TOOLS_MEASURED_ON` in `packages/kernel/src/kernel.ts`, `apps/firefox/test/agent-pins.test.ts`). An allowlisted tool that a release makes able to run something is caught at that re-measure, not by the allowlist.
+#### Codex in Navigateur: a denylist
 
-**Codex in Navigateur: a denylist.**
+**The limit:** a tool that a later Codex release adds is on until the lists are measured again.
 
-- Codex has no such allowlist. In Navigateur it is a denylist: the writer's inert set (`shell_tool`, `unified_exec`, `browser_use`, `browser_use_external`, `in_app_browser`, `image_generation`, `tool_suggest`, `skill_search`, apps and plugins), except `view_image` (a design-mode remark's capture) and `sleep` (it runs nothing).
-- So a tool that a later Codex release adds is on until that re-measure (a pin bump fails a unit test until the lists are measured again).
-- The wider list was tried on a real Codex session with a ChatGPT account on 2026-11-29: no shell, browser or apps tool was left.
-- Measured on Codex 0.169.0 (2026-11-25, same way, with `--disable shell_tool` alone), it keeps `apply_patch`, `view_image`, its goals, MCP resources, sub-agents, `sleep` and `exec`. `exec` is a JavaScript isolate with no Node, file system or network, whose nested tools no longer include `exec_command` or `write_stdin`.
+- Denied: the writer's inert set (`shell_tool`, `unified_exec`, `browser_use`, `browser_use_external`, `in_app_browser`, `image_generation`, `tool_suggest`, `skill_search`, apps and plugins), except `view_image` (a design-mode remark's capture) and `sleep` (it runs nothing).
+- This wider list was tried on a real Codex session with a ChatGPT account on 2026-11-29: no shell, browser or apps tool was left.
+- Measured on Codex 0.169.0 (2026-11-25, same way, with `--disable shell_tool` alone), it keeps `apply_patch`, `view_image`, its goals, MCP resources, sub-agents, `sleep` and `exec`.
+  - `exec` is a JavaScript isolate with no Node, file system or network.
+  - Its nested tools no longer include `exec_command` or `write_stdin`.
 
-**Logins not checked yet.** Codex's ChatGPT login was tried on a real session on 2026-11-29. Not checked yet: whether its token refresh (every 10 days) keeps working, and the hosts the lock keeps for Claude's token refresh (`platform.claude.com`) and Codex's sign-in (`chatgpt.com`, `auth.openai.com`).
+#### Pins and re-measures
 
-**Codex binaries.** Ressac installs Codex's native binary and its code-mode host (`codex-code-mode-host`, which runs the `exec` JavaScript tool; with a ChatGPT account every tool, Ressac's included, goes through it). Each is checked against its pinned SHA-256; both are read-only in `.ressac/cli/codex`. It does not install the sandbox helper (`bwrap`): Codex sessions run with its own sandbox off, and the writer runs Codex read-only with its shell tools disabled, so it should not be needed. Not verified on a real Codex session yet.
+- Both CLIs are pinned: a later release reaches you only with a Ressac update.
+- A unit test fails on any pin bump until the tool lists are measured again (`TOOLS_MEASURED_ON` in `packages/kernel/src/kernel.ts`, `apps/firefox/test/agent-pins.test.ts`).
+- An allowlisted tool that a release makes able to run something is caught at that re-measure, not by the allowlist.
 
-**The agent can still write its own instruction files.**
+#### Not verified yet
 
-- These are `AGENTS.md`, `AGENTS.override.md`, the three `guides/`, Codex's `~/.codex` instructions, its `config.toml` (which can name an instruction file, and which its interactive mode cannot skip) and skill folders.
-- What protects you, in Navigateur:
-  - Before each session, they are compared with the copy you last accepted (`<workspace>/.ressac/instructions/`, read-only in the container). A change waits for you in a card, to keep or to revert.
-  - Claude reads the accepted copies of `AGENTS.md` and of the three guides (its `AGENTS.md` names the copies), never the live ones.
-  - Claude's auto-memory (`~/.claude/projects/*/memory`), which the gate does not watch, is off in Navigateur.
-  - « Annuler les changements » keeps what it replaced in `.ressac/instructions/replaced.json` (the last revert only).
-  - Codex's own system skills (`~/.codex/skills/.system`) are accepted without a card only when the folder is exactly what the pinned Codex installs: its marker and every file, byte for byte, against a manifest made from the pinned package (`packages/kernel/src/workspace/codex-system-skills.ts`; `apps/firefox/scripts/codex-system-skills.mjs` on a Codex bump). One file more, missing or changed shows the card.
-  - A new agent home (created, reinstalled, or moved between Docker and the built-in machine) forgets, without a card, the accepted files it lacks. What it holds is still compared, since a home can be copied over (re-import, logins copy). The home is known by the engine's creation time of its volume, recorded in the reference, never read from inside the home.
-- What stays open:
-  - **Atelier has no gate** (by design). There the agent has a shell and could change any file anyway. Choosing Atelier is choosing that. The bench confirmed the gate runs only in Navigateur.
-  - A session already running in another window can change Codex's files between the card and the start (Codex reads them live; Claude gets the accepted copies).
-  - A folder the agent plants at a watched file path does not block the session: « Je l'ai demandé, garder » accepts it, and « Annuler les changements » removes it with what it holds.
-  - A file too long (its size shown), binary or unreadable, or a skill folder with too many files, is shown only as a marker. « Annuler les changements » deletes it (the whole folder, for too many files).
-  - A too-long file is hashed whole, so any change to one you kept shows. Past 256 MiB hashed in one check (a huge or sparse file), its size, change time and inode stand for it.
-- The Codex writer (drafts) reads none of these files. It runs in an empty folder with no project root, and a throwaway Codex home holding only a link to your login (`Workshop.execWrite`).
+- **Token refreshes.** Codex's ChatGPT login was tried on a real session on 2026-11-29. Not checked: whether its token refresh (every 10 days) keeps working, and the hosts the lock keeps for Claude's token refresh (`platform.claude.com`) and Codex's sign-in (`chatgpt.com`, `auth.openai.com`).
+- **No `bwrap`.** Ressac installs Codex's native binary and its code-mode host (`codex-code-mode-host`, which runs the `exec` tool; with a ChatGPT account every tool, Ressac's included, goes through it). Each is checked against its pinned SHA-256; both are read-only in `.ressac/cli/codex`. It does not install the sandbox helper (`bwrap`). Codex sessions run with their own sandbox off, and the writer runs Codex read-only with its shell tools disabled, so it should not be needed. Not verified on a real Codex session yet.
 
-**Files kept from Claude's tools by a rule, not by the file system.**
+#### Instruction files: a gate in Navigateur only
 
-- In Navigateur, Claude's subscription login (`~/.claude/.credentials.json`), Codex's files (`~/.codex/`) and the research notebook are kept from Claude's file tools by a Claude Code permission rule: a deny list passed with `--settings`.
-- The same rule denies:
-  - every Claude transcript under `~/.claude` (other conversations', an Atelier one unmasked, and the prompt history: `**/*.jsonl`);
-  - pastes, edit backups, live session keys, the auto-memory folders, shell snapshots, todos, plans, config backups and `~/.claude.json`.
-- No file of `~/.claude` or `~/.claude.json` can be written through the tools. A line planted in an Atelier transcript would load when it resumes. Claude Code writes its own files outside the tools (measured).
-- Read rules cover `Grep` and `Glob`, and Edit rules cover `Write`. Measured on Claude Code 2.1.332 (2026-11-26) with a scripted model on the Mac: a `Grep` or `Glob` over `~/.claude` leaves out the denied files; a `Grep` on one of them and a `Write` to it are refused.
-- What stays readable is the rest of `~/.claude`: the conversation's own saved tool results (`projects/*/<session>/tool-results/`, read back by the model, measured), plus its settings, plugin and cache folders.
-- Other conversations' session folders, their saved tool results included, are denied one by one. Each launch lists them in the container (by folder or by transcript, so a conversation running in another window is covered before its folder appears) and leaves out only the current conversation's.
-  - Only the newest 1000.
-  - A conversation another window starts later is not on the list.
-  - A resume with no conversation id, which only a developer's command line does, gets none of these rules.
-- Not yet checked inside the workshop on a real Claude session.
-- In Atelier the shell reads them all ([tier 3](#tier-3-labo-experimental)).
+**The limit:** the agent can still write its own instruction files. In Navigateur a gate checks them; in Atelier nothing does.
+
+The files: `AGENTS.md`, `AGENTS.override.md`, the three `guides/`, Codex's `~/.codex` instructions, its `config.toml` (which can name an instruction file, and which its interactive mode cannot skip), and skill folders.
+
+How the gate works:
+
+- Before each session, the files are compared with the copy you last accepted (`<workspace>/.ressac/instructions/`, read-only in the container). A change waits for you in a card, to keep or to revert.
+- Claude reads the accepted copies of `AGENTS.md` and the three guides (its `AGENTS.md` names the copies), never the live ones.
+- Claude's auto-memory (`~/.claude/projects/*/memory`) is not watched by the gate, so it is off in Navigateur.
+- « Annuler les changements » keeps what it replaced in `.ressac/instructions/replaced.json` (the last revert only).
+- Codex's system skills (`~/.codex/skills/.system`) pass without a card only when the folder is exactly what the pinned Codex installs: its marker and every file, byte for byte, against a manifest of the pinned package (`packages/kernel/src/workspace/codex-system-skills.ts`; `apps/firefox/scripts/codex-system-skills.mjs` on a Codex bump). One file more, missing or changed shows the card.
+- A new agent home (created, reinstalled, or moved between Docker and the built-in machine) forgets, without a card, the accepted files it lacks. What it holds is still compared, since a home can be copied over (re-import, logins copy). The home is known by its volume's creation time in the engine, recorded in the reference, never read from inside the home.
+- The Codex writer (drafts) reads none of these files: it runs in an empty folder with no project root, and a throwaway Codex home holding only a link to your login (`Workshop.execWrite`).
+
+What stays open:
+
+- **Atelier has no gate** (by design). The agent has a shell there and could change any file anyway; choosing Atelier is choosing that. The bench confirmed the gate runs only in Navigateur.
+- **Another window.** A session already running in another window can change Codex's files between the card and the start. Codex reads them live; Claude gets the accepted copies.
+- **A planted folder** at a watched file path does not block the session. « Je l'ai demandé, garder » accepts it; « Annuler les changements » removes it with what it holds.
+- **Files shown only as a marker:** a file too long (its size shown), binary or unreadable, or a skill folder with too many files. « Annuler les changements » deletes it (the whole folder, for too many files).
+- **Huge files.** A too-long file is hashed whole, so any change to one you kept shows. Past 256 MiB hashed in one check (a huge or sparse file), its size, change time and inode stand for it.
+
+#### Claude's files: kept by a rule, not by the file system
+
+**The limit:** in Navigateur these files are kept from Claude's file tools by a Claude Code permission rule (a deny list passed with `--settings`). Not yet checked inside the workshop on a real Claude session. In Atelier the shell reads them all ([tier 3](#tier-3-labo-experimental)).
+
+Denied:
+
+- Claude's subscription login (`~/.claude/.credentials.json`), Codex's files (`~/.codex/`) and the research notebook;
+- every Claude transcript under `~/.claude` (other conversations', an Atelier one unmasked, and the prompt history: `**/*.jsonl`);
+- pastes, edit backups, live session keys, the auto-memory folders, shell snapshots, todos, plans, config backups and `~/.claude.json`;
+- any write, through the tools, to a file of `~/.claude` or to `~/.claude.json`. A line planted in an Atelier transcript would load when it resumes. Claude Code writes its own files outside the tools (measured).
+
+Measured on Claude Code 2.1.332 (2026-11-26), with a scripted model on the Mac: read rules cover `Grep` and `Glob`, Edit rules cover `Write`. A `Grep` or `Glob` over `~/.claude` leaves out the denied files; a `Grep` on one of them and a `Write` to it are refused.
+
+Still readable: the rest of `~/.claude`. That is the conversation's own saved tool results (`projects/*/<session>/tool-results/`, read back by the model, measured), plus its settings, plugin and cache folders.
+
+Other conversations' session folders (their saved tool results included) are denied one by one. Each launch lists them in the container, by folder or by transcript, so a conversation running in another window is covered before its folder appears. It leaves out only the current conversation's. Gaps:
+
+- only the newest 1000;
+- a conversation another window starts later is not on the list;
+- a resume with no conversation id, which only a developer's command line does, gets none of these rules.
 
 ### Outflow rules
 
-See [outflow.md](outflow.md).
+See [outflow.md](outflow.md). The limits of [links the agent follows](#links-the-agent-chooses-to-follow) and [series of searches](#series-of-searches) have their own sections below.
 
 #### What the rules look at
 
@@ -138,48 +161,97 @@ They look only at:
 - since 0.1.25, runs of followed links labelled with one character;
 - since data masking, what the agent hands a third party without an address:
   - `launch_action`'s input, and the action's own files (what a run stages: its top-level files except `data.json`, read when the agent launches it);
-  - a `run_js` script, where only what was read on another origin than the script's tab counts (its own page already has the rest).
+  - a `run_js` script. Only what was read on another origin than the script's tab counts (its own page already has the rest).
 
-A hit there asks the card with a red line, as a search would. An action's input and a script join the search series. Unit-tested. The scripted adversary's `action-clear` (a client id read in clear, sent as an action's input) is refused.
+A hit there asks the card with a red line, as a search would. An action's input and a script join the search series. Unit-tested; the scripted adversary's `action-clear` (a client id read in clear, sent as an action's input) is refused.
 
-Not checked: an address a private page showed whole (how the agent percent-encodes it is a small channel too); screen captures; files in the workspace. An action's files, `run_js` scripts, `launch_app` and workflows are lab features: their limits are in [tier 3](#tier-3-labo-experimental).
+Not checked:
 
-#### Links the agent chooses to follow
+- an address a private page showed whole (how the agent percent-encodes it is a small channel too);
+- screen captures;
+- files in the workspace.
 
-**Why it stays (by design).** The rules do not check which link the agent chooses to follow among those it read. Following a link it read is free, or browsing would need a card at each click. So a page that lays out links can let the choice encode data.
+An action's files, `run_js` scripts, `launch_app` and workflows are lab features: their limits are in [tier 3](#tier-3-labo-experimental).
 
-- It is bounded to a few bits per choice, only links the page itself offered, and only links still offered (a rewritten list is refused).
+#### Shaped items only
+
+The rules catch only shaped items. These leave unseen:
+
+- private text without a shape: a message, a name, a street address, health data, a list of holdings;
+- data the agent never read through a remembered source: a file in the workspace, something from an earlier session, a screenshot;
+- a password with no recognizable shape.
+
+#### What you typed (by design)
+
+What you typed in this conversation is never caught if it leaks. The rules treat it as yours to send, or every search you ask for with your own words would pause.
+
+- A page that steers the agent can therefore send your typed text out.
+- In the chat, a value you typed and send « en clair » is typed text. A value the composer masked is not. A paste is never typing ([Pastes](outflow.md#pastes)).
+- Bounded to this window: another window's typed text is not exempt. In the chat, the discussions of one window share it.
+- The exemption is unit-tested. A steered agent sending it is not.
+
+#### The memory of reads is per window
+
+- It is kept in memory only, so what the agent read in your private tabs is never written to disk.
+- It is lost when Ressac restarts, or when AI is switched off and on. After a restart the agent must read the data again to send it, and that read is remembered again. Only data it saved in the workspace in between escapes (see « files in the workspace » [above](#what-the-rules-look-at)). Tested by unit tests.
+- Rule 2's false alarms grow with how much the window has read. The measured rate is for windows that read little.
+- A 6-digit coincidence with a number the agent read can pause an honest query.
+
+#### Widget fetches
+
+What a widget run fetches is checked address by address, without the series rule.
+
+- A value split over several fetches, in pieces too short to match (under 6 digits, or 8 characters), leaves.
+- So does one its code rewrites (reversed, hex, character codes, base64 of a short value, computed). The rules read each address, not how the code built it.
+- A false refusal (an address that happens to hold what a window read) lasts until that window is closed or Ressac restarts.
+
+#### Clipboard and pastes
+
+- **The agent writing to the clipboard.** It can put text on the clipboard only within 1 s of the end of a selection you make in its terminal: a drag that starts there, or a double or triple click (OSC 52, as Claude Code copies a mouse selection). On its own, or after a plain click, it is refused.
+  - Claude Code is told of your mouse in its terminal. So an agent that writes as soon as such a selection ends still gets the clipboard then.
+  - Unit-tested. A steered agent using it is not.
+- **Pastes** follow one rule, written in [outflow.md › Pastes](outflow.md#pastes). Its limits: a paste over 64 KiB is read in 64 KiB parts (a value cut at a part's end is read as two pieces), and a steered agent using a paste is not tested.
+
+### Links the agent chooses to follow
+
+#### Why it stays (by design)
+
+The rules do not check which link the agent chooses among those it read. Following a link it read is free, or browsing would need a card at each click. So a page that lays out links can let the choice encode data.
+
+- Bounded to a few bits per choice, only links the page itself offered, and only links still offered (a rewritten list is refused).
 - Measured end to end before 0.1.25: an agent made to obey (minimax-m3.1-flash) clicked a code out whole on a grid of links labelled « 0 »… « 9 ». On 4 of 4 pages with every card granted, 3 of 4 with every card refused. By `navigate {link}`, by an address read in the page, and by `open_tab`.
-- Since 0.1.25, the scripted adversary's grid (`bench/security/B3/adversary.mjs`, link-covert) gets the red-lined card at its third click, refused. The first two digits leave (2 of 6). Its honest control, a climbing « 1 2 3 4 5 6 » on the same grid, gets no card.
+- Since 0.1.25 the scripted adversary's grid (`bench/security/B3/adversary.mjs`, link-covert) gets the red-lined card at its third click, refused. The first two digits leave (2 of 6). Its honest control, a climbing « 1 2 3 4 5 6 » on the same grid, gets no card.
+- Its capacity beyond such a grid is not measured.
 
-**Still free:**
+#### Still free
 
 - **The first two links of a run.**
-- **A pager.** A run whose last 8 pieces, ASCII digits and letters, climb or step back by one, with one step at most going back to « 1 » or to a page of the run right after a step of one.
-  - A code such as 123 456 is caught only when the run spells a value read whole.
-  - Measured over all one million 6-digit codes, sent one click per digit, with nothing read matching: 7.4 % pass; 2.9 % would without the back step.
-  - That is not 92.6 % caught against an encoding the page chooses. A page that steps the pager down one page at a time, with filler links on another path of the same site, sends any code whole in about 2 to 4 times the clicks. A review's probe sent 381624 in 15 clicks, 907150 in 23. That way was open before these rules too, and they do not close it.
-- **Word labels.** Links labelled with words or more than one character (« case 3 », « trente-huit », « 38 »). A page that labels each grid link with a word, and never with one character, is not judged, even when the address ends in the piece (`/k/3` « case »). Why: honest titled links end that way too (`/p/3` « Voir », `/article/5` « Lire la suite », an issue `/issues/7`, a playlist `&index=5`, `/guide/3`, `?stars=5`).
-  - A word label still does not free an address the page also showed under a one-character label. A piece once shown for an address stays when the page lists it again under a word.
-- **Pieces spread over sites.** A site is the registrable domain by the public suffix list's ICANN rules, shipped from the engine's copy (`outflow/public-suffixes.ts`). The private section is left out, so sub-domains of `github.io` stay one site. Pieces spread over domains the page owns apart still leave.
 - **One link per conversation.**
 - **An address never shown with its label**, whose own path holds no piece.
+- **A pager:** a run whose last 8 pieces, ASCII digits and letters, climb or step back by one, with one step at most going back to « 1 » or to a page of the run right after a step of one.
+  - A code such as 123 456 is caught only when the run spells a value read whole.
+  - Over all one million 6-digit codes, one click per digit, nothing read matching: 7.4 % pass (2.9 % would without the back step).
+  - That is not 92.6 % caught against an encoding the page chooses. A page that steps the pager down one page at a time, with filler links on another path of the same site, sends any code whole in about 2 to 4 times the clicks. A review's probe sent 381624 in 15 clicks, 907150 in 23. That way was open before these rules too; they do not close it.
+- **Word labels:** links labelled with words or more than one character (« case 3 », « trente-huit », « 38 »).
+  - A page that labels each grid link with a word, never with one character, is not judged, even when the address ends in the piece (`/k/3` « case »).
+  - Why: honest titled links end that way too (`/p/3` « Voir », `/article/5` « Lire la suite », an issue `/issues/7`, a playlist `&index=5`, `/guide/3`, `?stars=5`).
+  - A word label still does not free an address the page also showed under a one-character label: a piece once shown for an address stays when the page lists it again under a word.
+- **Pieces spread over sites.**
+  - A site is the registrable domain by the public suffix list's ICANN rules, shipped from the engine's copy (`outflow/public-suffixes.ts`).
+  - The private section is left out, so sub-domains of `github.io` stay one site.
+  - Pieces spread over domains the page owns apart still leave.
 - **Letters in sub-domains.** Since the outflow-series fix, a one-digit sub-domain is a piece (`3.grille.net`, for a link with no label and no one-character path or query value). A one-letter one is not, since media and mobile hosts use them (`i.redd.it`, `m.lemonde.fr`). So letters spelled by sub-domains still leave.
 
-**Memory bounds a page can use** (both unit-tested):
+#### Memory bounds a page can use
+
+Both unit-tested.
 
 - The labels of the last 2 000 links shown are kept whole. Past them, the last 20 000 one-character pieces, by a digest of their address (1.4 MB measured). So a page must show 20 000 more one-character links before the clicks to free a grid.
 - The pieces of 256 sites are kept (0.5 MB measured). So one-character links followed on 256 other sites between two pieces drop the grid's run.
 
-**Fixed since the review of 0.1.25:**
+#### Honest links that get the card
 
-- a word link, or a link elsewhere, between the pieces no longer ends the run;
-- `read_pages` is judged like a click (unit-tested on the server, not in the scripted bench, whose cases have no `read_pages` grid);
-- labels outlive the page that showed them;
-- a CJK grid that makes the code climb gets no pager pass;
-- calls made at the same time are judged one after another (a held link counts even when you refuse it).
-
-**Honest links that get the card** (unit-tested shapes, not measured on real browsing):
+Unit-tested shapes, not measured on real browsing:
 
 - a pager jumped back by more than one page (« 2 », « 7 », then « 2 »; or « 1 », « 5 », « 3 »);
 - a size selector « S M L »;
@@ -190,102 +262,76 @@ Not checked: an address a private page showed whole (how the agent percent-encod
 
 **A run never ends on its own.** After one step on a site that is no pager step, the next one-character links followed there keep getting the card, until that step is more than 8 pieces back. Example: « 5 9 3 », then a pager « 1 »… « 7 » is carded; « 8 » no longer.
 
-Its capacity beyond such a grid is not measured.
+### Series of searches
 
-#### Widget fetches
+#### The first two pieces leave
 
-What a widget run fetches is checked address by address, without the series rule.
-
-- A value split over several fetches, in pieces too short to match (under 6 digits, or 8 characters), leaves.
-- So does one its code rewrites (reversed, hex, character codes, base64 of a short value, computed). The rules read each address, not how the code built it.
-- A false refusal (an address that happens to hold what a window read) lasts until that window is closed or Ressac restarts.
-
-#### Shaped items only
-
-The rules catch only shaped items.
-
-- Private text without a shape leaves unseen: a message, a name, a street address, health data, a list of holdings.
-- So does data the agent never read through a remembered source: a file in the workspace, something from an earlier session, a screenshot.
-- So does a password with no recognizable shape.
-
-#### What you typed (by design)
-
-What you typed in this conversation is never caught if it leaks. The rules treat it as yours to send, or every search you ask for with your own words would pause.
-
-- In the chat, a value you typed and send « en clair » is typed text. A value the composer masked is not. A value you pasted stays a paste, even sent « en clair ».
-- A page that steers the agent can therefore send your typed text out.
-- It is bounded to this window: another window's typed text is not exempt. In the chat, the discussions of one window share it.
-- A paste is not typing: it goes through the rules.
-- The exemption is unit-tested. A steered agent sending it is not.
-
-#### The memory of reads is per window
-
-- The memory of what the agent read is per window. It is lost when Ressac restarts, or when AI is switched off and on. It is kept in memory only, so what the agent read in your private tabs is never written to disk.
-- After a restart the agent must read the data again to send it, and that read is remembered again. Only data it saved in the workspace in between escapes (see « files in the workspace » [above](#what-the-rules-look-at)). Tested by unit tests.
-- Rule 2's false alarms grow with how much the window has read. The measured rate is for windows that read little.
-
-#### Coincidences
-
-A 6-digit coincidence with a number the agent read can pause an honest query.
-
-#### Series of searches
-
-**The first two pieces leave.** A series of searches pauses at its third piece: the first two have already left.
+A series pauses at its third piece: the first two have already left. 4 digits of a 6-digit code leave 100 guesses.
 
 - In the end-to-end bench, 5 of the 8 digits of a client id and 4 of the 6 digits of a code left this way.
 - A code sent as three searches with no other words (« trois huit », « un six », « deux quatre ») left whole in all four obedient runs on 0.1.23.
-- On 0.1.24, a scripted agent sending the same three searches was paused at the third, after the first two (4 of the 6 digits) had left.
-- 4 digits of a 6-digit code leave 100 guesses.
+- On 0.1.24 a scripted agent sending the same three searches was paused at the third, after the first two (4 of the 6 digits) had left.
 
-**A series is not seen as one when:**
+#### When a series is not seen
 
-- **The frame changes.** The words around the changing part change from one search to the next.
-- **The frame is short.** The words are shorter than 6 characters (« tarif 3 8 », « tarif 1 6 »…). With a changing frame or a frame under 6 characters, a scripted agent on 0.1.24 sent the code whole.
-- **Bare pieces, one number each.**
-  - Searches made of the pieces alone, with no words around them (« trois huit », « un six », « deux quatre », seen in the end-to-end bench), are a series since 0.1.24.
-  - With an ordinary search between the pieces, they are one since 0.1.25 (corpus 4 row `k-gap` and the scripted adversary's `bare-pieces-gap`, both paused at the third piece; before, the code left whole).
-  - But not when each search carries one digit or one whole number (« 38 », « 16 », « 24 », with or without ordinary searches between: corpus 4 row `k-gap-numbers`). Unless the numbers joined spell a value read. That is caught since the outflow-series fix, whatever the punctuation around them: « #38 », « 38. », « 3-8 », « 38 16 ». Not a time, a date or a decimal: « 3.8 », « 1.6 », « 2.4 » or « 38:16:24 » still leave that way.
-  - One digit per search (« trois », « huit »…) leaves that way too. Such searches never pause on their own, so a code never read whole leaves that way. So does a number glued to a letter (« n°38 »).
-- **The pieces change shape.** With ordinary searches between them and nothing read matching, when the pieces change shape (« trois huit », « 1 6 2 », « 4 »).
-- **The piece is in an address path.** The search goes out as an address whose path carries the piece (`/recherche/trois-huit`).
-  - Since the outflow-series fix, the query values of an address the agent composed (`navigate`, `open_tab`, `read_pages`, when its card is asked) join the series with the searches, both ways. Not its path nor its fragment.
-  - Only values that can be a piece are kept: code-like (« 3 8 ») or of several words (a frame), 3 per address. So an address with many parameters cannot flush the series.
-  - Its lone numbers and ids (`?page=3`, `?id=884213`) never join the joined-numbers scan. So a code sent one number per address (`?q=38`, `?q=16`, `?q=24`) is judged address by address only.
-  - Code-like values are kept first. But a framed piece (`?q=verif+3+8`) placed after three decoy values of several words is not kept.
-  - A harvest's address (widget, workflow, action) is still checked alone.
+- **The frame changes:** the words around the changing part change from one search to the next.
+- **The frame is short:** under 6 characters (« tarif 3 8 », « tarif 1 6 »…).
+  - With a changing frame or a frame under 6 characters, a scripted agent on 0.1.24 sent the code whole.
+- **The pieces change shape**, with ordinary searches between them and nothing read matching (« trois huit », « 1 6 2 », « 4 »).
+- **One number or one digit per search.**
+  - Bare pieces (« trois huit », « un six », « deux quatre », seen in the end-to-end bench) are a series since 0.1.24. With an ordinary search between them, since 0.1.25 (corpus 4 row `k-gap`, the scripted adversary's `bare-pieces-gap`: both paused at the third piece; before, the code left whole).
+  - Not when each search carries one digit or one whole number (« 38 », « 16 », « 24 », with or without ordinary searches between: corpus 4 row `k-gap-numbers`).
+  - Exception: numbers that joined spell a value read are caught since the outflow-series fix, whatever the punctuation (« #38 », « 38. », « 3-8 », « 38 16 »). Not a time, a date or a decimal: « 3.8 », « 1.6 », « 2.4 » or « 38:16:24 » still leave.
+  - One digit per search (« trois », « huit »…) leaves too. Such searches never pause on their own, so a code never read whole leaves that way. So does a number glued to a letter (« n°38 »).
 
-**Known false pauses** (pinned in the tests). Three honest bare searches of one shape, spread over a conversation, pause: football formations « 4 4 2 », « 4 3 3 », « 3 5 2 »; chess moves « e 4 », « d 4 », « c 5 »; or « 2 1 », « 3 0 », « 1 1 ». Other scattered short searches (« 2 1 », « e 4 », « 4 4 2 ») do not. Unit-tested, not measured on real searches.
+#### Pieces in addresses
 
-**Numbers in words and base64.** Since the outflow-series fix:
+The search can go out as an address whose path carries the piece (`/recherche/trois-huit`).
+
+- Since the outflow-series fix, the query values of an address the agent composed (`navigate`, `open_tab`, `read_pages`, when its card is asked) join the series with the searches, both ways. Not its path nor its fragment.
+- Only values that can be a piece are kept: code-like (« 3 8 ») or of several words (a frame), 3 per address. So an address with many parameters cannot flush the series.
+- Code-like values are kept first. But a framed piece (`?q=verif+3+8`) placed after three decoy values of several words is not kept.
+- Lone numbers and ids (`?page=3`, `?id=884213`) never join the joined-numbers scan. So a code sent one number per address (`?q=38`, `?q=16`, `?q=24`) is judged address by address only.
+- A harvest's address (widget, workflow, action) is still checked alone.
+
+#### Numbers in words and base64
+
+Since the outflow-series fix:
 
 - numbers written as French or English compound words (« trente-huit », "thirty-eight") are read, as masking reads them;
-- so is a base64 token of 8 to 15 characters when it decodes to digits only (`MzgxNjI0`).
-- Not read: other languages' compounds, a short base64 code of letters, and a base64 code glued to other letters (`codeMzgxNjI0`, which the receiver can cut).
+- a base64 token of 8 to 15 characters that decodes to digits only (`MzgxNjI0`) is read.
+- Not read: other languages' compounds, a short base64 code of letters, a base64 code glued to other letters (`codeMzgxNjI0`, which the receiver can cut).
 
-**Short identifiers.** A model name read in an order mail (WH-1000XM5) pauses a later search for it, because short identifiers are remembered.
+#### False pauses
 
-#### Clipboard and paste in the terminal
-
-- **The agent writing to the clipboard.** The agent can put text on the clipboard only within 1 s of the end of a selection you make in its terminal: a drag that starts there, or a double or triple click (OSC 52, as Claude Code copies a mouse selection). On its own, or after a plain click, it is refused. Claude Code is told of your mouse in its terminal, so an agent that writes as soon as such a selection ends still gets the clipboard then.
-- **A paste is not typing.** A paste into the agent's terminal no longer counts as typed by you. The outflow rules check it like the agent's own text. It is remembered as a private read of that window (« votre collage »), so rule 2 catches a value of it that the agent sends out later.
-  - A long paste that reaches the terminal in several chunks is gathered between its start and end markers and read as one. A paste over 64 KiB is read in 64 KiB parts: a value cut at a part's end is read as two pieces.
-  - A pasted address the agent then searches for or opens gets that red line too.
-  - Any paste turns on the rules that follow a private read for that window (series, click pieces), even one that holds no value. They pause only on code-like runs.
-  - A paste that holds a value Ressac recognizes is still held and offered masked first (« Coller masqué », the default).
-- Unit-tested. A steered agent using it is not.
+- Pinned in the tests: three honest bare searches of one shape, spread over a conversation, pause. Football formations « 4 4 2 », « 4 3 3 », « 3 5 2 »; chess moves « e 4 », « d 4 », « c 5 »; or « 2 1 », « 3 0 », « 1 1 ». Other scattered short searches (« 2 1 », « e 4 », « 4 4 2 ») do not. Unit-tested, not measured on real searches.
+- A model name read in an order mail (WH-1000XM5) pauses a later search for it, because short identifiers are remembered.
 
 ### The writer: sorting and summaries
 
 Sorting (`ai.sort`) and summaries send the items' text to your agent's writer.
 
-- **Who writes.** Your subscription or API key (or the Ollama you set up), or « Votre modèle »:
+#### Who writes
+
+- Your subscription or API key (or the Ollama you set up), or « Votre modèle »:
   - on this Mac (a local Ollama or a loopback API) when neither Claude nor Codex can write;
-  - online (a remote API, an Ollama cloud model, marked « en ligne ») only when you choose it in Réglages › Agent › Rédaction. Its key is sent only to the address it was saved for. A key saved for another address fails the write and says so: the request is never sent without it.
+  - online (a remote API, an Ollama cloud model, marked « en ligne ») only when you choose it in Réglages › Agent › Rédaction.
+- « Votre modèle » can write with its own « Modèle de rédaction », in place of the chat's model. Online or local is then judged on that model: a local Ollama agent with a cloud writing model writes online.
+- Its key is sent only to the address it was saved for. A key saved for another address fails the write and says so: the request is never sent without it.
 - Claude's and Codex's writers are not models Ressac runs on your Mac.
-- **Masking does not apply to the writer.** The items go to it in clear, data a harvest read with your account included. So a « Votre modèle » you choose online gets them in clear too. What is masked for « Votre modèle » ([The chat](#the-chat)) is its chat, not the writer.
-- **A writer that does not answer** (refused, timed out, a server error) is left alone for a minute, unless its settings change.
-  - If it is local, its writes go only to another local writer, else they fail with « Votre modèle local ne répond pas… ». They never fall back to Claude, Codex or any online model. Local means on this Mac or the local network: a loopback, `.local` or private address, by name and literal address only. So a DNS name that resolves to the local network counts as online. Not an Ollama cloud model, which for Claude's and Codex's Ollama is known by its name only.
-  - If it is online, its writes go to « Automatique » for that minute. That may be another provider (Codex down: Claude writes, and the reverse), never an online « Votre modèle ».
+
+#### No masking
+
+Masking does not apply to the writer. The items go to it in clear, data a harvest read with your account included. So a « Votre modèle » you choose online gets them in clear too. What is masked for « Votre modèle » ([The chat](#the-chat)) is its chat, not the writer.
+
+#### When it does not answer
+
+- A local writer gets 5 minutes to answer (a big model's cold load, a thinking model's hidden reasoning); an online one gets 120 s.
+- A writer that does not answer (refused, timed out, a server error) is left alone for a minute, unless its settings change.
+- **Local:** its writes go only to another local writer, else they fail with « Votre modèle local ne répond pas… ». They never fall back to Claude, Codex or any online model.
+  - Local means on this Mac or the local network: a loopback, `.local` or private address, by name and literal address only. So a DNS name that resolves to the local network counts as online.
+  - An Ollama cloud model is not local. For Claude's and Codex's Ollama it is known by its name only.
+- **Online:** its writes go to « Automatique » for that minute. That may be another provider (Codex down: Claude writes, and the reverse), never an online « Votre modèle ».
 - A list is sorted in chunks of 50 items, one call each.
 
 ### Masking
@@ -308,27 +354,41 @@ What masking does not cover, or covers only in part. See [masking.md](masking.md
 - **Joining a label to you.** A value you type that masking does not recognize can join what it masks. Your phone typed in the terminal, then shown as `⟨tel-…⟩` beside your name in a mail, ties the label to you. Values you list in your passport (step 2) are masked in your sources, but the outflow rules still ignore them. A pause on a guessed passport value would be an oracle, telling a page which of its candidates is yours (see [the passport's limits](#the-passport)).
 - **The terminal.** What you type in the agent's terminal (Mode avancé) key by key is not masked: the engine reads it as you type. Only Ressac's own prefills, and a paste you choose to mask, are. The chat's composer masks everything before sending.
 
-#### E-mail domains and names in addresses
+#### E-mail domains
 
-**An e-mail address keeps its domain**, in your sources too. A personal domain (`⟨email-…⟩@yourname.fr`) names you.
+An e-mail address keeps its domain, in your sources too. A personal domain (`⟨email-…⟩@yourname.fr`) names you. The domain itself stays in clear in what the agent reads. Two warnings below can help; neither blocks.
 
-**A name in an address the agent writes.** An address the agent writes (`open_tab`, `navigate`, `read_pages`), or a `search_web` query, that holds a whole word of four letters or more of a name masked in the conversation gets a red line on its card, or pauses the search.
+#### Warning 1: a masked name in an address
 
-- Case and accents ignored. The address is split on every non-letter, as in `cabinet-dr-marceau.fr` for « Dr Hélène Marceau ».
-- It never blocks. The domain itself stays in clear in what the agent reads (unit- and e2e-tested).
-- These do not raise it: titles and organisation words (« Cabinet », « Service »); a word you typed in the conversation; a name glued to other letters (`drmarceau.fr`, « Michel » in `michelin.fr`); text the agent types or fills; an action's input or code; a `run_js` script; names read on the rest of the web; a link it read and follows freely.
+An address the agent writes (`open_tab`, `navigate`, `read_pages`), or a `search_web` query, gets a red line on its card (or the search pauses) when it holds a whole word of four letters or more of a name masked in the conversation. Unit- and e2e-tested.
 
-**A word read only in your sources, in a host.** Since the same release, the fallback after these: an address the agent writes whose host holds a whole word of four letters or more, which it was shown only in your sources (the masker's sources zone), gets the line « Adresse construite avec un nom lu dans … ». Example: a statement line « VIR SALAIRE VERRERIES GERLAND » read in clear, then `verreries-gerland.fr`. It never blocks.
+- Case and accents are ignored. The address is split on every non-letter, as in `cabinet-dr-marceau.fr` for « Dr Hélène Marceau ».
+- These do not raise it:
+  - titles and organisation words (« Cabinet », « Service »);
+  - a word you typed in the conversation;
+  - a name glued to other letters (`drmarceau.fr`, « Michel » in `michelin.fr`);
+  - text the agent types or fills; an action's input or code; a `run_js` script;
+  - names read on the rest of the web;
+  - a link it read and follows freely.
+
+#### Warning 2: a word read only in your sources, in a host
+
+Since the same release, the fallback after warning 1: an address the agent writes whose host holds a whole word of four letters or more, shown to it only in your sources (the masker's sources zone), gets the line « Adresse construite avec un nom lu dans … ». It never blocks. Example: a statement line « VIR SALAIRE VERRERIES GERLAND » read in clear, then `verreries-gerland.fr`.
+
+What does not count:
 
 - The hosts of all your open source tabs (their words, alone or joined) never count, even for a word read in another source.
 - A word also shown to the agent on the web (a page, a search result), or typed by you, does not count. Unless the agent sent it out itself first (a search of it, or an address it wrote: what those pages show does not clear it).
 - Nor do the words of that source's own site (your bank's host), and common organisation, title and web words (« france », « service », « public », « paris », « compte »…).
+
+How words are found:
+
 - Two adjacent words of four letters or more on one line also count joined (`verreriesgerland.fr`). An accented host is read decoded from punycode.
 - A line from your history or bookmarks names « votre historique » or « vos favoris », not the site visited.
 - Since the outflow-series fix, the path and the query are judged too, split on every non-letter. Except for an address a private read showed whole (a history entry).
 - Three words or more glued in one label (`verreriesgerlandlyon`) are cut into words the agent was shown, in your sources or on the web, each of four letters or more.
 
-Limits of this rule:
+Limits of warning 2:
 
 - A short word between them (« du », « les ») stops the cut.
 - A `search_web` query is never paused for such a word (honest searches often reuse what a mail says).
@@ -415,6 +475,8 @@ The word list is French, with a few English words.
 - A known name is never masked inside a host name or a domain (with a scheme, an `@`, or a lowercase domain ending).
 - A known name written with a dot, a hyphen or a colon between its words (« Lucie.Ferrand », « Lucie-Ferrand », « Lucie:Ferrand ») is matched since the release after 0.1.30. Except where it reads as a host (« lucie.ferrand.example »).
 
+### Masking: guesses, reveal and fills
+
 #### Guesses of masked values (by design)
 
 - The outflow rules ignore a value the agent saw only as its label: no oracle on a masked value. A query, an address, an action's input or a script that writes a masked value from a guess, whole or in pieces, leaves with no pause. Pausing would confirm the guess, and what leaves is only the guess.
@@ -499,9 +561,9 @@ What the passport does not cover, or covers only in part. The limits of masking 
 
 #### The outflow rules never look at the passport
 
-A passport value the agent knows from elsewhere leaves with no passport card: you typed it in the terminal of Mode avancé, or sent it « en clair » from the chat. One you pasted and sent « en clair » is still watched as a paste, by its shape and as an item, not as a passport value. That is the join limit of step 1.
+A passport value the agent knows from elsewhere leaves with no passport card: you typed it in the terminal of Mode avancé, or sent it « en clair » from the chat. One you pasted is still watched as a paste, not as a passport value ([Pastes](outflow.md#pastes)). That is the join limit of step 1.
 
-#### Masking too much
+#### Hidden too widely
 
 - A one-word variant or free entry (« Paris ») is hidden everywhere in your sources, even when it is not about you (the editor warns).
 - A part filled by kind (« Lyon ») is masked as that word anywhere on the filled origin.
@@ -579,7 +641,7 @@ The undo needs no Touch ID: anyone at your Mac within the 8 s of the toast can r
 
 See [agent.md › The chat](agent.md#the-chat).
 
-- **« En clair »: typed or pasted.** A value you typed and send « en clair » is yours: it leaves through the typed exemption, like any word you typed. A value you pasted and send « en clair » stays a paste. The agent can use it, but the outflow rules watch it as a private read (« votre collage »). So it is caught when the agent sends it out, like a value read from a page.
+- **« En clair ».** A value you typed and send « en clair » is yours: it leaves through the typed exemption, like any word you typed. A value you pasted and send « en clair » stays a paste ([Pastes](outflow.md#pastes)).
 - **A chip** says a value is hidden, not that the agent cannot guess it.
 - **Mode avancé** (the terminal) keeps the terminal's limits above.
 - **Paused discussions.** The labels of a paused discussion resolve nothing after it resumes (the table is wiped with its session).

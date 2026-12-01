@@ -171,7 +171,7 @@ The agent panel shows a discussion by default. Réglages › Agent › « Affich
 - **The composer** holds the whole message until you send it. Before anything reaches the agent, it runs the same masking as ⌘T and a paste (every passport, every hidden value).
   - Each hidden value shows as a « masqué » chip.
   - « Envoyer en clair » sends that one value as it is.
-  - Pasted text never counts as typed.
+  - Pasted text never counts as typed ([Pastes](outflow.md#pastes)).
 - **Labels.** The agent gets labels. Labels in its answers stay clickable and show the value in a Ressac bubble, never sent.
 - **Engines.** The Claude chat runs through the Agent SDK inside Ressac's host, driving the pinned, unmodified Claude Code in the workshop. Codex runs through `codex app-server`. The first sign-in runs `claude auth login` in a small terminal.
 - **Discussions.** Each window can hold several discussions, each with its own context. At most 3 are live in the app; the others are paused and resumed by id.

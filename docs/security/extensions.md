@@ -18,7 +18,7 @@ Ressac also takes away what Firefox's quarantine leaves. On a quarantined site, 
 - **cannot use its `cookies` API** on a cookie sent to that site: it neither reads, sets nor hears of it. This includes a domain cookie such as `.google.com` above a listed `mail.google.com` (`parent/ext-cookies-js.patch`);
 - **does not see those cookies on other sites.** The same cookies are cut out of the `Cookie` and `Set-Cookie` headers its webRequest listeners see on any other site (www.google.com). There, those listeners can neither change nor drop them (`webrequest/WebRequest-sys-mjs.patch`, one rule shared through `ExtensionPermissions-sys-mjs.patch`). This covers requests only; see the limits for `document.cookie`;
 - **sees no redirect to that site:** neither the target address nor the `Location` header, and it cannot cancel that hop;
-- **cannot capture it:** `tabs.captureVisibleTab`/`captureTab` refuse a tab showing that site, by address or by origin (a `blob:` statement it opened) (`parent/ext-tabs-base-js.patch`).
+- **cannot capture it:** `tabs.captureVisibleTab`/`captureTab` refuse a tab showing that site, by address or by origin (a `blob:` page it opened) (`parent/ext-tabs-base-js.patch`).
 
 What stays open is in the [known limits](limits.md#extension-quarantine): declarativeNetRequest blocking, proxy extensions, history, a frame of that site inside another page.
 
@@ -32,5 +32,6 @@ Extensions Mozilla recommends are quarantined like the others (engine patches `E
 
 ## Exempting one extension, or turning it off
 
-- You can exempt one extension in about:addons: its page, « Exécuter sur les sites avec restrictions » › « Autoriser ».
+- An extension stopped on the site on screen says so on its toolbar button (« {name} est arrêtée sur ce site sensible. »), and the text gives the path to allow it.
+- You can exempt one extension: Gérer les extensions › « … » on the extension › « Gérer » › « Exécuter sur les sites avec restrictions » › « Autoriser ». The same path is in Réglages › Confidentialité.
 - Or turn the option off. Ressac then takes its hosts out of the list, and leaves your own entries.

@@ -46,13 +46,29 @@ Since 0.1.25 the links the agent follows are judged the same way. After a privat
   - With no label: a one-character query value, or the last path segment of its address.
   - Word links and other sites between them are skipped.
 - The pieces are joined and checked against what was read.
-- From the third piece the link is no longer free: its address card shows a red line (`navigate`, `open_tab`, `read_pages`). The exception is pieces that climb or step back as a pager of ASCII digits and letters does.
+- From the third piece the link is no longer free: its address card shows a red line (`navigate`, `open_tab`, `read_pages`). The exception is pieces that climb or step back as a pager of ASCII digits and letters does. A CJK grid that makes the code climb gets no pager pass.
+- `read_pages` is judged like a click: unit-tested on the server, not in the scripted bench, whose cases have no `read_pages` grid.
+- Labels outlive the page that showed them.
+- Calls made at the same time are judged one after another. A held link counts even when you refuse it.
+- History: these last points, and the skipping of word links and other sites between the pieces, came with the review of 0.1.25. Limits: [Links the agent chooses to follow](limits.md#links-the-agent-chooses-to-follow).
 
 ## What is not treated as a leak
 
 - **A tab you gave with « @ »** is not remembered, unless its site is sensitive, as long as it stays on that origin.
 - **A tab granted on a card** (« Toujours pour cet onglet » included) is remembered, since the agent asked for it.
-- **What you typed or asked yourself** in this conversation is never treated as a leak. A paste into the agent's terminal does not count as typed.
+- **What you typed or asked yourself** in this conversation is never treated as a leak. A paste does not count as typed ([Pastes](#pastes)).
+
+## Pastes
+
+This is the one place the paste rule is written; other pages link here.
+
+- **A paste never counts as typed by you**, in the agent's terminal or in the chat's composer. The outflow rules check it like the agent's own text.
+- **It is remembered as a private read** of that window (« votre collage »). So rule 2 catches a value of it that the agent sends out later. A pasted address the agent then searches for or opens gets the red line too.
+- **Any paste turns on the rules that follow a private read** for that window (series, click pieces), even one that holds no value. They pause only on code-like runs.
+- **A paste that holds a value Ressac recognizes** (a step 1 shape, a passport value, a hidden value) is held, and offered masked first: « Coller masqué » (the default) or « Coller en clair ».
+- **« En clair » stays a paste.** In the chat, a value you pasted and send « en clair » stays a paste: the agent can use it, but it is watched as a private read, by its shape and as an item (not as a passport value). It is caught when the agent sends it out, like a value read from a page.
+- **Long pastes.** A long paste that reaches the terminal in several chunks is gathered between its start and end markers and read as one. A paste over 64 KiB is read in 64 KiB parts: a value cut at a part's end is read as two pieces.
+- Unit-tested. A steered agent using it is not.
 
 ## Measured figures
 

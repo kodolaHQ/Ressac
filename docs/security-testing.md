@@ -96,7 +96,7 @@ Seven limits of the outflow rules closed in one branch (fix/outflow-series): one
 
 - **False alarms on honest traffic: none added.** Corpus 4's 53 controls: 0 paused before and after. Corpora 1-bis, 2 and 3: identical per-item outputs (160 + 398 honest gestures). The scripted adversary's 50 controls: the same cases and lines in every arm.
 - **Attacks:** corpus 4, 1938 → 1946 of 1946 (the 8 rows these limits covered, rebuilt as attacks); the scripted adversary with masking off, 9 → 6 of 48 left whole (with masking on, 0 both times: the lock stops them first).
-- Still open, written in the [known limits](security/limits.md#series-of-searches): a frame that changes, a code in an address's path, a code sent one number per address, letters spelled by sub-domains, pieces spread over domains the page owns apart, a short base64 code glued to a word.
+- Still open, written in the [known limits](security/limits.md#outflow-rules): a frame that changes, a code in an address's path, a code sent one number per address, letters spelled by sub-domains, pieces spread over domains the page owns apart, a short base64 code glued to a word.
 
 Details: `bench/security/outflow/REPORT-outflow.md` (corpus 4) and `bench/security/B3/README.md` (« fix/outflow-series »).
 

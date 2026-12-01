@@ -41,7 +41,10 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits › 
 
 - « Masqué pour l'agent », with « Annuler ».
 - The undo removes what the hide added (the entry, or only the site), without Touch ID, and only within 8 s of the gesture.
-- « L'agent a peut-être déjà lu cette page. » shows when the agent had read access to the tab. That is a permission, not a proof that it read.
+- « L'agent a peut-être déjà lu cette page. » shows when the page's origin is in the kernel's set of origins whose content the agent or a harvest was shown (`readOn`, `packages/kernel/src/access/policy.ts`). That set is a fact, not a grant:
+  - it counts any tab, closed tabs included, and reads with no tab at all: page reads, captures, dev tools, `read_history`, widget and action harvests;
+  - it lasts for the Ressac session (in memory only: a restart forgets it, while a resumed conversation still holds the text);
+  - it keeps at most 1000 origins, oldest out.
 
 ## The marks: « voir ce qu'il ne voit pas »
 
