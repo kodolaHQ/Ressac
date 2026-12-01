@@ -123,6 +123,14 @@ export function invitations(widgets: ShownWidget[], dismissed: readonly Invitati
 }
 
 /**
+ * « Votre ville ? » while Météo has no city. Hidden at once on a pick, while the home read it was made on (`pickedOn`) is
+ * still the one shown; a newer read still without a city (the host could not save it) asks again.
+ */
+export function asksCity(widgets: ShownWidget[], pickedOn: ShownWidget[] | null): boolean {
+  return widgets !== pickedOn && widgets.some((w) => "meteo" in w && w.meteo?.place === null);
+}
+
+/**
  * Agenda or Mails under the tile, connected and read, with nothing in the shown period: a quiet line says so (never
  * with its « Brancher » invitation: that one needs nothing connected). One on the grid shows its own card.
  */

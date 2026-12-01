@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShownWidget } from "../shared/api";
-import { curveShape, emptySources, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import { asksCity, curveShape, emptySources, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -101,6 +101,18 @@ describe("the tile's height and its invitations", () => {
     expect(invitations([conn("agenda", true), conn("mails", true), flux(0)], ["mails", "flux"])).toEqual(["agenda"]);
     // Connected, its first read in flight: no invitation either.
     expect(invitations([conn("agenda", true, { connections: { profile: "p", empty: true, reading: true } }), flux(1)])).toEqual([]);
+  });
+
+  it("asks the city until one is picked; a newer read still without it (not saved) asks again", () => {
+    const meteo = (place: object | null) => [{ id: "meteo-ressac", meteo: { place } }] as unknown as ShownWidget[];
+    const before = meteo(null);
+    expect(asksCity(before, null)).toBe(true);
+    // Picked on this read: hidden while it is the one shown.
+    expect(asksCity(before, before)).toBe(false);
+    // The host's next read has the city: nothing to ask; it has none (the save failed): asked again.
+    expect(asksCity(meteo({ name: "Bordeaux" }), before)).toBe(false);
+    expect(asksCity(meteo(null), before)).toBe(true);
+    expect(asksCity([], null)).toBe(false);
   });
 
   it("says a connected Agenda or Mails has nothing in the period, never beside its invitation", () => {

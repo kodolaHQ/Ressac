@@ -11,7 +11,7 @@
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
   import Icon from "../components/Icon.svelte";
-  import { emptySources, fillsHome, invitations, localDay, rangeLabel, splitTitle, type Invitation, type JourneeView } from "./view";
+  import { asksCity, emptySources, fillsHome, invitations, localDay, rangeLabel, splitTitle, type Invitation, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
   let {
@@ -49,12 +49,9 @@
   const nowOnLine = $derived(j.period === "today" && localDay(now) === j.range.from ? now : null);
 
   /** Météo is on the home without a city: the tile asks for it first. Hidden at once on a choice (the read follows). */
-  let cityChosen = $state(false);
-  const askCity = $derived(!cityChosen && widgets.some((w) => "meteo" in w && w.meteo?.place === null));
-  $effect(() => {
-    // A city removed again later (Météo re-added): ask again.
-    if (widgets.some((w) => "meteo" in w && w.meteo?.place)) cityChosen = false;
-  });
+  // Raw: the home's own array, compared by identity (a proxy never equals it).
+  let cityPickedOn = $state.raw<ShownWidget[] | null>(null);
+  const askCity = $derived(asksCity(widgets, cityPickedOn));
 
   /** Agenda, Mails or a first feed to set up: a quiet row each, under the day. */
   /** Hidden with the cross: at once here, then kept by the host (the tile's own `invitesDismissed`). */
@@ -187,7 +184,7 @@
 >
   {#if askCity && !opened}
     <div class="ask" out:fade={{ duration: 150 }}>
-      <CitySearch chosen={(place) => ((cityChosen = true), api.home.meteo.setPlace(place))} />
+      <CitySearch chosen={(place) => ((cityPickedOn = widgets), api.home.meteo.setPlace(place))} />
     </div>
   {/if}
   {#if j.empty}
