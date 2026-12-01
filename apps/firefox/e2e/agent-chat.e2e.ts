@@ -94,6 +94,37 @@ it("une réponse s'affiche en direct puis la discussion se termine", async () =>
   expect(await textOf("chat-user")).toContain("Bonjour");
 });
 
+/** A trusted mouse drag across `part` of the first `selector`'s text (press before its first letter, release after its
+ *  last), as a person picks a few words; returns what the document then holds as its selection. */
+const dragSelect = (selector: string, part: string) =>
+  inUi<string>(
+    m,
+    `const el = doc.querySelector(arguments[0]);
+     const walk = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+     let node;
+     while ((node = walk.nextNode()) && !node.data.includes(arguments[1]));
+     const at = (i) => { const r = doc.createRange(); r.setStart(node, i); r.setEnd(node, i + 1); return r.getBoundingClientRect(); };
+     const from = node.data.indexOf(arguments[1]), to = from + arguments[1].length - 1;
+     const a = at(from), b = at(to);
+     doc.getSelection().removeAllRanges();
+     ui.synthesizeMouseEvent("mousedown", a.left + 1, a.top + a.height / 2, { button: 0, clickCount: 1 });
+     for (let i = 1; i <= 8; i++) ui.synthesizeMouseEvent("mousemove", a.left + 1 + ((b.right - 1 - a.left - 1) * i) / 8, a.top + a.height / 2, { button: 0, buttons: 1 });
+     ui.synthesizeMouseEvent("mouseup", b.right - 1, b.top + b.height / 2, { button: 0, clickCount: 1 });
+     return doc.getSelection().toString();`,
+    [selector, part],
+    "agent",
+  );
+
+it("une partie d'une réponse ou de son propre message se sélectionne à la souris", async () => {
+  await launch({ writer: "claude" });
+  await send("Salut le monde entier");
+  await agentSays("Bien reçu.");
+  await waitAgent("return !doc.querySelector('[data-testid=\"chat-streaming\"]')");
+  // Not the whole message: only the words dragged over (body is user-select: none, the chat's text is not).
+  expect(await dragSelect('[data-testid="chat-user"]', "le monde")).toBe("le monde");
+  expect(await dragSelect('[data-testid="chat-agent"] .md', "reçu")).toBe("reçu");
+});
+
 it("une adresse du passeport tapée part masquée", async () => {
   const profile = (ownProfile = mkdtempSync(join(tmpdir(), "ressac-firefox-")));
   await writePassport(profile, [{ id: "e", field: "email", value: { text: EMAIL }, origins: [] }]);

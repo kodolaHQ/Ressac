@@ -175,6 +175,8 @@
   .agent { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 92%; line-height: 1.5; overflow-wrap: anywhere; }
   .agent.streamed { animation: none; }
   .md { align-self: stretch; min-width: 0; }
+  /* The body is user-select: none (theme.css); a message's text is picked word by word, as in a terminal. */
+  .bubble, .md { user-select: text; }
   .md :global(p) { margin: 0 0 8px; }
   .md :global(:is(p, ul, ol, pre):last-child) { margin-bottom: 0; }
   .md :global(ul), .md :global(ol) { margin: 0 0 8px; padding-left: 20px; }
