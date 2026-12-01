@@ -78,11 +78,13 @@ describe("« Rejoindre »", () => {
 
 describe("the tile's height and its invitations", () => {
   const view = (o: Partial<JourneeView> = {}) => ({ moments: [], reads: [], later: [], notes: [], days: [], ...o }) as unknown as JourneeView;
-  it("fills the home for a day with something on or below its line; figures and a curve alone size it to its content", () => {
+  it("fills the home for a day with moments or reads; figures, a curve or « Plus tard » alone size it to their content", () => {
     expect(fillsHome(view())).toBe(false);
     expect(fillsHome(view({ figures: [{ value: "7", label: "", widget: "m" }] } as Partial<JourneeView>))).toBe(false);
     expect(fillsHome(view({ moments: [moment(at("09:00"))] }))).toBe(true);
     expect(fillsHome(view({ reads: [{ title: "t", link: "https://a.fr", widget: "flux" }] } as Partial<JourneeView>))).toBe(true);
+    // « Plus tard » alone: the tile keeps its content's height (no band between the hours and « Plus tard »).
+    expect(fillsHome(view({ later: [{ day: "2026-12-04", text: "Dentiste", widget: "agenda" }], notes: [{ text: "n", widget: "a" }] } as Partial<JourneeView>))).toBe(false);
     expect(fillsHome(view({ days: [{ day, figures: [], moments: [], notes: [], missing: [] }] }))).toBe(false);
     expect(fillsHome(view({ days: [{ day, figures: [], moments: [moment(at("09:00"))], notes: [], missing: [] }] }))).toBe(true);
   });

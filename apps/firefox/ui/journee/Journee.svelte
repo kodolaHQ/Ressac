@@ -178,8 +178,8 @@
       <p class="hint" data-testid="journee-empty">{t(aiOn() ? "home-journee-empty" : "home-journee-empty-browser")}</p>
     {/if}
   {:else}
-    <!-- The window's room goes to a detail's frame or to the band above the reads; without them the invitations follow the day. -->
-    <div class="stage" class:fill={opened || j.reads.length || j.later.length || j.notes.length}>
+    <!-- The window's room goes to a detail's frame; otherwise it stays at the tile's foot, never as a band between sections. -->
+    <div class="stage" class:fill={opened}>
       {#if detail && opened}
         <div class="layer slide" out:fade={{ duration: 150 }}>
           <JourneeDetail source={detail} day={opened.day} {size} {locale} {back} harvest={() => harvest(detail.id)} remove={() => remove(detail.id)} />
@@ -383,7 +383,7 @@
   .go:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
   .go.inline { display: inline; padding: 0 4px; margin: 0 -4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
-  .bottom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 40px; margin-top: auto; }
+  .bottom { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 40px; }
   .narrow .bottom { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .bottom section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
