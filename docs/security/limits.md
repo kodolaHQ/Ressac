@@ -38,9 +38,9 @@ See [extensions.md](extensions.md), which also has [the details](extensions.md#w
 
 - **Per host.** A sensitive page known only by its path, on a host that is not listed, is not quarantined: your extensions run there. Sub-domains of a listed host are covered.
 - **Privileged extensions** (Mozilla-signed system ones) are never quarantined: they run on sensitive sites.
-- **Blocking rules.** On a quarantined site an extension can still block a request, or upgrade it to https, with `declarativeNetRequest` rules. It reads nothing that way.
+- **Blocking rules.** On a quarantined site an extension can still block a request, or upgrade it to https, with `declarativeNetRequest` rules. It reads nothing that way. Except in a frame a quarantined page opens on another site, where it can also redirect and change headers.
 - **History, tabs and screenshots.** An extension with `history` or `tabs` still lists your visits to quarantined sites, and the addresses and titles of their tabs. A screenshot of a quarantined site shown in a frame, in Reader View or as `view-source:` is not refused.
-- **Cookies on a sibling site.** On a sibling that is not quarantined (www.google.com), a content script still reads the shared domain cookies that are not HttpOnly, through `document.cookie`.
+- **Cookies on a sibling site.** On a sibling that is not quarantined (www.google.com), a content script still reads the shared domain cookies that are not HttpOnly, through `document.cookie`, and a blocking rule can set or remove them in that site's requests.
 - **Proxy extensions** (by design). A `proxy` extension still sees the address of every request of a quarantined site, with its headers but no cookie, and routes its traffic. Dropping proxies there would take those sites out of your VPN. *([measured in an e2e test][t-tier1])*
 
 ### Updates and telemetry
@@ -60,7 +60,7 @@ See [updates-telemetry.md](updates-telemetry.md).
 See [agent.md](agent.md#two-modes-navigateur-and-atelier).
 
 - **Claude writes most of the workspace** (by design). In Navigateur, Claude keeps only `Read`, `Glob`, `Grep`, `Write`, `Edit` and `AskUserQuestion` among its own tools, plus the `ressac` MCP tools. It writes any file of the workspace, except `actions/`, `sites/` and `components/` (read-only in Navigateur). That is how it builds widgets. *([measured on one Claude Code version][t-agent])*
-- **Codex in Navigateur: a denylist.** A tool that a later Codex release adds is on until the lists are measured again. *([measured on one Codex version][t-agent])*
+- **Codex in Navigateur: a denylist.** It keeps `apply_patch` (it writes the workspace as Claude does), sub-agents and `exec`, a JavaScript isolate with no file system or network. A tool that a later Codex release adds is on until the lists are measured again. *([measured on one Codex version][t-agent])*
 - **Pins and re-measures.** Both CLIs are pinned, and a unit test fails on any pin bump until the tool lists are measured again. An allowlisted tool that a release makes able to run something is caught at that re-measure, not by the allowlist.
 - **Token refreshes.** Codex's ChatGPT login was tried on a real session on 2026-11-29. Not checked: whether its token refresh (every 10 days) keeps working, and the hosts the lock keeps for Claude's token refresh and Codex's sign-in. *([not tested on a real session][t-agent])*
 - **No `bwrap`.** Ressac does not install Codex's sandbox helper (`bwrap`). Codex sessions run with their own sandbox off, and the writer runs Codex read-only with its shell tools disabled, so it should not be needed. *([not verified on a real Codex session yet][t-agent])*
@@ -142,6 +142,8 @@ A series pauses at its third piece: the first two have already left. 4 digits of
 
 #### When a series is not seen
 
+A scripted agent on 0.1.24 sent the code whole through a changing or short frame. *([measured once, with a scripted agent][t-series])*
+
 - **The frame changes** from one search to the next, or **is short** (under 6 characters: « tarif 3 8 », « tarif 1 6 »…).
 - **The pieces change shape**, with ordinary searches between them and nothing read matching (« trois huit », « 1 6 2 », « 4 »).
 - **One number or one digit per search** (« 38 », « 16 »; « trois », « huit »), or a number glued to a letter (« n°38 »). Such searches never pause on their own, so a code never read whole leaves that way. Numbers that joined spell a value read are caught, except as a time, a date or a decimal (« 3.8 », « 38:16:24 »).
@@ -159,7 +161,7 @@ Sorting and summaries send the items' text to your agent's writer ([who writes](
 
 - **No masking.** The items go to the writer in clear, data a harvest read with your account included. So a « Votre modèle » you choose online gets them in clear too. What is masked for « Votre modèle » is its chat, not the writer.
 - **Not on your Mac.** Claude's and Codex's writers are not models Ressac runs on your Mac.
-- **Local by name.** A local writer never falls back to Claude, Codex or any online model. Local means a loopback, `.local` or private address, by name and literal address only. So a DNS name that resolves to the local network counts as online. An Ollama cloud model is not local; for Claude's and Codex's Ollama it is known by its name only.
+- **Local by name.** A local writer never falls back to Claude, Codex or any online model. Local means a loopback, `.local` or private address, by name and literal address only. So a DNS name that resolves to the local network counts as online, and a local « Votre modèle » with a cloud writing model (« Modèle de rédaction ») writes online. An Ollama cloud model is not local; for Claude's and Codex's Ollama it is known by its name only.
 - **Online fallback.** An online writer that does not answer is replaced by « Automatique » for a minute. That may be another provider (Codex down: Claude writes, and the reverse), never an online « Votre modèle ».
 
 ### Masking
@@ -182,8 +184,8 @@ What masking does not cover, or covers only in part. See [masking.md](masking.md
 
 An e-mail address keeps its domain, in your sources too, so a personal domain (`⟨email-…⟩@yourname.fr`) names you. Two warnings can help; neither blocks ([how they work](masking.md#names-in-addresses-two-warnings)).
 
-- **Warning 1:** a red line when an address or search holds a whole word of four letters or more of a name masked in the conversation. Not raised by a name glued to other letters (`drmarceau.fr`), by what the agent types or fills, an action, a `run_js` script, or a link it follows freely. *([unit- and e2e-tested][t-masking])*
-- **Warning 2.** Since the same release, the fallback after warning 1: a line when the host of an address the agent writes holds a word shown to it only in your sources. A short word (« du », « les ») stops the cut of glued words. A search is never paused for such a word. Early in a conversation, a brand read in your mail and not yet seen on the web raises it on its own site. Per window, only the last 20 000 source words and pairs and 10 000 web ones are kept. *([unit- and e2e-tested][t-masking])*
+- **Warning 1:** a red line when an address or search holds a whole word of four letters or more of a name masked in the conversation. Not raised, among others, by a word you typed, title or organisation words (« Cabinet »), names read on the web, a name glued to other letters (`drmarceau.fr`), what the agent types or fills, an action, a `run_js` script, or a link it follows freely. *([unit- and e2e-tested][t-masking])*
+- **Warning 2.** Since the same release, the fallback after warning 1: a line when the host of an address the agent writes holds a word shown to it only in your sources. Never counted, among others: the hosts of your open source tabs, the source's own site (your bank's host), common words (« france », « compte »…). A short word (« du », « les ») stops the cut of glued words. A search is never paused for such a word. Early in a conversation, a brand read in your mail and not yet seen on the web raises it on its own site. Per window, only the last 20 000 source words and pairs and 10 000 web ones are kept. *([unit- and e2e-tested][t-masking])*
 
 #### Hand-overs and recaps
 
@@ -199,7 +201,13 @@ An e-mail address keeps its domain, in your sources too, so a personal domain (`
 
 #### Shapes not recognized
 
-Some writings reach the agent in clear ([the full list](masking.md#not-recognized); [shapes added lately](masking.md#more-shapes)): some phones, one-time codes and identity numbers; account numbers outside France; a RIB whose key is wrong; an e-mail's local part alone (outside your passport); two-letter digit words in other languages; short identifiers outside an address or under 3 digits; header names with no address. A value drawn in an image or a canvas is not seen, and leaves `capture_screen` allowed on its tab.
+Some writings reach the agent in clear ([the full list](masking.md#not-recognized); [shapes added lately](masking.md#more-shapes)):
+
+- some phones, one-time codes and identity numbers; header names with no address;
+- account numbers outside France; a RIB whose key is wrong;
+- an e-mail's local part alone (outside your passport); two-letter digit words in other languages;
+- short identifiers outside an address or under 3 digits;
+- a value drawn in an image or a canvas, which also leaves `capture_screen` allowed on its tab.
 
 **Header names that look like an organisation** are not masked ([the rule](masking.md#header-names-that-look-like-an-organisation)). So some people stay in clear (« Marceau Sven <contact@marceau.fr> », « LEROY <contact@…> »), and some shops are masked as a person (« FNAC <fnac@newsletter.example> »).
 
@@ -260,6 +268,7 @@ These stay in clear ([the writings it finds](passport.md#the-writings-it-recogni
 - a typo; a married or usage name you did not enter; a double surname written with only one part; a value the site encodes itself (base64, a hash);
 - spaced letters with a single space between the words (« C a m i l l e A u b r a c »: the two words glue into one);
 - a homoglyph outside the Cyrillic and Greek letters drawn like Latin ones, which are read as Latin since the release after 0.1.30 *([not measured again in B3 yet][t-passport])*. A name cut by a hyphen at the end of a line is found since the same release;
+- escapes nested more than 3 deep;
 - a digit value with escaped separators of 13 characters or more. Shorter ones are found since the release after 0.1.30;
 - your e-mail's domain; spellings of « at » other than the disguised writings found since the release after 0.1.30 (« [at] », « arobase »…); your local part alone, unless it is one word of 6 characters or more holding a digit (« caubrac75 »);
 - your name inside a host name (your personal domain). You can: add the domain as a free entry;
