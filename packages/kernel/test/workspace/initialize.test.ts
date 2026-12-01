@@ -16,7 +16,7 @@ const EN = join(DEFAULT_TEMPLATES, "en");
 
 /** The starter widgets' files in a new space: workflows, without harvest.mjs. */
 const START_FILES: Record<string, string[]> = {
-  "meteo-ressac": ["widget.json", "resume.json"],
+  "meteo-ressac": ["widget.json", "display.html", "resume.json"],
   "actus-tech": ["widget.json", "example.json", "display.html", "workflow.json", "articles.mjs"],
   "daily-dev": ["widget.json", "example.json", "display.html", "workflow.json", "liens.mjs", "articles.mjs"],
 };

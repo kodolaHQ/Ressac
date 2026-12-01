@@ -299,8 +299,14 @@ it("sourcesView gives data only to the shipped widget", async () => {
   expect(edited.settings.flux).toEqual({ feeds: [{ url: "https://a.test/f", title: "A" }] });
 });
 
-it("builtinFor knows the shipped Météo and Flux", async () => {
-  for (const id of ["flux", "meteo-ressac"]) await cp(join(DEFAULT_TEMPLATES, "en", "widgets", id), join(c.widgets, id), { recursive: true });
-  const { widgets } = await readHome(c, widgetsFolder, "en");
-  expect(await Promise.all(widgets.map((w) => builtinFor(w)))).toEqual(["flux", "meteo-ressac"]);
+it("builtinFor knows the shipped Météo and Flux, display included, in each language", async () => {
+  for (const lang of ["fr", "en"]) {
+    await rm(c.widgets, { recursive: true, force: true });
+    for (const id of ["flux", "meteo-ressac"]) {
+      await cp(join(DEFAULT_TEMPLATES, lang, "widgets", id), join(c.widgets, id), { recursive: true });
+      expect(existsSync(join(c.widgets, id, "display.html")), `${lang}/${id}`).toBe(true);
+    }
+    const { widgets } = await readHome(c, widgetsFolder, lang);
+    expect(await Promise.all(widgets.map((w) => builtinFor(w)))).toEqual(["flux", "meteo-ressac"]);
+  }
 });

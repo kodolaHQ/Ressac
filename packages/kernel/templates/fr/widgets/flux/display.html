@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flux</title>
+<style>
+  * { box-sizing: border-box; }
+  body { padding: 10px 12px; overflow: auto; }
+  #root { display: flex; flex-direction: column; gap: 8px; }
+  .ttl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ttl strong { font-weight: 500; }
+  .meta { color: var(--r-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r-item:first-child { border-top: 0; }
+  body.narrow .r-item { padding-block: 7px; }
+</style>
+</head>
+<body class="narrow">
+<div id="root"></div>
+<script>
+  const T = {
+    lang: "fr",
+    none: "Ajoutez un flux depuis le menu de l'accueil.",
+  };
+  const openLink = (url) => (window.ressacOpen ? window.ressacOpen(url) : parent.postMessage({ type: "open", url }, "*"));
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
+  const ago = new Intl.RelativeTimeFormat(T.lang, { numeric: "auto" });
+  function when(iso) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return "";
+    const min = Math.round((t - Date.now()) / 60000);
+    if (min > -60) return ago.format(Math.min(min, 0), "minute");
+    if (min > -1440) return ago.format(Math.round(min / 60), "hour");
+    if (min > -7 * 1440) return ago.format(Math.round(min / 1440), "day");
+    return new Date(t).toLocaleDateString(T.lang, { day: "numeric", month: "short" });
+  }
+  // A button when its address is http(s), else a plain block (the host keeps only http(s) links).
+  function entry(url) {
+    let openable = false;
+    try { const pr = new URL(url).protocol; openable = pr === "http:" || pr === "https:"; } catch {}
+    if (!openable) return el("div", "r-item");
+    const b = el("button", "r-item");
+    b.type = "button";
+    b.addEventListener("click", () => openLink(url));
+    return b;
+  }
+  function render(m) {
+    const root = document.getElementById("root");
+    root.replaceChildren();
+    const large = (m.px && m.px.width >= 360) || (m.size && m.size.w >= 5);
+    document.body.className = large ? "large" : "narrow";
+    const articles = m.data && Array.isArray(m.data.articles) ? m.data.articles : [];
+    if (!articles.length) { root.append(el("p", "r-sub", T.none)); return; }
+    const list = el("div", "r-list");
+    for (const a of articles) {
+      const item = entry(String(a.link ?? ""));
+      const ttl = el("span", "ttl");
+      const meta = [a.source, when(a.date)].filter(Boolean).join(" · ");
+      ttl.append(el("strong", "", a.title ?? ""));
+      if (meta) ttl.append(el("span", "meta", meta));
+      item.append(ttl);
+      list.append(item);
+    }
+    root.append(list);
+  }
+  // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.
+  addEventListener("message", (e) => { if (e.data && e.data.type === "widget") render(e.data); });
+</script>
+</body>
+</html>

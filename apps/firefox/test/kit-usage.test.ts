@@ -1,5 +1,13 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_TEMPLATES } from "../../../packages/kernel/src/index";
 import { usesKit } from "../shared/kit-usage";
+
+it("the shipped displays of Météo and Flux use the kit", () => {
+  for (const lang of ["fr", "en"])
+    for (const id of ["meteo-ressac", "flux"]) expect(usesKit(readFileSync(join(DEFAULT_TEMPLATES, lang, "widgets", id, "display.html"), "utf8")), `${lang}/${id}`).toBe(true);
+});
 
 describe("usesKit", () => {
   it("an r- class in a class list, or a --r- token, is the kit", () => {

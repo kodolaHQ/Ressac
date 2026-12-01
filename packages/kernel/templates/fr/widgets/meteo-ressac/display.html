@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Météo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { padding: 10px 12px; overflow: auto; }
+  #root { display: flex; flex-direction: column; gap: 20px; }
+  .hours { display: flex; gap: 6px; overflow-x: auto; }
+  .hour { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-radius: 8px; background: var(--r-surface); }
+  .hour b { font: 400 18px/1 var(--r-display); font-variant-numeric: tabular-nums; }
+  .hour span { color: var(--r-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .week { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  .day { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-left: 1px solid var(--r-soft-line); min-width: 0; }
+  .day:first-child { border-left: 0; background: var(--r-surface); border-radius: 12px; }
+  .day .d { font: 400 15px/1.2 var(--r-display); }
+  .day .t { display: flex; gap: 6px; align-items: baseline; }
+  .day .t b { font: 400 20px/1 var(--r-display); font-variant-numeric: tabular-nums; }
+  .day .t span, .day .s { color: var(--r-muted); font-variant-numeric: tabular-nums; }
+  .day .s { font-size: 12px; }
+  body.narrow #root { gap: 8px; }
+</style>
+</head>
+<body class="narrow">
+<div id="root"></div>
+<script>
+  const T = {
+    ask: "Votre ville ?",
+    title: (t, label, city) => `${t}${label ? " et " + label : ""} à ${city}.`,
+    range: (min, max) => `Aujourd'hui de ${min} à ${max}.`,
+    now: "maintenant",
+    min: "minimum aujourd'hui",
+    max: "maximum aujourd'hui",
+    hours: "Les prochaines heures",
+    days: "Les jours qui viennent",
+    source: "Source : Open-Meteo",
+    weekdays: ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
+    unknown: "temps inconnu",
+    labels: {
+      0: "ciel dégagé", 1: "peu nuageux", 2: "partiellement nuageux", 3: "couvert",
+      45: "brouillard", 48: "brouillard givrant",
+      51: "bruine légère", 53: "bruine", 55: "bruine forte", 56: "bruine verglaçante", 57: "bruine verglaçante forte",
+      61: "pluie faible", 63: "pluie", 65: "pluie forte", 66: "pluie verglaçante", 67: "pluie verglaçante forte",
+      71: "neige faible", 73: "neige", 75: "neige forte", 77: "grains de neige",
+      80: "averses faibles", 81: "averses", 82: "averses violentes", 85: "averses de neige", 86: "fortes averses de neige",
+      95: "orage", 96: "orage avec grêle", 99: "orage violent avec grêle",
+    },
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
+  const deg = (n) => Math.round(Number(n)) + "°";
+  const label = (code) => T.labels[code] ?? T.unknown;
+  const fig = (value, text) => { const f = el("div", "r-fig"); f.append(el("b", "", value), el("span", "", text)); return f; };
+  function dayName(date) {
+    const d = new Date(String(date) + "T12:00:00");
+    return isNaN(d) ? String(date) : T.weekdays[d.getDay()] + " " + d.getDate();
+  }
+  function render(m) {
+    const root = document.getElementById("root");
+    root.replaceChildren();
+    const d = m.data;
+    const w = (m.size && m.size.w) || 0, h = (m.size && m.size.h) || 0;
+    document.body.className = w >= 4 ? "large" : "narrow";
+    // No city yet: Ressac draws the real search over this frame (ui/HomeWidget.svelte).
+    if (!d || typeof d !== "object" || !d.current || typeof d.city !== "string") { root.append(el("p", "r-sub", T.ask)); return; }
+    const hours = Array.isArray(d.hours) ? d.hours : [];
+    const days = Array.isArray(d.days) ? d.days : [];
+    // The place's own day and hour: the last forecast hour already begun (its `at` carries the place's offset).
+    const now = Date.now();
+    const begun = hours.filter((x) => Date.parse(x.at) <= now);
+    const today = begun.length ? String(begun[begun.length - 1].at).slice(0, 10) : days[0] && days[0].date;
+    const day = days.find((x) => x.date === today) || days[0];
+    const coming = days.filter((x) => !today || x.date >= today);
+    root.append(el("h1", "r-title", T.title(deg(d.current.temperature), label(d.current.code), d.city)));
+    if (w < 4) { if (day) root.append(el("p", "r-sub", T.range(deg(day.min), deg(day.max)))); }
+    else if (day) {
+      const figures = el("div", "r-figures");
+      figures.append(fig(deg(d.current.temperature), T.now), fig(deg(day.min), T.min), fig(deg(day.max), T.max));
+      root.append(figures);
+    }
+    const next = hours.filter((x) => Date.parse(x.at) > now - 3600000).slice(0, 12);
+    if (w >= 4 && next.length) {
+      const section = el("div", "r-section");
+      const zone = el("div", "hours");
+      for (const x of next) {
+        const c = el("div", "hour");
+        c.append(el("b", "", deg(x.temperature)), el("span", "", String(x.at).slice(11, 16)));
+        c.title = label(x.code);
+        zone.append(c);
+      }
+      section.append(el("span", "r-label", T.hours), zone);
+      root.append(section);
+    }
+    if (h >= 3 && coming.length) {
+      const section = el("div", "r-section");
+      const zone = el("div", "week");
+      for (const j of coming) {
+        const r = el("div", "day");
+        const t = el("span", "t");
+        t.append(el("b", "", deg(j.max)), el("span", "", deg(j.min)));
+        r.append(el("span", "d", dayName(j.date)), t, el("span", "s", label(j.code)));
+        zone.append(r);
+      }
+      section.append(el("span", "r-label", T.days), zone);
+      root.append(section, el("span", "r-foot", T.source));
+    }
+  }
+  // Firefox: a sandboxed resource:// frame does not see parent, e.source === parent is false there.
+  addEventListener("message", (e) => { if (e.data && e.data.type === "widget") render(e.data); });
+</script>
+</body>
+</html>
