@@ -337,6 +337,10 @@ The marks lag a fast scroll or a change by up to 250 ms plus one measure. A new 
 
 The undo needs no Touch ID: anyone at your Mac within the 8 s of the toast can remove the entry you just added.
 
+#### « L'agent a peut-être déjà lu cette page »
+
+The pages the agent was shown are kept in memory only. After a Ressac restart the toast no longer warns on a page read before it, even when that earlier conversation is resumed and still holds the page's text.
+
 ### The chat
 
 See [agent.md › The chat](agent.md#the-chat). Typed and pasted values: [what you typed](#what-you-typed-by-design).
