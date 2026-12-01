@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WIDGET_STATE, Resume, say, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
+import { BROWSER_HOME_MARKER, DEFAULT_TEMPLATES, DEFAULT_WIDGET_STATE, Resume, parseResume, readHome, say, spacePaths, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
-import { dismissMigration, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
+import { addBuiltinWidget, browserHomeView, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -339,5 +340,84 @@ describe("widgets written before the style kit", () => {
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the home without AI (Navigateur mode)", () => {
+  const space = async () => spacePaths(join(await mkdtemp(join(tmpdir(), "ressac-browser-home-")), "workspace"));
+
+  it("ensureBrowserHome on a space without widgets makes the tile and Météo, marker first", async () => {
+    const c = await space();
+    await ensureBrowserHome(c, { locale: "fr", meteoRemoved: false });
+    expect((await readdir(c.widgets)).sort()).toEqual(["journee", "meteo-ressac"]);
+    expect(existsSync(join(c.home, BROWSER_HOME_MARKER))).toBe(true);
+    expect(await readFile(join(c.widgets, "meteo-ressac", "widget.json"), "utf8")).toBe(await readFile(join(DEFAULT_TEMPLATES, "fr", "widgets", "meteo-ressac", "widget.json"), "utf8"));
+    const home = await readHome(c, join(c.root, "..", "widgets"), "fr");
+    expect(home.widgets.every((w) => !("error" in w))).toBe(true);
+  });
+
+  it("ensureBrowserHome keeps a removed Météo out and re-creates a missing tile", async () => {
+    const c = await space();
+    await mkdir(join(c.widgets, "actus-tech"), { recursive: true });
+    await ensureBrowserHome(c, { locale: "fr", meteoRemoved: true });
+    expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "journee"]);
+    // The user's own home: no marker.
+    expect(existsSync(join(c.home, BROWSER_HOME_MARKER))).toBe(false);
+    await rm(join(c.widgets, "journee"), { recursive: true });
+    await ensureBrowserHome(c, { locale: "fr", meteoRemoved: true });
+    expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "journee"]);
+  });
+
+  it("ensureBrowserHome twice at once leaves one tile, no error", async () => {
+    const c = await space();
+    await Promise.all([ensureBrowserHome(c, { locale: "en", meteoRemoved: false }), ensureBrowserHome(c, { locale: "en", meteoRemoved: false })]);
+    expect((await readdir(c.widgets)).sort()).toEqual(["journee", "meteo-ressac"]);
+    expect(await readdir(join(c.widgets, "journee"))).toEqual(["widget.json"]);
+  });
+
+  it("browserHomeView keeps built-ins only and counts the others", () => {
+    const builtin = (id: "journee" | "meteo-ressac" | "agenda") => widget({ id, declaration: declaration({ builtin: id }) });
+    const { state: kept, aiNeeded } = browserHomeView(
+      state([builtin("journee"), builtin("meteo-ressac"), builtin("agenda"), widget({ id: "meteo" }), widget({ id: "actus-tech" }), { id: "flux", folder: "/espace/home/widgets/flux", error: "abîmé" }]),
+    );
+    expect(kept.widgets.map((w) => w.id)).toEqual(["journee", "meteo-ressac", "agenda", "flux"]);
+    expect(aiNeeded).toBe(2);
+  });
+
+  it("an unset meteo-ressac hides under the tile; a set one with data feeds it", async () => {
+    const tile = widget({ id: "journee", declaration: declaration({ name: "Votre journée", builtin: "journee" }) });
+    const r = parseResume(await readFile(join(DEFAULT_TEMPLATES, "fr", "widgets", "meteo-ressac", "resume.json"), "utf8"));
+    if ("errors" in r) throw new Error(r.errors.join());
+    const meteo = (data: unknown) => widget({ id: "meteo-ressac", declaration: declaration({ name: "Météo", builtin: "meteo-ressac" }), resume: r, data });
+    const named = (ws: ShownWidget[], id: string) => ws.find((w) => w.id === id) as Extract<ShownWidget, { name: string }>;
+    const unset = toShownWidgets({ state: state([tile, meteo(null)]), placements: [], mtimes: {}, sources: { "meteo-ressac": { place: null } } }).widgets;
+    expect(named(unset, "meteo-ressac")).toMatchObject({ hidden: true, meteo: { place: null } });
+    const place = { name: "Bordeaux", region: null, country: "France", latitude: 44.84, longitude: -0.58 };
+    const data = { city: "Bordeaux", current: { temperature: 7, code: 3 }, hours: [], days: [] };
+    const set = toShownWidgets({ state: state([tile, meteo(data)]), placements: [], mtimes: {}, now: new Date("2026-12-01T10:00:00"), sources: { "meteo-ressac": { place } } }).widgets;
+    expect(named(set, "meteo-ressac")).toMatchObject({ hidden: true, canHide: true, meteo: { place } });
+    expect(named(set, "journee").journee?.figures).toContainEqual(expect.objectContaining({ value: "7", widget: "meteo-ressac" }));
+  });
+
+  it("a layout written without AI keeps the places of the widgets left out, unless a new place covers one", async () => {
+    const c = await space();
+    await mkdir(c.home, { recursive: true });
+    const at = (id: string, x: number, y: number) => ({ id, x, y, w: 300, h: 180 });
+    await writeFile(c.layout, JSON.stringify({ version: 3, widgets: [at("journee", 0, 0), at("actus-tech", 400, 0), at("daily-dev", 0, 400)] }));
+    await placeWidgets(c, [at("journee", 0, 300)], new Set(["journee", "meteo-ressac"]));
+    expect(JSON.parse(await readFile(c.layout, "utf8")).widgets).toEqual([at("journee", 0, 300), at("actus-tech", 400, 0)]);
+    // AI on: the layout is the one sent.
+    await placeWidgets(c, [at("journee", 0, 0)]);
+    expect(JSON.parse(await readFile(c.layout, "utf8")).widgets).toEqual([at("journee", 0, 0)]);
+  });
+
+  it("addBuiltinWidget refuses an unknown id and copies flux in the space's language", async () => {
+    const c = await space();
+    const widgetsFolder = join(c.root, "..", "widgets");
+    await mkdir(c.root, { recursive: true });
+    await expect(addBuiltinWidget(c, widgetsFolder, "meteo", "fr")).rejects.toThrow();
+    await expect(addBuiltinWidget(c, widgetsFolder, "../x", "fr")).rejects.toThrow();
+    expect(await addBuiltinWidget(c, widgetsFolder, "flux", "en")).toBe(true);
+    expect(JSON.parse(await readFile(join(c.widgets, "flux", "widget.json"), "utf8")).name).toBe("Feeds");
   });
 });

@@ -12,6 +12,7 @@ import type { PassportEntry, PassportField } from "../../../packages/kernel/src/
 import type { ActionShown } from "./actions";
 import type { ActionSite, SiteWindowState, MessageToHome, ShownSite } from "./sites";
 import type { LeftZone } from "./reveal";
+import type { Feed, Place } from "../host/home-sources.ts";
 
 const id = z.string().min(1);
 const frame = z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() });
@@ -466,8 +467,18 @@ export interface ApiRessac {
       /** « Ajouter Votre journée »: creates the tile, placed at the first free spot. */
       add(): void;
     };
-    /** « Ajouter Agenda / Mails » from the home's menu: the shipped builtin, as Réglages › Connexions places it. */
-    showConnection(kind: "agenda" | "mails"): void;
+    /** « Ajouter la météo / Agenda / Mails » from the home's menu: the shipped builtin, shown on the home. */
+    addBuiltin(id: "meteo-ressac" | "flux" | "agenda" | "mails"): void;
+    /** Météo's city: up to 5 places from open-meteo's geocoding (a query under 2 characters asks nothing). */
+    meteo: {
+      search(query: string): Promise<Place[]>;
+      setPlace(place: Place): void;
+    };
+    /** Flux: a feed's address or a site's (its declared feed is found); the first feed brings the widget. */
+    flux: {
+      add(address: string): Promise<{ ok: true; feed: Feed } | { ok: false; error: string }>;
+      remove(url: string): void;
+    };
     /** « Demander à l'agent » on the « nouveau style » card: prefills the window's agent with the request (never sent), opens its panel. */
     migrate(): void;
     /** « Plus tard » on that card: it never shows again. */
@@ -1049,6 +1060,10 @@ export type ShownWidget =
        * has nothing to show (the « Brancher » empty state). Their `data` is that profile's, their `example` always null.
        */
       connections?: { profile: string | null; empty: boolean };
+      /** The built-in Météo only: its city (null: the tile and the widget ask « Votre ville ? »). */
+      meteo?: { place: Place | null };
+      /** The built-in Flux only: its feeds. Its `data` is their merged articles, its `example` always null. */
+      flux?: { feeds: Feed[] };
       /** Its display.html was written before the style kit: the home offers to have the agent redo it. */
       oldStyle?: true;
     }

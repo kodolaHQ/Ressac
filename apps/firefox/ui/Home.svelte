@@ -110,7 +110,7 @@
   const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !shown.some((w) => w.id === k)));
   function addConnection(kind: "agenda" | "mails") {
     homeMenu = false;
-    api.home.showConnection(kind);
+    api.home.addBuiltin(kind);
   }
 
   // Drag and resize: a live free preview, then the layout sent on release.

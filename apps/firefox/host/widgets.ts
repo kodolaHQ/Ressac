@@ -31,12 +31,15 @@ import {
   languagesOf,
   readWidgetText,
   say,
+  BROWSER_HOME_MARKER,
+  BUILTIN_IDS,
   localWriterFailure,
   invalidWorkflowError,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
 import { usesKit } from "../shared/kit-usage.ts";
+import type { SourceSettings } from "./home-sources.ts";
 
 // The home page's widgets: free placement (version 3).
 
@@ -61,6 +64,8 @@ export function toShownWidgets(o: {
   now?: Date;
   /** Agenda and Mails as the open space shows them (connections.ts's connectionsView). */
   connections?: Record<string, { profile: string | null; empty: boolean }>;
+  /** Météo's place and Flux's feeds (home-sources.ts's sourcesView). */
+  sources?: SourceSettings;
   /** Widgets written before the style kit (oldStyleIds). */
   oldStyle?: ReadonlySet<string>;
   /** The UI's, for the times in the tile's sentences. */
@@ -114,6 +119,8 @@ export function toShownWidgets(o: {
         ...(resumeError === undefined ? {} : { resumeError }),
         ...(builtin ? { journee: tileModel(sources, declared, w.state, now) } : {}),
         ...(o.connections?.[w.id] ? { connections: o.connections[w.id] } : {}),
+        ...(w.id === "meteo-ressac" && o.sources?.["meteo-ressac"] ? { meteo: o.sources["meteo-ressac"] } : {}),
+        ...(w.id === "flux" && o.sources?.flux ? { flux: o.sources.flux } : {}),
         ...(o.oldStyle?.has(w.id) ? { oldStyle: true as const } : {}),
       },
     ];
@@ -173,14 +180,15 @@ function feedingIds(state: HomeState, sources: JourneeSource[]): Set<string> {
   if (!state.widgets.some((t) => !("error" in t) && t.declaration.builtin === "journee")) return new Set();
   // A source that brings nothing to the tile could not be reached there: it stays on the grid.
   const inTile = new Set(sources.filter((s) => Object.values(s.items).some((v) => Array.isArray(v) && v.length > 0)).map((s) => s.id));
-  // An unconnected Agenda or Mails brings nothing either, but the home menu offers it back (« Ajouter … »).
+  // An unconnected Agenda or Mails, a Météo without its city or a Flux without feeds brings nothing either: the tile
+  // asks for them, or the home menu offers them back (« Ajouter … »).
   for (const w of state.widgets) if (!("error" in w) && UNCONNECTED_HIDES.has(w.id) && w.declaration.builtin === w.id && w.data === null && w.example === null) inTile.add(w.id);
   // One that needs the user (a grant, the lab, an invalid workflow.json) shows it on its grid card only, so it is never hidden. A
   // failed update stays under the tile: its « pas à jour » pill says it at the top of the home, not a card popping up below.
   return new Set(state.widgets.filter((w) => !("error" in w) && w.declaration.builtin !== "journee" && inTile.has(w.id) && !NEEDS_USER.has(w.state.status) && !invalidWorkflowError(w.state)).map((w) => w.id));
 }
 
-const UNCONNECTED_HIDES: ReadonlySet<string> = new Set(["agenda", "mails"]);
+const UNCONNECTED_HIDES: ReadonlySet<string> = new Set(["agenda", "mails", "meteo-ressac", "flux"]);
 const NEEDS_USER: ReadonlySet<WidgetState["status"]> = new Set(["grant-required", "lab-required"]);
 
 /** Widgets kept off the grid: they feed the tile and the user has not asked to see them (`onHome`). */
@@ -235,27 +243,62 @@ export async function addJournee(c: SpacePaths): Promise<boolean> {
   return true;
 }
 
+/** Ressac's own widgets shipped as templates: added from the home's menu or Réglages, never written by the agent. */
+const BUILTIN_TEMPLATES = ["agenda", "mails", "meteo-ressac", "flux"] as const;
+export type BuiltinTemplate = (typeof BUILTIN_TEMPLATES)[number];
+
 /**
- * « Afficher sur l'accueil » for Agenda or Mails: the shipped template's files in the space's language, through the
- * confined write. False when its folder already exists.
+ * « Ajouter … » for Agenda, Mails, Météo or Flux: the shipped template's files in the space's language, through the
+ * confined write, then shown on the home. False when its folder already exists.
  */
-export async function addConnectionWidget(c: SpacePaths, widgetsFolder: string, kind: unknown, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
-  if (kind !== "agenda" && kind !== "mails") throw new Error(`widget inconnu : ${String(kind)}`);
-  const added = await copyConnectionWidget(c, kind, locale, models);
+export async function addBuiltinWidget(c: SpacePaths, widgetsFolder: string, id: unknown, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
+  if (!BUILTIN_TEMPLATES.includes(id as BuiltinTemplate)) throw new Error(`widget inconnu : ${String(id)}`);
+  const added = await copyBuiltinWidget(c, id as BuiltinTemplate, locale, models);
   // The user asked to see it on the home, even if it was already there hidden.
-  await setOnHome(c, widgetsFolder, kind, true);
+  await setOnHome(c, widgetsFolder, id, true);
   return added;
 }
 
-async function copyConnectionWidget(c: SpacePaths, kind: "agenda" | "mails", locale: string, models: string): Promise<boolean> {
-  if (await lstat(join(c.widgets, kind)).then(() => true, () => false)) return false;
+/** The shipped template of `id` in its folder, left hidden by the default rule. False when its folder already exists. */
+export async function copyBuiltinWidget(c: SpacePaths, id: BuiltinTemplate, locale: string, models = DEFAULT_TEMPLATES): Promise<boolean> {
+  if (await lstat(join(c.widgets, id)).then(() => true, () => false)) return false;
   const lang = (await languagesOf(models)).includes(locale) ? locale : "en";
-  const source = join(models, lang, "widgets", kind);
+  const source = join(models, lang, "widgets", id);
   const files = await Promise.all((await readdir(source)).map(async (n) => [n, (await readFile(join(source, n))).toString("base64")] as [string, string]));
-  const names = [...relative(c.root, c.widgets).split(sep), kind];
+  const names = [...relative(c.root, c.widgets).split(sep), id];
   const r = await inFolder(c.root, names, writeEntries, [files, []], { create: true });
-  if (r !== "done") throw new Error(`${kind} non écrit`);
+  if (r !== "done") throw new Error(`${id} non écrit`);
   return true;
+}
+
+const browserHomes = new Map<string, Promise<void>>();
+
+/**
+ * The home in Navigateur mode (AI off): the tile, and Météo unless the user removed it. A space without widgets gets
+ * the marker first, so the first `initSpace` still places the AI starters. One run per space at a time.
+ */
+export function ensureBrowserHome(c: SpacePaths, o: { locale: string; meteoRemoved: boolean }, models = DEFAULT_TEMPLATES): Promise<void> {
+  const running = browserHomes.get(c.root);
+  if (running) return running;
+  const run = (async () => {
+    // AI never on: no space yet. Only its root is made here, every folder below through the confined write.
+    await mkdir(c.root, { recursive: true });
+    if (!(await lstat(c.widgets).then(() => true, () => false))) {
+      const r = await inFolder(c.root, relative(c.root, c.home).split(sep), writeEntries, [[[BROWSER_HOME_MARKER, ""]], []], { create: true });
+      if (r !== "done") throw new Error("repère de l'accueil non écrit");
+    }
+    await addJournee(c);
+    if (!o.meteoRemoved) await copyBuiltinWidget(c, "meteo-ressac", o.locale, models);
+  })().finally(() => browserHomes.delete(c.root));
+  browserHomes.set(c.root, run);
+  return run;
+}
+
+/** Navigateur mode shows Ressac's own widgets only; `aiNeeded`: the others, left out because they need AI. */
+export function browserHomeView(state: HomeState): { state: HomeState; aiNeeded: number } {
+  const ours = (w: HomeState["widgets"][number]) => ("error" in w ? BUILTIN_IDS.includes(w.id) : w.declaration.builtin !== undefined);
+  const widgets = state.widgets.filter(ours);
+  return { state: { widgets }, aiNeeded: state.widgets.length - widgets.length };
 }
 
 const JOURNEE_DECLARATION = {
@@ -340,8 +383,14 @@ export function validatePlacements(raw: unknown, ids: readonly string[]): FreePl
 }
 
 /** The new layout, already validated: atomic write, in series (two close drags are not lost). */
-export function placeWidgets(c: SpacePaths, placements: readonly FreePlacement[]): Promise<void> {
-  return queued(c.layout, () => writeLayout(c, placements));
+export function placeWidgets(c: SpacePaths, placements: readonly FreePlacement[], shown?: ReadonlySet<string>): Promise<void> {
+  return queued(c.layout, async () => {
+    // AI off (`shown`: the widgets it shows): the ones left out keep their places for when AI is back, unless a new
+    // place covers one (an overlapping layout reads as none at all): that one lands in the first gap then.
+    const covers = (a: FreePlacement, b: FreePlacement) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const kept = shown ? (await readFreeLayout(c, true).catch(() => [])).filter((k) => !shown.has(k.id) && !placements.some((p) => covers(p, k))) : [];
+    await writeLayout(c, [...placements, ...kept]);
+  });
 }
 
 const writeLayout = (c: SpacePaths, widgets: readonly FreePlacement[]) =>

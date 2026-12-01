@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Space, WindowState, BrowserState, SpaceId, ProfileId } from "../shared/model";
 import { format } from "../shared/i18n";
-import { profileLabel, profilesForGrant, openableUrl, userLinks } from "../ui/home-profiles";
+import { profileLabel, profilesForGrant, openableUrl, tileLinks, userLinks } from "../ui/home-profiles";
 import type { ShownWidget } from "../shared/api";
 
 const say = (id: string, args?: Record<string, string>) => format("fr", id, args);
@@ -108,4 +108,16 @@ test("Outlook mail links open as the user's; an Outlook sign-in link only while 
   // Gmail's sign-in: a signed-out Gmail account, or a Gmail read that failed signed out before any account.
   expect(userLinks(mails([{ provider: "gmail", index: 0, address: "g@gmail.com", signedOut: true }])).has("https://mail.google.com/")).toBe(true);
   expect(userLinks(mails([], { gmailFailed: { signedOut: true } })).has("https://mail.google.com/")).toBe(true);
+});
+
+test("flux links are the user's own", () => {
+  const widgets = [
+    { id: "flux", data: { articles: [{ link: "https://blog.test/a" }, { link: 7 }] }, flux: { feeds: [] } },
+    // Unshipped (no settings): its data is never the user's.
+    { id: "actus-tech", data: { articles: [{ link: "https://agent.test/x" }] } },
+  ] as unknown as ShownWidget[];
+  expect([...userLinks(widgets)]).toEqual(["https://blog.test/a"]);
+  expect(tileLinks(widgets).get("flux")).toEqual(new Set(["https://blog.test/a"]));
+  expect(userLinks(widgets).has("https://blog.test/other")).toBe(false);
+  expect(tileLinks(widgets).has("actus-tech")).toBe(false);
 });

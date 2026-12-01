@@ -33,8 +33,8 @@ if (typeof __RESSAC_PACKAGED__ !== "undefined" && __RESSAC_PACKAGED__)
 
 const { join } = await import("node:path");
 const { createInterface } = await import("node:readline");
-const { appendFileSync, readFileSync } = await import("node:fs");
-const { rm, stat } = await import("node:fs/promises");
+const { appendFileSync, existsSync, readFileSync } = await import("node:fs");
+const { mkdir, rm, stat, writeFile } = await import("node:fs/promises");
 // Imported after the env is set and stdout redirected: nothing in the kernel can write to stdout at load time.
 const { passportReady, ACTION_UNKNOWN, Workshop, DEFAULT_DOCKER_FOLDER, containerName, createRunner, dockerEngine, blockCatalog, loadProfiles, spacePaths, createKernel, LocalAi, readHome, readFreeLayout, Pacing, handOffText, removeGrant, createAgentWriter, deleteData, dropShowData, watchActions, createRecaps, ID_RECAP, removeReads, freeReservedFolders, EMBED_FILE, WorkspaceLock, tweaksPaused, isTier3Widget, askScope } = await import("../../../packages/kernel/src/index.ts");
 const { SessionsAgent } = await import("../core/agent/sessions.ts");
@@ -77,7 +77,8 @@ const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
-const { addConnectionWidget, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
+const { SOURCE_IDS, sourcesView, startHomeSources } = await import("./home-sources.ts");
+const { addBuiltinWidget, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -124,10 +125,19 @@ const homeNow = () => {
   const fixed = new Date(process.env.RESSAC_TEST_HOME_NOW ?? NaN);
   return Number.isNaN(fixed.getTime()) ? new Date() : fixed;
 };
-/** The home as the space shows it, for home.read and the layouts home.place checks: Agenda and Mails show the space's login profile, its harvested entry, never a read started here. */
+/**
+ * The home as the space shows it, for home.read and the layouts home.place checks: Agenda and Mails show the space's
+ * login profile, its harvested entry, never a read started here; Météo and Flux their collected data. AI off: Ressac's
+ * own widgets only (`aiNeeded`: the others).
+ */
 async function homeView(space: unknown) {
-  return connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder);
+  const linked = await connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder);
+  const collected = await sourcesView(linked.state, connectionsFolder);
+  const view = { state: collected.state, connections: linked.connections, sources: collected.settings };
+  return aiOn ? view : { ...view, ...browserHomeView(view.state) };
 }
+/** Navigateur mode remembers a removed Météo here (outside the space): the home does not bring it back. */
+const meteoRemovedFile = join(connectionsFolder, "meteo-removed");
 /** A home write from the UI: the home re-reads once it lands (or failed, to drop the gesture's preview). */
 function homeChange(what: string, write: Promise<unknown>): void {
   void write.catch((e) => console.error(`[ressac] home ${what} not written:`, e)).finally(() => rpc.notify("home.change"));
@@ -617,6 +627,7 @@ const stop = () =>
     );
     indexer?.stop();
     connections?.stop();
+    homeSources?.stop();
     settings.stopLogins();
     await Promise.all([sessions.stopAll(), chats.stopAll(), logins.stopAll()]);
     await relay.stop();
@@ -1365,8 +1376,15 @@ const rpc = createRpc({
     // Home page: the widgets of workspace/home/widgets, their data and state,
     // with the free placement (version 3).
     "home.read": async (p: { space?: unknown }) => {
-      const n = await ready;
-      if (!n) return { widgets: [] };
+      // AI off: no kernel; the home is read from the disk, made first if needed (the tile and Météo).
+      const browser = !aiOn;
+      if (browser) {
+        try {
+          await ensureBrowserHome(paths, { locale: hostLocale(), meteoRemoved: existsSync(meteoRemovedFile) });
+        } catch (e) {
+          console.error("[ressac] home without AI not made:", e);
+        }
+      } else if (!(await ready)) return { widgets: [] };
       try {
         const view = await homeView(p?.space);
         const state = view.state;
@@ -1381,9 +1399,10 @@ const rpc = createRpc({
             }
           }),
         );
-        const [placements, oldStyle, dismissed] = await Promise.all([readFreeLayout(n.paths), oldStyleIds(state), migrationDismissed(dataDir)]);
-        const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, oldStyle, locale: hostLocale() });
-        return dismissed ? { ...shown, migrationDismissed: true } : shown;
+        // AI off: no « nouveau style » card (only the agent could redo a display).
+        const [placements, oldStyle, dismissed] = await Promise.all([readFreeLayout(paths), browser ? undefined : oldStyleIds(state), migrationDismissed(dataDir)]);
+        const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, sources: view.sources, oldStyle, locale: hostLocale() });
+        return { ...shown, ...(dismissed ? { migrationDismissed: true } : {}), ...("aiNeeded" in view ? { aiNeeded: view.aiNeeded } : {}) };
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
         return { widgets: [] };
@@ -1393,10 +1412,11 @@ const rpc = createRpc({
       try {
         // A placement needs no kernel: the space's folders are enough.
         // A hidden widget has no place: a layout that places one is refused, judged on what home.read showed.
-        const home = (await homeView(p?.space)).state;
+        const view = await homeView(p?.space);
+        const home = view.state;
         const hidden = hiddenIds(home, homeNow());
         const ids = home.widgets.map((w) => w.id).filter((id) => !hidden.has(id));
-        await placeWidgets(paths, validatePlacements(p?.placements, ids));
+        await placeWidgets(paths, validatePlacements(p?.placements, ids), "aiNeeded" in view ? new Set(home.widgets.map((w) => w.id)) : undefined);
       } catch (e) {
         console.error("[ressac] layout not written:", e);
         // The UI already showed the gesture's preview: it re-reads the old layout instead of leaving it on screen.
@@ -1405,8 +1425,10 @@ const rpc = createRpc({
     },
     "home.remove": (p: { id?: unknown }) => {
       const id = typeof p?.id === "string" ? p.id : "";
+      // A removed Météo stays removed in Navigateur mode: remembered before it goes, so no home read brings it back between.
+      const remembered = id === "meteo-ressac" ? mkdir(connectionsFolder, { recursive: true }).then(() => writeFile(meteoRemovedFile, "")) : Promise.resolve();
       // The grant and the data read with the account leave with the widget (through the kernel, which also writes the grants).
-      void removeWidget(paths, id, denyWidget).then(
+      void remembered.then(() => removeWidget(paths, id, denyWidget)).then(
         () => rpc.notify("home.change"),
         (e) => console.error(`[ressac] widget ${id} not removed:`, e),
       );
@@ -1436,12 +1458,20 @@ const rpc = createRpc({
       if (typeof p?.profile !== "string" || (p.kind !== "perso" && p.kind !== "pro")) throw new Error(hostSay("host-invalid-params"));
       return harvester().forgetOutlook(p.profile, p.kind);
     },
-    "connections.showOnHome": (p: { kind?: unknown }) => {
-      const added = addConnectionWidget(paths, widgetsFolder, p?.kind, hostLocale());
-      homeChange("connections", added);
-      // Without its tile the kind was not read: its data starts now.
-      void added.then(() => harvester().refresh(), () => {});
+    "connections.showOnHome": (p: { kind?: unknown }) => addBuiltin(p?.kind),
+    // « Ajouter la météo / Agenda / Mails » from the home's menu.
+    "home.builtin.add": (p: { id?: unknown }) => addBuiltin(p?.id),
+    // Météo and Flux's settings: no kernel, no AI.
+    "home.meteo.search": (p: { query?: unknown }) => homeSourcesNow().searchCity(p?.query),
+    "home.meteo.place": (p: { place?: unknown }) => homeChange("meteo", homeSourcesNow().setPlace(p?.place)),
+    "home.flux.add": async (p: { address?: unknown }) => {
+      const r = await homeSourcesNow().addFeed(p?.address);
+      if (!r.ok) return r;
+      // The first feed brings the widget, hidden under the tile by the default rule.
+      homeChange("flux", copyBuiltinWidget(paths, "flux", hostLocale()));
+      return r;
     },
+    "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url)),
     // The « nouveau style » card: the request names the widgets still without the kit at the click; AI off, the UI only opens the panel.
     "home.migrate": async (p: { window?: unknown }) => {
       if (typeof p?.window !== "string") return;
@@ -1486,6 +1516,8 @@ const rpc = createRpc({
       await n.denyGrant(p.id).catch((e) => console.error(`[ressac] grant removal of widget ${p.id}:`, e));
     },
     "home.harvest": async (p: { id?: unknown; space?: unknown }) => {
+      // Météo and Flux: collected by the host again.
+      if (SOURCE_IDS.includes(p?.id as never)) return homeSourcesNow().refresh(p.id as (typeof SOURCE_IDS)[number]);
       // Agenda and Mails have no harvest: « Mettre à jour maintenant » reads the open space's profile again (none if private).
       if (CONNECTION_KINDS.includes(p?.id as never)) {
         const profile = await profileOf(bridge, p?.space);
@@ -1621,8 +1653,9 @@ const rpc = createRpc({
     // The open apps are known again: the Applications page reads them (it read « fermée » while the host was down).
     // The chrome's handlers are up: its agent page guard learns the lock, its site windows are listed.
     "sites.ready": () => {
-      // The chrome answers now: Agenda and Mails' first harvest.
+      // The chrome answers now: Agenda and Mails' first harvest, Météo and Flux's first collect.
       harvester();
+      homeSourcesNow();
       void pushPagesLock().catch((e) => console.error("[ressac] agent pages' lock not sent:", e));
       return sites.resync().then(() => rpc.notify("sites.change"));
     },
@@ -2028,6 +2061,27 @@ const harvester = () =>
     onChange: () => rpc.notify("home.change"),
     shown: (kind) => builtinShown(paths, widgetsFolder, kind),
   }));
+// Météo and Flux, collected on the Mac from open-meteo and the user's feeds; started with the connections (sites.ready).
+let homeSources: ReturnType<typeof startHomeSources> | undefined;
+const homeSourcesNow = () =>
+  (homeSources ??= startHomeSources({
+    folder: connectionsFolder,
+    widgetsFolder,
+    space: paths,
+    openMeteo: process.env.RESSAC_TEST_OPEN_METEO_URL || undefined,
+    localAddresses: process.env.RESSAC_TEST_LOCAL_ADDRESSES === "1",
+    locale: hostLocale,
+    say: hostSay,
+    clock: homeNow,
+    onChange: () => rpc.notify("home.change"),
+    shown: (id) => builtinShown(paths, widgetsFolder, id),
+  }));
+/** « Ajouter … » a built-in: copied and shown, then read at once (it was not read without its widget). */
+function addBuiltin(id: unknown): void {
+  const added = (id === "meteo-ressac" ? rm(meteoRemovedFile, { force: true }) : Promise.resolve()).then(() => addBuiltinWidget(paths, widgetsFolder, id, hostLocale()));
+  homeChange("builtin", added);
+  void added.then(() => (SOURCE_IDS.includes(id as never) ? homeSourcesNow().refresh(id as (typeof SOURCE_IDS)[number]) : harvester().refresh()), () => {});
+}
 const bridge = new RemoteBridge(rpc, hist, (site, url) => sites.urlAllowed(site, url), maskNotice, asksLog(join(dataDir, "logs", "asks.jsonl")), callingChatNow);
 // The titles the agent's list_tabs gives, for the chat's « Lit la page « … » » lines (read_tab's input has the id only).
 const listTabs = bridge.listTabs;

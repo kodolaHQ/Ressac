@@ -61,7 +61,7 @@ export function openableUrl(raw: string): boolean {
 }
 
 /** Built-in widgets whose display may open only links from their last read (fail closed, none before a read). */
-export const LINKED_BUILTINS = new Set([JOURNEE_ID, "agenda", "mails"]);
+export const LINKED_BUILTINS = new Set([JOURNEE_ID, "agenda", "mails", "flux"]);
 
 /** Gmail's sign-in, the one fixed address the Mails widget opens when its data says signed out (spec § 5.1). */
 export const GMAIL_SIGN_IN = "https://mail.google.com/";
@@ -71,7 +71,9 @@ export const GMAIL_SIGN_IN = "https://mail.google.com/";
  * account's provider sign-in (the top-level `signedOut` is any account's, so never read alone).
  */
 function connectionLinks(id: string, data: unknown): string[] {
-  const d = (data ?? {}) as { events?: unknown; mails?: unknown; accounts?: unknown; gmailFailed?: { signedOut?: unknown } };
+  const d = (data ?? {}) as { events?: unknown; mails?: unknown; accounts?: unknown; gmailFailed?: { signedOut?: unknown }; articles?: unknown };
+  // Flux: the articles of the feeds the user added.
+  if (id === "flux") return (Array.isArray(d.articles) ? (d.articles as Array<{ link?: unknown }>) : []).map((a) => a?.link).filter((u): u is string => typeof u === "string");
   const events = Array.isArray(d.events) ? (d.events as Array<{ visio?: { url?: unknown } | null; link?: unknown }>) : [];
   const mails = Array.isArray(d.mails) ? (d.mails as Array<{ link?: unknown }>) : [];
   const accounts = id === "mails" && Array.isArray(d.accounts) ? (d.accounts as Array<{ provider?: unknown; kind?: unknown; signedOut?: unknown }>) : [];
@@ -83,12 +85,12 @@ function connectionLinks(id: string, data: unknown): string[] {
 }
 
 /**
- * The links of the user's own data: the shipped Agenda and Mails as the host filled them (a widget in their folder that
+ * The links of the user's own data: the shipped Agenda, Mails and Flux as the host filled them (a widget in their folder that
  * is not the shipped one gets no data). Opened from them or from Votre journée, they are the user's tab; every other
  * link a tile shows came from a widget the agent may have written.
  */
 export function userLinks(widgets: ShownWidget[]): Set<string> {
-  return new Set(widgets.flatMap((w) => ("error" in w || !w.connections ? [] : connectionLinks(w.id, w.data))));
+  return new Set(widgets.flatMap((w) => ("error" in w || !(w.connections || w.flux) ? [] : connectionLinks(w.id, w.data))));
 }
 
 /** The links each built-in tile rendered, by tile id: such a tile opens those only. Ordinary widgets are absent. */
@@ -97,7 +99,7 @@ export function tileLinks(widgets: ShownWidget[]): Map<string, Set<string>> {
     widgets.flatMap((w) => {
       if ("error" in w) return [];
       if (w.journee) return [[w.id, new Set(w.journee.links)] as const];
-      if (w.connections) return [[w.id, new Set(connectionLinks(w.id, w.data))] as const];
+      if (w.connections || w.flux) return [[w.id, new Set(connectionLinks(w.id, w.data))] as const];
       return [];
     }),
   );

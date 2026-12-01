@@ -2,6 +2,7 @@ import type { ShownSite } from "../shared/sites";
 import type { ChatModel, ChatView } from "../shared/chat";
 import type { OwnEngine } from "../shared/settings";
 import type { ChangedFile, DiffFile, QuarantinedFile, Action, ApiRessac, LocalAiStateShown, AgentPanelState, ApplicationList, MaskingStatus, ShownWidget } from "../shared/api";
+import type { Feed, Place } from "../host/home-sources";
 import type { FreePlacement } from "../../../packages/kernel/src/home/schemas.ts";
 import type { Execution, ResumeExecution } from "../../../packages/kernel/src/workflows/executions.ts";
 import { format } from "../shared/i18n";
@@ -25,6 +26,8 @@ export interface HomeRead {
   widgets: ShownWidget[];
   /** « Plus tard » was chosen on the « nouveau style » card: it never shows again. */
   migrationDismissed?: true;
+  /** AI off only: the widgets left out because they need AI. */
+  aiNeeded?: number;
 }
 
 /**
@@ -337,7 +340,23 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         pin: (id, source) => host.notify("home.journee.pin", { id, source }),
         add: () => host.notify("home.journee.add"),
       },
-      showConnection: (kind) => host.notify("connections.showOnHome", { kind: kind === "mails" ? "mails" : "agenda" }),
+      addBuiltin: (id) => host.notify("home.builtin.add", { id }),
+      meteo: {
+        search: (query) =>
+          host.request<Place[]>("home.meteo.search", { query }).then(
+            (r) => structuredClone(r),
+            () => [],
+          ),
+        setPlace: (place) => host.notify("home.meteo.place", { place }),
+      },
+      flux: {
+        add: (address) =>
+          host.request<{ ok: true; feed: Feed } | { ok: false; error: string }>("home.flux.add", { address }).then(
+            (r) => structuredClone(r),
+            (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
+          ),
+        remove: (url) => host.notify("home.flux.remove", { url }),
+      },
       migrate() {
         // AI off: no prefill for the agent (it would show once AI is on), only the panel and its asleep card.
         if (win.store.state.settings.aiEnabled) host.notify("home.migrate", { window: windowId });

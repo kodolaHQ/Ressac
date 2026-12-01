@@ -24,7 +24,7 @@ import {
   type SpacePaths,
 } from "../../../packages/kernel/src/index";
 import { builtinFor, builtinShown, connectionsView, profileOf, startConnections, type AgendaEntry, type MailsEntry } from "../host/connections";
-import { addConnectionWidget, addJournee, toShownWidgets } from "../host/widgets";
+import { addBuiltinWidget, addJournee, toShownWidgets } from "../host/widgets";
 
 const NOW = new Date("2026-11-28T08:00:00");
 const ics = (title: string, start = "20261128T100000") =>
@@ -149,20 +149,20 @@ describe("built-in widgets", () => {
 
   it("« Afficher sur l'accueil » copies the shipped files, which stay the built-in", async () => {
     await mkdir(c.root, { recursive: true });
-    expect(await addConnectionWidget(c, widgetsFolder, "mails", "fr")).toBe(true);
-    expect(await addConnectionWidget(c, widgetsFolder, "mails", "fr")).toBe(false);
-    await expect(addConnectionWidget(c, widgetsFolder, "../x", "fr")).rejects.toThrow();
+    expect(await addBuiltinWidget(c, widgetsFolder, "mails", "fr")).toBe(true);
+    expect(await addBuiltinWidget(c, widgetsFolder, "mails", "fr")).toBe(false);
+    await expect(addBuiltinWidget(c, widgetsFolder, "../x", "fr")).rejects.toThrow();
     const [w] = (await homeOf()).widgets;
     expect(await builtinFor(w!)).toBe("mails");
   });
 
   it("Afficher sur l'accueil of Agenda sets onHome", async () => {
     await mkdir(c.root, { recursive: true });
-    await addConnectionWidget(c, widgetsFolder, "agenda", "fr");
+    await addBuiltinWidget(c, widgetsFolder, "agenda", "fr");
     expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
     // Already there and hidden again: asking once more shows it.
     await writeFile(join(widgetsFolder, "agenda", "state.json"), JSON.stringify({ ...(await readWidgetState(widgetsFolder, "agenda")), onHome: false }));
-    expect(await addConnectionWidget(c, widgetsFolder, "agenda", "fr")).toBe(false);
+    expect(await addBuiltinWidget(c, widgetsFolder, "agenda", "fr")).toBe(false);
     expect((await readWidgetState(widgetsFolder, "agenda")).onHome).toBe(true);
   });
 
@@ -184,7 +184,7 @@ describe("built-in widgets", () => {
     await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
     const mails = async () => toShownWidgets({ state: await homeOf(), placements: [], mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
     expect("hidden" in (await mails())).toBe(true);
-    await addConnectionWidget(c, widgetsFolder, "mails", "fr");
+    await addBuiltinWidget(c, widgetsFolder, "mails", "fr");
     expect("hidden" in (await mails())).toBe(false);
   });
 
@@ -193,7 +193,7 @@ describe("built-in widgets", () => {
     await addJournee(c);
     await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", "mails"), join(c.widgets, "mails"), { recursive: true });
     await writeFile(c.layout, JSON.stringify({ version: 3, widgets: [{ id: "mails", x: 0, y: 0, w: 500, h: 90 }, { id: "journee", x: 0, y: 900, w: 667, h: 810 }] }));
-    await addConnectionWidget(c, widgetsFolder, "mails", "fr");
+    await addBuiltinWidget(c, widgetsFolder, "mails", "fr");
     expect((await readFreeLayout(c)).map((p) => p.id)).toEqual(["journee"]);
     const state = await homeOf();
     const mails = toShownWidgets({ state, placements: await readFreeLayout(c), mtimes: {}, now: NOW }).widgets.find((w) => w.id === "mails")!;
@@ -216,7 +216,7 @@ describe("built-in widgets", () => {
     await writeFile(join(c.widgets, "agenda", "harvest.mjs"), "export default () => ({})");
     await writeData(widgetsFolder, "agenda", { rdv: 2 });
     expect(await freeReservedFolders(c, widgetsFolder)).toEqual(["agenda-2"]);
-    expect(await addConnectionWidget(c, widgetsFolder, "agenda", "fr")).toBe(true);
+    expect(await addBuiltinWidget(c, widgetsFolder, "agenda", "fr")).toBe(true);
     const { state, connections } = await connectionsView(await homeOf(), "perso", folder);
     const byId = Object.fromEntries(state.widgets.map((w) => [w.id, w]));
     expect(byId["agenda-2"]).toMatchObject({ data: { rdv: 2 } });

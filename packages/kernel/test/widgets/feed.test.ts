@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-// @ts-expect-error plain .mjs that runs inside the image, no type declarations
 import { parseFeed } from "../../docker/engine/feed.mjs";
 
 test("parseFeed reads RSS and Atom items", () => {

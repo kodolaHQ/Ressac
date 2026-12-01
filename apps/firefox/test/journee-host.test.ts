@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_WIDGET_STATE, Resume, readFreeLayout, readHome, readWidgetState, showsData, spacePaths, type DeclarationWidget, type WidgetRead, type WidgetState } from "../../../packages/kernel/src/index";
-import { addJournee, pinJournee, setJourneePeriod, setOnHome, setShowData, toShownWidgets } from "../host/widgets";
+import { addJournee, copyBuiltinWidget, pinJournee, setJourneePeriod, setOnHome, setShowData, toShownWidgets } from "../host/widgets";
+import { sourcesView } from "../host/home-sources";
 import { GMAIL_SIGN_IN, LINKED_BUILTINS, tileLinks } from "../ui/home-profiles";
 import { createApi } from "../ui/api";
 import { gestureGuard } from "../shared/widget-gesture";
@@ -305,5 +306,35 @@ describe("the tile's state, outside the workspace", () => {
     expect(await onHome()).toBe(false);
     await expect(setOnHome(paths, widgetsFolder, "peche", true)).rejects.toThrow();
     expect(await onHome()).toBe(false);
+  });
+});
+
+describe("Météo and Flux in the tile", () => {
+  it("the tile composes Météo's figures and curve and Flux's 5 reads", async () => {
+    const { paths, widgetsFolder } = await space();
+    const folder = join(paths.root, "..", "connections");
+    await addJournee(paths);
+    for (const id of ["meteo-ressac", "flux"] as const) await copyBuiltinWidget(paths, id, "fr");
+    await mkdir(folder, { recursive: true });
+    const day = "2026-11-28";
+    const hours = [7, 8, 9].map((h) => ({ at: `${day}T0${h}:00+01:00`, temperature: h - 2, code: 3 }));
+    await writeFile(
+      join(folder, "meteo.json"),
+      JSON.stringify({ place: { name: "Bordeaux", region: null, country: "France", latitude: 44.84, longitude: -0.58 }, data: { city: "Bordeaux", current: { temperature: 6, code: 3 }, hours, days: [{ date: day, min: 4, max: 11, code: 3 }] } }),
+    );
+    // Old articles, undated ones too: the reads take no date filter.
+    const articles = Array.from({ length: 7 }, (_, i) => ({ title: `Article ${i}`, link: `https://blog.test/${i}`, source: "Blog", date: i % 2 ? null : "2026-10-01T08:00:00.000Z", feed: "https://blog.test/feed" }));
+    await writeFile(join(folder, "flux.json"), JSON.stringify({ feeds: [{ url: "https://blog.test/feed", title: "Blog" }], data: { articles } }));
+    const view = await sourcesView(await readHome(paths, widgetsFolder, "fr"), folder);
+    const t = journeeOf(toShownWidgets({ state: view.state, placements: [], mtimes: {}, now, sources: view.settings }).widgets).journee!;
+    expect(t.figures).toEqual([
+      { value: "6", unit: "°", label: "maintenant", widget: "meteo-ressac" },
+      { value: "11", unit: "°", label: "max", widget: "meteo-ressac" },
+      { value: "4", unit: "°", label: "min", widget: "meteo-ressac" },
+    ]);
+    expect(t.curve?.points).toHaveLength(3);
+    expect(t.curve?.widget).toBe("meteo-ressac");
+    expect(t.reads.map((r) => r.title)).toEqual(["Article 0", "Article 1", "Article 2", "Article 3", "Article 4"]);
+    expect(t.reads[0]).toMatchObject({ source: "Blog", link: "https://blog.test/0", widget: "flux" });
   });
 });
