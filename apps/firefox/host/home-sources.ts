@@ -117,13 +117,14 @@ function httpLink(raw: string, base: string): string | null {
 }
 
 /** A feed's items as articles: only http(s) links, dates ISO or null. */
-function articlesOf(xml: string, feed: Feed): Article[] {
+function articlesOf(xml: string, feed: Feed, now: Date): Article[] {
   const out: Article[] = [];
   for (const item of parseFeed(xml)) {
     const link = httpLink(item.url, feed.url);
     const title = cap(item.title.trim(), 200);
     if (!link || !title) continue;
-    const n = Date.parse(item.date);
+    // A date in the future (2099) would keep this feed's items first forever: none is later than now.
+    const n = Math.min(Date.parse(item.date), now.getTime());
     out.push({ title, link, source: feed.title, date: Number.isFinite(n) ? new Date(n).toISOString() : null, feed: feed.url });
   }
   return out;
@@ -256,7 +257,7 @@ export function startHomeSources(o: {
 
   /** Reads one feed: its articles, or why not. */
   async function readFeed(feed: Feed): Promise<Article[]> {
-    return articlesOf(String(await get(feed.url, "text")), feed);
+    return articlesOf(String(await get(feed.url, "text")), feed, clock());
   }
 
   async function flux(): Promise<void> {
@@ -282,7 +283,11 @@ export function startHomeSources(o: {
     await succeeded("flux", misses ? o.say("host-sources-feeds-some-failed", { n: String(misses) }) : undefined);
   }
 
-  const logged = (id: SourceId) => (e: unknown) => console.error(`[ressac] ${id} not collected:`, (e as Error).name);
+  // Any other failure (a write, data too big) shows on the pill too.
+  const logged = (id: SourceId) => (e: unknown) => {
+    console.error(`[ressac] ${id} not collected:`, (e as Error).name);
+    return failed(id, o.say(id === "meteo-ressac" ? "host-sources-meteo-failed" : "host-sources-feeds-failed")).catch(() => {});
+  };
   const running = new Map<SourceId, Promise<void>>();
   /** One source's run, never doubled, never rejected; nothing is read while its widget is off the home. */
   const run = (id: SourceId) => {
@@ -318,6 +323,8 @@ export function startHomeSources(o: {
       if (!place) throw new Error("invalid place");
       // The last forecast is another city's: it goes with the old place.
       await changeMeteo((m) => ({ ...m, place, data: null }));
+      // A run already reading the old city writes nothing for the new one: this one starts after it.
+      await running.get("meteo-ressac");
       await run("meteo-ressac");
     },
     /** A feed's address or a site's (its declared feed is found). Its articles join at once. */
@@ -344,7 +351,7 @@ export function startHomeSources(o: {
         return { ok: false, error: o.say("host-sources-feed-unreachable") };
       }
       const feed: Feed = { url, title: cap(feedTitle(text), 200) || new URL(url).hostname };
-      const articles = articlesOf(text, feed);
+      const articles = articlesOf(text, feed, clock());
       let result: { ok: true; feed: Feed } | { ok: false; error: string } = { ok: true, feed };
       await changeFlux((m) => {
         const same = m.feeds.find((f) => f.url === url);
@@ -357,11 +364,15 @@ export function startHomeSources(o: {
     /** « Retirer »: the feed and its articles go. */
     async removeFeed(url: unknown): Promise<void> {
       if (typeof url !== "string") return;
-      await changeFlux((m) =>
-        m.feeds.some((f) => f.url === url)
-          ? { ...m, feeds: m.feeds.filter((f) => f.url !== url), data: { articles: (m.data?.articles ?? []).filter((a) => a.feed !== url) } }
-          : null,
-      );
+      let last = false;
+      await changeFlux((m) => {
+        if (!m.feeds.some((f) => f.url === url)) return null;
+        const feeds = m.feeds.filter((f) => f.url !== url);
+        last = !feeds.length;
+        // No feed left: no data, so Flux hides under the tile again; its old failure goes with it.
+        return { ...m, feeds, data: last ? null : { articles: (m.data?.articles ?? []).filter((a) => a.feed !== url) } };
+      });
+      if (last) await succeeded("flux");
     },
     /** The first run, done (tests). */
     started,

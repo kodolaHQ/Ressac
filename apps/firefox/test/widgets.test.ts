@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BROWSER_HOME_MARKER, DEFAULT_TEMPLATES, DEFAULT_WIDGET_STATE, Resume, parseResume, readHome, say, spacePaths, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
-import { addBuiltinWidget, browserHomeView, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
+import { addBuiltinWidget, agentMeteoView, browserHomeView, meteoLeftOut, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -382,6 +382,24 @@ describe("the home without AI (Navigateur mode)", () => {
     );
     expect(kept.widgets.map((w) => w.id)).toEqual(["journee", "meteo-ressac", "agenda", "flux"]);
     expect(aiNeeded).toBe(2);
+  });
+
+  it("AI on with the agent's meteo: Météo is left out until the user adds it; Navigateur mode shows it", async () => {
+    const ours = (onHome?: boolean) => widget({ id: "meteo-ressac", declaration: declaration({ builtin: "meteo-ressac" }), state: { ...DEFAULT_WIDGET_STATE, ...(onHome ? { onHome } : {}) } });
+    const tile = widget({ id: "journee", declaration: declaration({ builtin: "journee" }) });
+    const ids = (s: HomeState) => s.widgets.map((w) => w.id);
+    expect(ids(agentMeteoView(state([tile, ours(), widget({ id: "meteo" })])))).toEqual(["journee", "meteo"]);
+    expect(ids(agentMeteoView(state([tile, ours(true), widget({ id: "meteo" })])))).toEqual(["journee", "meteo-ressac", "meteo"]);
+    expect(ids(agentMeteoView(state([tile, ours()])))).toEqual(["journee", "meteo-ressac"]);
+    expect(ids(browserHomeView(state([tile, ours(), widget({ id: "meteo" })])).state)).toEqual(["journee", "meteo-ressac"]);
+    // The collector's twin of the rule.
+    const c = await space();
+    const states = join(c.root, "..", "states");
+    expect(await meteoLeftOut(c, states)).toBe(false);
+    await mkdir(join(c.widgets, "meteo"), { recursive: true });
+    expect(await meteoLeftOut(c, states)).toBe(true);
+    await addBuiltinWidget(c, states, "meteo-ressac", "fr");
+    expect(await meteoLeftOut(c, states)).toBe(false);
   });
 
   it("an unset meteo-ressac hides under the tile; a set one with data feeds it", async () => {

@@ -310,3 +310,68 @@ it("builtinFor knows the shipped Météo and Flux, display included, in each lan
     expect(await Promise.all(widgets.map((w) => builtinFor(w)))).toEqual(["flux", "meteo-ressac"]);
   }
 });
+
+it("setPlace during a slow read of the old city still reads the new one", async () => {
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "meteo.json"), JSON.stringify({ place: { ...BORDEAUX, name: "Avant", latitude: 1, longitude: 2 }, data: null }));
+  const oldUrl = FORECAST_URL.replace("latitude=44.84&longitude=-0.58", "latitude=1&longitude=2");
+  let release!: () => void;
+  const slow = new Promise<void>((r) => (release = r));
+  const { s, asked } = sources({ [oldUrl]: () => slow.then(() => FORECAST), [FORECAST_URL]: FORECAST }, (id) => id === "meteo-ressac");
+  await vi.waitFor(() => expect(asked).toEqual([oldUrl]));
+  const placed = s.setPlace(BORDEAUX);
+  release();
+  await placed;
+  expect(asked).toEqual([oldUrl, FORECAST_URL]);
+  expect((await file("meteo.json")).data).toEqual(EXPECTED);
+  s.stop();
+});
+
+it("removing the last feed leaves no data and clears an old failure", async () => {
+  const one = "https://one.test/feed";
+  const { s } = sources({ [one]: rss("Un", [item("A", "https://one.test/a")]) });
+  await s.started;
+  await s.addFeed(one);
+  await writeWidgetState(widgetsFolder, "flux", { status: "error", error: "x", lastUpdate: null, lastAttempt: null });
+  await s.removeFeed(one);
+  expect(await file("flux.json")).toMatchObject({ feeds: [], data: null });
+  expect((await readWidgetState(widgetsFolder, "flux")).status).toBe("ok");
+  s.stop();
+});
+
+it("the real fetch never reaches a local address", async () => {
+  const { createServer } = await import("node:http");
+  let hits = 0;
+  const server = createServer((_q, r) => (hits++, r.end(rss("Local", [item("A", "https://a.test/a")]))));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const s = startHomeSources({ folder, widgetsFolder, space: c, locale: () => "fr", say, clock: () => NOW, onChange: () => {}, shown: async () => false });
+  try {
+    expect(await s.addFeed(`http://127.0.0.1:${port}/`)).toEqual({ ok: false, error: "host-sources-feed-unreachable" });
+    expect(hits).toBe(0);
+  } finally {
+    s.stop();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+it("a failure that is not the network shows on the pill too", async () => {
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "meteo.json"), JSON.stringify({ place: BORDEAUX, data: null }));
+  // The forecast is read, but its write fails: the data is too big.
+  const huge = { ...FORECAST, hourly: { time: Array.from({ length: 40_000 }, () => "2026-12-01T00:00"), temperature_2m: Array(40_000).fill(1), weather_code: Array(40_000).fill(1) } };
+  const { s } = sources({ [FORECAST_URL]: huge }, (id) => id === "meteo-ressac");
+  await s.started;
+  expect(await readWidgetState(widgetsFolder, "meteo-ressac")).toMatchObject({ status: "error", error: "host-sources-meteo-failed" });
+  s.stop();
+});
+
+it("an article dated in the future is dated now, so it never holds the top", async () => {
+  const one = "https://one.test/feed";
+  const { s } = sources({ [one]: rss("Un", [item("Futur", "https://one.test/f", "2099-01-01T00:00:00Z"), item("Hier", "https://one.test/h", "2026-11-30T08:00:00Z")]) });
+  await s.started;
+  await s.addFeed(one);
+  expect((await file("flux.json")).data.articles.map((a: { title: string; date: string }) => [a.title, a.date])).toEqual([["Futur", NOW.toISOString()], ["Hier", "2026-11-30T08:00:00.000Z"]]);
+  s.stop();
+});

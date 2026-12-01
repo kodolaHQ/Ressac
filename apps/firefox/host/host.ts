@@ -78,7 +78,7 @@ const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
 const { SOURCE_IDS, sourcesView, startHomeSources } = await import("./home-sources.ts");
-const { addBuiltinWidget, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
+const { addBuiltinWidget, agentMeteoView, meteoLeftOut, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -134,7 +134,7 @@ async function homeView(space: unknown) {
   const linked = await connectionsView(await readHome(paths, widgetsFolder, hostLocale()), await profileOf(bridge, space), connectionsFolder);
   const collected = await sourcesView(linked.state, connectionsFolder);
   const view = { state: collected.state, connections: linked.connections, sources: collected.settings };
-  return aiOn ? view : { ...view, ...browserHomeView(view.state) };
+  return aiOn ? { ...view, state: agentMeteoView(view.state) } : { ...view, ...browserHomeView(view.state) };
 }
 /** Navigateur mode remembers a removed Météo here (outside the space): the home does not bring it back. */
 const meteoRemovedFile = join(connectionsFolder, "meteo-removed");
@@ -2074,7 +2074,7 @@ const homeSourcesNow = () =>
     say: hostSay,
     clock: homeNow,
     onChange: () => rpc.notify("home.change"),
-    shown: (id) => builtinShown(paths, widgetsFolder, id),
+    shown: async (id) => (await builtinShown(paths, widgetsFolder, id)) && !(id === "meteo-ressac" && aiOn && (await meteoLeftOut(paths, widgetsFolder))),
   }));
 /** « Ajouter … » a built-in: copied and shown, then read at once (it was not read without its widget). */
 function addBuiltin(id: unknown): void {

@@ -8,6 +8,7 @@ import {
   inFolder,
   localDay,
   readOneWidget,
+  readWidgetState,
   resolveResume,
   writeEntries,
   type JourneePeriod,
@@ -299,6 +300,21 @@ export function browserHomeView(state: HomeState): { state: HomeState; aiNeeded:
   const ours = (w: HomeState["widgets"][number]) => ("error" in w ? BUILTIN_IDS.includes(w.id) : w.declaration.builtin !== undefined);
   const widgets = state.widgets.filter(ours);
   return { state: { widgets }, aiNeeded: state.widgets.length - widgets.length };
+}
+
+/**
+ * AI on, a home that has the agent's own `meteo`: Météo is left out (no duplicate) until the user adds it from the
+ * home's menu (« Ajouter la météo » sets `onHome`). Navigateur mode shows it: the agent's widget is not shown there.
+ */
+export function agentMeteoView(state: HomeState): HomeState {
+  const ours = state.widgets.find((w) => w.id === "meteo-ressac");
+  if (!ours || "error" in ours || ours.state.onHome === true || !state.widgets.some((w) => w.id === "meteo")) return state;
+  return { widgets: state.widgets.filter((w) => w !== ours) };
+}
+/** The same rule for the collector: nothing is read for a Météo the home leaves out. */
+export async function meteoLeftOut(c: SpacePaths, widgetsFolder: string): Promise<boolean> {
+  const agent = await lstat(join(c.widgets, "meteo")).then(() => true, () => false);
+  return agent && (await readWidgetState(widgetsFolder, "meteo-ressac")).onHome !== true;
 }
 
 const JOURNEE_DECLARATION = {
