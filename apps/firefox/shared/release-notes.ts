@@ -7,6 +7,14 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.34",
+    date: "décembre 2026",
+    items: [
+      "Correction : quand la machine de l'agent était arrêtée, la mise à jour d'un widget était rédigée par « Votre modèle » (Ollama) au lieu de Claude ou Codex, ou échouait si vous n'en aviez pas. Ressac démarre maintenant l'atelier pour rédiger, et ne passe à « Votre modèle » que si Claude et Codex ne sont pas connectés.",
+      "Sécurité : un mail, une invitation de visio ou une réponse de l'agent piégés ne peuvent plus faire tourner Ressac en boucle pendant qu'il les lit.",
+    ],
+  },
+  {
     version: "0.1.33",
     date: "décembre 2026",
     items: [
