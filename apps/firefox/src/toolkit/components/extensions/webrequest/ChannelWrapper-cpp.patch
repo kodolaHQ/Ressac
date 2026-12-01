@@ -1,16 +1,17 @@
 diff --git a/toolkit/components/extensions/webrequest/ChannelWrapper.cpp b/toolkit/components/extensions/webrequest/ChannelWrapper.cpp
-index 0607c92b256b39b91b5b0744b853eae41f33d029..d894283c10757bb94d5ad59e2da7968b25cd065f 100644
+index 0607c92b256b39b91b5b0744b853eae41f33d029..3c0bffd09c16ff20f05fcda8fce725beb6cb7a8d 100644
 --- a/toolkit/components/extensions/webrequest/ChannelWrapper.cpp
 +++ b/toolkit/components/extensions/webrequest/ChannelWrapper.cpp
-@@ -27,6 +27,7 @@
+@@ -27,6 +27,8 @@
  #include "mozilla/dom/Event.h"
  #include "mozilla/dom/EventBinding.h"
  #include "mozilla/dom/BrowserHost.h"
 +#include "mozilla/dom/CanonicalBrowsingContext.h"
++#include "mozilla/dom/WindowGlobalParent.h"
  #include "mozIThirdPartyUtil.h"
  #include "nsContentUtils.h"
  #include "nsIContentPolicy.h"
-@@ -682,6 +683,15 @@ bool ChannelWrapper::Matches(
+@@ -682,6 +684,15 @@ bool ChannelWrapper::Matches(
        if (origin && !aExtension->CanAccessURI(*origin, false, false, true)) {
          return false;
        }
@@ -26,7 +27,7 @@ index 0607c92b256b39b91b5b0744b853eae41f33d029..d894283c10757bb94d5ad59e2da7968b
      }
    }
    // In theory, we could still be checking CanModify() even if !aExtension
-@@ -691,6 +701,24 @@ bool ChannelWrapper::Matches(
+@@ -691,6 +702,35 @@ bool ChannelWrapper::Matches(
    return true;
  }
  
@@ -44,8 +45,19 @@ index 0607c92b256b39b91b5b0744b853eae41f33d029..d894283c10757bb94d5ad59e2da7968b
 +  if (!bc) {
 +    return false;
 +  }
-+  nsCOMPtr<nsIURI> top = bc->Top()->Canonical()->GetCurrentURI();
-+  return top && aExtension.QuarantinedFromURI(URLInfo(top));
++  CanonicalBrowsingContext* top = bc->Top()->Canonical();
++  nsCOMPtr<nsIURI> topURI = top->GetCurrentURI();
++  if (topURI && aExtension.QuarantinedFromURI(URLInfo(topURI))) {
++    return true;
++  }
++  // A top page with no host of its own (a blob: the site made) is judged by
++  // its document's origin.
++  WindowGlobalParent* wgp = top->GetCurrentWindowGlobal();
++  nsIPrincipal* principal = wgp ? wgp->DocumentPrincipal() : nullptr;
++  nsCOMPtr<nsIURI> principalURI;
++  return principal &&
++         NS_SUCCEEDED(principal->GetURI(getter_AddRefs(principalURI))) &&
++         principalURI && aExtension.QuarantinedFromURI(URLInfo(principalURI));
 +}
 +
  int64_t NormalizeFrameID(nsILoadInfo* aLoadInfo, uint64_t bcID) {
