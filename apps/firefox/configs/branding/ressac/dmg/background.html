@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- The DMG window's background (700×432, the window content area): render.sh turns it into background.tiff.
+     Icons are not drawn: Finder places Ressac.app at (180, 202) and Applications at (520, 202), see scripts/package.sh. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Funnel Display"; font-weight: 300 800; src: url(../../../../src/browser/base/content/ressac/fonts/FunnelDisplay-latin.woff2) format("woff2"); }
+@font-face { font-family: Geist; font-weight: 300 700; src: url(../../../../src/browser/base/content/ressac/fonts/Geist-latin.woff2) format("woff2"); }
+html, body { margin: 0; }
+body { width: 700px; height: 432px; position: relative; overflow: hidden; background: #FFF6EE; font-family: Geist; }
+.blob { position: absolute; border-radius: 50%; filter: blur(70px); }
+.title { position: absolute; left: 0; right: 0; top: 34px; text-align: center; font-family: "Funnel Display"; font-size: 26px; font-weight: 600; color: #15171C; letter-spacing: -.01em; }
+.line { position: absolute; left: 0; right: 0; top: 72px; text-align: center; font-size: 13px; color: #4A3A40; }
+svg { position: absolute; left: 256px; top: 170px; }
+</style>
+</head>
+<body>
+<div class="blob" style="width: 420px; height: 420px; left: -80px; top: -140px; background: #FF9F7A; opacity: .85"></div>
+<div class="blob" style="width: 380px; height: 380px; right: -60px; top: -60px; background: #FF6F91; opacity: .7"></div>
+<div class="blob" style="width: 460px; height: 300px; left: 140px; bottom: -170px; background: #FFD36E; opacity: .85"></div>
+<div class="title">Bienvenue dans Ressac</div>
+<div class="line">Glissez l'icône dans le dossier Applications.</div>
+<svg width="190" height="60" viewBox="0 0 190 60">
+  <path d="M8 40 C 60 4, 128 4, 172 34" fill="none" stroke="#C23A5E" stroke-width="3" stroke-linecap="round"/>
+  <path d="M160 22 L 174 35 L 156 40" fill="none" stroke="#C23A5E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</body>
+</html>
