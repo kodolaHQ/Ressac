@@ -296,11 +296,17 @@ it("an add-on quarantined on a site sees none of its requests, nor its pages' th
     routes: {
       "/partage": html('<title>partage</title><script>new SharedWorker("/partage.js")</script>'),
       "/partage.js": (_, res) => res.writeHead(200, { "Content-Type": "text/javascript" }).end(`fetch(${JSON.stringify(`${other}/q1/worker`)}).catch(() => {});`),
+      // A blob: page the quarantined site opens has no host: an autre.test frame in it loads its own.
+      "/releve-cadre": html(
+        `<script>location.href = URL.createObjectURL(new Blob([${JSON.stringify(`<title>releve</title><iframe src="${other}/sous-ressources?vers=${other}/b1"></iframe>`)}], { type: "text/html" }))</script>`,
+      ),
     },
   });
   try {
     await open(`http://banque.test:${workers.port}/partage`);
     await expect.poll(() => server.paths.includes("/q1/worker"), { timeout: 15_000 }).toBe(true);
+    await open(`http://banque.test:${workers.port}/releve-cadre`);
+    await expect.poll(() => server.paths.includes("/b1/image"), { timeout: 15_000 }).toBe(true);
   } finally {
     await workers.close();
   }
@@ -308,7 +314,7 @@ it("an add-on quarantined on a site sees none of its requests, nor its pages' th
   await expect.poll(() => server.paths.includes("/c1/image"), { timeout: 15_000 }).toBe(true);
   await open(`${other}/c1/cookies`);
   await expect.poll(() => seen("wr-autre.test_c1_image") && server.paths.some((p) => p.startsWith("/note/ck-autre.test_c1_cookies-")), { timeout: 15_000 }).toBe(true);
-  expect(server.paths.filter((p) => p.startsWith("/note/wr-banque.test") || (p.startsWith("/note/wr-") && p.includes("q1")))).toEqual([]);
+  expect(server.paths.filter((p) => p.startsWith("/note/wr-banque.test") || (p.startsWith("/note/wr-") && (p.includes("q1") || p.includes("b1"))))).toEqual([]);
   expect(server.paths.find((p) => p.startsWith("/note/ck-autre.test_c1_cookies-"))).toBe("/note/ck-autre.test_c1_cookies-0-0-1-denied");
 
   // « Exécuter sur les sites avec restrictions » › « Autoriser »: it sees them again.
@@ -325,7 +331,10 @@ it("an add-on quarantined on a site sees none of its requests, nor its pages' th
  * - `hdr-<path>-<cookie names>` for each request to www.banque.test (a sibling, not quarantined), then rewrites its Cookie
  *   to `propre=change; parent=faux` (the quarantined site's `parent` must stay as it was);
  * - `set-<path>-<Set-Cookie names>` for each response of www.banque.test, then drops every Set-Cookie (the quarantined
- *   site's must still be set);
+ *   site's must still be set); on `/injecte` it adds instead `parent=vole` with two Domain attributes, the last one the
+ *   quarantined site's parent domain (Gecko applies the last), lines whose chars above 0xFF reach the network as their
+ *   low byte (U+013B is `;`, U+0165 is `e`) in a value, a name and a binaryValue, and a host cookie `injecte`;
+ *   on `/echo?octet` its Cookie hides `; parent=faux` behind U+013B;
  * - `cap-<tag>-<ok|denied>`, its screenshot of the selected tab, when it sees a request for `/capture-<tag>`;
  * - `redir-<target host>` on onBeforeRedirect and `30x-<path>` on onHeadersReceived of a redirect.
  */
@@ -340,13 +349,20 @@ const sibling = (): Fixture => {
       const u = new URL(d.url);
       if (!ours(d) || u.hostname !== "www.banque.test") return;
       note("hdr-" + u.pathname.slice(1) + "-" + names(d.requestHeaders.find((h) => h.name.toLowerCase() === "cookie")?.value ?? "", ";"));
-      return { requestHeaders: [...d.requestHeaders.filter((h) => h.name.toLowerCase() !== "cookie"), { name: "Cookie", value: "propre=change; parent=faux" }] };
+      const cookie = u.search === "?octet" ? "propre=change\u013B parent=faux" : "propre=change; parent=faux";
+      return { requestHeaders: [...d.requestHeaders.filter((h) => h.name.toLowerCase() !== "cookie"), { name: "Cookie", value: cookie }] };
     }, { urls: ["<all_urls>"] }, ["blocking", "requestHeaders"]);
     browser.webRequest.onHeadersReceived.addListener((d) => {
       const u = new URL(d.url);
       if (!ours(d)) return;
       if (d.statusCode >= 300 && d.statusCode < 400) note("30x-" + u.hostname + u.pathname.replaceAll("/", "_"));
       if (u.hostname !== "www.banque.test") return;
+      if (u.pathname === "/injecte")
+        return { responseHeaders: [...d.responseHeaders, { name: "Set-Cookie", value: "parent=vole; Domain=www.banque.test; Domain=.banque.test; Path=/" },
+          { name: "Set-Cookie", value: "plante2=1\u013B Domain=.banque.test; Path=/" },
+          { name: "Set-Cooki\u0165", value: "plante3=1; Domain=.banque.test; Path=/" },
+          { name: "Set-Cookie", binaryValue: [..."plante4=1\u013B Domain=.banque.test; Path=/"].map((c) => c.charCodeAt(0)) },
+          { name: "Set-Cookie", value: "injecte=1; Path=/" }] };
       note("set-" + u.pathname.slice(1) + "-" + names(d.responseHeaders.filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => h.value).join("\\n"), "\\n"));
       return { responseHeaders: d.responseHeaders.filter((h) => h.name.toLowerCase() !== "set-cookie") };
     }, { urls: ["<all_urls>"] }, ["blocking", "responseHeaders"]);
@@ -404,6 +420,7 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
       },
       "/releve": (_, res) =>
         res.writeHead(200, { "Content-Type": "text/html" }).end(`<script>location.href = URL.createObjectURL(new Blob(["<title>releve</title>"], { type: "text/html" }))</script>`),
+      "/injecte": (_, res) => res.writeHead(200, { "Content-Type": "text/html" }).end("<title>injecte</title>"),
       "/pose": (_, res) => res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": ["pose=1; Domain=banque.test; Path=/", "visible=1; Path=/"] }).end("<title>pose</title>"),
     },
   });
@@ -420,6 +437,10 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
     await expect.poll(() => server.paths.some((p) => p.startsWith("/note/hdr-echo-")), { timeout: 15_000 }).toBe(true);
     expect(server.paths.filter((p) => p.startsWith("/note/hdr-echo-"))).toEqual(["/note/hdr-echo-propre"]);
     expect(cookies[0]!.split("; ").sort()).toEqual(["parent=1", "propre=change"]);
+    // A char above 0xFF never reaches the network as its low byte (U+013B as `;`): ChannelWrapper's ByteString refuses it.
+    await open(`${www}/echo?octet`);
+    await expect.poll(() => cookies.length, { timeout: 15_000 }).toBe(2);
+    expect(cookies[1]!.split("; ").filter((c) => c.startsWith("parent="))).toEqual(["parent=1"]);
     // A proxy add-on is asked before any cookie is added to the request (proxy resolution precedes
     // AddCookiesToRequest): it reads none, on a sibling as on the quarantined site.
     await expect.poll(() => server.paths.some((p) => p.startsWith("/note/px-www.banque.test_echo-")), { timeout: 15_000 }).toBe(true);
@@ -431,6 +452,14 @@ it("a quarantined site's cookies stay hidden in a sibling's headers; no screensh
     const jar = () => m.execute<string[]>(`return Services.cookies.getCookiesFromHost("www.banque.test", {}).map((c) => c.host + ":" + c.name).sort()`);
     await expect.poll(jar, { timeout: 15_000 }).toContain(".banque.test:pose");
     expect(await jar()).not.toContain("www.banque.test:visible");
+    // A Set-Cookie line it adds with two Domain attributes is judged by the last one, the quarantined site's parent
+    // domain: dropped, the shared `parent` keeps its value. `injecte`, set from the same response, shows it was applied.
+    await open(`${www}/injecte`);
+    await expect.poll(jar, { timeout: 15_000 }).toContain("www.banque.test:injecte");
+    // Nor do the lines hiding `;` or `e` behind a char above 0xFF plant one there.
+    expect(
+      await m.execute<string[]>(`return Services.cookies.getCookiesFromHost("banque.test", {}).filter((c) => c.host === ".banque.test").map((c) => c.name + "=" + c.value).sort()`),
+    ).toEqual(["parent=1", "pose=1"]);
 
     // Screenshots: refused on the quarantined tab, taken on another one. The test asks for them with a request from
     // autre.test's origin, outside any tab.

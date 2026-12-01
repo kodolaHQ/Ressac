@@ -1,8 +1,8 @@
 diff --git a/toolkit/components/extensions/ExtensionPermissions.sys.mjs b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
-index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db59146142e 100644
+index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..d90a8f7832da4a078126897bea1f6d53d3af75c7 100644
 --- a/toolkit/components/extensions/ExtensionPermissions.sys.mjs
 +++ b/toolkit/components/extensions/ExtensionPermissions.sys.mjs
-@@ -961,6 +961,44 @@ export var QuarantinedDomains = {
+@@ -961,6 +961,57 @@ export var QuarantinedDomains = {
    clearUserPref(addonId) {
      Services.prefs.clearUserPref(this.getUserAllowedAddonIdPrefName(addonId));
    },
@@ -10,13 +10,20 @@ index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db5
 +  // as its content scripts are kept off those sites: a cookie sent to a site
 +  // quarantined for it (its own host or, for a domain cookie like
 +  // ".google.com", any listed host under it, mail.google.com). Null when the
-+  // extension sees every cookie. The cookies API and webRequest share it.
++  // extension sees every cookie. The cookies API and webRequest share it, so
++  // it is kept per policy until the list changes (cookies.onChanged asks per
++  // cookie); the add-on's switch and the global setting are read each call.
 +  cookieHostFilter(policy) {
 +    if (
 +      policy.ignoreQuarantine ||
 +      !WebExtensionPolicy.quarantinedDomainsEnabled
 +    ) {
 +      return null;
++    }
++    const list = this.currentDomainsList;
++    const kept = this._cookieHostFilters.get(policy);
++    if (kept?.list === list) {
++      return kept.filter;
 +    }
 +    const quarantined = host => {
 +      try {
@@ -29,10 +36,13 @@ index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db5
 +        return true;
 +      }
 +    };
-+    const listed = [...this.currentDomainsList.set];
++    const listed = [...list.set];
 +    const known = new Map();
-+    return host => {
++    const filter = host => {
 +      if (!known.has(host)) {
++        if (known.size > 1000) {
++          known.clear();
++        }
 +        const bare = host.replace(/^\./, "").toLowerCase();
 +        known.set(
 +          host,
@@ -43,7 +53,10 @@ index 2c0bead748eaf2fe0d98ccf72072554da03ccd6f..21abbfac9db9c090d4c7d1ec17358db5
 +      }
 +      return known.get(host);
 +    };
++    this._cookieHostFilters.set(policy, { list, filter });
++    return filter;
 +  },
++  _cookieHostFilters: new WeakMap(),
  
    // Implementation internals.
  

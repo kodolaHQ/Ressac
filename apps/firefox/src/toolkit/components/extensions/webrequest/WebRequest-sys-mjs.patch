@@ -1,5 +1,5 @@
 diff --git a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
-index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffec52fd646 100644
+index e4b66e9e12f75346ff2f53684e9749670b11c683..684fb8146cc6dbb2c710c0fae20ad9feab86b642 100644
 --- a/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
 +++ b/toolkit/components/extensions/webrequest/WebRequest.sys.mjs
 @@ -10,6 +10,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -10,7 +10,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
    SecurityInfo: "resource://gre/modules/SecurityInfo.sys.mjs",
    WebRequestUpload: "resource://gre/modules/WebRequestUpload.sys.mjs",
  });
-@@ -128,6 +129,121 @@ function verifyRedirect(channel, redirectUri, finalUrl, addonId) {
+@@ -128,6 +129,134 @@ function verifyRedirect(channel, redirectUri, finalUrl, addonId) {
    }
  }
  
@@ -43,9 +43,22 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
 +    }
 +    return names;
 +  };
-+  const setCookieHost = line => {
-+    const domain = /;\s*domain\s*=\s*\.?([^;\s]+)/i.exec(line)?.[1];
-+    return domain ? `.${domain}` : host;
++  // A Set-Cookie line's Domain attributes, parsed like Gecko's CookieParser:
++  // after the first name=value segment, the last one applies (RFC 6265
++  // 5.2.3; an empty one means the request's host). The line touches a hidden
++  // cookie if that domain or any Domain value is hidden.
++  const setCookieHidden = line => {
++    const domains = line
++      .split(";")
++      .slice(1)
++      .map(av => av.split("="))
++      .filter(([key]) => key.trim().toLowerCase() === "domain")
++      .map(([, ...v]) => v.join("=").trim().replace(/^\./, ""));
++    const last = domains.at(-1);
++    return (
++      hides(last ? `.${last}` : host) ||
++      domains.some(d => d && hides(`.${d}`))
++    );
 +  };
 +  const value = h =>
 +    h.binaryValue ? String.fromCharCode(...h.binaryValue) : h.value;
@@ -64,7 +77,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
 +  const isHidden = (name, part) =>
 +    name === "cookie"
 +      ? hiddenNames().has(part.includes("=") ? part.split("=")[0].trim() : "")
-+      : hides(setCookieHost(part));
++      : setCookieHidden(part);
 +  const kinds = ["cookie", "set-cookie"];
 +  return {
 +    // The headers as a listener sees them.
@@ -132,7 +145,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
  class HeaderChanger {
    constructor(channel) {
      this.channel = channel;
-@@ -895,6 +1011,12 @@ HttpObserverManager = {
+@@ -895,6 +1024,12 @@ HttpObserverManager = {
          if (!channel.matches(opts.filter, opts.policy, extraData)) {
            return;
          }
@@ -145,7 +158,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
  
          let extension = opts.policy?.extension;
          // TODO: Move this logic to ChannelWrapper::matches, see bug 1699481
-@@ -921,16 +1043,23 @@ HttpObserverManager = {
+@@ -921,16 +1056,23 @@ HttpObserverManager = {
            channel.registerTraceableChannel(opts.policy);
          }
  
@@ -171,7 +184,7 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
            } catch (e) {
              /* headers may not be available on some redirects */
            }
-@@ -1118,12 +1247,26 @@ HttpObserverManager = {
+@@ -1118,12 +1260,28 @@ HttpObserverManager = {
            }
          }
  
@@ -182,7 +195,8 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
          if (opts.requestHeaders && result.requestHeaders && requestHeaders) {
 -          requestHeaders.applyChanges(result.requestHeaders, opts);
 +          requestHeaders.applyChanges(
-+            guard
++            // Malformed headers go through as they are: applyChanges rejects them.
++            guard && requestHeaders.validateHeaders(result.requestHeaders)
 +              ? guard.restore(result.requestHeaders, requestHeaders.toArray())
 +              : result.requestHeaders,
 +            opts
@@ -192,7 +206,8 @@ index e4b66e9e12f75346ff2f53684e9749670b11c683..627545bed10912d75050c61f32514ffe
          if (opts.responseHeaders && result.responseHeaders && responseHeaders) {
 -          responseHeaders.applyChanges(result.responseHeaders, opts);
 +          responseHeaders.applyChanges(
-+            guard
++            // Malformed headers go through as they are: applyChanges rejects them.
++            guard && responseHeaders.validateHeaders(result.responseHeaders)
 +              ? guard.restore(result.responseHeaders, responseHeaders.toArray())
 +              : result.responseHeaders,
 +            opts
