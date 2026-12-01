@@ -11,7 +11,7 @@
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
   import Icon from "../components/Icon.svelte";
-  import { fillsHome, invitations, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
+  import { emptySources, fillsHome, invitations, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
   let {
@@ -59,6 +59,9 @@
   /** Agenda, Mails or a first feed to set up: a quiet row each, under the day. */
   const invites = $derived(invitations(widgets));
   const INVITE_TEXT = { agenda: "home-journee-invite-agenda", mails: "home-journee-invite-mails", flux: "home-journee-invite-flux" } as const;
+  /** Agenda or Mails connected with nothing in the period: a quiet line instead. */
+  const empties = $derived(emptySources(widgets, j));
+  const EMPTY_TEXT = $derived({ agenda: `home-journee-none-agenda-${j.period}`, mails: "home-journee-none-mails" } as const);
   let addingFeed = $state(false);
   function connect() {
     showSection("connections");
@@ -212,8 +215,11 @@
       {/if}
     </div>
   {/if}
-  {#if invites.length && !opened}
+  {#if (invites.length || empties.length) && !opened}
     <div class="invites" out:fade={{ duration: 150 }}>
+      {#each empties as k (k)}
+        <div class="invite" data-testid="journee-none-{k}" out:fade={{ duration: 150 }}><p>{t(EMPTY_TEXT[k])}</p></div>
+      {/each}
       {#each invites as k (k)}
         <div class="invite" data-testid="journee-invite-{k}" out:fade={{ duration: 150 }}>
           {#if k === "flux" && addingFeed}

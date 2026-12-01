@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShownWidget } from "../shared/api";
-import { curveShape, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import { curveShape, emptySources, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -95,5 +95,19 @@ describe("the tile's height and its invitations", () => {
     // Connected but empty today, a private space, a card on the grid (its own « Brancher »): no invitation.
     expect(invitations([conn("agenda", false), conn("mails", true, { connections: { profile: null, empty: true } }), flux(1)])).toEqual([]);
     expect(invitations([conn("agenda", true, { hidden: undefined }), flux(2)])).toEqual([]);
+  });
+
+  it("says a connected Agenda or Mails has nothing in the period, never beside its invitation", () => {
+    const conn = (id: string, empty: boolean, o: object = {}) => ({ id, hidden: true, connections: { profile: "p", empty }, ...o }) as unknown as ShownWidget;
+    const both = [conn("agenda", false), conn("mails", false)];
+    expect(emptySources(both, view({ period: "today" }))).toEqual(["agenda", "mails"]);
+    expect(emptySources(both, view({ period: "today", moments: [{ ...moment(at("09:00")), widget: "agenda" }], reads: [{ title: "t", link: "https://a.fr", widget: "mails" }] } as Partial<JourneeView>))).toEqual([]);
+    // Another source's moment does not fill the agenda; the week reads its days.
+    expect(emptySources(both, view({ period: "today", moments: [{ ...moment(at("09:00")), widget: "meteo" }] }))).toEqual(["agenda", "mails"]);
+    expect(emptySources([conn("agenda", false)], view({ period: "week", days: [{ day, figures: [], moments: [{ ...moment(at("09:00")), widget: "agenda" }], notes: [], missing: [] }] }))).toEqual([]);
+    // Nothing connected (the invitation's case), a private space, a card on the grid: no line.
+    expect(emptySources([conn("agenda", true), conn("mails", false, { connections: { profile: null, empty: false } })], view({ period: "today" }))).toEqual([]);
+    expect(emptySources([conn("agenda", false, { hidden: undefined })], view({ period: "today" }))).toEqual([]);
+    for (const w of [[conn("agenda", true)], [conn("mails", true)]]) expect(invitations(w).filter((k) => k !== "flux")).toHaveLength(1);
   });
 });

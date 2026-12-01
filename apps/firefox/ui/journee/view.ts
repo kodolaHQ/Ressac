@@ -120,3 +120,16 @@ export function invitations(widgets: ShownWidget[]): Invitation[] {
   const feeds = widgets.some((w) => "flux" in w && !!w.flux?.feeds.length);
   return [...unconnected, ...(feeds ? [] : (["flux"] as const))];
 }
+
+/**
+ * Agenda or Mails under the tile, connected and read, with nothing in the shown period: a quiet line says so (never
+ * with its « Brancher » invitation: that one needs nothing connected). One on the grid shows its own card.
+ */
+export function emptySources(widgets: ShownWidget[], j: JourneeView): Array<"agenda" | "mails"> {
+  const read = (k: string) => widgets.some((w) => w.id === k && "connections" in w && w.hidden && w.connections && !w.connections.empty && w.connections.profile !== null);
+  const moments = j.period === "week" ? j.days.flatMap((d) => d.moments) : j.moments;
+  return [
+    ...(read("agenda") && !moments.some((m) => m.widget === "agenda") ? (["agenda"] as const) : []),
+    ...(read("mails") && !j.reads.some((r) => r.widget === "mails") ? (["mails"] as const) : []),
+  ];
+}
