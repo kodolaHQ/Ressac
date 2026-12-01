@@ -35,12 +35,18 @@ function emphasis(text: string, chip?: Chip): string {
 /** A link's text may name another address than its target (a page's prompt injection): the real host shows next to it. */
 function link(label: string, url: string, chip?: Chip): string {
   let host = "";
+  let login = false;
   try {
-    host = new URL(url).host;
+    const u = new URL(url);
+    host = u.host;
+    login = u.username !== "" || u.password !== "";
   } catch {
     // no host to show
   }
-  const real = label.trim() !== url && host ? ` <span class="link-host">(${escape(host)})</span>` : "";
+  // Hidden only when the text is the address itself, with no login in it and the host as the parser reads it (a
+  // look-alike letter turns into punycode there).
+  const plain = label.trim() === url && !login && url.includes(`//${host}`);
+  const real = !plain && host ? ` <span class="link-host">(${escape(host)})</span>` : "";
   return `<a href="${escape(url)}" title="${escape(url)}" rel="noopener">${emphasis(label, chip)}</a>${real}`;
 }
 

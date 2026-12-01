@@ -41,6 +41,13 @@ test("a link whose text is not its address shows the real host next to it; the a
   expect(renderMarkdown("[https://a.fr/x](https://a.fr/x)")).toBe('<p><a href="https://a.fr/x" title="https://a.fr/x" rel="noopener">https://a.fr/x</a></p>');
 });
 
+test("the host shows also when the address carries a login or its text spells another host (punycode look-alike)", () => {
+  expect(renderMarkdown("[https://www.banque.fr@evil.example/](https://www.banque.fr@evil.example/)")).toContain('<span class="link-host">(evil.example)</span>');
+  // Written with a Cyrillic « а »: the URL parser turns the host into punycode, the text keeps the look-alike.
+  expect(renderMarkdown("[https://bаnque.fr/](https://bаnque.fr/)")).toContain('<span class="link-host">(xn--bnque-4ve.fr)</span>');
+  expect(renderMarkdown("[https://a.fr/x](https://a.fr/x)")).not.toContain("link-host");
+});
+
 test("lists and paragraphs", () => {
   expect(renderMarkdown("- un\n- deux\n\n1. a\n2. b")).toBe("<ul><li>un</li><li>deux</li></ul><ol><li>a</li><li>b</li></ol>");
   expect(renderMarkdown("ligne 1\nligne 2\n\nautre")).toBe("<p>ligne 1<br>ligne 2</p><p>autre</p>");
