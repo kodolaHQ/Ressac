@@ -155,7 +155,7 @@
 >
   {#if askCity && !opened}
     <div class="ask" out:fade={{ duration: 150 }}>
-      <CitySearch chosen={(place) => ((cityChosen = true), api.home.meteo.setPlace(place))} />
+      <CitySearch chosen={(place) => ((cityChosen = true), api.home.meteo.setPlace(place).catch(() => (cityChosen = false)))} />
     </div>
   {/if}
   {#if j.empty}
