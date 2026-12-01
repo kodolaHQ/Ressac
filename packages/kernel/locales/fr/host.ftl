@@ -89,5 +89,14 @@ host-connections-calendar-not-calendar = Adresse refusée par { $host } : l'adre
 host-connections-calendar-primary = Agendas illisibles tant que le mot de passe principal de Firefox est actif.
 host-connections-calendar-unreadable = Agenda illisible ({ $host }).
 
+# Météo and Flux: collected by Ressac, without AI. Never a fetched text in them.
+host-sources-meteo-failed = La météo ne répond pas.
+host-sources-city-not-found = Ville introuvable : { $city }
+host-sources-feed-none = Aucun flux trouvé à cette adresse.
+host-sources-feed-unreachable = Cette adresse ne répond pas.
+host-sources-feed-limit = 20 flux au plus.
+host-sources-feeds-some-failed = { $n } flux ne répondent pas.
+host-sources-feeds-failed = Les flux ne répondent pas.
+
 # « Demander à l'agent » on the home's « nouveau style » card: the user's request, prefilled, never sent by itself.
 host-widgets-migrate = Relis le guide des widgets (la partie « Le kit de style ») et refais l'affichage (display.html) de mes widgets { $ids } avec le kit : fond transparent, classes r-*, aucune couleur ni police à toi. Garde ce que chaque widget affiche aujourd'hui. Si un widget donne une courbe à « Votre journée », qu'elle couvre toute la journée, heures passées comprises.

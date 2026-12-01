@@ -89,5 +89,14 @@ host-connections-calendar-not-calendar = Address refused by { $host }: the secre
 host-connections-calendar-primary = Calendars cannot be read while Firefox's primary password is on.
 host-connections-calendar-unreadable = Unreadable calendar ({ $host }).
 
+# Météo and Flux: collected by Ressac, without AI. Never a fetched text in them.
+host-sources-meteo-failed = The weather service does not answer.
+host-sources-city-not-found = City not found: { $city }
+host-sources-feed-none = No feed found at this address.
+host-sources-feed-unreachable = This address does not answer.
+host-sources-feed-limit = 20 feeds at most.
+host-sources-feeds-some-failed = { $n } feeds do not answer.
+host-sources-feeds-failed = The feeds do not answer.
+
 # « Ask the agent » on the home's « new style » card: the user's request, prefilled, never sent by itself.
 host-widgets-migrate = Reread the widgets guide (the « The style kit » part) and redo the display (display.html) of my widgets { $ids } with the kit: transparent background, r-* classes, no colour or font of your own. Keep what each widget shows today. If a widget gives « Your day » a curve, make it cover the whole day, past hours included.

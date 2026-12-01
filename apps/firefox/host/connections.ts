@@ -25,6 +25,7 @@ import {
   type SpacePaths,
   type WidgetRead,
 } from "../../../packages/kernel/src/index.ts";
+import type { SourceId } from "./home-sources.ts";
 
 // Agenda and Mails: harvested here, per login profile, from what the chrome reads (calendar texts, Gmail feeds). No VM,
 // no workshop, no agent tool: only this harvester calls readConnections, and nothing it writes names a calendar address.
@@ -154,13 +155,13 @@ export function countEvents(ics: unknown, now = new Date()): { events: number } 
 }
 
 /**
- * The built-in kind of this widget: only in the folder of its name, and only while every file in it is a shipped file
+ * The built-in kind of this widget (Agenda, Mails, Météo, Flux): only in the folder of its name, and only while every file in it is a shipped file
  * left as is. A copy under another id, or an edited file, gets no connection data.
  */
-export async function builtinFor(w: WidgetRead, models = DEFAULT_TEMPLATES): Promise<ConnectionKind | null> {
+export async function builtinFor(w: WidgetRead, models = DEFAULT_TEMPLATES): Promise<ConnectionKind | SourceId | null> {
   if ("error" in w) return null;
   const kind = w.declaration.builtin;
-  if ((kind !== "agenda" && kind !== "mails") || w.id !== kind) return null;
+  if ((kind !== "agenda" && kind !== "mails" && kind !== "meteo-ressac" && kind !== "flux") || w.id !== kind) return null;
   const entries = await readdir(w.folder, { withFileTypes: true }).catch(() => null);
   if (!entries?.length) return null;
   const langs = await languagesOf(models);
@@ -172,7 +173,7 @@ export async function builtinFor(w: WidgetRead, models = DEFAULT_TEMPLATES): Pro
 }
 
 /** The kind's built-in widget is on this home (the harvester reads a kind only then). */
-export async function builtinShown(c: SpacePaths, widgetsFolder: string, kind: ConnectionKind): Promise<boolean> {
+export async function builtinShown(c: SpacePaths, widgetsFolder: string, kind: ConnectionKind | SourceId): Promise<boolean> {
   const w = await readOneWidget(c, widgetsFolder, kind);
   return !!w && (await builtinFor(w)) === kind;
 }
@@ -204,7 +205,7 @@ export async function connectionsView(
       // Only a widget that says it is the built-in is taken over; any other is the agent's, left whole.
       if ("error" in w || !CONNECTION_KINDS.includes(w.id as ConnectionKind) || w.declaration.builtin !== w.id) return w;
       // Only the shipped widget shows the connections; a data.json in its folder is never anyone's to show.
-      const kind = await builtinFor(w, models);
+      const kind = (await builtinFor(w, models)) as ConnectionKind | null;
       // Never its example as if it were real (a stray .DS_Store, an edit): the empty state, until the folder is shipped again.
       if (!kind) {
         connections[w.id] = { profile, empty: true };
