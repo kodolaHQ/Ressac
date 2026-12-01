@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ShownWidget } from "../shared/api";
-import { asksCity, curveShape, emptySources, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import { asksCity, curveShape, onNewDay, emptySources, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -141,5 +141,28 @@ describe("the tile's height and its invitations", () => {
     expect(emptySources([conn("agenda", true), conn("mails", false, { connections: { profile: null, empty: false } })], view({ period: "today" }))).toEqual([]);
     expect(emptySources([conn("agenda", false, { hidden: undefined })], view({ period: "today" }))).toEqual([]);
     for (const w of [[conn("agenda", true)], [conn("mails", true)]]) expect(invitations(w).filter((k) => k !== "flux")).toHaveLength(1);
+  });
+});
+
+describe("the home left open past midnight", () => {
+  it("onNewDay calls back once the local day changes, not before; stop ends it", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 10, 28, 23, 58));
+      const f = vi.fn();
+      const stop = onNewDay(f);
+      vi.advanceTimersByTime(60_000);
+      expect(f).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2 * 60_000);
+      expect(f).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(f).toHaveBeenCalledTimes(1);
+      stop();
+      vi.setSystemTime(new Date(2026, 10, 30, 1, 0));
+      vi.advanceTimersByTime(60_000);
+      expect(f).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

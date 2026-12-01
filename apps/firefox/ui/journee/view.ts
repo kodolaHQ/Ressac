@@ -11,6 +11,18 @@ const SPAN = 24 - START;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** Calls `f` when the local day changes (checked each minute: a Mac waking catches up at once). Returns the stop. */
+export function onNewDay(f: () => void): () => void {
+  let day = localDay(new Date());
+  const timer = setInterval(() => {
+    const now = localDay(new Date());
+    if (now === day) return;
+    day = now;
+    f();
+  }, 60_000);
+  return () => clearInterval(timer);
+}
 /**
  * Percent along `day`'s 06:00–24:00 line; earlier (another day, before 06:00) pins at 0, later at 100. By the wall
  * clock, not the time elapsed since midnight: on a daylight-saving day that is an hour off the fixed ticks.

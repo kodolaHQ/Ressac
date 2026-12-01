@@ -8,6 +8,7 @@
   import { showSection } from "./components/settings-section.svelte";
   import { t } from "./i18n.svelte";
   import { createPending } from "./pending";
+  import { onNewDay } from "./journee/view";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
   import FeedAdd from "./components/FeedAdd.svelte";
   import HomeWidget from "./HomeWidget.svelte";
@@ -61,6 +62,8 @@
     load();
     return api.home.onChange(load);
   });
+  // « Votre journée » is the host's day at each read: past midnight (home left open, Mac waking) it reads again.
+  $effect(() => onNewDay(load));
 
   /** Widgets whose harvest request waits for its lane (a long harvest already running). */
   let waiting = $state.raw<string[]>([]);
