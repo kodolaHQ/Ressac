@@ -1433,10 +1433,14 @@ const rpc = createRpc({
       // A removed Météo stays removed in Navigateur mode: remembered before it goes, so no home read brings it back between.
       const remembered = id === "meteo-ressac" ? mkdir(connectionsFolder, { recursive: true }).then(() => writeFile(meteoRemovedFile, "")) : Promise.resolve();
       // The grant and the data read with the account leave with the widget (through the kernel, which also writes the grants).
-      void remembered.then(() => removeWidget(paths, id, denyWidget)).then(
-        () => rpc.notify("home.change"),
-        (e) => console.error(`[ressac] widget ${id} not removed:`, e),
-      );
+      void remembered
+        .then(() => removeWidget(paths, id, denyWidget))
+        // Flux's feeds live outside its folder: kept, a new first feed would bring all the old ones back.
+        .then(() => (id === "flux" ? homeSourcesNow().forgetFeeds() : undefined))
+        .then(
+          () => rpc.notify("home.change"),
+          (e) => console.error(`[ressac] widget ${id} not removed:`, e),
+        );
     },
     // The tile's own state and the widgets' « Montrer les données à l'agent »: outside the space, no kernel needed.
     "home.journee.period": (p: { id?: unknown; period?: unknown }) => homeChange("period", setJourneePeriod(paths, widgetsFolder, p?.id, p?.period, homeNow())),

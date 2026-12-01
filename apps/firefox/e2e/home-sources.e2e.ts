@@ -319,7 +319,7 @@ it("a page without feed says so", async () => {
   expect(existsSync(WIDGET_FOLDER(dataDir!, "flux"))).toBe(false);
 });
 
-it("the detail lists feeds and removes one", { timeout: 120_000 }, async () => {
+it("the detail lists feeds and removes one; removing Flux itself forgets every feed", { timeout: 120_000 }, async () => {
   await launch(false);
   await addFeed(`${web.url}/feed.xml`);
   await gone(DIALOG);
@@ -333,4 +333,16 @@ it("the detail lists feeds and removes one", { timeout: 120_000 }, async () => {
   await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 1", [`${tid("journee-detail")} ${tid("feed-row")}`]);
   await click(m, tid("journee-back"));
   await expect.poll(reads, { timeout: 15_000 }).toEqual(["Billet Atom 1", "Billet Atom 2"]);
+  // « Retirer » on Flux itself: its saved feeds go too, the tile invites to a first feed again.
+  await click(m, `${tid("journee")} ${tid("journee-heading")}`);
+  await click(m, `${tid("journee-detail")} ${tid("journee-remove")}`);
+  await click(m, `${tid("removal-confirmation")} .main`);
+  await expect.poll(fluxFile, { timeout: 15_000 }).toMatchObject({ feeds: [], data: null });
+  await has(tid("journee-invite-flux"));
+  expect(existsSync(WIDGET_FOLDER(dataDir!, "flux"))).toBe(false);
+  // A new first feed comes alone: the old one does not come back with it.
+  await addFeed(`${web.url}/feed.xml`);
+  await gone(DIALOG);
+  await expect.poll(reads, { timeout: 15_000 }).toEqual(["Article RSS 1", "Article RSS 2", "Article RSS 3", "Article RSS 4", "Article RSS 5"]);
+  expect((await fluxFile()).feeds).toEqual([{ url: `${web.url}/feed.xml`, title: "Le Fil" }]);
 });

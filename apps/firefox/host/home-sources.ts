@@ -281,6 +281,8 @@ export function startHomeSources(o: {
     if (misses === feeds.length) return failed("flux", o.say("host-sources-feeds-failed"));
     const fresh = new Map(feeds.map((f, i) => [f.url, reads[i]]));
     await changeFlux((m) => {
+      // Every feed removed meanwhile (the widget « Retirer »): nothing comes back.
+      if (!m.feeds.length) return null;
       // A feed removed meanwhile brings nothing back; a failed one keeps its last articles.
       const kept = (m.data?.articles ?? []).filter((a) => m.feeds.some((f) => f.url === a.feed) && !fresh.get(a.feed));
       const got = m.feeds.flatMap((f) => fresh.get(f.url) ?? []);
@@ -388,6 +390,12 @@ export function startHomeSources(o: {
           rest.status !== "ok" || !warning ? null : n ? { ...rest, warning: o.say("host-sources-feeds-some-failed", { n: String(n) }) } : rest,
         );
       }
+    },
+    /** The Flux widget « Retirer »: its feeds and articles go too, so a new first feed starts alone. */
+    async forgetFeeds(): Promise<void> {
+      await changeFlux((m) => (m.feeds.length || m.data ? { feeds: [], data: null } : null));
+      unread.clear();
+      await succeeded("flux");
     },
     /** The first run, done (tests). */
     started,

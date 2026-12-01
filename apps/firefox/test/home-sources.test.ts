@@ -313,6 +313,26 @@ it("removing a failing feed recounts the « flux pas lus » warning at once", as
   again.s.stop();
 });
 
+it("forgetFeeds (the Flux widget removed) drops every feed, its articles and its old failure", async () => {
+  const one = "https://one.test/feed";
+  const two = "https://two.test/feed";
+  const { s } = sources({ [one]: rss("Un", [item("A", "https://one.test/a")]), [two]: rss("Deux", [item("B", "https://two.test/b")]) });
+  await s.started;
+  await s.addFeed(one);
+  await s.addFeed(two);
+  await writeWidgetState(widgetsFolder, "flux", { status: "error", error: "x", lastUpdate: null, lastAttempt: null });
+  await s.forgetFeeds();
+  expect(await file("flux.json")).toMatchObject({ feeds: [], data: null });
+  expect((await readWidgetState(widgetsFolder, "flux")).status).toBe("ok");
+  // A run after it brings nothing back.
+  await s.refresh("flux");
+  expect(await file("flux.json")).toMatchObject({ feeds: [], data: null });
+  // A new first feed starts alone.
+  await s.addFeed(two);
+  expect((await file("flux.json")).feeds.map((f: { url: string }) => f.url)).toEqual([two]);
+  s.stop();
+});
+
 it("sourcesView gives data only to the shipped widget", async () => {
   for (const id of ["flux", "meteo-ressac"]) await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", id), join(c.widgets, id), { recursive: true });
   await mkdir(folder, { recursive: true });
