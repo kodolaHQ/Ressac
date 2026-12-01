@@ -568,7 +568,7 @@ describe("Votre journée, every widget's failed update said at the top", () => {
   const PILL = '[data-testid="widget-journee"] [data-testid="journee-failures"]';
   const LOCAL = "tri : Votre modèle local ne répond pas : rien n'est envoyé à un modèle en ligne à sa place. Vérifiez qu'il tourne (Réglages › Agent)";
   /** A widget's last update, as the kernel writes it; the layout write makes the home read it. */
-  async function setState(id: string, s: { status: "ok" } | { status: "error"; error: string }) {
+  async function setState(id: string, s: { status: "ok" } | { status: "error"; error: string; kernelError?: true }) {
     const at = new Date().toISOString();
     await mkdir(WIDGET_DATA(dataDir, id), { recursive: true });
     // Pêche hidden under the tile (« Masquer de l'accueil »), Matchs on the grid.
@@ -611,10 +611,13 @@ describe("Votre journée, every widget's failed update said at the top", () => {
     await click(m, '[data-testid="journee-back"]');
     await waitUi(m, `return !doc.querySelector('[data-testid="journee-detail"]');`);
 
-    // Only « Votre modèle » not answering: said once, and the click opens Réglages › Agent.
+    // Only « Votre modèle » not answering: said once, and the click opens Réglages › Agent. An invalid workflow.json
+    // is not counted: its card, never hidden under the tile, says it.
     await setState("peche", { status: "error", error: LOCAL });
+    await setState("matchs", { status: "error", error: "Workflow invalide : étape « x » inconnue", kernelError: true });
     await writeLayout(dataDir, []);
-    await expect.poll(pill, { timeout: 15_000 }).toMatchObject({ text: "Pas à jour : votre modèle ne répond pas" });
+    await waitUi(m, `return !!doc.querySelector('[data-testid="widget-matchs"] [data-testid="workflow-invalid"]');`, [], 15_000);
+    await expect.poll(pill, { timeout: 15_000 }).toMatchObject({ text: "Pas à jour : votre modèle ne répond pas", title: `Pêche : ${LOCAL}` });
     await click(m, PILL);
     await waitUi(m, `return !!doc.querySelector('[data-testid="settings-agent"]');`, [], 15_000);
     const settings = Object.entries((await state(m)).tabs).find(([, t]) => t.url === "ressac://settings")?.[0];
