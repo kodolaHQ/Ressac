@@ -161,9 +161,10 @@
   }
   const saved = $derived(shown.map((w) => w.placement));
   const tileAt = $derived(saved.find((p) => p.id === JOURNEE_ID));
-  // The room the window shows below the tile's top, the home's bottom padding (16 px) kept.
+  // The room the window shows below the tile's top, the home's bottom padding (16 px) kept. A tile with a day to show
+  // takes it (`data-full`, CSS below); a short one keeps its content's height. Measured, that height places the rest.
   const tileMin = $derived(tileAt && gridTop ? Math.max(tileAt.h, innerHeight - gridTop - tileAt.y - 16) : 0);
-  const tileH = $derived(Math.max(tileMin, tileContent));
+  const tileH = $derived(tileContent || tileMin);
   const filled = $derived(tileAt ? fillTile(saved, JOURNEE_ID, tileH) : saved);
   const placements = $derived(new Map((shownPreview ?? filled).map((p) => [p.id, p])));
   // Widgets slide when the tile grows, not into their first place: the transition waits for the tile's first measure.
@@ -305,7 +306,7 @@
       {#each shown as widget (widget.id)}
         {@const p = placements.get(widget.id) ?? widget.placement}
         {@const fills = widget.id === JOURNEE_ID}
-        <!-- The tile's height is its content's, at least tileMin: measured, it places the widgets below it. One element for
+        <!-- The tile's height is its content's, at least tileMin for a full day: measured, it places the widgets below it. One element for
              both kinds: a nested block would keep the card's local rise from playing. -->
         <div
           class="case"
@@ -316,7 +317,7 @@
           style:top="{p.y}px"
           style:width="{p.w / 10}%"
           style:height={fills ? undefined : `${p.h}px`}
-          style:min-height={fills ? `${tileMin}px` : undefined}
+          style:--fill={fills ? `${tileMin}px` : undefined}
           {@attach fills && measureTile}
         >
           {@render card(widget, p)}
@@ -438,6 +439,7 @@
   .case { position: absolute; padding: calc(var(--home-spacing) / 2); box-sizing: border-box; }
   /* « Votre journée »: as tall as its content, at least its min-height; the widgets it pushes down slide (not during a gesture). */
   .case.fills { display: flex; flex-direction: column; }
+  .case.fills:has(:global([data-full])) { min-height: var(--fill); }
   .case.fills > :global(*) { flex: 1 0 auto; height: auto; }
   .grid.settled:not(.gesture) .case { transition: top var(--spring-d) var(--spring); }
   .grid.gesture { user-select: none; }

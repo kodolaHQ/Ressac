@@ -30,7 +30,8 @@
 
   const placed = $derived(placeMoments(moments, day));
   const allDay = $derived(moments.filter((m) => m.allDay));
-  const rows = $derived(Math.max(1, ...placed.map((p) => p.row + 1)));
+  // No moment: no row under the axis, the hours sit right under it.
+  const rows = $derived(Math.max(0, ...placed.map((p) => p.row + 1)));
   const shape = $derived(curve ? curveShape(curve.points, day) : null);
   const nowPos = $derived(now ? linePos(now, day) : null);
   // The list's « Maintenant » goes before the first moment still to start.
@@ -130,7 +131,7 @@
   .top { position: absolute; top: -4px; font: 400 15px/1 var(--font-display); }
 
   .all-day { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .line { --axis: 124px; --row: 92px; position: relative; height: calc(var(--axis) + var(--rows) * var(--row) + 8px); }
+  .line { --axis: 124px; --row: 92px; position: relative; height: calc(var(--axis) + max(var(--rows) * var(--row), 16px) + 8px); }
   .line .curve { position: absolute; left: 0; right: 0; top: 0; }
   .axis { position: absolute; left: 0; right: 0; top: var(--axis); height: 1px; background: var(--home-border); }
   /* It crosses the axis only: lower, it would run through the moments' labels. */

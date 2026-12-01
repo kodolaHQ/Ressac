@@ -9,7 +9,7 @@
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
   import Icon from "../components/Icon.svelte";
-  import { localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
+  import { fillsHome, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
   let {
@@ -151,6 +151,7 @@
   bind:clientWidth={width}
   onclickcapture={(e) => (clickedKey = e.target instanceof Element ? (e.target.closest("[data-key]") as HTMLElement | null)?.dataset.key : undefined)}
   class:narrow
+  data-full={opened || fillsHome(j) ? "" : undefined}
   data-testid="journee"
 >
   {#if askCity && !opened}
@@ -306,7 +307,7 @@
 {/snippet}
 
 <style>
-  /* Never scrolls: the home gives it its content's height (Home.svelte, fillTile) and scrolls itself. */
+  /* Never scrolls: the home gives it its content's height, the window's room when `data-full` (Home.svelte, fillTile), and scrolls itself. */
   .tile { container-type: inline-size; flex: 1 0 auto; display: flex; flex-direction: column; padding: 4px 20px 20px; }
   .tone-bon { color: var(--running); }
   .tone-mauvais { color: var(--in-error); }

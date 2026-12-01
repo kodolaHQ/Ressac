@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { curveShape, hourLabel, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import { curveShape, fillsHome, hourLabel, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -73,4 +73,17 @@ describe("« Rejoindre »", () => {
     expect(joinable({ ...m, visio: undefined }, now("10:30"))).toBe(false);
     expect(joinable({ ...m, allDay: true }, now("10:30"))).toBe(false);
   });
+});
+
+describe("the tile's height", () => {
+  const view = (o: Partial<JourneeView> = {}) => ({ moments: [], reads: [], later: [], notes: [], days: [], ...o }) as unknown as JourneeView;
+  it("fills the home for a day with something on or below its line; figures and a curve alone size it to its content", () => {
+    expect(fillsHome(view())).toBe(false);
+    expect(fillsHome(view({ figures: [{ value: "7", label: "", widget: "m" }] } as Partial<JourneeView>))).toBe(false);
+    expect(fillsHome(view({ moments: [moment(at("09:00"))] }))).toBe(true);
+    expect(fillsHome(view({ reads: [{ title: "t", link: "https://a.fr", widget: "flux" }] } as Partial<JourneeView>))).toBe(true);
+    expect(fillsHome(view({ days: [{ day, figures: [], moments: [], notes: [], missing: [] }] }))).toBe(false);
+    expect(fillsHome(view({ days: [{ day, figures: [], moments: [moment(at("09:00"))], notes: [], missing: [] }] }))).toBe(true);
+  });
+
 });

@@ -98,3 +98,12 @@ export function rangeLabel(j: JourneeView, locale: string): [string, string] {
   const f = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
   return [f(j.range.from), f(j.range.to)];
 }
+
+/**
+ * The tile takes the room the window leaves below it only for a day with something on its line or below it: a few
+ * figures and a curve size it to its content (no empty band, the widgets right under it).
+ */
+export function fillsHome(j: JourneeView): boolean {
+  return j.moments.length + j.reads.length + j.later.length + j.notes.length > 0 || j.days.some((d) => d.moments.length + d.notes.length > 0);
+}
+
