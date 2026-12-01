@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
-import { hostPath, llamaPath, nodePath, tsxPath } from "./scripts/paths";
+import { hostPath, llamaPath, nodePath, tsxPath } from "./scripts/paths.ts";
 
 const shim = (name: string) => fileURLToPath(new URL(`chrome/shims/${name}.ts`, import.meta.url));
 // Privileged bundles never let Zod try eval (chrome/shims/zod-jitless.ts). Exact match: the shim's own `zod/v4` is Zod.
