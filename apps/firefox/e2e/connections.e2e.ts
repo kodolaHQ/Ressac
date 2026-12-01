@@ -531,7 +531,7 @@ describe("Agenda and Mails in Votre journée", () => {
     await has(tid("widget-mails"), 20_000);
     // Both added: neither is offered again (the menu stays, for Météo and the feeds).
     await click(m, menu);
-    await has(tid("home-add-meteo-ressac"));
+    await has(`[role="menuitem"]${tid("home-add-flux")}`);
     expect(await inUi(m, "return !!doc.querySelector(arguments[0]) || !!doc.querySelector(arguments[1]);", [tid("home-add-agenda"), tid("home-add-mails")])).toBe(false);
   });
 
