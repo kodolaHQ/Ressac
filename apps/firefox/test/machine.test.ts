@@ -34,7 +34,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   mkdirSync(resources, { recursive: true });
   writeFileSync(join(resources, "lima.yaml"), TEMPLATE);
   const dir = join(home, "ressac");
-  const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0 };
+  const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0, ps: "" };
   // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it.
   const driver = join(root, "lima-driver-ressac-vz");
   writeFileSync(driver, "");
@@ -82,6 +82,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
       if (line.endsWith("ressac sudo sh") && String(opts.input).includes("apk upgrade")) return (s.guestVersion = o.upgradedTo ?? VM_IMAGE.version), ok();
       return ok();
     }
+    if (cmd === "ps") return ok(s.ps);
     if (cmd.endsWith("podman")) {
       const running = s.instance?.status === "Running";
       if (args.includes("info")) return { code: running && (!o.brokenPodman || s.healed) ? 0 : 125, stdout: "", stderr: "" };
@@ -755,13 +756,17 @@ describe("the workshop machine", () => {
     }
   });
 
-  it("a running machine booted with other mounts (another Ressac) is restarted when idle, refused when busy", async () => {
-    for (const busy of [false, true]) {
+  /** The crash watcher of a launch (QUIT_STOP, `ressac-vm-watch`) as `ps -axww -o args=` shows it: its host's pid last. */
+  const watcher = (pid: number) => `/bin/sh -c L=$1 N=$2 T=$5\\012"$L" stop "$N" ressac-vm-watch /Applications/Ressac.app/vm/bin/limactl ressac 0 0 tok-${pid} ${pid}\n`;
+
+  it("another Ressac's mounts: only inUse (what runs in the machine) refuses the restart, never busy (this launch's own start)", async () => {
+    for (const inUse of [false, true]) {
       const w = world({ instance: { status: "Running" } });
+      w.s.ps = watcher(process.ppid);
       writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/elsewhere/Ressac"));
-      const m = machine(w, { busy: async () => busy, idleMs: 60_000 });
+      const m = machine(w, { busy: async () => true, inUse: async () => inUse, idleMs: 60_000 });
       await vi.waitFor(() => expect(m.status().kind).toBe("running"));
-      if (busy) {
+      if (inUse) {
         await expect(m.wake("user")).rejects.toThrow(/autre configuration|another configuration/);
         expect(stops(w)).toBe(0);
         continue;
@@ -775,15 +780,17 @@ describe("the workshop machine", () => {
     }
   });
 
-  it("another Ressac's mounts: only inUse (what runs in the machine) refuses the restart, never busy (this launch's own start)", async () => {
-    for (const inUse of [false, true]) {
+  it("other mounts with no other live launch (the previous version's leftovers after an update) restart even in use", async () => {
+    // Only this launch's watcher and one whose host is gone (or ps fails: a doubt keeps the in-use refusal).
+    for (const [ps, refused] of [[watcher(process.pid) + watcher(2 ** 22 + 7), false], [null, true]] as const) {
       const w = world({ instance: { status: "Running" } });
-      writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/elsewhere/Ressac"));
-      const m = machine(w, { busy: async () => true, inUse: async () => inUse, idleMs: 60_000 });
+      writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/previous/Ressac"));
+      const run: Runner = async (cmd, args, opts) => (cmd === "ps" && ps === null ? { code: 1, stdout: "", stderr: "ps: boom" } : w.run(cmd, args, opts));
+      w.s.ps = ps ?? "";
+      const m = machine(w, { run, inUse: async () => true, idleMs: 60_000 });
       await vi.waitFor(() => expect(m.status().kind).toBe("running"));
-      if (inUse) {
+      if (refused) {
         await expect(m.wake("user")).rejects.toThrow(/autre configuration|another configuration/);
-        expect(stops(w)).toBe(0);
         continue;
       }
       await m.wake("user");
@@ -795,11 +802,13 @@ describe("the workshop machine", () => {
   it("after an update (the previous version's lima.yaml), the workshop's own start boots the machine again", async () => {
     const w = world({ instance: { status: "Running" } });
     writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/previous/Ressac"));
+    w.s.ps = watcher(process.ppid); // another live launch: the in-use probe runs
     // Wired as host.ts does: the real Workshop.busy, which is true during its own ensureStarted.
     const workshop = new Workshop({ paths: spacePaths(mkdtempSync(join(tmpdir(), "m-ws-"))), run: w.run, engine: () => m });
     const m = machine(w, { busy: () => workshop.busy(m), inUse: () => workshop.busy(m, { ownStart: false }), idleMs: 60_000 });
     await vi.waitFor(() => expect(m.status().kind).toBe("running"));
     await workshop.ensureStarted().catch(() => {}); // the container start itself runs on the fake podman: only the boot matters here
+    expect(w.s.calls.some((c) => c.cmd.endsWith("podman") && c.args.includes("ps"))).toBe(true);
     expect(stops(w)).toBe(1);
     expect(w.s.starts).toBe(1);
     expect(readFileSync(join(w.dir, "lima.yaml"), "utf8")).toContain(`location: "${w.ressacRoot}"`);

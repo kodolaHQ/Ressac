@@ -577,12 +577,32 @@ export function createMachine(o: {
     await start(was === "Running");
   }
 
+  /**
+   * Another Ressac host lives that used a machine: its crash watcher (`ressac-vm-watch`, every version since the machine
+   * shipped) waits on its pid, the last argument. A failing ps is a doubt: true.
+   */
+  async function otherLaunchAlive(): Promise<boolean> {
+    const ps = await run("ps", ["-axww", "-o", "args="]);
+    if (ps.code !== 0) return true;
+    return ps.stdout.split("\n").some((l) => {
+      const pid = Number(/ ressac-vm-watch .* (\d+)\s*$/.exec(l)?.[1]);
+      if (!pid || pid === process.pid) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === "EPERM"; // alive, another user's
+      }
+    });
+  }
+
   async function boot(reason: WakeReason, was: "Running" | "Stopped"): Promise<void> {
     const booted = was === "Running" ? await readFile(join(dir, "lima.yaml"), "utf8").catch(() => null) : null;
     if (booted !== null && booted !== (await render())) {
       // Booted with other mounts: by the previous version before an update's relaunch, or by another Ressac (a dev build
-      // next to the app). Restarted unless something runs in it; this launch's own start must not count, or it never boots.
-      if (await (o.inUse ?? o.busy)()) throw new Error(hostSay("host-machine-in-use"));
+      // next to the app). Restarted unless another live launch runs something in it: this launch's own start must not
+      // count, nor what a launch now gone left in it (its sessions are swept only once a start succeeds).
+      if ((await otherLaunchAlive()) && (await (o.inUse ?? o.busy)())) throw new Error(hostSay("host-machine-in-use"));
       await stopInner();
       was = "Stopped";
     }
