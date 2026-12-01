@@ -7,6 +7,15 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.33",
+    date: "décembre 2026",
+    items: [
+      "Correction : après une mise à jour, l'agent pouvait refuser de s'ouvrir (« La machine de l'atelier tourne avec une autre configuration… ») tant que la machine de l'ancienne version tournait encore, même en réessayant. Ressac la redémarre maintenant de lui-même.",
+      "Correction orthographique en français : le dictionnaire français est inclus. Réglages › Général › « Correction orthographique » : cochez Français, English ou les deux. Au départ, Ressac suit la langue de votre Mac. Les pages déjà ouvertes suivent après un rechargement.",
+      "Dans la discussion avec l'agent, vous pouvez de nouveau sélectionner à la souris une partie d'une réponse ou de votre message, puis la copier avec ⌘C.",
+    ],
+  },
+  {
     version: "0.1.32",
     date: "décembre 2026",
     items: [
