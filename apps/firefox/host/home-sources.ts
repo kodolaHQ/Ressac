@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  changeWidgetState,
   DATA_MAX_SIZE,
   DEFAULT_TEMPLATES,
   fetchPublic,
@@ -261,6 +262,9 @@ export function startHomeSources(o: {
     return articlesOf(String(await get(feed.url, "text")), feed, clock());
   }
 
+  /** The feeds the last run could not read: a removed one takes its share of the warning with it. */
+  let unread = new Set<string>();
+
   async function flux(): Promise<void> {
     const { feeds } = await fluxFile(o.folder);
     if (!feeds.length) return;
@@ -272,7 +276,8 @@ export function startHomeSources(o: {
         }),
       ),
     );
-    const misses = reads.filter((r) => r === null).length;
+    unread = new Set(feeds.filter((_, i) => reads[i] === null).map((f) => f.url));
+    const misses = unread.size;
     if (misses === feeds.length) return failed("flux", o.say("host-sources-feeds-failed"));
     const fresh = new Map(feeds.map((f, i) => [f.url, reads[i]]));
     await changeFlux((m) => {
@@ -373,7 +378,16 @@ export function startHomeSources(o: {
         // No feed left: no data, so Flux hides under the tile again; its old failure goes with it.
         return { ...m, feeds, data: last ? null : { articles: (m.data?.articles ?? []).filter((a) => a.feed !== url) } };
       });
-      if (last) await succeeded("flux");
+      if (last) {
+        unread.clear();
+        await succeeded("flux");
+      } else if (unread.delete(url)) {
+        // « 1 flux n'a pas pu être lu » about this feed: recounted now, not at the next run in 30 min.
+        const n = unread.size;
+        await changeWidgetState(o.widgetsFolder, "flux", ({ warning, ...rest }) =>
+          rest.status !== "ok" || !warning ? null : n ? { ...rest, warning: o.say("host-sources-feeds-some-failed", { n: String(n) }) } : rest,
+        );
+      }
     },
     /** The first run, done (tests). */
     started,

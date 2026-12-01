@@ -285,6 +285,34 @@ it("removeFeed drops the feed and its articles", async () => {
   s.stop();
 });
 
+it("removing a failing feed recounts the « flux pas lus » warning at once", async () => {
+  const one = "https://one.test/feed";
+  const two = "https://two.test/feed";
+  const three = "https://three.test/feed";
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "flux.json"), JSON.stringify({ feeds: [one, two, three].map((url) => ({ url, title: url })), data: null }));
+  const { s } = sources({ [one]: rss("Un", [item("A", "https://one.test/a")]), [two]: new Error("HTTP 500"), [three]: new Error("HTTP 500") });
+  await s.started;
+  expect(await readWidgetState(widgetsFolder, "flux")).toMatchObject({ status: "ok", warning: "host-sources-feeds-some-failed(2)" });
+  // A working feed removed: the count stays.
+  await s.removeFeed(one);
+  expect(await readWidgetState(widgetsFolder, "flux")).toMatchObject({ status: "ok", warning: "host-sources-feeds-some-failed(2)" });
+  await s.removeFeed(two);
+  expect(await readWidgetState(widgetsFolder, "flux")).toMatchObject({ status: "ok", warning: "host-sources-feeds-some-failed(1)", lastUpdate: NOW.toISOString() });
+  s.stop();
+
+  // The last failing one removed, a working one left: no warning.
+  await writeFile(join(folder, "flux.json"), JSON.stringify({ feeds: [one, two].map((url) => ({ url, title: url })), data: null }));
+  const again = sources({ [one]: rss("Un", [item("A", "https://one.test/a")]), [two]: new Error("HTTP 500") });
+  await again.s.started;
+  expect((await readWidgetState(widgetsFolder, "flux")).warning).toBe("host-sources-feeds-some-failed(1)");
+  await again.s.removeFeed(two);
+  const state = await readWidgetState(widgetsFolder, "flux");
+  expect(state.status).toBe("ok");
+  expect(state.warning).toBeUndefined();
+  again.s.stop();
+});
+
 it("sourcesView gives data only to the shipped widget", async () => {
   for (const id of ["flux", "meteo-ressac"]) await cp(join(DEFAULT_TEMPLATES, "fr", "widgets", id), join(c.widgets, id), { recursive: true });
   await mkdir(folder, { recursive: true });
