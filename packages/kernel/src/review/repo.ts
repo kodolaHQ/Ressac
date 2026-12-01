@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { access, appendFile, constants, lstat, mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseDiff, type Block } from "./diff.js";
+import { AGENT_EXCLUDED_NAMES } from "./excluded.js";
 
 export const GIT_REQUIRED = "git est nécessaire";
 export const ACCESS_DENIED = "accès refusé";
@@ -18,9 +19,8 @@ export const EXCLUSIONS = [".git", "node_modules", ".DS_Store", "dist", "build",
  * Left out of an agent-writable folder's snapshot, as pathspecs: there `add --force` ignores every .gitignore and
  * info/exclude, since the agent can write one that hides its own code. Git never adds a nested `.git` folder.
  */
-// Heavy tool folders by fixed name (Ressac's choice, not the agent's): installs, build caches, virtual envs.
 export const AGENT_EXCLUSIONS = [
-  ...["node_modules", "target", ".venv", "__pycache__", ".next"].map((n) => `:(exclude,glob)**/${n}/**`),
+  ...AGENT_EXCLUDED_NAMES.map((n) => `:(exclude,glob)**/${n}/**`),
   ":(exclude,glob)**/.DS_Store",
 ];
 
@@ -75,8 +75,9 @@ export class ReviewStore {
 
   /**
    * `root`: the folder `folder` must be a real direct child of (an agent-writable one, where links can be swapped in).
-   * Such a folder hides nothing from the review: no .gitignore, .gitattributes nor nested repository, and its first
-   * review starts from the empty tree.
+   * Such a folder hides no code from the review: no .gitignore, .gitattributes nor nested repository, and its first
+   * review starts from the empty tree. Only the heavy tool folders (AGENT_EXCLUDED_NAMES) are left out; a site app's
+   * tweak may not live under one (sites/schemas.ts).
    */
   constructor(o: { repo: string; folder: string; root?: string; git?: string }) {
     this.repo = o.repo;

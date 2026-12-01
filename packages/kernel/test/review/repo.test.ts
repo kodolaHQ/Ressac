@@ -210,7 +210,7 @@ describe("the project's repo is never touched", () => {
   });
 });
 
-describe("an agent-writable folder (root given) hides nothing", () => {
+describe("an agent-writable folder (root given) hides no code", () => {
   const agent = () => new ReviewStore({ repo, folder, root });
   test("its first review shows every file it already had", async () => {
     await write("a.txt", "a\n");
@@ -219,7 +219,7 @@ describe("an agent-writable folder (root given) hides nothing", () => {
     const fresh = new ReviewStore({ repo: join(root, "prive", "q.git"), folder, root });
     expect((await fresh.compare()).files).toMatchObject([{ path: "a.txt", status: "added" }]);
   });
-  test("a self-ignoring .gitignore, a nested dist or build: shown; node_modules, tool caches and .DS_Store left out", async () => {
+  test("a self-ignoring .gitignore, a nested dist or build: shown; node_modules, tool caches and .DS_Store left out (no tweak may live there: sites/schemas.ts)", async () => {
     for (const d of ["node_modules", "tweaks/node_modules", "tweaks/dist", "build", "target", "py/.venv", "__pycache__", ".next"]) {
       await mkdir(join(folder, d), { recursive: true });
       await write(join(d, "x.js"), "x");

@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 import { localUrl } from "../workflows/access.js";
+import { AGENT_EXCLUDED_NAMES } from "../review/excluded.js";
 
 export const SITE_JSON_MAX = 64 * 1024;
 export const TWEAK_MAX = 256 * 1024;
@@ -36,7 +37,9 @@ const tweakPath = (extensions: RegExp, text: string) => z
   .string()
   .max(200)
   .regex(extensions, text)
-  .refine((p) => !p.startsWith("/") && !p.split("/").some((s) => s === ".." || s === "." || s === ""), "chemin relatif sans « .. »");
+  .refine((p) => !p.startsWith("/") && !p.split("/").some((s) => s === ".." || s === "." || s === ""), "chemin relatif sans « .. »")
+  // The review leaves these folders out: code there would run in the user's site unseen.
+  .refine((p) => !p.split("/").some((s) => AGENT_EXCLUDED_NAMES.includes(s)), `pas dans un dossier ${AGENT_EXCLUDED_NAMES.join(", ")}`);
 
 const framePattern = z
   .string()

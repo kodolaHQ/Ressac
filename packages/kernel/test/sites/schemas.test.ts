@@ -62,6 +62,14 @@ test("a tweak path with .. or absolute is refused", () => {
   expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], js: ["x.txt"] }] }).success).toBe(false);
 });
 
+test("a tweak under a folder the review leaves out (node_modules, target, .venv, __pycache__, .next) is refused", () => {
+  for (const path of ["node_modules/x.js", "lib/node_modules/x.js", "target/x.js", ".venv/x.js", "a/__pycache__/x.js", ".next/x.js"]) {
+    expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], js: [path] }] }).success, path).toBe(false);
+    expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], css: [path.replace(/js$/, "css")] }] }).success, path).toBe(false);
+  }
+  expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], js: ["node_modules.js", "lib/targets/x.js"] }] }).success).toBe(true);
+});
+
 test("an unknown key (permissions) is refused", () => {
   expect(DeclarationSite.safeParse({ ...vidola, permissions: ["tout"] }).success).toBe(false);
   expect(DeclarationSite.safeParse({ ...vidola, urlTracking: { page: "https://a.example/", pattern: "ab", x: 1 } }).success).toBe(false);
