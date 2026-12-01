@@ -459,6 +459,8 @@ interface OptionsActions {
 async function askDataCard(
   bridge: BrowserBridge,
   policy: AccessPolicy,
+  /** The discussion asking: its grant only, and its card comes down when it ends (never when another window starts one). */
+  session: string | null,
   requests: Map<string, Promise<boolean>>,
   card: { id: string; name: string; agent: string; kind?: "action" | "site" | "history" },
   /** Why the card is asked, for the approval log (mcp/asks.ts). */
@@ -475,15 +477,17 @@ async function askDataCard(
   if (!ask) return false;
   const kind = card.kind === "action" ? "action-data" : card.kind === "site" ? "site-app" : card.kind === "history" ? "history" : "widget-data";
   const shown = (signal: AbortSignal) => noted(bridge.noteAsk, { kind, rule }, () => ask(card, signal), (v) => v !== false, signal);
-  return (await conversationCard(policy, requests, key, shown, giveGrant, stale)) && (await granted());
+  // Keyed by discussion: another window's pending card would grant its own discussion, not this one.
+  return (await conversationCard(policy, session, requests, `${session ?? ""}|${key}`, shown, giveGrant, stale)) && (await granted());
 }
 
 /**
- * The pending card for `key` (one at a time), tied to its conversation: a new conversation or `stale()` takes it down,
+ * The pending card for `key` (one at a time), tied to `session`'s conversation: its end or `stale()` takes it down,
  * and a late « yes » grants nothing. `giveGrant` runs only on a « yes » of the same conversation.
  */
 function conversationCard(
   policy: AccessPolicy,
+  session: string | null,
   requests: Map<string, Promise<boolean>>,
   key: string,
   ask: (signal: AbortSignal) => Promise<boolean | "always">,
@@ -492,15 +496,15 @@ function conversationCard(
 ): Promise<boolean> {
   const pendingCard = requests.get(key);
   if (pendingCard) return pendingCard;
-  const conversation = policy.conversation;
+  const conversation = policy.conversationOf(session);
   const removal = new AbortController();
   const unsubscribe = policy.onChange(() => {
-    if (policy.conversation !== conversation || stale()) removal.abort();
+    if (policy.conversationOf(session) !== conversation || stale()) removal.abort();
   });
   const abandon = new Promise<boolean>((ok) => removal.signal.addEventListener("abort", () => ok(false), { once: true }));
   const request: Promise<boolean> = Promise.race([ask(removal.signal), abandon])
     .then(async (yes) => {
-      if (!yes || policy.conversation !== conversation || stale()) return false;
+      if (!yes || policy.conversationOf(session) !== conversation || stale()) return false;
       await giveGrant(yes === "always");
       return true;
     })
@@ -517,12 +521,13 @@ function conversationCard(
 export const ADDRESS_REASON_LENGTH = 200;
 
 /**
- * Puts up the card for an address the agent composed (one at a time for the same key: both calls get its answer). A new
- * conversation takes it down: refused.
+ * Puts up the card for an address the agent composed (one at a time for the same key: both calls get its answer). The end
+ * of `session`'s conversation takes it down: refused.
  */
 function askAddressCard(
   bridge: BrowserBridge,
   policy: AccessPolicy,
+  session: string | null,
   requests: Map<string, Promise<boolean>>,
   /** `why`: the red line's or the mark's code, for the approval log only (never sent to the card). */
   card: { url: string; reason: string; agent: string; danger?: string; found?: true; why?: string },
@@ -537,13 +542,13 @@ function askAddressCard(
 ): Promise<boolean> {
   let request = requests.get(key);
   if (!request) {
-    const conversation = policy.conversation;
+    const conversation = policy.conversationOf(session);
     const removal = new AbortController();
     // shortcut: only the call that put the card up takes it down when dropped; a second caller sharing it waits for its answer; track callers if that matters.
     signal?.addEventListener("abort", () => removal.abort(), { once: true });
     if (signal?.aborted) removal.abort();
     const offChange = policy.onChange(() => {
-      if (policy.conversation !== conversation) removal.abort();
+      if (policy.conversationOf(session) !== conversation) removal.abort();
     });
     const abandon = new Promise<boolean>((ok) => removal.signal.addEventListener("abort", () => ok(false), { once: true }));
     const offEnd = onEnd(() => removal.abort());
@@ -552,7 +557,7 @@ function askAddressCard(
     // An address with a red line may carry the value in its path: logged by its rule only.
     const logged = { kind: note.kind ?? (card.found ? "address-found" : "address-composed"), rule: why ? `${note.rule}:${why}` : note.rule, ...(card.danger ? {} : { url: card.url }) };
     request = Promise.race([noted(bridge.noteAsk, logged, () => bridge.askAddress!(shown, window, removal.signal), Boolean, removal.signal), abandon])
-      .then((yes) => yes && policy.conversation === conversation)
+      .then((yes) => yes && policy.conversationOf(session) === conversation)
       .finally(() => {
         unsubscribe();
         requests.delete(key);
@@ -671,7 +676,7 @@ export function createToolsServer(
   const zoned: Zoned = (x, account) => (account ? wrap(json(x), "sources", null) : json(x));
   const labels = masker.table(session);
   /** This session may read the tab: a tab grant, or the user pointed it with @ in this discussion (no card for it). */
-  const mayRead = (o: TabInfo) => policy.canRead(o) || (session !== null && policy.pointed(session, o)) || (readOnce.getStore()?.get(o.id) === originOf(o.url) && o.site === undefined);
+  const mayRead = (o: TabInfo) => policy.canRead(o, session) || (session !== null && policy.pointed(session, o)) || (readOnce.getStore()?.get(o.id) === originOf(o.url) && o.site === undefined);
   /** A tab's last link list, if this conversation read it: another one's links are unknown here (read the tab again). */
   const ownList = (id: string) => {
     const l = listed.get(id);
@@ -949,7 +954,7 @@ export function createToolsServer(
     const card = { url, reason: why.slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", danger };
     // During a search, a step like the other cards: the idle delay does not end the search under the card.
     const cur = searching?.sessions.current(key);
-    const ask = () => askAddressCard(bridge, policy, requests, card, `mask:${session}:${url}`, win ?? undefined, cur ? (f) => searching!.sessions.onEnd(cur.tabId, f) : () => () => {}, signal, { kind: "outflow", rule: [locked ? "outflow-locked" : "", hit ? `outflow-hit-${hit.kind}` : ""].filter(Boolean).join("+") });
+    const ask = () => askAddressCard(bridge, policy, session, requests, card, `mask:${session}:${url}`, win ?? undefined, cur ? (f) => searching!.sessions.onEnd(cur.tabId, f) : () => () => {}, signal, { kind: "outflow", rule: [locked ? "outflow-locked" : "", hit ? `outflow-hit-${hit.kind}` : ""].filter(Boolean).join("+") });
     return (await (cur ? searching!.sessions.step(cur.tabId, l10n("kernel-search-address-step"), ask) : ask())) ? null : refused;
   }
   /** A tab and its origin, for a check that leaves out what was read there; the origin is unknown for a missing tab. */
@@ -1024,12 +1029,12 @@ export function createToolsServer(
    * by the browser on each call: site.json rewritten otherwise, the card comes back.
    */
   const siteAccess = (site: string, name: string, hash: string | undefined): Promise<boolean> => {
-    if (policy.grantedSiteRead(site, hash)) return Promise.resolve(true);
+    if (policy.grantedSiteRead(site, hash, session)) return Promise.resolve(true);
     // Deleted during the card: the card is removed and counts as a denial (recreated, the app asks for its own again).
     const removals = policy.siteReadRemovals(site);
     return askDataCard(
-      bridge, policy, requests, { id: site, name: name, agent: dev?.agent ?? "L'agent", kind: "site" }, "site-app-not-granted",
-      () => policy.grantSiteRead(site, hash), () => policy.grantedSiteRead(site, hash), `site:${site}`,
+      bridge, policy, session, requests, { id: site, name: name, agent: dev?.agent ?? "L'agent", kind: "site" }, "site-app-not-granted",
+      () => policy.grantSiteRead(site, hash, session), () => policy.grantedSiteRead(site, hash, session), `site:${site}`,
       () => policy.siteReadRemovals(site) !== removals,
     );
   };
@@ -1048,7 +1053,7 @@ export function createToolsServer(
     // « Toujours pour cet onglet »: as a @, for this discussion, on this origin (a new conversation's reset keeps it). Not
     // offered to the main token, which has no discussion.
     const always = (a: boolean) => void (a && session !== null && policy.pointTab(session, o, true));
-    if (!(await conversationCard(policy, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, session !== null), Boolean, signal), always))) return false;
+    if (!(await conversationCard(policy, session, requests, o.id, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "tab-not-granted", url: o.url }, () => bridge.askPermission(o, signal, session !== null), Boolean, signal), always))) return false;
     // Its own card now, unless that yes was « Toujours » for this discussion (mayRead at the top).
     if (joined) return access(await tab(o.id));
     const org = originOf(o.url);
@@ -1344,7 +1349,7 @@ export function createToolsServer(
     if (!isSensitive(o.url)) return true;
     return oncePerSearch(
       (t) => `search:${t}:${originOf(o.url)}`,
-      (k) => (had ? conversationCard(policy, requests, k, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "sensitive-once-per-search", url: o.url }, () => bridge.askPermission(o, signal), Boolean, signal), () => {}) : Promise.resolve(true)),
+      (k) => (had ? conversationCard(policy, session, requests, k, (signal) => noted(bridge.noteAsk, { kind: "read-tab", rule: "sensitive-once-per-search", url: o.url }, () => bridge.askPermission(o, signal), Boolean, signal), () => {}) : Promise.resolve(true)),
     );
   }
 
@@ -1378,14 +1383,14 @@ export function createToolsServer(
     // Judged as the agent gave it (`shown`: a handle, or the raw address it wrote): read addresses are kept as shown. A
     // masked form that is no handle (the main token issues none) opens as written: never a read address.
     const asRead = shown !== url || !LABEL_SHAPE.test(shown);
-    if (free && (isLocal(url) || (asRead && seen.has(shown)) || policy.addressGranted(shown))) return null;
+    if (free && (isLocal(url) || (asRead && seen.has(shown)) || policy.addressGranted(shown, session))) return null;
     if (free && (await bridge.listTabs()).some((t) => mayRead(t) && segments.apply(urlOf(t, t.url, zoneOf(t), originOf(t.url)), labels) === shown)) return null;
     if (url.length > URL_MAX) return TOO_LONG_TEXT;
     if (!bridge.askAddress) return denial(url);
     const card = withMask({ url, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(shown, clicks)) }, url);
-    const yes = await askAddressCard(bridge, policy, requests, card, cardKey(url, `address:${url}`), win ?? undefined, () => () => {}, signal, { rule: free ? "address-unread" : "address-flagged" });
+    const yes = await askAddressCard(bridge, policy, session, requests, card, cardKey(url, `address:${url}`), win ?? undefined, () => () => {}, signal, { rule: free ? "address-unread" : "address-flagged" });
     if (!yes) return denial(url);
-    policy.grantAddress(shown);
+    policy.grantAddress(shown, session);
     return null;
   }
 
@@ -1451,7 +1456,7 @@ export function createToolsServer(
     // A handle is a link read on a page: the card never says the agent wrote it.
     const card = { url: to, reason: "", agent: dev?.agent ?? "L'agent", danger, ...(pin ? { found: true as const } : {}) };
     // Keyed by what it says too: a load from another handle waits for its own card, never shares one naming another value.
-    return askAddressCard(bridge, policy, requests, card, `mask:${session}:hop:${pin?.handle ?? ""}:${to}`, win ?? undefined, () => () => {}, signal, { kind: "mask-hop", rule: "handle-hop" });
+    return askAddressCard(bridge, policy, session, requests, card, `mask:${session}:hop:${pin?.handle ?? ""}:${to}`, win ?? undefined, () => () => {}, signal, { kind: "mask-hop", rule: "handle-hop" });
   }
 
   /** The search tab `id` is the user's for now (a hand is open on it). */
@@ -1539,7 +1544,7 @@ export function createToolsServer(
         // The user's card names a passport value by its field (design § 8.1); the agent's texts and the lock keep the type's name.
         const shown = found.passport ? passportCardName(found) : name;
         const card = { name: shown, reason, agent: dev?.agent ?? "L'agent", conversation, text: l10n("kernel-mask-reveal-card", { name: shown }), label };
-        const yes = ask && (await conversationCard(policy, requests, `reveal:${conversation}:${label}`, (signal) => noted(bridge.noteAsk, { kind: "mask-reveal", rule: "reveal-asked" }, () => ask(card, win ?? undefined, AbortSignal.any([signal, extra.signal])), Boolean, signal), () => {}));
+        const yes = ask && (await conversationCard(policy, session, requests, `reveal:${conversation}:${label}`, (signal) => noted(bridge.noteAsk, { kind: "mask-reveal", rule: "reveal-asked" }, () => ask(card, win ?? undefined, AbortSignal.any([signal, extra.signal])), Boolean, signal), () => {}));
         if (!yes) return text(REVEAL_DENIED);
         if (otherSessions()) return text(l10n("kernel-mask-reveal-shared", { name }));
         // The conversation may have ended during the card: its table is wiped.
@@ -1781,7 +1786,7 @@ export function createToolsServer(
         const card = { name, field, where: seal.origin + seal.path, touchId, labels: used, ...(logins ? { logins } : {}), agent: dev?.agent ?? "L'agent", ...(danger ? { danger } : {}), ...(otherProfile ? { passportProfile: otherProfile } : {}), ...(cardRows ? { rows: cardRows } : {}), ...(byKind && profile !== undefined ? { profile } : {}), ...(remember.length ? { remember } : {}) };
         const ask = bridge.askFill.bind(bridge);
         let picks: (string | null)[] | undefined;
-        const yes = await conversationCard(policy, requests, `fill:${session}:${seals.map((s) => s.seal).join(",")}`, async (signal) => {
+        const yes = await conversationCard(policy, session, requests, `fill:${session}:${seals.map((s) => s.seal).join(",")}`, async (signal) => {
           const why = [saved_login && "saved-login", used.length && "labels", byKind && "by-kind", foreign.length && "foreign", framed.length && "framed", locked && "locked", hit && `hit-${hit.kind}`, acts && "action-elsewhere", elsewhere.length && "posts-elsewhere", choosing && "choosing"].filter(Boolean).join("+");
           const answer = await noted(bridge.noteAsk, { kind: "mask-fill", rule: `fill:${why}`, ...(danger ? {} : { url: card.where }) }, () => ask(card, win ?? undefined, AbortSignal.any([signal, ...(extra ? [extra.signal] : [])])), (r) => r.yes, signal);
           login = answer.login;
@@ -1915,7 +1920,7 @@ export function createToolsServer(
         if (!free || clicks || marked.has(url)) {
           if (!bridge.askAddress) return text(denial(url, UNREAD_ADDRESS_TEXT));
           const yes = await sessions.step(cur.tabId, l10n("kernel-search-address-step"), async () =>
-            askAddressCard(bridge, policy, requests, withMask({ url, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(given, clicks)) }, url), cardKey(url, `address:${cur.tabId}:${url}`), win ?? undefined, (f) => sessions.onEnd(cur.tabId, f), extra?.signal, { rule: free ? "search-flagged" : "search-unread" }),
+            askAddressCard(bridge, policy, session, requests, withMask({ url, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(given, clicks)) }, url), cardKey(url, `address:${cur.tabId}:${url}`), win ?? undefined, (f) => sessions.onEnd(cur.tabId, f), extra?.signal, { rule: free ? "search-flagged" : "search-unread" }),
           );
           if (!sessions.owns(cur.tabId)) return text(sessions.takeStop(key, cur.tabId) ? STOP_TEXT : CLOSED_TEXT);
           if (!yes) return text(denial(url));
@@ -1975,7 +1980,7 @@ export function createToolsServer(
           // An address the agent composed: the user decides, on a card showing it whole.
           if (!bridge.askAddress) return text(denial(url, UNREAD_ADDRESS_TEXT));
           const yes = await sessions.step(id, l10n("kernel-search-address-step"), async () =>
-            askAddressCard(bridge, policy, requests, withMask({ url, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(asGiven, clicks)) }, url), cardKey(url, `address:${id}:${url}`), win ?? undefined, (f) => sessions.onEnd(id, f), extra?.signal, { rule: free ? "search-flagged" : "search-unread" }),
+            askAddressCard(bridge, policy, session, requests, withMask({ url, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(asGiven, clicks)) }, url), cardKey(url, `address:${id}:${url}`), win ?? undefined, (f) => sessions.onEnd(id, f), extra?.signal, { rule: free ? "search-flagged" : "search-unread" }),
           );
           if (!sessions.owns(id)) return text(sessions.takeStop(win ?? MAIN_WINDOW, id) ? STOP_TEXT : CLOSED_TEXT);
           // The user took the page while the card was up.
@@ -2103,8 +2108,8 @@ export function createToolsServer(
     );
   }
 
-  if (widgets) registerWidgetsTools(server, bridge, policy, widgets, protect, zoned);
-  if (actions) registerActionsTools(server, bridge, policy, actions, protect, async (a, texts, signal) => (await checkActionCode(a, texts, signal)) === null, zoned);
+  if (widgets) registerWidgetsTools(server, bridge, policy, session, widgets, protect, zoned);
+  if (actions) registerActionsTools(server, bridge, policy, session, actions, protect, async (a, texts, signal) => (await checkActionCode(a, texts, signal)) === null, zoned);
   // A recap outlives the conversation and its handles: a masked address in it is shown without a link, as one never read.
   // Its real address is not stored either: read_recap gives the agent the recap back.
   if (recaps) registerRecapsTools(server, bridge, recaps, { has: (s) => !LABEL_SHAPE.test(s) && seen.has(s) }, win, protect, searching?.sessions);
@@ -2208,7 +2213,7 @@ export function createToolsServer(
             if (free && !clicks && !marked.has(real)) { ok.push([u, go]); continue; }
             if (!bridge.askAddress) { errors.set(u, `Erreur : ${denial(real, UNREAD_ADDRESS_TEXT)}`); continue; }
             const t = tabId;
-            const ask = async () => askAddressCard(bridge, policy, requests, withMask({ url: real, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(u, clicks)) }, real), cardKey(real, `address:${t ?? key}:${real}`), win ?? undefined, (f) => (t ? sessions.onEnd(t, f) : () => {}), extra?.signal, { rule: free ? "search-flagged" : "search-unread" });
+            const ask = async () => askAddressCard(bridge, policy, session, requests, withMask({ url: real, reason: (reason ?? "").slice(0, ADDRESS_REASON_LENGTH), agent: dev?.agent ?? "L'agent", ...(await danger(u, clicks)) }, real), cardKey(real, `address:${t ?? key}:${real}`), win ?? undefined, (f) => (t ? sessions.onEnd(t, f) : () => {}), extra?.signal, { rule: free ? "search-flagged" : "search-unread" });
             const yes = await (t ? sessions.step(t, l10n("kernel-search-address-step"), ask) : ask());
             if (t && !sessions.owns(t)) return ended();
             if (!yes) { errors.set(u, `Erreur : ${denial(real)}`); continue; }
@@ -2376,17 +2381,17 @@ export function createToolsServer(
    * otherwise read them, then send them out in an address it opens.
    */
   const historyAccess = (): Promise<boolean> =>
-    policy.historyGranted()
+    policy.historyGranted(session)
       ? Promise.resolve(true)
-      : askDataCard(bridge, policy, requests, { id: "history", name: "", agent: dev?.agent ?? "L'agent", kind: "history" }, "history-not-granted", () => policy.grantHistory(), () => policy.historyGranted(), "history:");
+      : askDataCard(bridge, policy, session, requests, { id: "history", name: "", agent: dev?.agent ?? "L'agent", kind: "history" }, "history-not-granted", () => policy.grantHistory(session), () => policy.historyGranted(session), "history:");
 
   /** `historyAccess`, then rule 3: the card comes again once per search, and once after it (a card just answered counts). */
   async function userDataAccess(): Promise<boolean> {
-    const had = policy.historyGranted();
+    const had = policy.historyGranted(session);
     if (!(await historyAccess())) return false;
     return oncePerSearch(
       (t) => `history:${t}`,
-      (k) => (had ? askDataCard(bridge, policy, requests, { id: "history", name: "", agent: dev?.agent ?? "L'agent", kind: "history" }, "sensitive-once-per-search", () => {}, () => policy.historyGranted(), k) : Promise.resolve(true)),
+      (k) => (had ? askDataCard(bridge, policy, session, requests, { id: "history", name: "", agent: dev?.agent ?? "L'agent", kind: "history" }, "sensitive-once-per-search", () => {}, () => policy.historyGranted(session), k) : Promise.resolve(true)),
     );
   }
 
@@ -2451,6 +2456,7 @@ export function createToolsServer(
     registerDevTools(server, {
       bridge: bridge,
       policy: policy,
+      session,
       agent: dev.agent,
       requests: dev.requests,
       // The site app: its grant (the app's card if needed) before any dev-tools card.
@@ -2467,7 +2473,7 @@ export function createToolsServer(
         if (!locked(o)) return true;
         const ask = bridge.askDevUnlock?.bind(bridge);
         const card = { agent: dev.agent, text: l10n("kernel-mask-devtools-card") };
-        if (!ask || !(await conversationCard(policy, requests, `dev-unlock:${o.id}`, (signal) => noted(bridge.noteAsk, { kind: "mask-devtools", rule: policy.devLocked(o) ? "dev-carrier" : "sources-zone", url: o.url }, () => ask(o, card, signal), Boolean, signal), () => policy.unlockDev(o)))) return false;
+        if (!ask || !(await conversationCard(policy, session, requests, `dev-unlock:${o.id}`, (signal) => noted(bridge.noteAsk, { kind: "mask-devtools", rule: policy.devLocked(o) ? "dev-carrier" : "sources-zone", url: o.url }, () => ask(o, card, signal), Boolean, signal), () => policy.unlockDev(o)))) return false;
         // Unlocked for the origin the card showed: a tab that left it meanwhile stays locked.
         const now = await tab(o.id);
         return originOf(now.url) === originOf(o.url) && !locked(now);
@@ -2495,6 +2501,7 @@ function registerWidgetsTools(
   server: McpServer,
   bridge: BrowserBridge,
   policy: AccessPolicy,
+  session: string | null,
   w: OptionsWidgets,
   protect: <A>(f: (a: A) => Promise<Result>) => (a: A) => Promise<Result>,
   zoned: Zoned,
@@ -2505,14 +2512,14 @@ function registerWidgetsTools(
     return widget;
   }
 
-  const allowed = (id: string, widget: AgentWidget) => widget.showData === true || policy.widgetDataGranted(id);
+  const allowed = (id: string, widget: AgentWidget) => widget.showData === true || policy.widgetDataGranted(id, session);
 
   /** Is the data showable? Without the setting nor a grant, the card is put up (one at a time). */
   async function askIfNeeded(id: string, widget: AgentWidget): Promise<boolean> {
     if (allowed(id, widget)) return true;
     let saved = false;
     return askDataCard(
-      bridge, policy, w.requests, { id, name: widget.name, agent: w.agent }, widget.account ? "account-widget-not-granted" : "widget-not-granted",
+      bridge, policy, session, w.requests, { id, name: widget.name, agent: w.agent }, widget.account ? "account-widget-not-granted" : "widget-not-granted",
       async (always) => {
         // « Toujours » grants through the setting only, so unticking it stops this conversation too; a failed write
         // (or no setting) still lets this conversation see the data (logged without its text).
@@ -2523,10 +2530,10 @@ function registerWidgetsTools(
             (e) => (console.error(`[ressac] showData of widget ${id} not saved:`, (e as NodeJS.ErrnoException).code ?? (e as Error).name), false),
           );
         }
-        if (!saved) policy.grantWidgetData(id);
+        if (!saved) policy.grantWidgetData(id, session);
       },
       // A caller sharing another's pending card has its own `saved`: the stored setting tells it about a « Toujours ».
-      async () => saved || policy.widgetDataGranted(id) || (await w.tools.read(id))?.showData === true,
+      async () => saved || policy.widgetDataGranted(id, session) || (await w.tools.read(id))?.showData === true,
     );
   }
 
@@ -2696,6 +2703,7 @@ function registerActionsTools(
   server: McpServer,
   bridge: BrowserBridge,
   policy: AccessPolicy,
+  session: string | null,
   a: OptionsActions,
   protect: <A>(f: (a: A, extra?: RequestHandlerExtra<ServerRequest, ServerNotification>) => Promise<Result>) => (a: A) => Promise<Result>,
   checkCode: (a: Record<string, unknown>, texts: string[], signal?: AbortSignal) => Promise<boolean>,
@@ -2707,14 +2715,14 @@ function registerActionsTools(
     return action;
   }
 
-  const allowed = (id: string, action: { account: boolean }) => !action.account || policy.actionDataGranted(id);
+  const allowed = (id: string, action: { account: boolean }) => !action.account || policy.actionDataGranted(id, session);
 
   async function askIfNeeded(id: string, action: { name: string; account: boolean }): Promise<boolean> {
     if (allowed(id, action)) return true;
     return askDataCard(
-      bridge, policy, a.requests, { id, name: action.name, agent: a.agent, kind: "action" }, "account-action-not-granted",
-      () => policy.grantActionData(id),
-      () => policy.actionDataGranted(id),
+      bridge, policy, session, a.requests, { id, name: action.name, agent: a.agent, kind: "action" }, "account-action-not-granted",
+      () => policy.grantActionData(id, session),
+      () => policy.actionDataGranted(id, session),
     );
   }
 

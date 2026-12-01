@@ -176,7 +176,7 @@ test("refusal: canAsk false for a refused (tab, right) until userSpoke; another 
   expect(p.canAsk(github.id, "network")).toBe(true);
 });
 
-test("couper(id, \"agir\") removes that right only; couper(id) removes everything, reading included; a built one that is cut stays so until reinitialiser", () => {
+test("couper(id, \"agir\") removes that right only; couper(id) removes everything, reading included; a built one that is cut stays so, even after a new conversation, until the user grants it", () => {
   p.grant(github);
   p.grantDev(github, ["console", "act"], []);
   p.cut(github.id, "act");
@@ -192,8 +192,11 @@ test("couper(id, \"agir\") removes that right only; couper(id) removes everythin
   expect(p.devRights(demo)).toEqual([]);
   p.navigationByAgent(demo.id, "http://localhost:5281/");
   expect(p.devRights({ ...demo, url: "http://localhost:5281/" })).toEqual([]);
+  // A discussion starting in another window never gives a cut back.
   p.reset();
-  expect(p.devRights({ ...demo, url: "http://localhost:5281/" })).toHaveLength(4);
+  expect(p.devRights({ ...demo, url: "http://localhost:5281/" })).toEqual([]);
+  p.grantDev({ ...demo, url: "http://localhost:5281/" }, ["console"], []);
+  expect(p.devRights({ ...demo, url: "http://localhost:5281/" })).toEqual(["console"]);
 });
 
 test("readOn: an origin read in any tab stays read, after its tab closes and a new conversation; capped, oldest out", () => {
@@ -246,7 +249,7 @@ test("onChange called on each mutation, unsubscribe effective", () => {
   expect(n).toBe(8);
 });
 
-test("cut built: relaunching the app (closing then reopening app:x) does not restore the rights; reinitialiser does", () => {
+test("cut built: relaunching the app (closing then reopening app:x) does not restore the rights, nor a new conversation; the user's grant does", () => {
   const app: TabInfo = { id: "app:x", title: "X", url: "http://localhost:5281/", space: "", app: "x" };
   p.built(app);
   p.cut("app:x");
@@ -261,8 +264,10 @@ test("cut built: relaunching the app (closing then reopening app:x) does not res
   p.tabOpenedByAgent(tab);
   expect(p.devRights(tab)).toEqual([]);
   p.reset();
+  expect(p.devRights(relaunched)).toEqual([]);
+  expect(p.devRights(tab)).toEqual([]);
+  p.grantDev(relaunched, [...DEV_RIGHTS], []);
   expect(p.devRights(relaunched)).toEqual(DEV_RIGHTS);
-  expect(p.devRights(tab)).toEqual(DEV_RIGHTS);
 });
 
 test("cut demo: a new agent tab on the same origin has no right; another origin does; a single cut right stays cut", () => {
@@ -284,7 +289,34 @@ test("cut demo: a new agent tab on the same origin has no right; another origin 
   p.grantDev(still, ["console"], []);
   expect(p.devRights(still)).toEqual(["console"]);
   p.reset();
-  expect(p.devRights(still)).toEqual(DEV_RIGHTS);
+  expect(p.devRights(still)).toEqual(["console"]);
+});
+
+test("grants belong to their discussion: another window's agent gets none, and they go with dropSession", () => {
+  const site: TabInfo = { id: "s1", title: "Appli", url: "https://vidola.test/", space: "", site: "vidola", hash: "h" };
+  p.grantHistory("A");
+  p.grantWidgetData("meteo", "A");
+  p.grantActionData("gitlab", "A");
+  p.grantAddress("https://x.test/", "A");
+  p.grantSiteRead("vidola", "h", "A");
+  expect([p.historyGranted("A"), p.widgetDataGranted("meteo", "A"), p.actionDataGranted("gitlab", "A"), p.addressGranted("https://x.test/", "A"), p.canRead(site, "A")]).toEqual([true, true, true, true, true]);
+  expect([p.historyGranted("B"), p.widgetDataGranted("meteo", "B"), p.actionDataGranted("gitlab", "B"), p.addressGranted("https://x.test/", "B"), p.canRead(site, "B"), p.canRead(site)]).toEqual([false, false, false, false, false, false]);
+  // Window B starts a discussion: A's grants hold.
+  p.reset();
+  expect(p.historyGranted("A") && p.canRead(site, "A")).toBe(true);
+  p.dropSession("A");
+  expect([p.historyGranted("A"), p.widgetDataGranted("meteo", "A"), p.canRead(site, "A")]).toEqual([false, false, false]);
+});
+
+test("conversationOf: a discussion's cards see only its own end, never another window's start", () => {
+  const a = p.conversationOf("A");
+  const main = p.conversationOf(null);
+  p.reset();
+  p.dropSession("B");
+  expect(p.conversationOf("A")).toBe(a);
+  expect(p.conversationOf(null)).not.toBe(main);
+  p.dropSession("A");
+  expect(p.conversationOf("A")).not.toBe(a);
 });
 
 test("conversation: changes at each reinitialiser", () => {

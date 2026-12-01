@@ -282,6 +282,33 @@ test("a pending tab card is withdrawn by a new conversation; its late « Autoris
   expect(text(await again)).toContain("Gmail");
 });
 
+test("a discussion in another window never takes down a session's pending card; its own end does", async () => {
+  const signals: AbortSignal[] = [];
+  let reply!: (yes: boolean) => void;
+  bridge.askPermission = (o, signal) => {
+    signals.push(signal!);
+    return new Promise<boolean>((ok) => (reply = ok));
+  };
+  const c = new Client({ name: "test", version: "0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${server.openSession("A", undefined, "sA")}` } } }));
+  try {
+    const call = c.callTool({ name: "read_tab", arguments: { id: "gmail" } });
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    policy.reset(); // window B opens a new chat
+    expect(signals[0]!.aborted).toBe(false);
+    reply(true);
+    expect(text(await call)).toContain("Gmail");
+    const again = c.callTool({ name: "read_tab", arguments: { id: "github" } });
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    policy.dropSession("sA"); // A's own discussion ends
+    expect(signals[1]!.aborted).toBe(true);
+    reply(true);
+    expect(text(await again)).toBe(DENIAL_TEXT);
+  } finally {
+    await c.close();
+  }
+});
+
 test("open_tab then read_tab on that tab → no request", async () => {
   const id = text(await client.callTool({ name: "open_tab", arguments: { url: "http://localhost:5280" } }));
   expect(bridge.calls.at(-1)).toEqual({ method: "openTab", args: ["http://localhost:5280", undefined] });

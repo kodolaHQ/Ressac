@@ -53,11 +53,12 @@ export class AccessPolicy {
   private readonly rights = new Map<string, { origin: string; list: Set<DevRight> }>();
   /** tab id → rights denied, not askable again before the user's next message */
   private readonly denial = new Map<string, Set<DevRight>>();
-  /** tab id → rights cut (a built one stays cut until the next conversation) */
+  /** tab id → rights cut, until the tab closes or the user grants them again (a new discussion elsewhere never lifts them) */
   private readonly cuts = new Map<string, Set<DevRight>>();
   /**
    * Rights cut on what the agent built, by app window (`app:<folder>`) and by origin: they survive
-   * the tab closing, so the agent does not get its rights back by relaunching the app or reopening its demo.
+   * the tab closing, so the agent does not get its rights back by relaunching the app or reopening its demo. Only the
+   * user's grant lifts them.
    */
   private readonly builtCuts = new Map<string, Set<DevRight>>();
   /**
@@ -68,13 +69,18 @@ export class AccessPolicy {
   private readonly readOrigins = new Set<string>();
   /** tab id → number of tools running */
   private readonly uses = new Map<string, number>();
-  /** Widgets with an account whose data the user showed the agent (card « donnees-widget »), for this conversation. */
-  private readonly widgetsData = new Set<string>();
   /**
-   * Site apps the user opened to the agent (pages and memory), for this conversation, and the hash of their
+   * session → what the user showed that discussion's agent (card « donnees-widget »): widget and action data, history,
+   * composed addresses. Never another window's: a grant in one discussion answers no other. "" is the main token's.
+   */
+  private readonly widgetsData = new Map<string, Set<string>>();
+  /**
+   * session → site apps the user opened to that discussion's agent (pages and memory), and the hash of their
    * declaration when the card was shown (`empreinteLectureSite`; null if the browser gives none).
    */
-  private readonly sitesRead = new Map<string, string | null>();
+  private readonly sitesRead = new Map<string, Map<string, string | null>>();
+  /** Sessions that ended: their cards still up come down. shortcut: a few bytes per ended discussion, kept for the process's life. */
+  private readonly endedSessions = new Set<string>();
   /** Withdrawals of the read grant per app (deletions): a card posted before one of them grants nothing. */
   private readonly siteRemovals = new Map<string, number>();
   /** tab id → origin the user pointed it on with @; kept across conversations, until closed (the outflow does not remember it). */
@@ -85,8 +91,11 @@ export class AccessPolicy {
    */
   private readonly captureCarriers = new Map<string, string | null>();
   private readonly devCarriers = new Set<string>();
-  /** Origins a carrier tab showed the user's data on, for this conversation: every tab on them locks its dev tools. */
-  private readonly devCarrierOrigins = new Set<string>();
+  /**
+   * Origin a carrier tab showed the user's data on → those carrier tabs: every tab on it locks its dev tools until the last
+   * of them closes. A new discussion elsewhere never lifts it.
+   */
+  private readonly devCarrierOrigins = new Map<string, Set<string>>();
   /** tab id → origin whose dev tools the user unlocked on a carrier tab, for this conversation. */
   private readonly devUnlocks = new Map<string, string>();
   /**
@@ -136,11 +145,32 @@ export class AccessPolicy {
     this.devCarriers.delete(id);
     this.devUnlocks.delete(id);
     for (const tabs of this.pointedTabs.values()) tabs.delete(id);
+    for (const [org, tabs] of this.devCarrierOrigins) if (tabs.delete(id) && !tabs.size) this.devCarrierOrigins.delete(org);
   }
 
   /** Number of the current conversation: changes on every `reset()`. A reply from a past conversation is worth nothing. */
   get conversation(): number {
     return this.conversationNumber;
+  }
+
+  /**
+   * What a card put up for `session` compares before and after the answer: it changes when that discussion ends, never
+   * when another window starts one. Without a session (main token), on every `reset()`.
+   */
+  conversationOf(session: string | null): string {
+    if (session === null) return `#${this.conversationNumber}`;
+    return this.endedSessions.has(session) ? `${session}:ended` : session;
+  }
+
+  private dataOf(session: string | null): Set<string> {
+    const k = session ?? "";
+    const s = this.widgetsData.get(k) ?? new Set<string>();
+    this.widgetsData.set(k, s);
+    return s;
+  }
+
+  private sitesOf(session: string | null): Map<string, string | null> | undefined {
+    return this.sitesRead.get(session ?? "");
   }
 
   /** Subscription to changes; returns the unsubscribe. */
@@ -181,10 +211,17 @@ export class AccessPolicy {
     );
   }
 
-  /** Development tool rights valid now for this tab; none on a site app without its grant. */
-  devRights(o: TabInfo): DevRight[] {
-    if (o.site !== undefined && !this.grantedSiteRead(o.site, o.hash)) return [];
+  /** Development tool rights valid now for this tab; none on a site app without `session`'s grant. */
+  devRights(o: TabInfo, session: string | null = null): DevRight[] {
+    if (o.site !== undefined && !this.grantedSiteRead(o.site, o.hash, session)) return [];
     return this.rightsOf(o.id, origin(o.url), this.isBuilt(o));
+  }
+
+  /** Rights some discussion holds on this tab: the dev-tools buffers record for whichever asks. */
+  devRightsAnywhere(o: TabInfo): DevRight[] {
+    if (o.site === undefined) return this.devRights(o);
+    const k = [...this.sitesRead.keys()].find((key) => this.grantedSiteRead(o.site!, o.hash, key || null));
+    return k === undefined ? [] : this.devRights(o, k || null);
   }
 
   /** The user ticked `accordes` and left `refuses`: the latter are no longer askable until the user's next message. */
@@ -351,9 +388,13 @@ export class AccessPolicy {
     return this.wholeCuts.get(id) ?? 0;
   }
 
-  /** The session closed: what was pointed in it goes. */
+  /** The session closed: what was pointed and granted in it goes, and its cards still up come down. */
   dropSession(session: string): void {
-    if (this.pointedTabs.delete(session)) this.change();
+    this.pointedTabs.delete(session);
+    this.widgetsData.delete(session);
+    this.sitesRead.delete(session);
+    this.endedSessions.add(session);
+    this.change();
   }
 
   /** The user pointed this tab with @ (`pointTab`), on the site of `url`, in this conversation or an earlier one. */
@@ -374,8 +415,8 @@ export class AccessPolicy {
    * A site app (`o.site`) is read only with its grant, whatever the origin of its page: an
    * authorization given to a tab of the same domain does not open it.
    */
-  canRead(o: TabInfo): boolean {
-    if (o.site !== undefined) return this.grantedSiteRead(o.site, o.hash);
+  canRead(o: TabInfo, session: string | null = null): boolean {
+    if (o.site !== undefined) return this.grantedSiteRead(o.site, o.hash, session);
     const org = origin(o.url);
     return org !== null && this.permissions.get(o.id) === org;
   }
@@ -385,7 +426,7 @@ export class AccessPolicy {
     const org = origin(o.url);
     this.captureCarriers.set(o.id, org);
     this.devCarriers.add(o.id);
-    if (org) this.devCarrierOrigins.add(org);
+    if (org) this.add(this.devCarrierOrigins, org, o.id);
   }
 
   captureLocked(id: string): boolean {
@@ -411,73 +452,75 @@ export class AccessPolicy {
     this.change();
   }
 
-  /** The user shows the agent the data of this widget with an account, until the next conversation. */
-  grantWidgetData(id: string): void {
-    this.widgetsData.add(id);
+  /** The user shows `session`'s agent the data of this widget with an account, until that discussion ends. */
+  grantWidgetData(id: string, session: string | null = null): void {
+    this.dataOf(session).add(id);
     this.change();
   }
 
-  widgetDataGranted(id: string): boolean {
-    return this.widgetsData.has(id);
+  widgetDataGranted(id: string, session: string | null = null): boolean {
+    return this.widgetsData.get(session ?? "")?.has(id) === true;
   }
 
-  /** The widget's code changed under a new grant: this conversation's « oui » no longer covers what it harvests. */
+  /** The widget's code changed under a new grant: no discussion's « oui » covers what it harvests any more. */
   dropWidgetData(id: string): void {
-    if (this.widgetsData.delete(id)) this.change();
+    let dropped = false;
+    for (const s of this.widgetsData.values()) dropped = s.delete(id) || dropped;
+    if (dropped) this.change();
   }
 
   /** As for a widget, with a separate key: granting an action's results does not grant those of a widget of the same name. */
-  grantActionData(id: string): void {
-    this.widgetsData.add(`action:${id}`);
-    this.change();
+  grantActionData(id: string, session: string | null = null): void {
+    this.grantWidgetData(`action:${id}`, session);
   }
 
-  actionDataGranted(id: string): boolean {
-    return this.widgetsData.has(`action:${id}`);
+  actionDataGranted(id: string, session: string | null = null): boolean {
+    return this.widgetDataGranted(`action:${id}`, session);
   }
 
-  /** The user shows the agent their history and bookmarks (card « donnees-widget », kind history), until the next conversation. */
-  grantHistory(): void {
-    this.widgetsData.add("history:");
-    this.change();
+  /** The user shows `session`'s agent their history and bookmarks (card « donnees-widget », kind history). */
+  grantHistory(session: string | null = null): void {
+    this.grantWidgetData("history:", session);
   }
 
-  historyGranted(): boolean {
-    return this.widgetsData.has("history:");
+  historyGranted(session: string | null = null): boolean {
+    return this.widgetDataGranted("history:", session);
   }
 
-  /** The user lets the agent open a web address it composed, outside a search, until the next conversation. */
-  grantAddress(url: string): void {
-    this.widgetsData.add(`address:${url}`);
-    this.change();
+  /** The user lets `session`'s agent open a web address it composed, outside a search. */
+  grantAddress(url: string, session: string | null = null): void {
+    this.grantWidgetData(`address:${url}`, session);
   }
 
-  addressGranted(url: string): boolean {
-    return this.widgetsData.has(`address:${url}`);
+  addressGranted(url: string, session: string | null = null): boolean {
+    return this.widgetDataGranted(`address:${url}`, session);
   }
 
   /**
-   * The user opens the site app `id` to the agent (its pages and memory), until the next conversation, as
+   * The user opens the site app `id` to `session`'s agent (its pages and memory), until that discussion ends, as
    * the card showed it (`empreinte` of its declaration): a different hash afterwards does not count.
    */
-  grantSiteRead(id: string, hash?: string): void {
+  grantSiteRead(id: string, hash?: string, session: string | null = null): void {
     const e = hash ?? null;
-    if (this.sitesRead.has(id) && this.sitesRead.get(id) === e) return;
-    this.sitesRead.set(id, e);
+    const sites = this.sitesOf(session) ?? new Map<string, string | null>();
+    if (sites.has(id) && sites.get(id) === e) return;
+    sites.set(id, e);
+    this.sitesRead.set(session ?? "", sites);
     this.change();
   }
 
-  /** Does the app's read grant hold, for the declaration hash `empreinte` (today's)? */
-  grantedSiteRead(id: string, hash?: string): boolean {
-    return this.sitesRead.has(id) && this.sitesRead.get(id) === (hash ?? null);
+  /** Does the app's read grant hold for `session`, for the declaration hash `empreinte` (today's)? */
+  grantedSiteRead(id: string, hash?: string, session: string | null = null): boolean {
+    const sites = this.sitesOf(session);
+    return sites !== undefined && sites.has(id) && sites.get(id) === (hash ?? null);
   }
 
   /**
-   * The site app is deleted: its read grant lapses, and its cards still pending (all conversations)
+   * The site app is deleted: its read grant lapses in every discussion, and its cards still pending (all conversations)
    * are withdrawn and count as denials. An app recreated with the same id asks for the card again.
    */
   removeSiteRead(id: string): void {
-    this.sitesRead.delete(id);
+    for (const sites of this.sitesRead.values()) sites.delete(id);
     this.siteRemovals.set(id, this.siteReadRemovals(id) + 1);
     this.change();
   }
@@ -487,17 +530,18 @@ export class AccessPolicy {
     return this.siteRemovals.get(id) ?? 0;
   }
 
-  /** New conversation: no more authorizations, denials or cuts. The « built » ones stay: they belong to the tab. */
+  /**
+   * New conversation: no more tab authorizations, denials or unlocks, nor the main token's grants (a discussion's own go
+   * with `dropSession`). The user's cuts and the data locks stay: a discussion starting in another window must not give
+   * them back to a running one. The « built » marks stay: they belong to the tab.
+   */
   reset(): void {
     this.permissions.clear();
     this.rights.clear();
     this.denial.clear();
-    this.cuts.clear();
-    this.builtCuts.clear();
-    this.widgetsData.clear();
-    this.sitesRead.clear();
+    this.widgetsData.delete("");
+    this.sitesRead.delete("");
     this.devUnlocks.clear();
-    this.devCarrierOrigins.clear();
     this.conversationNumber++;
     this.change();
   }

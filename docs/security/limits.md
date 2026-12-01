@@ -348,7 +348,7 @@ See [agent.md › The chat](agent.md#the-chat). Typed and pasted values: [what y
 - **A chip** says a value is hidden, not that the agent cannot guess it.
 - **Mode avancé** (the terminal) keeps the terminal's limits above.
 - **Resumed discussions.** Labels resolve nothing after a resume: the table is wiped with its session, and the history shows « masqué ». A Codex discussion started before 0.1.29 is not covered (its thread was never recorded). A discussion resumes in the app's current mode (Navigateur or Atelier), not the one it started in.
-- **Site access resets.** Each discussion that starts or resumes resets site access for every window: every live discussion and terminal asks again.
+- **Site access resets.** Each discussion that starts or resumes resets tab access for every window: every live discussion and terminal asks again for its tabs. What a card granted a discussion (history, widget and action data, a composed address, a site app) belongs to that discussion only and ends with it. Your « couper » on a dev right, and the dev-tools lock of a tab that showed your data, are never lifted by another discussion: a cut lasts until you grant it again (or close a plain tab), a lock until its last carrier tab closes.
 - **Lost context.** A mode change recreates the workshop, which interrupts a sign-in in progress: sign in again. Before a discussion's first completed turn, a retry or resume opens a fresh session: the agent loses that turn's context (the transcript keeps it).
 - **View switch.** If switching to Mode avancé or back fails, the panel and the app can disagree on the view until you click again.
 - **Deleting.** Deleting a discussion erases it from Ressac. The engine's own history (Claude Code, Codex) is erased only if its box is ticked, and only in the workshop (waiting for its next chat start if it is stopped). A copy kept by the provider's servers is outside Ressac's reach.
@@ -356,7 +356,7 @@ See [agent.md › The chat](agent.md#the-chat). Typed and pasted values: [what y
 **« Votre modèle ».**
 
 - **On a remote API**, everything the agent reads and you write in its chat (masked) goes to that provider, under its terms. As the writer, it also gets the items to sort and summarize, unmasked. Ressac cannot check what your Ollama or your server does with it, nor that a loopback address is not forwarded elsewhere.
-- **A second discussion** starting in the same window resets that window's site accesses, and drops the other discussion's open read card. The same holds for Claude and Codex.
+- **A second discussion** starting in the same window resets the tab accesses, and drops the other discussion's open read card once that discussion ends. A discussion in another window leaves its cards up. The same holds for Claude and Codex.
 - **This version:** no streamed answer and no question cards. The agent asks its questions in its answer. Square brackets in a page reach the model as parentheses.
 
 ## Tier 3: Labo (experimental)

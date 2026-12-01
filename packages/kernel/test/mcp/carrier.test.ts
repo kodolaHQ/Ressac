@@ -307,8 +307,10 @@ test("the dev tools lock is per origin in the conversation: a plain tab on a car
     expect((await call("run_js", { id: "plain", code: "1" })).text).toBe(DENIAL);
     expect(unlockCards(bridge)).toHaveLength(1);
     expect(bridge.calls.some((c) => c.method === "run")).toBe(false);
-    // A new conversation forgets the origin; the carrier tab itself stays locked until closed.
+    // A new conversation (another window's, maybe) keeps the origin locked; it goes with its last carrier tab.
     policy.reset();
+    expect((await call("run_js", { id: "plain", code: "1" })).text).toBe(DENIAL);
+    policy.tabClosed("news");
     expect((await call("run_js", { id: "plain", code: "1" })).text).toBe('{"code":"1"}');
   });
 });

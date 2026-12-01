@@ -49,7 +49,7 @@ export class DevToolsTracking {
   }
 
   private async reconcile(): Promise<void> {
-    const tabs = (await this.tabs()).filter((o) => this.policy.devRights(o).length);
+    const tabs = (await this.tabs()).filter((o) => this.policy.devRightsAnywhere(o).length);
     const wanted = new Map(tabs.map((o) => [o.id, originOf(o.url)]));
     for (const [id, origin] of wanted) {
       if (this.attaches.has(id)) {

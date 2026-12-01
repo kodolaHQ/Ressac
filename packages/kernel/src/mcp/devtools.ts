@@ -83,6 +83,8 @@ export function registerDevTools(
   c: {
     bridge: BrowserBridge;
     policy: AccessPolicy;
+    /** The discussion calling: its site-app grants, and its cards come down only when it ends. */
+    session: string | null;
     agent: string;
     requests: Map<string, Promise<DevRight[]>>;
     /** Tools reserved for the kernel; otherwise, those of the bridge. */
@@ -117,7 +119,7 @@ export function registerDevTools(
   }
 
   /** The site app's grant, if there is one, still holds (a new conversation withdraws it). */
-  const siteGrantHeld = (o: TabInfo) => o.site === undefined || policy.grantedSiteRead(o.site, o.hash);
+  const siteGrantHeld = (o: TabInfo) => o.site === undefined || policy.grantedSiteRead(o.site, o.hash, c.session);
 
   /**
    * Obtains the wanted rights: those that are missing and not blocked are asked of the user, one card at a time per
@@ -137,7 +139,7 @@ export function registerDevTools(
         o = await tab(id);
         if (!siteGrantHeld(o)) return { held: [], tab: o };
       }
-      const held = policy.devRights(o);
+      const held = policy.devRights(o, c.session);
       const missing = wanted.filter((d) => !held.includes(d) && policy.canAsk(id, d));
       const ask = bridge.askDevTools?.bind(bridge);
       if (!missing.length || !ask) return { held: wanted.filter((d) => held.includes(d)), tab: o };
@@ -148,17 +150,17 @@ export function registerDevTools(
         continue;
       }
       const origin = originOf(o.url);
-      const conversation = policy.conversation;
+      const conversation = policy.conversationOf(c.session);
       const removal = new AbortController();
       const unsubscribe = policy.onChange(() => {
-        if (policy.conversation !== conversation) removal.abort();
+        if (policy.conversationOf(c.session) !== conversation) removal.abort();
       });
       const request = noted(bridge.noteAsk, { kind: "devtools", rule: `rights-missing:${missing.join("+")}`, url: o.url }, () => ask(o, { rights: missing, reason: reason, agent: c.agent }, removal.signal), (r) => r.length > 0, removal.signal)
         .then(async (response) => {
-          if (policy.conversation !== conversation) return [];
+          if (policy.conversationOf(c.session) !== conversation) return [];
           // The user may have changed site during the question: their grant is for the site they saw.
           const after = (await bridge.listTabs()).find((x) => x.id === id);
-          if (!after || originOf(after.url) !== origin || policy.conversation !== conversation) return [];
+          if (!after || originOf(after.url) !== origin || policy.conversationOf(c.session) !== conversation) return [];
           const grants = DEV_RIGHTS.filter((d) => response.includes(d));
           policy.grantDev(after, grants, missing.filter((d) => !grants.includes(d)));
           return grants;
@@ -170,7 +172,7 @@ export function registerDevTools(
       requests.set(id, request);
       await request;
       const after = await tab(id);
-      const heldAfter = policy.devRights(after);
+      const heldAfter = policy.devRights(after, c.session);
       return { held: wanted.filter((d) => heldAfter.includes(d)), tab: after };
     }
   }
@@ -200,7 +202,7 @@ export function registerDevTools(
     const controller = new AbortController();
     const { signal } = controller;
     const check = () => {
-      if (!signal.aborted && (!policy.devRights(o).includes(right) || !siteGrantHeld(o))) controller.abort(new Cut());
+      if (!signal.aborted && (!policy.devRights(o, c.session).includes(right) || !siteGrantHeld(o))) controller.abort(new Cut());
     };
     const files: string[] = [];
     const clear = (x: string) => c.deleteProfile(x).catch(() => {});
