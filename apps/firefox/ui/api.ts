@@ -366,6 +366,7 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         win.openAgent();
       },
       dismissMigration: () => host.notify("home.migration.dismiss"),
+      dismissInvite: (kind) => host.notify("home.invite.dismiss", { kind }),
       showData: (id, on) => host.notify("home.widget.showData", { id, on }),
       onHome: (id, on) => host.notify("home.widget.onHome", { id, on }),
       denyGrant: (id) => host.notify("home.denyGrant", { id }),

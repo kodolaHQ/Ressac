@@ -250,6 +250,23 @@ it("the tile invites to a first feed; its own field adds it and the invitation l
   await gone(invite);
 });
 
+it("the cross hides an invitation for good: gone at once, still gone once the home is read again", { timeout: 120_000 }, async () => {
+  await launch(false);
+  const invite = tid("journee-invite-flux");
+  await click(m, tid("journee-invite-flux-hide"));
+  await gone(invite);
+  await expect.poll(() => readFile(join(dataDir!, "home-invites-dismissed"), "utf8").catch(() => ""), { timeout: 15_000 }).toBe('["flux"]');
+  await w!.close();
+  w = undefined;
+  // Relaunched on the same data: the home's first read asks the city and shows the invitations in the same render.
+  await launch(false, undefined, true);
+  await has(`${tid("journee")} ${tid("city-search")}`, 30_000);
+  expect(await present(invite)).toBe(false);
+  // « ··· › Ajouter un flux » stays.
+  await click(m, tid("home-options"));
+  await has(tid("home-add-flux"));
+});
+
 it("a known source is found by name and added in one click; the catalogue then shows it added", async () => {
   await launch(false);
   await click(m, tid("home-options"));

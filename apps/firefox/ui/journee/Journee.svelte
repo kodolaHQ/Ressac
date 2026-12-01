@@ -11,7 +11,7 @@
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
   import Icon from "../components/Icon.svelte";
-  import { emptySources, fillsHome, invitations, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
+  import { emptySources, fillsHome, invitations, localDay, rangeLabel, splitTitle, type Invitation, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
   let {
@@ -57,7 +57,18 @@
   });
 
   /** Agenda, Mails or a first feed to set up: a quiet row each, under the day. */
-  const invites = $derived(invitations(widgets));
+  /** Hidden with the cross: at once here, then kept by the host (the tile's own `invitesDismissed`). */
+  let dismissedNow = $state<Invitation[]>([]);
+  const invites = $derived(invitations(widgets, [...(widgets.find((w) => w.id === id)?.invitesDismissed ?? []), ...dismissedNow]));
+  async function dismiss(k: Invitation, e: MouseEvent) {
+    const hadFocus = document.activeElement === e.currentTarget;
+    dismissedNow = [...dismissedNow, k];
+    api.home.dismissInvite(k);
+    if (!hadFocus) return;
+    // The pressed cross is gone: the focus goes to the next row's button, or else to the period's tab.
+    await tick();
+    (tile?.querySelector<HTMLElement>(".invite button") ?? tile?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]'))?.focus();
+  }
   const INVITE_TEXT = { agenda: "home-journee-invite-agenda", mails: "home-journee-invite-mails", flux: "home-journee-invite-flux" } as const;
   /** Agenda or Mails connected with nothing in the period: a quiet line instead. */
   const empties = $derived(emptySources(widgets, j));
@@ -235,6 +246,9 @@
             <button data-testid="journee-invite-{k}-go" onclick={() => (k === "flux" ? (addingFeed = true) : connect())}
               >{t(k === "flux" ? "home-feed-add" : "home-connections-connect")}</button
             >
+            <button class="dismiss" data-testid="journee-invite-{k}-hide" aria-label={t("home-journee-invite-hide")} title={t("home-journee-invite-hide")} onclick={(e) => dismiss(k, e)}
+              ><Icon name="close" size={12} /></button
+            >
           {/if}
         </div>
       {/each}
@@ -411,5 +425,7 @@
   .invite button:hover { background: var(--bg-active); }
   .invite button:active { transform: scale(0.97); }
   .invite button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
+  .invite .dismiss { display: grid; place-content: center; width: 24px; height: 24px; padding: 0; margin-left: -6px; border: 0; border-radius: 50%; background: none; color: var(--home-text-muted); }
+  .invite .dismiss:hover { background: var(--bg-hover); color: var(--home-text); }
   .note { padding: 5px 10px; margin: 0 -10px; font-size: 14px; overflow-wrap: anywhere; }
 </style>

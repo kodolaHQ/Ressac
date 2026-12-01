@@ -79,7 +79,7 @@ const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
 const { SOURCE_IDS, sourcesView, startHomeSources } = await import("./home-sources.ts");
-const { addBuiltinWidget, agentMeteoView, meteoLeftOut, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration } = await import("./widgets.ts");
+const { addBuiltinWidget, agentMeteoView, meteoLeftOut, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration, invitesDismissed, dismissInvite, JOURNEE_ID } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
   readActionCode,
@@ -1403,8 +1403,10 @@ const rpc = createRpc({
           }),
         );
         // AI off: no « nouveau style » card (only the agent could redo a display).
-        const [placements, oldStyle, dismissed] = await Promise.all([readFreeLayout(paths), browser ? undefined : oldStyleIds(state), migrationDismissed(dataDir)]);
+        const [placements, oldStyle, dismissed, invites] = await Promise.all([readFreeLayout(paths), browser ? undefined : oldStyleIds(state), migrationDismissed(dataDir), invitesDismissed(dataDir)]);
         const shown = toShownWidgets({ state: state, placements, mtimes, now: homeNow(), connections: view.connections, sources: view.sources, oldStyle, locale: hostLocale() });
+        // The tile carries its hidden invitation rows: « Votre journée » reads them from its own widget.
+        if (invites.length) shown.widgets = shown.widgets.map((w) => (w.id === JOURNEE_ID ? { ...w, invitesDismissed: invites } : w));
         return { ...shown, ...(dismissed ? { migrationDismissed: true } : {}), ...("aiNeeded" in view ? { aiNeeded: view.aiNeeded } : {}) };
       } catch (e) {
         console.error("[ressac] home page unreadable:", e);
@@ -1485,6 +1487,7 @@ const rpc = createRpc({
       if (ids.length) prefillAgent(p.window, migrationPrompt(ids, hostLocale()), undefined, viewOf(p.window) === "chat");
     },
     "home.migration.dismiss": () => homeChange("migration", dismissMigration(dataDir)),
+    "home.invite.dismiss": (p: { kind?: unknown } | undefined) => homeChange("invitation", dismissInvite(dataDir, p?.kind)),
     "home.widget.showData": (p: { id?: unknown; on?: unknown }) => homeChange("showData", setShowData(paths, widgetsFolder, p?.id, p?.on)),
     "home.widget.onHome": (p: { id?: unknown; on?: unknown }) => homeChange("onHome", setOnHome(paths, widgetsFolder, p?.id, p?.on)),
     "home.grant": async (p: { id: string; profile: string; account: string[]; public: string[] }) => {

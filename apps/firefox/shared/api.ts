@@ -486,6 +486,8 @@ export interface ApiRessac {
     migrate(): void;
     /** « Plus tard » on that card: it never shows again. */
     dismissMigration(): void;
+    /** The cross on one of « Votre journée »'s invitation rows: it never shows again. */
+    dismissInvite(kind: "agenda" | "mails" | "flux"): void;
     /** « Montrer les données à l'agent », from the widget's menu. */
     showData(id: string, on: boolean): void;
     /** « Afficher sur l'accueil » (true) / « Masquer de l'accueil » (false) for a widget that feeds « Votre journée ». */
@@ -1058,6 +1060,8 @@ export type ShownWidget =
       resumeError?: string;
       /** The built-in « Votre journée » tile only: its model, built by the host from the other widgets' summaries. */
       journee?: Wire<Journee>;
+      /** The tile only: its invitation rows the user hid with their cross (never shown again). */
+      invitesDismissed?: Array<"agenda" | "mails" | "flux">;
       /**
        * The built-in Agenda and Mails only: the open space's login profile (null: a private space, or none) and whether it
        * has nothing to show (the « Brancher » empty state); `reading`: nothing yet, its first read is in flight. Their

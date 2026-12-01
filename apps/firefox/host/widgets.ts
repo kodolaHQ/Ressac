@@ -39,6 +39,7 @@ import {
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
+export { JOURNEE_ID };
 import { usesKit } from "../shared/kit-usage.ts";
 import type { SourceSettings } from "./home-sources.ts";
 
@@ -154,6 +155,26 @@ export const migrationPrompt = (ids: readonly string[], locale: string): string 
 const migrationFile = (dataDir: string) => join(dataDir, "home-migration-dismissed");
 export const migrationDismissed = (dataDir: string): Promise<boolean> => lstat(migrationFile(dataDir)).then(() => true, () => false);
 export const dismissMigration = (dataDir: string): Promise<void> => writeAtomic(migrationFile(dataDir), "");
+
+/** The tile's invitation rows (Agenda, Mails, Flux) the user hid with their cross: browser state, next to the one above. */
+export const INVITATIONS = ["agenda", "mails", "flux"] as const;
+export type Invitation = (typeof INVITATIONS)[number];
+const invitesFile = (dataDir: string) => join(dataDir, "home-invites-dismissed");
+export const invitesDismissed = (dataDir: string): Promise<Invitation[]> =>
+  readFile(invitesFile(dataDir), "utf8")
+    .then((t) => {
+      const a: unknown = JSON.parse(t);
+      return INVITATIONS.filter((k) => Array.isArray(a) && (a as unknown[]).includes(k));
+    })
+    // Missing or unreadable: none hidden.
+    .catch(() => []);
+/** `kind` is the UI's: anything else is ignored. In series: two quick crosses both stay. */
+export const dismissInvite = (dataDir: string, kind: unknown): Promise<void> =>
+  queued(invitesFile(dataDir), async () => {
+    if (!INVITATIONS.includes(kind as Invitation)) return;
+    const now = await invitesDismissed(dataDir);
+    if (!now.includes(kind as Invitation)) await writeAtomic(invitesFile(dataDir), JSON.stringify([...now, kind]));
+  });
 
 /**
  * Display only: the horizontal bands where no widget sits are removed (the top one included), each widget moving up

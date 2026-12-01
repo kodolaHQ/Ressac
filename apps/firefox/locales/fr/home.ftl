@@ -368,6 +368,7 @@ home-connections-private = Un espace privé ne lit ni agenda ni mails.
 home-journee-invite-agenda = Branchez votre agenda pour voir vos rendez-vous ici.
 home-journee-invite-mails = Branchez Gmail ou Outlook pour voir vos mails importants ici.
 home-journee-invite-flux = Suivez vos sites préférés : ajoutez un flux.
+home-journee-invite-hide = Masquer cette suggestion
 home-journee-none-agenda-today = Aucun rendez-vous aujourd'hui.
 home-journee-none-agenda-tomorrow = Aucun rendez-vous demain.
 home-journee-none-agenda-week = Aucun rendez-vous cette semaine.

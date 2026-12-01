@@ -97,6 +97,8 @@ describe("the tile's height and its invitations", () => {
     // Connected but empty today, a private space, a card on the grid (its own « Brancher »): no invitation.
     expect(invitations([conn("agenda", false), conn("mails", true, { connections: { profile: null, empty: true } }), flux(1)])).toEqual([]);
     expect(invitations([conn("agenda", true, { hidden: undefined }), flux(2)])).toEqual([]);
+    // Hidden with its cross: that row only.
+    expect(invitations([conn("agenda", true), conn("mails", true), flux(0)], ["mails", "flux"])).toEqual(["agenda"]);
     // Connected, its first read in flight: no invitation either.
     expect(invitations([conn("agenda", true, { connections: { profile: "p", empty: true, reading: true } }), flux(1)])).toEqual([]);
   });
