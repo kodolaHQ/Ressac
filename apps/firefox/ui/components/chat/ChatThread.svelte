@@ -183,6 +183,7 @@
   .md :global(pre code) { padding: 0; background: none; white-space: pre; }
   .md :global(a) { color: var(--accent); }
   .md :global(a:hover) { text-decoration: underline; }
+  .md :global(.link-host) { color: var(--text-muted); }
   .md :global(.copy-code) { position: absolute; top: 6px; right: 6px; }
   .copy, .md :global(.copy-code) { width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border-radius: 8px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity var(--tap), background var(--tap); }
   .agent:hover .copy, .copy:focus-visible, .md :global(pre:hover .copy-code), .md :global(.copy-code:focus-visible) { opacity: 1; }

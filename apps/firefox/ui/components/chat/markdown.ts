@@ -32,12 +32,24 @@ function emphasis(text: string, chip?: Chip): string {
   return chip ? html.replace(LABELS, (label, type: string) => chip(label, type)) : html;
 }
 
+/** A link's text may name another address than its target (a page's prompt injection): the real host shows next to it. */
+function link(label: string, url: string, chip?: Chip): string {
+  let host = "";
+  try {
+    host = new URL(url).host;
+  } catch {
+    // no host to show
+  }
+  const real = label.trim() !== url && host ? ` <span class="link-host">(${escape(host)})</span>` : "";
+  return `<a href="${escape(url)}" title="${escape(url)}" rel="noopener">${emphasis(label, chip)}</a>${real}`;
+}
+
 function links(text: string, chip?: Chip): string {
   let out = "";
   let at = 0;
   for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)/g)) {
     out += emphasis(text.slice(at, m.index), chip);
-    out += SAFE_URL.test(m[2]!) ? `<a href="${escape(m[2]!)}" rel="noopener">${emphasis(m[1]!, chip)}</a>` : emphasis(m[0], chip);
+    out += SAFE_URL.test(m[2]!) ? link(m[1]!, m[2]!, chip) : emphasis(m[0], chip);
     at = m.index + m[0].length;
   }
   return out + emphasis(text.slice(at), chip);

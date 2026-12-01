@@ -27,11 +27,18 @@ test("fenced code is kept verbatim and escaped", () => {
 
 test("only http(s) links become links", () => {
   expect(renderMarkdown("[m](mailto:a@b.fr)")).not.toContain("<a");
-  expect(renderMarkdown("[l](http://localhost:3000)")).toBe('<p><a href="http://localhost:3000" rel="noopener">l</a></p>');
+  expect(renderMarkdown("[l](http://localhost:3000)")).toBe('<p><a href="http://localhost:3000" title="http://localhost:3000" rel="noopener">l</a> <span class="link-host">(localhost:3000)</span></p>');
   expect(renderMarkdown("[x](javascript:alert(1))")).not.toContain("<a");
   expect(renderMarkdown("[x](javascript:alert(1))")).toContain("[x](javascript:alert(1))");
-  expect(renderMarkdown("[x](https://a.fr)")).toBe('<p><a href="https://a.fr" rel="noopener">x</a></p>');
+  expect(renderMarkdown("[x](https://a.fr)")).toBe('<p><a href="https://a.fr" title="https://a.fr" rel="noopener">x</a> <span class="link-host">(a.fr)</span></p>');
   expect(renderMarkdown('[x](https://a.fr/"onmouseover=1)')).not.toMatch(/href="[^"]*"onmouseover/);
+});
+
+test("a link whose text is not its address shows the real host next to it; the address as text shows nothing more", () => {
+  const html = renderMarkdown("Connectez-vous ici : [https://www.boursorama.com](https://boursorama-secure.example/login)");
+  expect(html).toContain('title="https://boursorama-secure.example/login"');
+  expect(html).toContain('</a> <span class="link-host">(boursorama-secure.example)</span>');
+  expect(renderMarkdown("[https://a.fr/x](https://a.fr/x)")).toBe('<p><a href="https://a.fr/x" title="https://a.fr/x" rel="noopener">https://a.fr/x</a></p>');
 });
 
 test("lists and paragraphs", () => {
