@@ -36,6 +36,7 @@ import {
   BUILTIN_IDS,
   localWriterFailure,
   invalidWorkflowError,
+  trashFolder,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
@@ -442,8 +443,7 @@ export async function removeWidget(c: SpacePaths, id: string, forget: (id: strin
   if (!ID_WIDGET.test(id)) throw new Error(`id de widget invalide : ${id}`);
   await queued(c.layout, async () => {
     const remaining = (await readFreeLayout(c, true)).filter((p) => p.id !== id);
-    const trash = join(c.home, ".trash");
-    await mkdir(trash, { recursive: true });
+    const trash = await trashFolder(c.root, c.home);
     await rename(join(c.widgets, id), join(trash, `${id}-${Date.now()}`));
     await writeLayout(c, remaining);
   });

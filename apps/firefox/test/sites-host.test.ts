@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -366,6 +366,17 @@ describe("agir", () => {
     const line = (await m.sites.list()).find((s) => s.id === "vidola")!;
     expect(line.actionError).toBe("Dossier non mis à la corbeille : la connexion et la mémoire sont effacées, le dossier reste.");
     expect(existsSync(join(m.paths.sites, "vidola"))).toBe(true);
+  });
+
+  it("an agent-planted .trash link is refused: the folder stays, nothing lands outside", async () => {
+    const m = mount();
+    const outside = join(m.paths.root, "..", "outside");
+    mkdirSync(outside);
+    symlinkSync("../../outside", join(m.paths.sites, ".trash"));
+    await m.sites.dispatch("vidola", "delete", "f1");
+    expect(existsSync(join(m.paths.sites, "vidola", "site.json"))).toBe(true);
+    expect(readdirSync(outside)).toEqual([]);
+    expect((await m.sites.list()).find((s) => s.id === "vidola")!.actionError).toBe("Dossier non mis à la corbeille : la connexion et la mémoire sont effacées, le dossier reste.");
   });
 
   it("refuses a path id and a refused id; an unknown folder is neither forgotten nor deleted", async () => {

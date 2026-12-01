@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BROWSER_HOME_MARKER, DEFAULT_TEMPLATES, DEFAULT_WIDGET_STATE, Resume, parseResume, readHome, say, spacePaths, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
-import { addBuiltinWidget, agentMeteoView, browserHomeView, meteoLeftOut, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, setOnHome, validatePlacements, toShownWidgets } from "../host/widgets";
+import { addBuiltinWidget, removeWidget, agentMeteoView, browserHomeView, meteoLeftOut, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, setOnHome, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -441,5 +441,31 @@ describe("the home without AI (Navigateur mode)", () => {
     await expect(addBuiltinWidget(c, widgetsFolder, "../x", "fr")).rejects.toThrow();
     expect(await addBuiltinWidget(c, widgetsFolder, "flux", "en")).toBe(true);
     expect(JSON.parse(await readFile(join(c.widgets, "flux", "widget.json"), "utf8")).name).toBe("Feeds");
+  });
+});
+
+describe("removeWidget", () => {
+  const space = async () => spacePaths(join(await mkdtemp(join(tmpdir(), "ressac-remove-widget-")), "workspace"));
+
+  it("moves the folder to home/.trash and forgets the widget", async () => {
+    const c = await space();
+    await mkdir(join(c.widgets, "notes"), { recursive: true });
+    const forgotten: string[] = [];
+    await removeWidget(c, "notes", async (id) => void forgotten.push(id));
+    expect(existsSync(join(c.widgets, "notes"))).toBe(false);
+    expect(await readdir(join(c.home, ".trash"))).toEqual([expect.stringMatching(/^notes-\d+$/)]);
+    expect(forgotten).toEqual(["notes"]);
+  });
+
+  it("refuses an agent-planted .trash link: the folder stays, nothing lands outside", async () => {
+    const c = await space();
+    const outside = join(c.root, "..", "outside");
+    await mkdir(outside);
+    await mkdir(join(c.widgets, "notes"), { recursive: true });
+    await writeFile(join(c.widgets, "notes", "SKILL.md"), "x");
+    await symlink("../../outside", join(c.home, ".trash"));
+    await expect(removeWidget(c, "notes", async () => {})).rejects.toThrow(/link/);
+    expect(existsSync(join(c.widgets, "notes", "SKILL.md"))).toBe(true);
+    expect(await readdir(outside)).toEqual([]);
   });
 });

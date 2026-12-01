@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -103,6 +103,18 @@ describe("pure helpers", () => {
     expect(readFileSync(join(c.actions, ".trash", trash[0]!, "action.json"), "utf8")).toContain("GitLab");
     expect(forgotten).toEqual(["gitlab"]);
     await expect(trashAction(c, "../x", async () => {})).rejects.toThrow();
+  });
+
+  it("trashAction refuses an agent-planted .trash link: the folder stays, nothing lands outside", async () => {
+    const { c } = space({ gitlab: { name: "GitLab" } });
+    const outside = join(c.root, "..", "outside");
+    mkdirSync(outside);
+    symlinkSync("../../outside", join(c.actions, ".trash"));
+    const forgotten: string[] = [];
+    await expect(trashAction(c, "gitlab", async (id) => void forgotten.push(id))).rejects.toThrow(/link/);
+    expect(existsSync(join(c.actions, "gitlab", "action.json"))).toBe(true);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(forgotten).toEqual([]);
   });
 
   // actions.test.ts:309

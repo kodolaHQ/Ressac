@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import fs, { lstat, mkdir, readdir, rename } from "node:fs/promises";
+import fs, { lstat, readdir, rename } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import {
   grantCovers,
@@ -34,6 +34,7 @@ import {
   inFolder,
   readFiles,
   type ReadFiles,
+  trashFolder,
 } from "../../../packages/kernel/src/index.ts";
 import { urlChanged, urlUnchanged, urlNotFound, ICON_MAX, editWithAgent, tweakSource, type ActionSite, type BarNotice, type SiteGrantRequest, type SiteStartRequest, type MessageToHome, type ShownSite } from "../shared/sites.ts";
 import type { FrameBounds } from "../shared/model.ts";
@@ -584,8 +585,7 @@ export function createSites(o: {
       siteRecords.forget(id);
       if (!(await realFolder(id))) return;
       try {
-        const trash = join(o.paths.sites, ".trash");
-        await mkdir(trash, { recursive: true });
+        const trash = await trashFolder(o.paths.root, o.paths.sites);
         await rename(join(o.paths.sites, id), join(trash, `${id}-${Date.now()}`));
       } catch (e) {
         console.error(`[sites] ${id}: folder not moved to the trash:`, e);
