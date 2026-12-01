@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BROWSER_HOME_MARKER, DEFAULT_TEMPLATES, DEFAULT_WIDGET_STATE, Resume, parseResume, readHome, say, spacePaths, type DeclarationWidget, type HomeState, type WidgetRead } from "../../../packages/kernel/src/index";
 import type { ShownWidget } from "../shared/api";
-import { addBuiltinWidget, agentMeteoView, browserHomeView, meteoLeftOut, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, validatePlacements, toShownWidgets } from "../host/widgets";
+import { addBuiltinWidget, agentMeteoView, browserHomeView, meteoLeftOut, placeWidgets, dismissMigration, ensureBrowserHome, hiddenIds, migrationDismissed, migrationPrompt, oldStyleIds, setOnHome, validatePlacements, toShownWidgets } from "../host/widgets";
 
 const declaration = (o: Partial<DeclarationWidget> = {}): DeclarationWidget => ({
   name: "Démo",
@@ -385,11 +385,13 @@ describe("the home without AI (Navigateur mode)", () => {
   });
 
   it("AI on with the agent's meteo: Météo is left out until the user adds it; Navigateur mode shows it", async () => {
-    const ours = (onHome?: boolean) => widget({ id: "meteo-ressac", declaration: declaration({ builtin: "meteo-ressac" }), state: { ...DEFAULT_WIDGET_STATE, ...(onHome ? { onHome } : {}) } });
+    const ours = (onHome?: boolean) => widget({ id: "meteo-ressac", declaration: declaration({ builtin: "meteo-ressac" }), state: { ...DEFAULT_WIDGET_STATE, ...(onHome !== undefined ? { onHome } : {}) } });
     const tile = widget({ id: "journee", declaration: declaration({ builtin: "journee" }) });
     const ids = (s: HomeState) => s.widgets.map((w) => w.id);
     expect(ids(agentMeteoView(state([tile, ours(), widget({ id: "meteo" })])))).toEqual(["journee", "meteo"]);
     expect(ids(agentMeteoView(state([tile, ours(true), widget({ id: "meteo" })])))).toEqual(["journee", "meteo-ressac", "meteo"]);
+    // Added, then « Masquer de l'accueil »: kept, under the tile, not gone.
+    expect(ids(agentMeteoView(state([tile, ours(false), widget({ id: "meteo" })])))).toEqual(["journee", "meteo-ressac", "meteo"]);
     expect(ids(agentMeteoView(state([tile, ours()])))).toEqual(["journee", "meteo-ressac"]);
     expect(ids(browserHomeView(state([tile, ours(), widget({ id: "meteo" })])).state)).toEqual(["journee", "meteo-ressac"]);
     // The collector's twin of the rule.
@@ -399,6 +401,8 @@ describe("the home without AI (Navigateur mode)", () => {
     await mkdir(join(c.widgets, "meteo"), { recursive: true });
     expect(await meteoLeftOut(c, states)).toBe(true);
     await addBuiltinWidget(c, states, "meteo-ressac", "fr");
+    expect(await meteoLeftOut(c, states)).toBe(false);
+    await setOnHome(c, states, "meteo-ressac", false);
     expect(await meteoLeftOut(c, states)).toBe(false);
   });
 
