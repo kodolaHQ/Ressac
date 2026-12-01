@@ -344,4 +344,5 @@ home-connections-connect = Connect
 home-connections-private = A private space reads no calendar and no mail.
 home-journee-invite-agenda = Connect your calendar to see your appointments here.
 home-journee-invite-mails = Connect Gmail or Outlook to see your important mail here.
+home-journee-invite-flux = Follow your favourite sites: add a feed.
 home-journee-join = Join

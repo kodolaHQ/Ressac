@@ -224,6 +224,17 @@ it("adding a feed address shows its articles in the tile", async () => {
   expect(await present(tid("widget-flux"))).toBe(false);
 });
 
+it("the tile invites to a first feed; its own field adds it and the invitation leaves", async () => {
+  await launch(false);
+  const invite = tid("journee-invite-flux");
+  await click(m, tid("journee-invite-flux-go"));
+  await has(`${invite} ${tid("feed-address")}`);
+  await type(`${invite} ${tid("feed-address")}`, `${web.url}/feed.xml`);
+  await click(m, `${invite} ${tid("feed-add")}`);
+  await tileText(m, "Article RSS 1");
+  await gone(invite);
+});
+
 it("adding a site finds its declared feed", async () => {
   await launch(false);
   const before = web.paths.length;

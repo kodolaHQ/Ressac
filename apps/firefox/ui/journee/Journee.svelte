@@ -4,6 +4,7 @@
   import { tick } from "svelte";
   import { aiOn, api, appState } from "../state.svelte";
   import CitySearch from "../components/CitySearch.svelte";
+  import FeedAdd from "../components/FeedAdd.svelte";
   import { showSection } from "../components/settings-section.svelte";
   import { t } from "../i18n.svelte";
   import Timeline from "./Timeline.svelte";
@@ -55,9 +56,10 @@
     if (widgets.some((w) => "meteo" in w && w.meteo?.place)) cityChosen = false;
   });
 
-  /** Agenda or Mails to connect: a quiet row each, under the day. */
+  /** Agenda, Mails or a first feed to set up: a quiet row each, under the day. */
   const invites = $derived(invitations(widgets));
-  const INVITE_TEXT = { agenda: "home-journee-invite-agenda", mails: "home-journee-invite-mails" } as const;
+  const INVITE_TEXT = { agenda: "home-journee-invite-agenda", mails: "home-journee-invite-mails", flux: "home-journee-invite-flux" } as const;
+  let addingFeed = $state(false);
   function connect() {
     showSection("connections");
     api.dispatch({ type: "openSettings", windowId: api.windowId });
@@ -213,8 +215,14 @@
     <div class="invites" out:fade={{ duration: 150 }}>
       {#each invites as k (k)}
         <div class="invite" data-testid="journee-invite-{k}" out:fade={{ duration: 150 }}>
-          <p>{t(INVITE_TEXT[k])}</p>
-          <button data-testid="journee-invite-{k}-go" onclick={connect}>{t("home-connections-connect")}</button>
+          {#if k === "flux" && addingFeed}
+            <div class="feed"><FeedAdd focus added={() => (addingFeed = false)} /></div>
+          {:else}
+            <p>{t(INVITE_TEXT[k])}</p>
+            <button data-testid="journee-invite-{k}-go" onclick={() => (k === "flux" ? (addingFeed = true) : connect())}
+              >{t(k === "flux" ? "home-feed-add" : "home-connections-connect")}</button
+            >
+          {/if}
         </div>
       {/each}
     </div>
@@ -380,6 +388,7 @@
   .invites { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--home-border); }
   .invite { display: flex; align-items: center; gap: 12px; min-height: 32px; color: var(--home-text-muted); font-size: 13px; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .invite p { margin: 0; flex: 1; min-width: 0; }
+  .invite .feed { flex: 1; max-width: 520px; }
   .invite button { flex: none; padding: 5px 12px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .invite button:hover { background: var(--bg-active); }
   .invite button:active { transform: scale(0.97); }

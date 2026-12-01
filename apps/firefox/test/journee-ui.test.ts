@@ -87,12 +87,13 @@ describe("the tile's height and its invitations", () => {
     expect(fillsHome(view({ days: [{ day, figures: [], moments: [moment(at("09:00"))], notes: [], missing: [] }] }))).toBe(true);
   });
 
-  it("invites to connect a hidden, unconnected Agenda or Mails", () => {
+  it("invites to connect a hidden, unconnected Agenda or Mails, and to add a first feed", () => {
     const conn = (id: string, empty: boolean, o: object = {}) => ({ id, hidden: true, connections: { profile: "p", empty }, ...o }) as unknown as ShownWidget;
-    expect(invitations([])).toEqual([]);
-    expect(invitations([conn("agenda", true), conn("mails", true)])).toEqual(["agenda", "mails"]);
+    const flux = (n: number) => ({ id: "flux", flux: { feeds: Array.from({ length: n }, (_, i) => ({ url: `https://f${i}.fr`, title: "f" })) } }) as unknown as ShownWidget;
+    expect(invitations([])).toEqual(["flux"]);
+    expect(invitations([conn("agenda", true), conn("mails", true), flux(0)])).toEqual(["agenda", "mails", "flux"]);
     // Connected but empty today, a private space, a card on the grid (its own « Brancher »): no invitation.
-    expect(invitations([conn("agenda", false), conn("mails", true, { connections: { profile: null, empty: true } })])).toEqual([]);
-    expect(invitations([conn("agenda", true, { hidden: undefined })])).toEqual([]);
+    expect(invitations([conn("agenda", false), conn("mails", true, { connections: { profile: null, empty: true } }), flux(1)])).toEqual([]);
+    expect(invitations([conn("agenda", true, { hidden: undefined }), flux(2)])).toEqual([]);
   });
 });
