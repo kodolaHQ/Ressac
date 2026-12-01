@@ -273,6 +273,7 @@ home-connections-add-mails = Ajouter Mails
 home-add-meteo = Ajouter la météo
 home-feed-add = Ajouter un flux
 home-feed-address = Adresse d'un flux ou d'un site
+home-feed-submit = Ajouter
 home-feed-adding = Lecture…
 home-feed-manage = Gérer les flux
 home-feed-remove = Retirer

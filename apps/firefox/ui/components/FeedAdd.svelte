@@ -42,7 +42,7 @@
       disabled={busy}
       oninput={() => (error = "")}
     />
-    <button type="submit" data-testid="feed-add" disabled={busy || !address.trim()}>{busy ? t("home-feed-adding") : t("home-feed-add")}</button>
+    <button type="submit" data-testid="feed-add" disabled={busy || !address.trim()}>{busy ? t("home-feed-adding") : t("home-feed-submit")}</button>
   </div>
   {#if error}
     <p class="error" data-testid="feed-error" role="alert" in:fade={{ duration: 150 }} out:fade={{ duration: 150 }}>{error}</p>

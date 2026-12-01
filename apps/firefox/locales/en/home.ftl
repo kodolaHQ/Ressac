@@ -273,6 +273,7 @@ home-connections-add-mails = Add Mail
 home-add-meteo = Add the weather
 home-feed-add = Add a feed
 home-feed-address = Address of a feed or a site
+home-feed-submit = Add
 home-feed-adding = Reading…
 home-feed-manage = Manage feeds
 home-feed-remove = Remove

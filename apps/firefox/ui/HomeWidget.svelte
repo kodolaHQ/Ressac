@@ -364,7 +364,8 @@
   .connect { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 13px; color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .connect p { margin: 0; }
   .manage { padding: 4px 12px 10px; border-bottom: 1px solid var(--home-border); }
-  .connect.city { align-items: stretch; justify-content: flex-start; text-align: left; }
+  .connect.city { align-items: stretch; justify-content: flex-start; text-align: left; overflow: auto; }
+  .connect.city :global(.places) { position: static; width: auto; }
   .connect button { padding: 6px 14px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .connect button:hover { background: var(--bg-active); }
   .connect button:active { transform: scale(0.97); }

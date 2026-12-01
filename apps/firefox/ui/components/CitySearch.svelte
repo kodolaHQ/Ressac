@@ -91,12 +91,13 @@
 </div>
 
 <style>
-  .city { display: flex; flex-direction: column; gap: 6px; min-width: 0; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  /* The places float over what is below (the tile does not jump); inside a widget card they stay in its flow (HomeWidget). */
+  .city { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .ask { font: 400 20px/1.2 var(--font-display); color: var(--home-text, var(--text)); }
   input { flex: 1 1 180px; min-width: 0; box-sizing: border-box; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--text); font: 13px var(--font-ui); }
   input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .places { display: flex; flex-direction: column; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
+  .places { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; width: min(100%, 420px); box-sizing: border-box; display: flex; flex-direction: column; padding: 4px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass-dense); box-shadow: var(--modal-shadow); animation: ressac-drop var(--spring-d) var(--spring) backwards; }
   .places button { all: unset; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--text); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .places button:hover, .places button.active { background: var(--bg-hover); }
   .none { margin: 0; font-size: 12px; color: var(--text-muted); }
