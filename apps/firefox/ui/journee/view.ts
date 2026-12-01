@@ -1,4 +1,4 @@
-import type { Wire } from "../../shared/api";
+import type { ShownWidget, Wire } from "../../shared/api";
 import type { Journee } from "../../../../packages/kernel/src/home/journee";
 
 // The tile's model → view mapping, pure: positions on the 06:00–24:00 line, labels, the curve, the pin menu.
@@ -107,3 +107,14 @@ export function fillsHome(j: JourneeView): boolean {
   return j.moments.length + j.reads.length + j.later.length + j.notes.length > 0 || j.days.some((d) => d.moments.length + d.notes.length > 0);
 }
 
+export type Invitation = "agenda" | "mails";
+
+/**
+ * What the tile invites the user to set up: Agenda or Mails hidden under it with nothing connected (a private space
+ * cannot connect; one on the grid shows its own « Brancher »).
+ */
+export function invitations(widgets: ShownWidget[]): Invitation[] {
+  return (["agenda", "mails"] as const).filter((k) =>
+    widgets.some((w) => w.id === k && "connections" in w && w.hidden && w.connections?.empty && w.connections.profile !== null),
+  );
+}

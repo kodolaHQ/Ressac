@@ -4,12 +4,13 @@
   import { tick } from "svelte";
   import { aiOn, api, appState } from "../state.svelte";
   import CitySearch from "../components/CitySearch.svelte";
+  import { showSection } from "../components/settings-section.svelte";
   import { t } from "../i18n.svelte";
   import Timeline from "./Timeline.svelte";
   import Week from "./Week.svelte";
   import JourneeDetail from "./JourneeDetail.svelte";
   import Icon from "../components/Icon.svelte";
-  import { fillsHome, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
+  import { fillsHome, invitations, localDay, rangeLabel, splitTitle, type JourneeView } from "./view";
 
   /** « Votre journée », drawn by Ressac from the host's model: today, tomorrow or the week, and a widget's detail. */
   let {
@@ -53,6 +54,14 @@
     // A city removed again later (Météo re-added): ask again.
     if (widgets.some((w) => "meteo" in w && w.meteo?.place)) cityChosen = false;
   });
+
+  /** Agenda or Mails to connect: a quiet row each, under the day. */
+  const invites = $derived(invitations(widgets));
+  const INVITE_TEXT = { agenda: "home-journee-invite-agenda", mails: "home-journee-invite-mails" } as const;
+  function connect() {
+    showSection("connections");
+    api.dispatch({ type: "openSettings", windowId: api.windowId });
+  }
 
   const byId = $derived(new Map(widgets.flatMap((w) => ("name" in w ? [[w.id, w] as const] : []))));
   const nameOf = (source: string) => byId.get(source)?.name ?? source;
@@ -198,6 +207,16 @@
           </div>
         </div>
       {/if}
+    </div>
+  {/if}
+  {#if invites.length && !opened}
+    <div class="invites" out:fade={{ duration: 150 }}>
+      {#each invites as k (k)}
+        <div class="invite" data-testid="journee-invite-{k}" out:fade={{ duration: 150 }}>
+          <p>{t(INVITE_TEXT[k])}</p>
+          <button data-testid="journee-invite-{k}-go" onclick={connect}>{t("home-connections-connect")}</button>
+        </div>
+      {/each}
     </div>
   {/if}
 </div>
@@ -357,5 +376,13 @@
   .read .what { font-weight: 500; font-size: 15px; overflow-wrap: anywhere; }
   .read.lead .what { font: 500 18px/1.2 var(--font-display); }
   .from { color: var(--home-text-muted); font-size: 12px; }
+  /* Quiet: one muted line each, under the day; the tile's own content stays first. */
+  .invites { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--home-border); }
+  .invite { display: flex; align-items: center; gap: 12px; min-height: 32px; color: var(--home-text-muted); font-size: 13px; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
+  .invite p { margin: 0; flex: 1; min-width: 0; }
+  .invite button { flex: none; padding: 5px 12px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
+  .invite button:hover { background: var(--bg-active); }
+  .invite button:active { transform: scale(0.97); }
+  .invite button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
   .note { padding: 5px 10px; margin: 0 -10px; font-size: 14px; overflow-wrap: anywhere; }
 </style>

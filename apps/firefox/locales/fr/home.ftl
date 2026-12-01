@@ -342,4 +342,6 @@ home-connections-agenda-empty = Branchez un agenda pour l'espace { $space }
 home-connections-mails-empty = Branchez Gmail ou Outlook pour l'espace { $space }
 home-connections-connect = Brancher
 home-connections-private = Un espace privé ne lit ni agenda ni mails.
+home-journee-invite-agenda = Branchez votre agenda pour voir vos rendez-vous ici.
+home-journee-invite-mails = Branchez Gmail ou Outlook pour voir vos mails importants ici.
 home-journee-join = Rejoindre

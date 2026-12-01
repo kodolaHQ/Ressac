@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { curveShape, fillsHome, hourLabel, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
+import type { ShownWidget } from "../shared/api";
+import { curveShape, fillsHome, hourLabel, invitations, joinable, linePos, momentTime, pinChoices, placeMoments, splitTitle, type JourneeMoment, type JourneeView } from "../ui/journee/view";
 
 // The tile's model → view mapping (no Svelte mount: the repo has no component test pattern; Task 8's e2e covers the DOM).
 const day = "2026-11-28";
@@ -75,7 +76,7 @@ describe("« Rejoindre »", () => {
   });
 });
 
-describe("the tile's height", () => {
+describe("the tile's height and its invitations", () => {
   const view = (o: Partial<JourneeView> = {}) => ({ moments: [], reads: [], later: [], notes: [], days: [], ...o }) as unknown as JourneeView;
   it("fills the home for a day with something on or below its line; figures and a curve alone size it to its content", () => {
     expect(fillsHome(view())).toBe(false);
@@ -86,4 +87,12 @@ describe("the tile's height", () => {
     expect(fillsHome(view({ days: [{ day, figures: [], moments: [moment(at("09:00"))], notes: [], missing: [] }] }))).toBe(true);
   });
 
+  it("invites to connect a hidden, unconnected Agenda or Mails", () => {
+    const conn = (id: string, empty: boolean, o: object = {}) => ({ id, hidden: true, connections: { profile: "p", empty }, ...o }) as unknown as ShownWidget;
+    expect(invitations([])).toEqual([]);
+    expect(invitations([conn("agenda", true), conn("mails", true)])).toEqual(["agenda", "mails"]);
+    // Connected but empty today, a private space, a card on the grid (its own « Brancher »): no invitation.
+    expect(invitations([conn("agenda", false), conn("mails", true, { connections: { profile: null, empty: true } })])).toEqual([]);
+    expect(invitations([conn("agenda", true, { hidden: undefined })])).toEqual([]);
+  });
 });
