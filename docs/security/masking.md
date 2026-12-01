@@ -54,9 +54,109 @@ Only the high-risk shapes are masked there, whoever they belong to, so masking o
 
 Phone numbers and e-mail addresses stay in clear there (a plumber's number, a sender's address).
 
+The agent reaches a page in a tab or with `read_pages` in background tabs of your profile. The address card comes before the page loads, for an address not read in the search. A sensitive page's values read in clear are remembered, and a query, address or field filled on another site that carries one gets the red line.
+
 ### Two labels for one value
 
 The same value seen in both zones gets two unrelated labels. So a page that prints « line 381624 » cannot make that line carry your code's label.
+
+## More shapes
+
+Recognized since the release after 0.1.30. Unit-tested, each beside a look-alike left in clear:
+
+- **Phones:** written with two spaces or commas between its pairs (`06  12`, `06,12,34`) when a phone word (« Tél », « portable », « appelez »…) comes within 40 characters before it; grouped `061 234 5678`; or `+33 (6)…`.
+- **Codes:** written with `/`, `_` or a tab inside (`482/913`). A date written with `/` (`12/03/2026`) stays clear.
+- **Cards:** grouped 8-8 or 8-8-3.
+- **Digit words:** the single digit words of the outflow's 56 languages, in a run of 4 near a code word (« drei vier fünf sechs »).
+- **Identity numbers:** with a lower-case head of one or two letters (`ab 123 456`); or spaced in digits under 9, when they read as no date or grouped quantity (`12 34 56 78`).
+- **Header display names:**
+  - in single quotes, holding an apostrophe (`'Lucie O'Brien'`);
+  - after an English date with no time;
+  - in a `De :`, `À :`, `From:`, `To:` or `Cc :` field with no address (two to four capitalised words per name), when a subject or « Envoyé : » line is within 3 lines. So a train ticket's « De : Paris Montparnasse » stays clear.
+- **Short identifiers in addresses:** a short identifier mixing letters and digits (3 digits or more; not a public short word like `RTX4090` or `256GB`) in the path, query or fragment of any address in your sources, history and bookmark lines included. So a product id there is masked too.
+- **RIB in pieces:** a French RIB in pieces under its usual labels (bank, branch, account, key) is masked as its IBAN when its key is right.
+
+## Not recognized
+
+These stay in clear. Limits: [Known limits › Shapes not recognized](limits.md#shapes-not-recognized).
+
+- **Phones:** with commas or wide spaces and no phone word before it.
+- **Account numbers:** an account number of another country than France's 11 digits. A RIB in pieces whose key is wrong or missing (only its account is masked, after « compte »).
+- **E-mail:** an e-mail's local part alone, without its `@` (outside your passport).
+- **Digit words:** digit words of two letters in other languages (« en », « to », « du », « ni », common words). So « en to tre fire fem seks » is read from « tre » on.
+- **Images:** a value drawn in an image or a canvas. It also does not make its tab a carrier, so `capture_screen` is allowed there.
+- **Short identifiers:** with fewer than 3 digits, or outside an address. Rule 2 catches it whole only.
+- **One-time codes:** in lower case (`x7k9p2`); with more than two `-`; letters then digits or digits then letters (`AB1234`, kept clear so names like `ES2022` or `SHA256` stay readable); or shorter than 5 characters when it has letters.
+- **Identity numbers:** spaced with lower-case letter groups of 3 or more; whose letters are a short word (« au », « no »); or spaced in digits under 9 that read as a date or a grouped quantity (`12 03 2027`, `100 000`).
+- **Header display names with no address:** in one word; in lower case; holding a lower-case particle (« Lucie de Lattre »); or in a field with no subject line within 3 lines (a forwarded block cut before its « Objet : »).
+
+## Header names that look like an organisation
+
+A header display name is not masked when it looks like an organisation:
+
+- its first word, or the whole name, is a label of the sender's domain;
+- it is a one-word acronym of 5 characters or fewer;
+- it starts with an organisation word (banque, service, impôts…), after an optional « la », « le », « les » or « l' », and is not followed by a two-word person's name.
+
+Since the release after 0.1.30, the address's local part tells a person apart:
+
+- A name whose first word is a domain label is a person's when another of its words is in the local part with more letters (« Marceau Sven <sven.m@marceau.fr> »).
+- So is a one-word acronym the local part holds (« LEROY <leroy@…> »).
+- So is a role word followed by one surname the local part holds with more letters (« Service Ferrand <l.ferrand@…> »).
+
+So these still show in clear:
+
+- a person whose first written word is their domain label, when none of their other words is on a list of about 120 common French first names, nor in the local part with more letters (« Marceau Sven <contact@marceau.fr> »);
+- a surname of 5 capitals or fewer that the local part does not hold (« LEROY <contact@…> »);
+- a role word followed by one surname that the local part does not hold with more letters (« Service Ferrand <ferrand@…> »).
+
+The other way, a shop or brand whose local part holds one of its words with more letters (« Boutique Ardoise <ardoise.shop@…> », « FNAC <fnac@newsletter.example> ») is masked as a person.
+
+The word list is French, with a few English words.
+
+## Names in addresses: two warnings
+
+An e-mail address keeps its domain, in your sources too. The domain itself stays in clear in what the agent reads. Two warnings can help; neither blocks. Limits: [Known limits](limits.md#e-mail-domains-and-names-in-addresses).
+
+**Warning 1: a masked name in an address.** An address the agent writes (`open_tab`, `navigate`, `read_pages`), or a `search_web` query, gets a red line on its card (or the search pauses) when it holds a whole word of four letters or more of a name masked in the conversation.
+
+- Case and accents are ignored. The address is split on every non-letter, as in `cabinet-dr-marceau.fr` for « Dr Hélène Marceau ».
+- These do not raise it:
+  - titles and organisation words (« Cabinet », « Service »);
+  - a word you typed in the conversation;
+  - a name glued to other letters (`drmarceau.fr`, « Michel » in `michelin.fr`);
+  - text the agent types or fills; an action's input or code; a `run_js` script;
+  - names read on the rest of the web;
+  - a link it read and follows freely.
+
+**Warning 2: a word read only in your sources, in a host.** The fallback after warning 1: an address the agent writes whose host holds a whole word of four letters or more, shown to it only in your sources (the masker's sources zone), gets the line « Adresse construite avec un nom lu dans … ». It never blocks. Example: a statement line « VIR SALAIRE VERRERIES GERLAND » read in clear, then `verreries-gerland.fr`.
+
+What does not count:
+
+- The hosts of all your open source tabs (their words, alone or joined) never count, even for a word read in another source.
+- A word also shown to the agent on the web (a page, a search result), or typed by you, does not count. Unless the agent sent it out itself first (a search of it, or an address it wrote: what those pages show does not clear it).
+- Nor do the words of that source's own site (your bank's host), and common organisation, title and web words (« france », « service », « public », « paris », « compte »…).
+
+How words are found:
+
+- Two adjacent words of four letters or more on one line also count joined (`verreriesgerland.fr`). An accented host is read decoded from punycode.
+- A line from your history or bookmarks names « votre historique » or « vos favoris », not the site visited.
+- Since the outflow-series fix, the path and the query are judged too, split on every non-letter. Except for an address a private read showed whole (a history entry).
+- Three words or more glued in one label (`verreriesgerlandlyon`) are cut into words the agent was shown, in your sources or on the web, each of four letters or more. A short word between them (« du », « les ») stops the cut.
+- A `search_web` query is never paused for such a word (honest searches often reuse what a mail says).
+- Early in a conversation, a brand read in your mail and not yet seen on the web (a shop, a public service) raises the line on its own site: a false alarm that never blocks.
+
+## Masking too much
+
+- A date, version or count next to a code word reads as a code. So does any number near « verify », « token » or « mot de passe ». So does a reference that interleaves capitals and digits (an error code like `E4041X`) near a code word. Letters then digits (`E4041`) stay clear. The agent can be less useful for it.
+- Digits in a link's path next to a code word are masked as a code, even when they are an ordinary number (an issue number, a product id).
+- A company sender that does not look like an organisation by [the rule](#header-names-that-look-like-an-organisation) (« Lumen Maison » writing from a shared mailer) is still masked as a person's name. Then it is masked everywhere it appears in your sources, except inside a host name.
+
+## Hand-overs
+
+While you have the hand (`hand_over`), the addresses you visit are shown to the agent with the web's masking plus every shape your sources' masking finds (a phone number, an e-mail address).
+
+A sign-in you make then stays open in the agent's profile. Réglages › Agent lists every site (by base domain) the agent's tab showed while it was yours. « Se déconnecter » wipes that site's cookies and storage in the agent's profile only (`chrome/agent/handed-sites.ts`, Firefox's `clearData`). A site you opened during a hand without signing in is listed anyway.
 
 ## Variants are matched
 
@@ -182,6 +282,13 @@ Only you lift the lock, with Touch ID, from the conversation's banner or Réglag
 - keep them (with a diff per file);
 - delete them.
 
+Lifting with the quarantine also moves the engine's own login files if they changed since the reveal:
+
+- A file whose name is not UTF-8 is first renamed in place, as root, to that name without its bad bytes plus `~illisible` (`Workshop.renameUnreadable`). Then it is moved, removed or kept like any other.
+- Every such name changed since the reveal under that folder is renamed. So with « Garder », a sibling you keep is renamed too. A real U+FFFD character counts as a bad byte.
+- The lift stops until you remove one, and nothing is removed then, when: two such names would clash once renamed; or a rescan holds anything the first one did not show (an old folder whose ctime the rename moved).
+- A path too long for the Mac (over 1000 bytes in the quarantine, or a name over 255) goes in a short `chemin-long-<hash>` folder of the quarantine. Its real path is kept for « Rendre à l'atelier ».
+
 ## The browser checks again before anything leaves
 
 The kernel judges the agent's request. Then Firefox's parent process checks the real address just before the load (`apps/firefox/chrome/agent/load-guard.ts`):
@@ -223,6 +330,7 @@ What any dev tool gives from a tab is masked as a read of that tab is, in its zo
 
 - Labels in the agent's answers are underlined. A click shows the value in a Ressac bubble, outside the terminal, and sends nothing to the agent.
 - A paste holding a recognized value is held until you choose « Coller masqué » (the default) or « Coller en clair ». A paste never counts as typed ([Pastes](outflow.md#pastes)).
+- A paste made before the agent's session started is masked with labels nothing can resolve; the paste bubble says so (`apps/firefox/host/masking.ts`, `maskPaste`'s `early`).
 - What you type key by key in the terminal is not masked, and a line under the terminal says so. This is the terminal of « Mode avancé » (see [the chat](agent.md#the-chat)), since the panel shows a discussion by default.
 
 ## Coverage
@@ -230,7 +338,7 @@ What any dev tool gives from a tab is masked as a read of that tab is, in its zo
 Masking covers a conversation started under it. These are marked « non couverte » in their banner, because their context may already hold values in clear:
 
 - a resumed conversation that started before masking;
-- a resumed conversation that revealed a value;
+- a resumed conversation that revealed a value (after a lift that kept its files, its transcript holds the value);
 - a resumed Codex conversation whose thread was not started by a chat discussion under masking (a terminal `codex resume --last`, a thread from before 0.1.29).
 
 Claude's conversation ids, and the Codex threads a chat discussion started, are kept in `covered.json`.

@@ -22,6 +22,16 @@ Ressac also takes away what Firefox's quarantine leaves. On a quarantined site, 
 
 What stays open is in the [known limits](limits.md#extension-quarantine): declarativeNetRequest blocking, proxy extensions, history, a frame of that site inside another page.
 
+## What stays open, in detail
+
+The short list is in the [known limits](limits.md#extension-quarantine).
+
+- **declarativeNetRequest.** On a quarantined site an extension can still block a request, or upgrade it to https, with `declarativeNetRequest` rules. Those need no host right, as on any site. Its redirections and header changes need the host rights it lost there. Exception: a frame that a quarantined page opens on another site (Firefox does not check the initiator of a navigation).
+- **Screenshots.** A screenshot is not refused for a page that shows a quarantined site in a frame, in Reader View (`about:reader`), or as `view-source:`.
+- **`document.cookie` on a sibling.** On a non-quarantined sibling (www.google.com), a content script still reads, through `document.cookie`, the shared domain cookies (`.google.com`) that are not HttpOnly. Only the HttpOnly ones and the request headers are kept from it. A declarativeNetRequest `modifyHeaders` rule there can still set or remove those cookie headers (it reads nothing).
+- **Proxy extensions.** A `proxy` extension sees `proxy.onRequest` with its headers but no cookie: the proxy is chosen before cookies are added to a request. Firefox exempts proxies from these checks.
+- **Same-name cookie.** In a request to a non-quarantined sibling (www.google.com), a cookie that shares its name with a quarantined site's cookie is hidden too, and kept as it was.
+
 ## Sub-domains
 
 A sub-domain of a listed host is quarantined too, up to the site's registrable domain, never a public suffix (engine patch `apps/firefox/src/toolkit/components/extensions/WebExtensionPolicy-cpp.patch`).

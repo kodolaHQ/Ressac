@@ -35,6 +35,8 @@ The harvest runs in a container with no network, a read-only file system, all ca
 
 ### Outflow rules on every run
 
+Widgets with code the agent wrote, and workflows, run their code with no tool call of the agent, so the outflow rules never read that code. (The widgets of tier 2, Ressac's starters and code-free ones, run only shipped code.) A value the agent writes into a widget's or a workflow's code leaves with its next run when no window read it and it has no secret shape, when it is cut into pieces too short to match, or when the code rewrites it (reversed, encoded, computed): the rules read each address, not how the code built it. It stays bounded by the domains you granted it. Limits: [Known limits › Tier 3](limits.md#widgets-workflows-and-actions).
+
 Every address it fetches or reads for a run, and every search, also goes through outflow rules 1 and 2, against what every window read (`packages/kernel/src/workflows/run.ts`).
 
 - A hit stops the run, with no card mid-run. The widget or action shows why (« Lecture refusée : son adresse contient une adresse e-mail. Rien n'a été envoyé. »).

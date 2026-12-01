@@ -55,3 +55,18 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits › 
 - The hatches are drawn by Ressac in a frame over the page, never in it. The actor only measures: the page's visible text, then the rects of the masked runs, with a detached range. Nothing in the page changes, and no listener is installed in it.
 - They follow a scroll, a resize or a change because Ressac re-measures every 250 ms while the aura is on. Never because the page tells it.
 - They fade out with the aura, and start over at each new document.
+
+### What the marks read
+
+Limits: [Known limits](limits.md#cacher-pour-lagent-and-the-marks).
+
+- **Frames.** A frame of the page's own origin is marked: its text is part of the agent's read of the page. It is measured in place, through the frame's transform (rotated, scaled). A pick inside a frame, transformed or not, maps the point through the frame's drawn box. A hatch in a rotated frame covers the upright box around the rotated text.
+- **Which conversation.** The aura can come from any window's conversation, or from the main token.
+- **Hidden text.** The pick and the marks use the agent read's rule for text a person cannot see (`stealthy`, the same lines as `page-actor.ts`, kept equal by a test), without its background-colour check.
+  - Faded means opacity with the ancestors' under 0.05.
+  - Text the colour of the background found on its ancestors is pickable and hatched, because a sibling may draw an image under it (white text on a header photo).
+  - Text inside a shadow root is pickable.
+  - The agent's search reads leave that text out where its page read keeps it. The marks follow the page read.
+- **How text is joined.** The marks are computed on the page's text joined as the agent's page read joins it: runs of spaces collapsed, a line break at each block and each `<br>`, preformatted text as written. Each masked run is mapped back to the text as written. A form field's value is joined as its own block (the page read leaves fields out; the HTML read masks them).
+- **Timing.** The marks re-measure the hatches' place every 250 ms, and a measure only reads the rects of masked runs. They walk the page's text and ask the kernel again only every second (at once after a passport change, a conversation opened or ended, or a hatched text removed from the page).
+- **The wheel.** While the viewfinder is armed, the wheel scrolls the scrolling box under the pointer (a list, a panel, a frame), or the page once that box is at its end or cannot scroll (an embedded video or map), as a person's wheel does. In a rotated frame, the wheel moves along the frame's own axes.

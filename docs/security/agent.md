@@ -25,7 +25,8 @@ On Apple silicon with macOS 14 or later, the idle machine is paused, not shut do
 - No new privileges, memory and process limits, IPv6 off.
 - Every agent process is killed when a conversation opens and no other one is running.
 - The base image is pinned by digest (`packages/kernel/docker/workshop.Dockerfile`).
-- Claude Code and Codex are pinned by version (`apps/firefox/host/agent-cli.ts`). At first use Ressac downloads the chosen one's linux-arm64 build (about 170 MB), checks it against its pinned SHA-256, and puts it in `.ressac/cli`. That folder is read-only in the container and first on its `PATH`, so the CLI cannot replace itself. Claude's autoupdater is off too.
+- Claude Code and Codex are pinned by version (`apps/firefox/host/agent-cli.ts`): a later release reaches you only with a Ressac update. At first use Ressac downloads the chosen one's linux-arm64 build (about 170 MB), checks it against its pinned SHA-256, and puts it in `.ressac/cli`. That folder is read-only in the container and first on its `PATH`, so the CLI cannot replace itself. Claude's autoupdater is off too.
+- For Codex, Ressac installs its native binary and its code-mode host (`codex-code-mode-host`, which runs the `exec` tool; with a ChatGPT account every tool, Ressac's included, goes through it). Each is checked against its pinned SHA-256; both are read-only in `.ressac/cli/codex`. It does not install the sandbox helper (`bwrap`).
 
 ### The agent's network is an allowlist
 
@@ -64,7 +65,39 @@ The proxy refuses names that resolve to private addresses. The rules are applied
 - Claude's managed settings (`disableAllHooks`, managed hooks only) and Codex's `requirements.toml` are root-owned. Codex's is rewritten each session with that session's MCP address.
 - The internal `.ressac` folder (launch profiles, MCP config, the research notebook) is mounted read-only, except its `logs` folder. Planted symlinks are removed before each mount.
 - The kernel's own reads and writes in the workspace refuse links the agent planted (`packages/kernel/src/workspace/no-links.ts`, `confined.ts`).
-- npm install scripts are off by default.
+- npm install scripts are off by default, through the image's global npmrc (`packages/kernel/docker/workshop.Dockerfile`).
+
+### Instruction files are checked in Navigateur
+
+Limits: [Known limits](limits.md#instruction-files-a-gate-in-navigateur-only).
+
+The files: `AGENTS.md`, `AGENTS.override.md`, the three `guides/`, Codex's `~/.codex` instructions, its `config.toml` (which can name an instruction file, and which its interactive mode cannot skip), and skill folders.
+
+- Before each session, the files are compared with the copy you last accepted (`<workspace>/.ressac/instructions/`, read-only in the container). A change waits for you in a card, to keep or to revert.
+- Claude reads the accepted copies of `AGENTS.md` and the three guides (its `AGENTS.md` names the copies), never the live ones.
+- Claude's auto-memory (`~/.claude/projects/*/memory`) is not watched by the gate, so it is off in Navigateur.
+- « Annuler les changements » keeps what it replaced in `.ressac/instructions/replaced.json` (the last revert only).
+- Codex's system skills (`~/.codex/skills/.system`) pass without a card only when the folder is exactly what the pinned Codex installs: its marker and every file, byte for byte, against a manifest of the pinned package (`packages/kernel/src/workspace/codex-system-skills.ts`; `apps/firefox/scripts/codex-system-skills.mjs` on a Codex bump). One file more, missing or changed shows the card.
+- A new agent home (created, reinstalled, or moved between Docker and the built-in machine) forgets, without a card, the accepted files it lacks. What it holds is still compared, since a home can be copied over (re-import, logins copy). The home is known by its volume's creation time in the engine, recorded in the reference, never read from inside the home.
+- A planted folder at a watched file path does not block the session. « Je l'ai demandé, garder » accepts it; « Annuler les changements » removes it with what it holds.
+- Some files are shown only as a marker: a file too long (its size shown), binary or unreadable, or a skill folder with too many files. « Annuler les changements » deletes it (the whole folder, for too many files).
+- A too-long file is hashed whole, so any change to one you kept shows. Past 256 MiB hashed in one check (a huge or sparse file), its size, change time and inode stand for it.
+- The Codex writer (drafts) reads none of these files: it runs in an empty folder with no project root, and a throwaway Codex home holding only a link to your login (`Workshop.execWrite`).
+
+### Claude's files in Navigateur
+
+Limits: [Known limits](limits.md#claudes-files-kept-by-a-rule-not-by-the-file-system).
+
+In Navigateur a Claude Code permission rule (a deny list passed with `--settings`) keeps Claude's file tools from:
+
+- Claude's subscription login (`~/.claude/.credentials.json`), Codex's files (`~/.codex/`) and the research notebook;
+- every Claude transcript under `~/.claude` (other conversations', an Atelier one unmasked, and the prompt history: `**/*.jsonl`);
+- pastes, edit backups, live session keys, the auto-memory folders, shell snapshots, todos, plans, config backups and `~/.claude.json`;
+- any write, through the tools, to a file of `~/.claude` or to `~/.claude.json`. A line planted in an Atelier transcript would load when it resumes. Claude Code writes its own files outside the tools (measured).
+
+Still readable: the conversation's own saved tool results (`projects/*/<session>/tool-results/`), plus its settings, plugin and cache folders.
+
+Other conversations' session folders (their saved tool results included) are denied one by one. Each launch lists them in the container, by folder or by transcript, so a conversation running in another window is covered before its folder appears. It leaves out only the current conversation's.
 
 ## What the agent can reach in the browser
 
@@ -163,6 +196,21 @@ What remains: the exact-address rule, the outflow rules and the cards.
 ### Invisible reads
 
 Invisible reads run in a private, throwaway container. Every request they make to a local address, or to a name that resolves to one, is refused (`apps/firefox/chrome/agent/local-guard.ts`).
+
+## The writer
+
+Sorting (`ai.sort`) and summaries send the items' text to your agent's writer. Limits: [Known limits](limits.md#the-writer-sorting-and-summaries).
+
+- Your subscription or API key (or the Ollama you set up), or « Votre modèle »:
+  - on this Mac (a local Ollama or a loopback API) when neither Claude nor Codex can write;
+  - online (a remote API, an Ollama cloud model, marked « en ligne ») only when you choose it in Réglages › Agent › Rédaction.
+- « Votre modèle » can write with its own « Modèle de rédaction », in place of the chat's model. Online or local is then judged on that model: a local Ollama agent with a cloud writing model writes online.
+- Its key is sent only to the address it was saved for. A key saved for another address fails the write and says so: the request is never sent without it.
+- A local writer gets 5 minutes to answer (a big model's cold load, a thinking model's hidden reasoning); an online one gets 120 s.
+- A writer that does not answer (refused, timed out, a server error) is left alone for a minute, unless its settings change.
+- **Local:** its writes go only to another local writer, else they fail with « Votre modèle local ne répond pas… ». Local means on this Mac or the local network.
+- **Online:** its writes go to « Automatique » for that minute.
+- A list is sorted in chunks of 50 items, one call each.
 
 ## The chat
 

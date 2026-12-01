@@ -4,6 +4,19 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits](lim
 
 What leaves through a search or through an address the agent composed is checked (`packages/kernel/src/outflow/`). These rules catch data with a shape, nothing else.
 
+## What the rules read
+
+They look only at:
+
+- a `search_web` query;
+- an address the agent composed;
+- since 0.1.25, runs of followed links labelled with one character;
+- since data masking, what the agent hands a third party without an address:
+  - `launch_action`'s input, and the action's own files (what a run stages: its top-level files except `data.json`, read when the agent launches it);
+  - a `run_js` script. Only what was read on another origin than the script's tab counts (its own page already has the rest).
+
+A hit there asks the card with a red line, as a search would. An action's input and a script join the search series. Unit-tested; the scripted adversary's `action-clear` (a client id read in clear, sent as an action's input) is refused. Limits: [what the rules do not check](limits.md#what-the-rules-look-at).
+
 ## Rule 1: secrets
 
 A search query that holds one of these pauses before it reaches the search engine:
@@ -36,6 +49,17 @@ A series of searches that share the same words around a changing part is judged 
 - From the third part that looks like a piece of code, the search pauses, even when nothing read matches.
 - Searches made of the pieces alone are joined too. Since 0.1.25 also across the ordinary searches sent between them (among the last 20 kept).
 - With ordinary searches between them and nothing read matching, they pause at the third piece of the same shape (« trois huit », « un six », « deux quatre »: two digits each).
+- Numbers that joined spell a value read are caught since the outflow-series fix, whatever the punctuation (« #38 », « 38. », « 3-8 », « 38 16 »).
+- Since the outflow-series fix, numbers written as French or English compound words (« trente-huit », "thirty-eight") are read, as masking reads them. A base64 token of 8 to 15 characters that decodes to digits only (`MzgxNjI0`) is read.
+
+**Addresses join the series.** Since the outflow-series fix, the query values of an address the agent composed (`navigate`, `open_tab`, `read_pages`, when its card is asked) join the series with the searches, both ways. Not its path nor its fragment.
+
+- Only values that can be a piece are kept: code-like (« 3 8 ») or of several words (a frame), 3 per address. So an address with many parameters cannot flush the series.
+- Code-like values are kept first.
+- Lone numbers and ids (`?page=3`, `?id=884213`) never join the joined-numbers scan. So a code sent one number per address (`?q=38`, `?q=16`, `?q=24`) is judged address by address only.
+- A framed piece (`?q=verif+3+8`) placed after three decoy values of several words is not kept.
+
+Limits: [Series of searches](limits.md#series-of-searches).
 
 ## Followed links labelled with one character
 
@@ -51,6 +75,18 @@ Since 0.1.25 the links the agent follows are judged the same way. After a privat
 - Labels outlive the page that showed them.
 - Calls made at the same time are judged one after another. A held link counts even when you refuse it.
 - History: these last points, and the skipping of word links and other sites between the pieces, came with the review of 0.1.25. Limits: [Links the agent chooses to follow](limits.md#links-the-agent-chooses-to-follow).
+
+**The pager pass.** A run whose last 8 pieces, ASCII digits and letters, climb or step back by one, with one step at most going back to « 1 » or to a page of the run right after a step of one, is free. A code such as 123 456 is caught only when the run spells a value read whole.
+
+**Word labels.** A link labelled with words or more than one character is not judged. Honest titled links end in a piece too (`/p/3` « Voir », `/article/5` « Lire la suite », an issue `/issues/7`, a playlist `&index=5`, `/guide/3`, `?stars=5`). A page that labels each grid link with a word, never with one character, is not judged, even when the address ends in the piece (`/k/3` « case »). A piece once shown for an address stays when the page lists it again under a word.
+
+**Sites.** A site is the registrable domain by the public suffix list's ICANN rules, shipped from the engine's copy (`outflow/public-suffixes.ts`). The private section is left out, so sub-domains of `github.io` stay one site. Since the outflow-series fix, a one-digit sub-domain is a piece (`3.grille.net`, for a link with no label and no one-character path or query value); a one-letter one is not.
+
+**Memory.** The labels of the last 2 000 links shown are kept whole. Past them, the last 20 000 one-character pieces, by a digest of their address. The pieces of 256 sites are kept.
+
+## The agent and the clipboard
+
+The agent can put text on the clipboard (OSC 52, as Claude Code copies a mouse selection) only within 1 s of the end of a selection you make in its terminal: a drag that starts there, or a double or triple click. On its own, or after a plain click, it is refused.
 
 ## What is not treated as a leak
 

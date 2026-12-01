@@ -5,7 +5,10 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits › 
 ## Updates are signed
 
 - Updates are signed with Ressac's own key. Its certificate is built into the app.
-- An update must be newer than the running version. This is checked against the staged app's own version. An update that could not be staged is refused, and the DMG stays the way to update.
+- An update must be newer than the running version. This is checked against the staged app's own version. An update that could not be staged is refused, and the DMG stays the way to update (`apps/firefox/chrome/store/updates.ts`).
+- An update downloaded but not yet checked when Ressac quits is dropped at quit (`apps/firefox/chrome/store/updates.ts`), and downloads again at the next check.
+- The version signed inside an update archive is the Firefox engine's, not Ressac's. Firefox's updater accepts any signed Ressac archive built on the same engine. So « newer » is checked by Ressac's own code once the update is staged, against the staged app's own version (signed inside the archive).
+- An update that could not be staged has no staged app to read. So it is refused, rather than judged by the feed's unsigned version. À propos then shows the failure and the DMG link.
 - The DMG is signed with a Developer ID and notarized.
 - Publishing refuses an update that does not verify.
 - The VM image and its tools are pinned by SHA-256.
@@ -20,7 +23,15 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits › 
   - Firefox's crash reports. These are minidumps, which can hold page data and are not scrubbed. Off by default, with their own switch in Réglages › Confidentialité;
   - one count per launch.
 
-What exactly is sent is in the [known limits](limits.md#updates-and-telemetry).
+### What is sent
+
+Limits: [Known limits](limits.md#updates-and-telemetry).
+
+- For an error: the error's type, message (300 characters, scrubbed) and stack (50 frames), the release and a source tag.
+- For a launch that ended abruptly (`AbruptExit`, sent at the next launch), also our own counts and kinds as tags: the previous version, small Mac and memory-saving flags, minutes up, the phase and seconds since the last wake and memory pressure, tab and process counts, and macOS's verdict (memory kill and its reason, crash or hang).
+- To find that verdict, the next launch reads crash reports, only while sending reports is on (Réglages › Confidentialité, not the separate crash-report switch). It reads at most the 20 newest `JetsamEvent-*` reports and the 20 newest of Ressac's own written since the previous launch, in `/Library/Logs/DiagnosticReports` and `~/Library/Logs/DiagnosticReports`. Nothing from them is sent but the verdict.
+- For the count: its session id, install id, times, status and error count. The install id is random, kept until you turn the switch off.
+- No IP address.
 
 ## A local log of approval requests
 

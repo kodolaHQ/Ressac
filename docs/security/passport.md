@@ -102,6 +102,8 @@ JSON `\u` escapes and numeric HTML references (`&#…;`) are decoded first, mixe
 - **Free entry:** its folded form (at least 4 characters, one letter), or its digits (at least 6).
 - **Your own variants** (« Autres écritures »): each one as written, folded, even a single word. The editor warns that the word is hidden everywhere in your sources. Under 4 characters, or 6 digits, it is refused.
 
+**Not found.** Escapes are decoded up to 3 rounds. A digit value whose separators are escapes is found (`14&#47;03&#47;1990`, `06 &#32;12…`) as long as the escaped separator stays under 13 characters. A phone or IBAN escaped whole is also caught by step 1's detectors in your sources. Other spellings of the e-mail's « at » are not found (« chez », « at » glued to the words). A local part of letters only (« jdupont ») or with separators (« camille.aubrac ») stays clear outside an address, since it may be a word or a first name. B3's Cyrillic « а » is among the letters read as Latin. Limits: [Known limits › Writings not found](limits.md#writings-not-found).
+
 **Digit forms.** A digit form never matches with a digit right before or after it. Exception: a street line glued to a French phone (« 0478123414 rue des Tanneurs »). Its separators may be escapes (« 14&#47;03&#47;1990 »).
 
 ## Filling with a label
@@ -134,6 +136,17 @@ JSON `\u` escapes and numeric HTML references (`&#…;`) are decoded first, mixe
 - The card offers the entries of that kind in the tab's profile's passport only, masked, with « Voir ». The card never receives the values, only their masked display.
 - There is always a card, even when the passport has nothing of that kind. The agent gets `FILLED`, or the same text as a refusal. So it does not learn what your passport holds.
 - `also` fills up to 11 more fields of the same site on the same card, with at most one Touch ID. Each row keeps its own seal.
+
+**Which passport fill by kind offers.**
+
+- The tab's profile's passport.
+- The agent's own tab (one it opened from its own search) borrows the passport of its window's active space, unless that space is private. Always behind Touch ID, and named on the card. A space switched while the card is up fills nothing.
+- A site app tab has no passport: nothing is offered, and the agent gets a refusal.
+- A value hidden with « Cacher pour l'agent » on the agent's own tab goes into that tab's profile, which fill by kind never offers. It masks, but fills only by its label.
+
+**« Ouvrir le passeport ».** On a fill-by-kind card with nothing to offer, « Ouvrir le passeport » refuses the fill and opens Réglages, which becomes the active tab. While Réglages is on screen, `current_page` answers for the window's last tab the agent may see. So it does not tell the agent you opened Réglages. The refusal itself still tells the agent the field was not filled.
+
+**Ticks and choices.** The agent ticks boxes and chooses in lists (`check`, `option`). Each tick or choice asks the fill card, which says it may act at once, on the agent's own tabs too. (A `hand_over` sign-in leaves your account open in the agent's profile until you sign it out in Réglages › Agent.)
 
 ## « Retenir ce site »
 
@@ -201,6 +214,7 @@ When you type an address into a form, a Ressac bubble over the page offers to ad
 - « Retenir {site} » is unticked by default, so a site joins the entry's « Remplissable sur » only by your gesture.
 - « Ajouter » asks Touch ID.
 - Firefox's own address saving is off (`extensions.formautofill.addresses.capture.enabled`; its prompt is replaced by this bubble). So nothing is written to Firefox's address store, in clear.
+- **Bound to its field.** The form bubble binds what you typed to its field. The page's actor sends each value with the field's id, as Firefox's form autofill names it. A value counts only under the kind Firefox read for that very field (`typedRecord` in `chrome/passport/typed-fields.ts`).
 - Réglages › Passeport has a switch for the bubble, and the list of sites where « Ne plus proposer » was chosen (`ressac.passport.suggest`, `ressac.passport.suggestMuted`).
 
 ## B3, the passport cases
