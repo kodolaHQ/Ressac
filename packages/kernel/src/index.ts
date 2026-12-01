@@ -2,7 +2,7 @@ export * from "./paths.js";
 export * from "./i18n.js";
 export * from "./workspace/initialize.js";
 export * from "./workspace/confined.js";
-export { linkFree, trashFolder } from "./workspace/no-links.js";
+export { linkFree, moveToTrash } from "./workspace/no-links.js";
 export type { InstructionKind, InstructionChange, InstructionIo, DiffLine, Snapshot } from "./workspace/instructions.js";
 export * from "./connections/gmail.js";
 export * from "./connections/outlook.js";

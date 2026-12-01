@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import {
   changeWidgetState,
@@ -36,7 +36,7 @@ import {
   BUILTIN_IDS,
   localWriterFailure,
   invalidWorkflowError,
-  trashFolder,
+  moveToTrash,
 } from "../../../packages/kernel/src/index.ts";
 import type { ShownWidget, Wire } from "../shared/api.ts";
 import { JOURNEE_ID } from "../shared/journee.ts";
@@ -436,15 +436,14 @@ const writeLayout = (c: SpacePaths, widgets: readonly FreePlacement[]) =>
   writeAtomic(c.layout, JSON.stringify({ version: 3, widgets }, null, 2));
 
 /**
- * The user removes a widget: its folder goes to home/.trash (nothing is destroyed), its place is freed and
+ * The user removes a widget: its folder goes to home/widgets/.trash (nothing is destroyed), its place is freed and
  * `forget` removes its grant and its data (a widget recreated under the same id must not inherit the grant).
  */
 export async function removeWidget(c: SpacePaths, id: string, forget: (id: string) => Promise<void>): Promise<void> {
   if (!ID_WIDGET.test(id)) throw new Error(`id de widget invalide : ${id}`);
   await queued(c.layout, async () => {
     const remaining = (await readFreeLayout(c, true)).filter((p) => p.id !== id);
-    const trash = await trashFolder(c.root, c.home);
-    await rename(join(c.widgets, id), join(trash, `${id}-${Date.now()}`));
+    await moveToTrash(c.root, c.widgets, id);
     await writeLayout(c, remaining);
   });
   await forget(id);

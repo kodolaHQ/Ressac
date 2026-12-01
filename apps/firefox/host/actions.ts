@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ACTION_UNKNOWN,
@@ -26,7 +26,7 @@ import {
   type PageAction,
   type LaunchResult,
   type ResumeExecution,
-  trashFolder,
+  moveToTrash,
 } from "../../../packages/kernel/src/index.ts";
 import type { ActionShown } from "../shared/actions.ts";
 import type { Grant, ReadsApproval } from "../shared/api.ts";
@@ -71,8 +71,7 @@ export async function linkAllowed(actionsFolder: string, id: string, execution: 
 /** The action's folder goes to actions/.trash (nothing is destroyed), then `forget` drops its grant and data. */
 export async function trashAction(c: SpacePaths, id: string, forget: (id: string) => Promise<void>): Promise<void> {
   if (!ID_ACTION.test(id)) throw new Error(`id d'action invalide : ${id}`);
-  const trash = await trashFolder(c.root, c.actions);
-  await rename(join(c.actions, id), join(trash, `${id}-${Date.now()}`));
+  await moveToTrash(c.root, c.actions, id);
   await forget(id);
 }
 

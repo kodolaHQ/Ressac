@@ -1,5 +1,6 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { inFolder } from "./confined.js";
 
 /**
  * True when `folder` exists under `root` with no symbolic link on the way. The workspace is mounted writable in
@@ -16,14 +17,27 @@ export async function linkFree(root: string, folder: string): Promise<boolean> {
 }
 
 /**
- * `<parent>/.trash`, created if missing, where a removed widget, action or site app goes. Refused unless it is a
- * real folder with no link from `root`: an agent-planted `.trash` link would move agent-written folders anywhere
- * on the Mac (a skill folder, say).
- * shortcut: checked before the caller's rename, so a swap in between still wins; a confined rename would close it.
+ * Moves `<parent>/<id>` into `<parent>/.trash` (made if missing) as `<id>-<ms>`: a removed widget, action or site app.
+ * Done in a confined child (`inFolder`): it enters the workspace down to the trash, each folder a real one checked by
+ * dev/ino, then renames `../<id>` (`..` is the checked folder's real parent, `id` a bare name never followed) into it.
+ * So an agent-planted `.trash` link, even one swapped in after any check, never sends the folder outside. Throws when
+ * refused or failed. `test.swapTo`: tests only, swaps `.trash` for a link to it once entered.
  */
-export async function trashFolder(root: string, parent: string): Promise<string> {
-  const trash = join(parent, ".trash");
-  await mkdir(trash, { recursive: true });
-  if (!(await lstat(trash)).isDirectory() || !(await linkFree(root, trash))) throw new Error(`Trash folder refused (link): ${trash}`);
-  return trash;
+export async function moveToTrash(root: string, parent: string, id: string, test?: { swapTo: string }): Promise<void> {
+  const names = relative(root, parent).split(sep).filter(Boolean);
+  if (names.includes("..") || isAbsolute(relative(root, parent))) throw new Error(`Trash outside the workspace: ${parent}`);
+  const r = await inFolder(root, [...names, ".trash"], moveFromParent, [id, `${id}-${Date.now()}`, test?.swapTo ?? null], { create: true });
+  if (r !== "done") throw new Error(`Trash refused (link) or move failed: ${join(parent, id)}`);
+}
+
+/** Child side (after `enter` into the trash): `../<id>` renamed here as `dest`. */
+export function moveFromParent(id: string, dest: string, swapTo: string | null): "done" {
+  const fs = process.getBuiltinModule("node:fs");
+  for (const n of [id, dest]) if (n === "" || n === "." || n === ".." || n.includes("/")) throw new Error("bad name");
+  if (swapTo !== null) {
+    fs.renameSync("../.trash", "../.trash-swapped");
+    fs.symlinkSync(swapTo, "../.trash");
+  }
+  fs.renameSync(`../${id}`, dest);
+  return "done";
 }

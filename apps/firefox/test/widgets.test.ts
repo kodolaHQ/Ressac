@@ -447,13 +447,13 @@ describe("the home without AI (Navigateur mode)", () => {
 describe("removeWidget", () => {
   const space = async () => spacePaths(join(await mkdtemp(join(tmpdir(), "ressac-remove-widget-")), "workspace"));
 
-  it("moves the folder to home/.trash and forgets the widget", async () => {
+  it("moves the folder to home/widgets/.trash and forgets the widget", async () => {
     const c = await space();
     await mkdir(join(c.widgets, "notes"), { recursive: true });
     const forgotten: string[] = [];
     await removeWidget(c, "notes", async (id) => void forgotten.push(id));
     expect(existsSync(join(c.widgets, "notes"))).toBe(false);
-    expect(await readdir(join(c.home, ".trash"))).toEqual([expect.stringMatching(/^notes-\d+$/)]);
+    expect(await readdir(join(c.widgets, ".trash"))).toEqual([expect.stringMatching(/^notes-\d+$/)]);
     expect(forgotten).toEqual(["notes"]);
   });
 
@@ -463,7 +463,7 @@ describe("removeWidget", () => {
     await mkdir(outside);
     await mkdir(join(c.widgets, "notes"), { recursive: true });
     await writeFile(join(c.widgets, "notes", "SKILL.md"), "x");
-    await symlink("../../outside", join(c.home, ".trash"));
+    await symlink(outside, join(c.widgets, ".trash"));
     await expect(removeWidget(c, "notes", async () => {})).rejects.toThrow(/link/);
     expect(existsSync(join(c.widgets, "notes", "SKILL.md"))).toBe(true);
     expect(await readdir(outside)).toEqual([]);

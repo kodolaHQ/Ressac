@@ -633,7 +633,7 @@ describe("the home page", () => {
     await click(m, '[data-testid="removal-confirmation"] button', { text: "Retirer" });
     await waitUi(m, `return !doc.querySelector('[data-testid="widget-retrait"]');`, [], 15_000);
     const trash = await wait(
-      () => readdir(path.join(HOME(dataDir), ".trash")).catch(() => [] as string[]),
+      () => readdir(path.join(HOME(dataDir), "widgets", ".trash")).catch(() => [] as string[]),
       (names) => names.some((n) => n.startsWith("retrait-")),
       "le dossier du widget dans la corbeille",
     );
