@@ -934,11 +934,12 @@ export class Workshop {
   /**
    * True while a harvest or action container runs, or a session or app process lives in the workshop. Never wakes the
    * engine (a down one is idle). `e`: the engine to look at, the current one by default. `agentSessions: false` leaves
-   * the interactive agent sessions out (their ids are hex; a write's, still counted, is a UUID).
+   * the interactive agent sessions out (their ids are hex; a write's, still counted, is a UUID). `ownStart: false` leaves
+   * this launch's own start or rebuild out: only what already runs in the engine counts.
    */
-  async busy(e: ContainerEngine = this.engine(), o: { agentSessions?: boolean } = {}): Promise<boolean> {
+  async busy(e: ContainerEngine = this.engine(), o: { agentSessions?: boolean; ownStart?: boolean } = {}): Promise<boolean> {
     // A start or rebuild in progress (container, build, network rules) uses the engine before any process shows in it.
-    if (this.startup || this.rebuilding) return true;
+    if (o.ownStart !== false && (this.startup || this.rebuilding)) return true;
     const binary = e.binary();
     if (!binary || !(await e.up())) return false;
     const run = (args: string[]) => this.run(binary, [...e.args(), ...args], { delayMs: PROBE_DELAY_MS });
