@@ -38,6 +38,14 @@
     customOpen = false;
     api.dispatch({ type: "chooseEngine", engine: "custom", custom: url.trim() });
   }
+  // « Correction orthographique »: the dictionaries checked, in Firefox's pref order (chrome/store/spellcheck.ts).
+  const SPELL = [["fr", "fr"], ["en-US", "en"]] as const;
+  let spell = $state<string[]>([]);
+  void s.spellcheck().then((list) => (spell = list));
+  function toggleSpell(lang: "fr" | "en-US", on: boolean) {
+    spell = on ? [...spell, lang] : spell.filter((l) => l !== lang);
+    s.setSpellcheck(SPELL.map(([d]) => d).filter((d) => spell.includes(d)));
+  }
   const focusField = (node: HTMLInputElement) => {
     if (customOpen) node.focus();
   };
@@ -59,6 +67,13 @@
           <span class="help appear" data-testid="settings-language-note">{t("settings-language-agent-note", { language: new Intl.DisplayNames([appState.value.locale], { type: "language" }).of(appState.value.locale) ?? appState.value.locale })}</span>
         {/if}
       {/snippet}
+    </SettingsRow>
+    <SettingsRow label={t("settings-spellcheck-label")} labelId="spellcheck-label" help={t("settings-spellcheck-help")} testid="settings-spellcheck">
+      <div role="group" aria-labelledby="spellcheck-label" class="kinds">
+        {#each SPELL as [lang, name] (lang)}
+          <label><input type="checkbox" data-testid="settings-spellcheck-{lang}" checked={spell.includes(lang)} onchange={(e) => toggleSpell(lang, e.currentTarget.checked)} />{languageName(name)}</label>
+        {/each}
+      </div>
     </SettingsRow>
     <SettingsRow label={t("settings-appearance-label")} labelId="appearance-label">
       <div role="radiogroup" aria-labelledby="appearance-label" class="kinds">

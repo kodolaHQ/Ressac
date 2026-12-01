@@ -126,6 +126,10 @@
   /* macOS draws native radios in the system blue: ours, in the accent. */
   .settings :global(input[type="radio"]) { appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 50%; border: 1px solid var(--border); background: var(--glass-hi); transition: border-width var(--tap); }
   .settings :global(input[type="radio"]:checked) { border: 4.5px solid var(--accent); background: var(--accent-ink); }
+  /* Checkboxes in a row of choices: the same box as the browser import's, ticked in the accent. */
+  .settings :global(.kinds input[type="checkbox"]) { appearance: none; position: relative; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1px solid var(--border); background: var(--glass-hi); transition: background-color var(--tap), border-color var(--tap); }
+  .settings :global(.kinds input[type="checkbox"]:checked) { border-color: var(--accent); background: var(--accent); }
+  .settings :global(.kinds input[type="checkbox"]:checked::after) { content: ""; position: absolute; inset: 0; background: var(--accent-ink); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat; }
   .settings :global(.switch) { appearance: none; position: relative; width: 34px; height: 20px; margin: 4px 0; flex: none; border-radius: 10px; background: var(--bg-active); transition: background var(--tap); }
   .settings :global(.switch::after) { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--on-color); box-shadow: var(--float); transition: left var(--spring-d) var(--spring); }
   .settings :global(.switch:checked) { background: var(--accent); }

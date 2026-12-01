@@ -726,6 +726,9 @@ export interface SettingsApi {
   passportSuggest(): Promise<{ on: boolean; muted: string[] }>;
   setPassportSuggest(on: boolean): void;
   unmutePassportSite(host: string): void;
+  /** Réglages › Général › « Correction orthographique »: the checked dictionaries, French (`fr`) and English (`en-US`). */
+  spellcheck(): Promise<("fr" | "en-US")[]>;
+  setSpellcheck(list: ("fr" | "en-US")[]): void;
   version(): Promise<string>;
   /** Whether macOS opens web links with Ressac. */
   defaultBrowser(): Promise<boolean>;

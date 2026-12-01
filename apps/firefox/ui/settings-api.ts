@@ -266,6 +266,8 @@ export function createSettingsApi(o: {
     passportSuggest: async () => structuredClone(o.chrome.passportSuggest()),
     setPassportSuggest: (on) => o.chrome.setPassportSuggest(on),
     unmutePassportSite: (host) => o.chrome.unmutePassportSite(host),
+    spellcheck: async () => [...o.chrome.spellcheck()],
+    setSpellcheck: (list) => o.chrome.setSpellcheck(list),
     version: async () => o.chrome.version(),
     defaultBrowser: async () => o.chrome.defaultBrowser(),
     setDefaultBrowser: () => o.chrome.setDefaultBrowser(),

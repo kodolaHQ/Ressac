@@ -3,6 +3,7 @@ import { updateDownloadUrl } from "../../core/update";
 import { relaunchAfterQuit } from "./relaunch";
 import { testEnv } from "../test-env";
 import { NOTICE_SEEN } from "./telemetry";
+import { setSpellcheck, spellcheck, type Dictionary } from "./spellcheck";
 
 const ENABLED = "ressac.telemetry.enabled";
 const CRASH_REPORTS = "ressac.telemetry.crashReports";
@@ -22,6 +23,9 @@ export interface SettingsChrome {
   passportSuggest(): { on: boolean; muted: string[] };
   setPassportSuggest(on: boolean): void;
   unmutePassportSite(host: string): void;
+  /** « Correction orthographique »: the checked dictionaries (chrome/store/spellcheck.ts). */
+  spellcheck(): Dictionary[];
+  setSpellcheck(list: Dictionary[]): void;
   version(): string;
   reveal(path: string): void;
   /** macOS's System Settings › Notifications: a site's or the watch's notification never shows while Ressac is off there. */
@@ -95,6 +99,8 @@ export function createSettingsChrome(dataDir: string, telemetryActive: boolean, 
     passportSuggest: () => ({ on: Services.prefs.getBoolPref(SUGGEST, true), muted: mutedHosts() }),
     setPassportSuggest: (on) => Services.prefs.setBoolPref(SUGGEST, on === true),
     unmutePassportSite: (host) => Services.prefs.setCharPref(SUGGEST_MUTED, mutedHosts().filter((h: string) => h !== String(host)).join(",")),
+    spellcheck,
+    setSpellcheck,
     version: () => __RESSAC_VERSION__,
     checkForUpdate: () => updates.check(),
     restartToUpdate: () => updates.restart(),

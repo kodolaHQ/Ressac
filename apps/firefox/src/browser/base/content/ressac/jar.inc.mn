@@ -26,3 +26,9 @@
         content/browser/ressac/fonts/Geist-latin.woff2 (content/ressac/fonts/Geist-latin.woff2)
         content/browser/ressac/fonts/GeistMono-latin-ext.woff2 (content/ressac/fonts/GeistMono-latin-ext.woff2)
         content/browser/ressac/fonts/GeistMono-latin.woff2 (content/ressac/fonts/GeistMono-latin.woff2)
+# French spellcheck dictionary (chrome/store/spellcheck.ts registers it): Grammalecte « Classique » v7.7, MPL 2.0,
+# fr-classique.{aff,dic} renamed, from https://www.grammalecte.net/dic/hunspell-french-dictionaries-v7.7.zip
+# (sha256 44314d992f94b4658c31a86ef2351724a43067531b0af3643f91bf0220eee616).
+        content/browser/ressac/dictionaries/fr.aff (content/ressac/dictionaries/fr.aff)
+        content/browser/ressac/dictionaries/fr.dic (content/ressac/dictionaries/fr.dic)
+        content/browser/ressac/dictionaries/README_dict_fr.txt (content/ressac/dictionaries/README_dict_fr.txt)

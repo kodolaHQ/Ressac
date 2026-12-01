@@ -52,6 +52,7 @@ import { installPreferencesCleanup } from "./preferences-cleanup";
 import { installTelemetry, NOTICE_SEEN } from "./telemetry";
 import { installAbruptExitWatch } from "./abrupt-exit";
 import { createSettingsChrome, type SettingsChrome } from "./settings";
+import { installSpellcheck } from "./spellcheck";
 import { createWindowRegistry, type WindowRegistry } from "./windows";
 import { installUiNetwork, isUiDocument, type UiNetworkState } from "./ui-network";
 import { gestureGuard } from "../../shared/widget-gesture";
@@ -348,23 +349,30 @@ async function start(): Promise<RessacStore> {
   // After the recorder subscribed: the version seen is saved even if nothing else changes.
   store.dispatch({ type: "noteVersion", version: __RESSAC_VERSION__ });
   const updates = installUpdates(store.dispatch, telemetry.report);
-  // The language shown: the setting, « system » resolved against the Mac's languages (read again on each change).
-  const showLocale = () => {
-    let system: string[] = [];
+  const macLanguages = (): string[] => {
     try {
       const test = testEnv("RESSAC_TEST_MAC_LANGUAGES");
-      system = test ? test.split(",") : Cc["@mozilla.org/intl/ospreferences;1"].getService(Ci.mozIOSPreferences).systemLocales;
+      return test ? test.split(",") : Cc["@mozilla.org/intl/ospreferences;1"].getService(Ci.mozIOSPreferences).systemLocales;
     } catch (e) {
       // Never worth a broken start: without the Mac's languages, « system » shows English.
       console.error("[store] the Mac's languages are unreadable:", e);
+      return [];
     }
-    const locale = resolveLocale(store.state.settings.language, system);
+  };
+  // The language shown: the setting, « system » resolved against the Mac's languages (read again on each change).
+  const showLocale = () => {
+    const locale = resolveLocale(store.state.settings.language, macLanguages());
     store.dispatch({ type: "setLocale", locale });
     // Firefox's own menus and pages follow (its build packs Mozilla's translations, scripts/locales.sh); some only at the next launch.
     Services.locale.requestedLocales = [locale];
   };
   showLocale();
   store.subscribe((s, p) => s.settings.language !== p.settings.language && showLocale());
+  try {
+    installSpellcheck(macLanguages());
+  } catch (e) {
+    console.error("[store] spellcheck dictionaries not set:", e);
+  }
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: save the session", flush);
   ChromeUtils.registerWindowActor("RessacPage", {
     parent: { esModuleURI: PAGE_ACTOR },
