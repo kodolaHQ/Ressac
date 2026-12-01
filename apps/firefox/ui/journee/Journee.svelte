@@ -262,7 +262,8 @@
           <button class="go inline" data-key="{title.widget}:title" onclick={() => open(title.widget, j.range.from)}>{first}<span class="tone-{title.ton}">{second}</span></button>
         </h2>
       {:else if figuresText}
-        <h2 class="title" data-testid="journee-title">{figuresText}</h2>
+        <!-- Each « 7° maintenant » holds together: the line breaks between figures, never inside one. -->
+        <h2 class="title" data-testid="journee-title">{#each j.figures as f, i (i)}{#if i}{" · "}{/if}<span class="fig">{`${f.value}${f.unit ?? ""} ${f.label}`.trim()}</span>{/each}</h2>
       {/if}
       {#if (j.title && figuresText) || j.summary.length}
         <p class="summary">
@@ -363,6 +364,9 @@
 
   .head { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 40px; align-items: end; }
   .narrow .head { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  /* A title alone (no summary beside it) takes the whole width. */
+  .head:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+  .fig { white-space: nowrap; }
   .title { margin: 0; font: 400 clamp(26px, 4.4cqi, 56px)/1.04 var(--font-display); letter-spacing: -0.01em; }
   .summary { margin: 0; font: 300 clamp(15px, 1.6cqi, 20px)/1.4 var(--font-display); color: var(--home-text-muted); }
   .figures { color: var(--home-text); font-weight: 500; }
