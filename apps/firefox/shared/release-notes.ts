@@ -7,6 +7,19 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.32",
+    date: "décembre 2026",
+    items: [
+      "Sécurité : un widget, une action ou une appli de site retirés vont toujours dans leur corbeille, même si l'agent essaie de la remplacer par un lien vers un autre dossier de votre Mac.",
+      "Sécurité : l'historique ne garde plus le texte des pages de banque, de santé, des impôts, des messageries et des coffres de mots de passe (ni de Google Docs, Drive et iCloud) ; celui déjà gardé est effacé. La visite, elle, reste.",
+      "Sécurité : un accès donné à l'agent dans une discussion (historique, données d'un widget ou d'une action, appli de site, adresse) ne vaut plus pour les autres fenêtres, et une nouvelle discussion ne rend plus un droit que vous aviez coupé.",
+      "Sécurité : une modification d'appli de site ne peut plus se cacher dans un dossier que « Relire » ne montre pas (comme node_modules).",
+      "Sécurité : les outils de développement de l'agent masquent aussi les clés d'API, les jetons et les codes de connexion des sites tiers.",
+      "Sécurité : un lien dans la discussion de l'agent montre le vrai site à côté de son texte quand les deux diffèrent.",
+      "Corrections : un moteur de conteneurs lent ne supprime plus l'atelier en marche. Ouvrir une discussion n'interrompt plus un tri ou un résumé en cours, et une nouvelle discussion dans une autre fenêtre ne ferme plus les demandes en attente. « Votre journée » passe au jour suivant après minuit, et la frise ne décale plus les rendez-vous d'une heure les jours de changement d'heure.",
+    ],
+  },
+  {
     version: "0.1.31",
     date: "décembre 2026",
     items: [
