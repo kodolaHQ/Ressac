@@ -68,7 +68,8 @@ describe("Settings page, permissions and data", () => {
     await prepare();
     writeFileSync(join(dataDir, "permissions.json"), JSON.stringify({ "https://a.fr media-camera": "allow" }));
     mkdirSync(join(dataDir, "widgets"), { recursive: true });
-    writeFileSync(join(dataDir, "widgets", "grants.json"), JSON.stringify({ meteo: { domains: ["a.fr"], public: [], profile: "default" } }));
+    // A widget the launch places (not « meteo »): the scheduler's launch check forgets the grant of a widget that is not on the home.
+    writeFileSync(join(dataDir, "widgets", "grants.json"), JSON.stringify({ "actus-tech": { domains: ["a.fr"], public: [], profile: "default" } }));
     await launch();
     await openPage("privacy");
     await count('[data-testid="grant-row"]', 2);
