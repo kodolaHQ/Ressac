@@ -298,7 +298,7 @@ fi
 step "DMG"
 ln -s /Applications $work/Applications
 dmg=$app_dir/dist/Ressac-$version.dmg
-make_dmg $work "Ressac $version" $app_dir/configs/branding/ressac/dmg/background.tiff $dmg $node_x || fail "could not build the DMG"
+make_dmg $work "Ressac $version" $app_dir/scripts/dmg-assets/background.tiff $dmg $node_x || fail "could not build the DMG"
 if [[ -n $identity ]]; then
   codesign --timestamp --sign "$identity" $dmg
   if [[ -n ${RESSAC_NOTARY_PROFILE:-} ]]; then
