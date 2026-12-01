@@ -7,6 +7,8 @@
   /** « Votre ville ? »: a field searching open-meteo's geocoding (through the host), its places as a list to pick from. */
   let { chosen, cancel, focus = false }: { chosen: (place: Place) => void; cancel?: () => void; focus?: boolean } = $props();
 
+  // The tile and Météo's card can both show a search: ids stay unique.
+  const uid = $props.id();
   let query = $state("");
   let places = $state.raw<Place[]>([]);
   /** The query whose answer is shown: « Aucune ville trouvée » only once it came back empty. */
@@ -74,15 +76,15 @@
       spellcheck="false"
       role="combobox"
       aria-expanded={places.length > 0}
-      aria-controls="city-places"
-      aria-activedescendant={places.length ? `city-place-${active}` : undefined}
+      aria-controls="{uid}-places"
+      aria-activedescendant={places.length ? `${uid}-place-${active}` : undefined}
       onkeydown={onKey}
     />
   </label>
   {#if places.length}
-    <div class="places" id="city-places" role="listbox" out:fade={{ duration: 150 }}>
+    <div class="places" id="{uid}-places" role="listbox" out:fade={{ duration: 150 }}>
       {#each places as p, i (i)}
-        <button id="city-place-{i}" role="option" aria-selected={i === active} class:active={i === active} data-testid="city-option" onclick={() => pick(p)}>{label(p)}</button>
+        <button id="{uid}-place-{i}" role="option" aria-selected={i === active} class:active={i === active} data-testid="city-option" onclick={() => pick(p)}>{label(p)}</button>
       {/each}
     </div>
   {:else if answered && answered === query.trim()}
