@@ -1,0 +1,7 @@
+{
+  "name": "Feeds",
+  "description": "The latest articles of your RSS and Atom feeds. Ressac reads them, without AI.",
+  "builtin": "flux",
+  "sizes": { "min": { "w": 3, "h": 2 }, "max": { "w": 12, "h": 10 }, "default": { "w": 4, "h": 4 } },
+  "sources": { "account": [], "public": [] }
+}

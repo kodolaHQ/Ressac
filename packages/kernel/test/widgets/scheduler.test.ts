@@ -269,7 +269,7 @@ test("lab off: a tier-3 widget is not harvested and reads lab-required", async (
 
 test("lab off: a tier-2 widget still harvests", async () => {
   const { p, c, harvests } = await prepare({ options: { lab: () => false } });
-  await writeWidget(c, "flux", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { public: ["example.org"] } }), {
+  await writeWidget(c, "releve", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { public: ["example.org"] } }), {
     "workflow.json": JSON.stringify({
       version: 1,
       blocks: [
@@ -279,8 +279,8 @@ test("lab off: a tier-2 widget still harvests", async () => {
       links: [{ from: "flux", to: "sortie" }],
     }),
   });
-  expect(await p.check({ onLaunch: true })).toEqual(["flux"]);
-  expect(harvests).toEqual(["flux"]);
+  expect(await p.check({ onLaunch: true })).toEqual(["releve"]);
+  expect(harvests).toEqual(["releve"]);
 });
 
 test("lab back on: it harvests at its next due time", async () => {
@@ -383,8 +383,8 @@ test("lab off: a code block written into the staged workflow is refused before l
     ],
     links: [{ from: "flux", to: "sortie" }],
   };
-  await writeWidget(c, "flux", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { public: ["example.org"] } }), { "workflow.json": JSON.stringify(workflow) });
-  await approveReads(widgetsFolder, "flux", { public: ["example.org"], web: false, code: await codeHash(join(c.widgets, "flux")) });
+  await writeWidget(c, "releve", declarationWidget(undefined, { harvest: { minutes: 60 }, sources: { public: ["example.org"] } }), { "workflow.json": JSON.stringify(workflow) });
+  await approveReads(widgetsFolder, "releve", { public: ["example.org"], web: false, code: await codeHash(join(c.widgets, "releve")) });
   const { launch, launched } = hangingLaunch();
   harvest.mockImplementation((o) => runHarvest({ ...o, launch }));
   const command = vi.spyOn(workshop, "harvestCommand");
@@ -396,10 +396,10 @@ test("lab off: a code block written into the staged workflow is refused before l
     await writeFile(join(staged, "calcul.mjs"), "export default (x) => x");
     return staged;
   };
-  await p.harvestNow("flux");
+  await p.harvestNow("releve");
   expect(command).not.toHaveBeenCalled();
   expect(launched).not.toHaveBeenCalled();
-  expect(await readWidgetState(widgetsFolder, "flux")).toMatchObject({ status: "grant-required", codeChanged: true });
+  expect(await readWidgetState(widgetsFolder, "releve")).toMatchObject({ status: "grant-required", codeChanged: true });
 });
 
 test("lab switched off after the staged check, before the container exists: it is killed at launch, nothing published", async () => {
@@ -686,11 +686,11 @@ test("at each check, grants and data of a widget whose folder disappeared are er
 
 test("a widget with workflow.json without harvest.mjs is harvested when it is due", async () => {
   const { p, c, harvests } = await prepare();
-  await writeWidget(c, "flux", declarationWidget(undefined, { harvest: { minutes: 60 } }), {
+  await writeWidget(c, "releve", declarationWidget(undefined, { harvest: { minutes: 60 } }), {
     "workflow.json": JSON.stringify({ version: 1, blocks: [{ id: "sortie", type: "output", params: { to: "widget" } }] }),
   });
-  expect((await p.check({ onLaunch: true })).sort()).toEqual(["actus", "flux"]);
-  expect(harvests.sort()).toEqual(["actus", "flux"]);
+  expect((await p.check({ onLaunch: true })).sort()).toEqual(["actus", "releve"]);
+  expect(harvests.sort()).toEqual(["actus", "releve"]);
 });
 
 test("trigger: planifiee for the check, manuelle by default for harvestNow, otherwise the requested one", async () => {

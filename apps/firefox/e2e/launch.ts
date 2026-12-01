@@ -6,7 +6,7 @@ import path from "node:path";
 import { DATA_FORMAT } from "../core/state/format";
 import { initialState } from "../core/state/initial-state";
 import { FIRST_TIME, type FirstTimeId } from "../shared/hints";
-import { ON_REQUEST } from "../../../packages/kernel/src/workspace/initialize";
+import { NOT_PLACED } from "../../../packages/kernel/src/workspace/initialize";
 import { Marionette } from "./marionette";
 
 // Fake docker (a wrapper of fake-docker.cjs that knows the Firefox container name): no test ever touches a real container.
@@ -23,11 +23,13 @@ async function seedStarterWidgets(dataDir: string): Promise<void> {
   const widgets = path.join(dataDir, "workspace/home/widgets");
   if (existsSync(widgets)) return;
   for (const id of await readdir(STARTER_WIDGETS)) {
-    // Agenda and Mails are added by the user, never placed on a new home (the space setup skips them too).
-    if ((ON_REQUEST as readonly string[]).includes(id)) continue;
+    // Agenda, Mails, Flux and the old Météo are never placed on a new home (the space setup skips them too).
+    if (NOT_PLACED.includes(id)) continue;
+    const { harvest: _, ...widget } = JSON.parse(await readFile(path.join(STARTER_WIDGETS, id, "widget.json"), "utf8"));
+    // A built-in rewritten here would no longer be a shipped one: tests that need it add it themselves.
+    if (widget.builtin) continue;
     await cp(path.join(STARTER_WIDGETS, id), path.join(widgets, id), { recursive: true });
     const file = path.join(widgets, id, "widget.json");
-    const { harvest: _, ...widget } = JSON.parse(await readFile(file, "utf8"));
     await writeFile(file, JSON.stringify(widget, null, 2));
   }
 }

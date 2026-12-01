@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "a_lire": { "elements": "articles", "titre": "title", "source": "source", "lien": "link", "max": 5 }
+}

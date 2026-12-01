@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "chiffres": [
+    { "valeur": "current.temperature", "unite": "°", "libelle": "now" },
+    { "elements": "days", "date": "date", "valeur": "max", "unite": "°", "libelle": "max" },
+    { "elements": "days", "date": "date", "valeur": "min", "unite": "°", "libelle": "min" }
+  ],
+  "courbe": { "points": "hours", "quand": "at", "valeur": "temperature", "unite": "°" }
+}

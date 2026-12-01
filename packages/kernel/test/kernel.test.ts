@@ -199,14 +199,14 @@ test("relocalize swaps the untouched templates to the new language", async () =>
   locale = "en";
   await kernel.relocalize();
   expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe(await readFile(join(templates, "en", "AGENTS.md"), "utf8"));
-  expect(await readFile(join(root, "home", "widgets", "meteo", "widget.json"), "utf8")).toBe(await readFile(join(templates, "en", "widgets", "meteo", "widget.json"), "utf8"));
+  expect(await readFile(join(root, "home", "widgets", "meteo-ressac", "widget.json"), "utf8")).toBe(await readFile(join(templates, "en", "widgets", "meteo-ressac", "widget.json"), "utf8"));
   // Two quick changes: the runs do not overlap, the end state is entirely the last language.
   // Each run reads the language once when it starts: fr for the first, then en.
   order = ["fr", "en"];
   await Promise.all([kernel.relocalize(), kernel.relocalize()]);
   expect(order).toEqual([]);
   for (const f of ["AGENTS.md", "CLAUDE.md"]) expect(await readFile(join(root, f), "utf8"), f).toBe(await readFile(join(templates, "en", f), "utf8"));
-  for (const id of ["meteo", "actus-tech", "daily-dev"]) {
+  for (const id of ["meteo-ressac", "actus-tech", "daily-dev"]) {
     for (const f of await readdir(join(templates, "en", "widgets", id))) {
       expect(await readFile(join(root, "home", "widgets", id, f), "utf8"), `${id}/${f}`).toBe(await readFile(join(templates, "en", "widgets", id, f), "utf8"));
     }

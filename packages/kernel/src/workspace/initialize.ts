@@ -3,6 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { KERNEL_ROOT, type SpacePaths } from "../paths.js";
+import { BUILTIN_IDS } from "../home/read.js";
 
 /**
  * Templates folder of the package; a browser that embeds the kernel can provide another. The texts and starter widgets
@@ -171,7 +172,16 @@ const GUIDES = ["guides/widgets.md", "guides/actions.md", "guides/site-apps.md"]
 const LOCALIZED_TEXTS = ["AGENTS.md", "CLAUDE.md", ...GUIDES];
 
 /** Shipped widgets a new home does not get: the user adds them. */
-export const ON_REQUEST = ["agenda", "mails"] as const;
+export const ON_REQUEST = ["agenda", "mails", "flux"] as const;
+
+/** Shipped widgets never placed on a new home: those on request, and the agent's old Météo (Ressac's own replaces it). */
+export const NOT_PLACED: readonly string[] = [...ON_REQUEST, "meteo"];
+
+/**
+ * File in `home/` written by the host before it makes a home without AI (tile and built-ins only): the first `initSpace`
+ * then still places the AI starters, once, and removes it. Without it, an existing `home/widgets/` means the user's own.
+ */
+export const BROWSER_HOME_MARKER = ".browser-home";
 
 /**
  * Template file → destination in the workspace, and the hashes of the shipped versions the destination may be replaced
@@ -184,9 +194,12 @@ async function matches(c: SpacePaths, models: string, lang: string, langs: strin
     const known = new Set([...(OLD_TEMPLATES[f] ?? []), ...(await currentHashes(models, langs, f))]);
     pairs.push([localized(models, lang, f), join(c.root, f), known]);
   }
-  if (!existsSync(c.widgets)) {
-    // Agenda and Mails are added by the user (Réglages › Connexions or the home), never placed on a new home.
-    const placed = (f: string) => !ON_REQUEST.some((id) => f.startsWith(`${id}/`));
+  const browserHome = existsSync(join(c.home, BROWSER_HOME_MARKER));
+  if (!existsSync(c.widgets) || browserHome) {
+    // Agenda, Mails and Flux are added by the user, never placed on a new home. A home the host made already has its
+    // built-ins: one missing there was removed by the user and stays removed.
+    const skipped = browserHome ? [...NOT_PLACED, ...BUILTIN_IDS] : NOT_PLACED;
+    const placed = (f: string) => !skipped.some((id) => f.startsWith(`${id}/`));
     const files = new Set([...(await filesOf(join(models, lang, "widgets"))), ...(await filesOf(join(models, FALLBACK, "widgets")))].filter(placed));
     for (const f of files) pairs.push([localized(models, lang, join("widgets", f)), join(c.widgets, f), undefined]);
   }
@@ -492,6 +505,8 @@ export async function initSpace(c: SpacePaths, locale = FALLBACK, models = DEFAU
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
   }
+  // The AI starters are placed: the next start treats the home as the user's.
+  await rm(join(c.home, BROWSER_HOME_MARKER), { force: true });
   const starters = new Set<string>();
   for (const l of langs) if (existsSync(join(models, l, "widgets"))) for (const e of await readdir(join(models, l, "widgets"))) starters.add(e);
   for (const id of starters) {

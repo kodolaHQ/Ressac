@@ -1,0 +1,7 @@
+{
+  "name": "Météo",
+  "description": "Ressac relève la météo de votre ville, sans IA.",
+  "builtin": "meteo-ressac",
+  "sizes": { "min": { "w": 2, "h": 2 }, "max": { "w": 6, "h": 4 }, "default": { "w": 3, "h": 2 } },
+  "sources": { "account": [], "public": [] }
+}

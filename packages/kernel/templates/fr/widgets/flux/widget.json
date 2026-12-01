@@ -1,0 +1,7 @@
+{
+  "name": "Flux",
+  "description": "Les derniers articles de vos flux RSS et Atom. Ressac les lit, sans IA.",
+  "builtin": "flux",
+  "sizes": { "min": { "w": 3, "h": 2 }, "max": { "w": 12, "h": 10 }, "default": { "w": 4, "h": 4 } },
+  "sources": { "account": [], "public": [] }
+}

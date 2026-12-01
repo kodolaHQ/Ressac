@@ -294,3 +294,33 @@ test("resume: a non-https visio is dropped and counted", () => {
   expect(r.moments.map((m) => [m.title, m.visio])).toEqual([["http", undefined], ["js", undefined]]);
   expect(r.dropped.moments).toBe(2);
 });
+
+test("the shipped meteo-ressac and flux summaries resolve", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { DEFAULT_TEMPLATES } = await import("../../src/workspace/initialize.js");
+  const meteo = {
+    city: "Bordeaux",
+    current: { temperature: 7, code: 3 },
+    hours: [{ at: "2026-12-01T08:00+01:00", temperature: 5, code: 3 }, { at: "2026-12-01T09:00+01:00", temperature: 6, code: 3 }, { at: "2026-12-01T10:00+01:00", temperature: 7, code: 2 }],
+    days: [{ date: "2026-12-01", min: 4, max: 11, code: 3 }, { date: "2026-12-02", min: 3, max: 9, code: 61 }],
+  };
+  const articles = Array.from({ length: 7 }, (_, i) => ({ title: `Titre ${i}`, link: `https://a.test/${i}`, source: "A", date: null, feed: "https://a.test/feed" }));
+  for (const [lang, label] of [["fr", "maintenant"], ["en", "now"]] as const) {
+    const read = async (id: string) => {
+      const r = parseResume(await readFile(join(DEFAULT_TEMPLATES, lang, "widgets", id, "resume.json"), "utf8"));
+      if ("errors" in r) throw new Error(r.errors.join("; "));
+      return r;
+    };
+    const m = resolveResume(await read("meteo-ressac"), meteo, { now: new Date("2026-12-01T10:00") });
+    if ("errors" in m) throw new Error(m.errors.join("; "));
+    expect(m.figures, lang).toContainEqual({ day: null, value: "7", unit: "°", label });
+    expect(m.figures, lang).toContainEqual({ day: "2026-12-01", value: "11", unit: "°", label: "max" });
+    expect(m.figures, lang).toContainEqual({ day: "2026-12-01", value: "4", unit: "°", label: "min" });
+    expect(m.curve.length, lang).toBe(3);
+    const f = resolveResume(await read("flux"), { articles }, { now: new Date("2026-12-01T10:00") });
+    if ("errors" in f) throw new Error(f.errors.join("; "));
+    expect(f.reads.length, lang).toBe(5);
+    expect(f.reads[0], lang).toEqual({ title: "Titre 0", source: "A", link: "https://a.test/0" });
+  }
+});

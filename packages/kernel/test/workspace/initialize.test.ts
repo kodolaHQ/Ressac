@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
-import { initSpace, DEFAULT_TEMPLATES, DISPLAYS_SHIPPED, OLD_AGENTS, OLD_CLAUDE_MD, OLD_EXTENSIONS_GUIDE, OLD_TEMPLATES } from "../../src/workspace/initialize.js";
+import { initSpace, BROWSER_HOME_MARKER, DEFAULT_TEMPLATES, DISPLAYS_SHIPPED, OLD_AGENTS, OLD_CLAUDE_MD, OLD_EXTENSIONS_GUIDE, OLD_TEMPLATES } from "../../src/workspace/initialize.js";
 import { createHash } from "node:crypto";
 import { DeclarationWidget } from "../../src/home/schemas.js";
 import { DeclarationSite, checkSiteDeclaration } from "../../src/sites/schemas.js";
@@ -16,10 +16,17 @@ const EN = join(DEFAULT_TEMPLATES, "en");
 
 /** The starter widgets' files in a new space: workflows, without harvest.mjs. */
 const START_FILES: Record<string, string[]> = {
-  meteo: ["widget.json", "example.json", "display.html", "workflow.json", "ville.mjs", "prevision.mjs"],
+  "meteo-ressac": ["widget.json", "resume.json"],
   "actus-tech": ["widget.json", "example.json", "display.html", "workflow.json", "articles.mjs"],
   "daily-dev": ["widget.json", "example.json", "display.html", "workflow.json", "liens.mjs", "articles.mjs"],
 };
+
+/** The agent's old Météo, no longer placed on a new home: an existing user's copy, as shipped. */
+const METEO_FILES = ["widget.json", "example.json", "display.html", "workflow.json", "ville.mjs", "prevision.mjs"];
+async function oldMeteo(c: ReturnType<typeof spacePaths>, lang: "fr" | "en") {
+  await mkdir(join(c.widgets, "meteo"), { recursive: true });
+  for (const f of METEO_FILES) await writeFile(join(c.widgets, "meteo", f), await readFile(join(DEFAULT_TEMPLATES, lang, "widgets", "meteo", f)));
+}
 
 const expectedList = [
   "AGENTS.md",
@@ -99,15 +106,44 @@ test("AGENTS.md stays short and every guide it names ships in each language", as
 test("a new space gets the three starter widgets and no layout file", async () => {
   const c = spacePaths(await tempFolder());
   await initSpace(c, "fr");
-  expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "daily-dev", "meteo"]);
+  expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "daily-dev", "meteo-ressac"]);
   expect(existsSync(c.layout)).toBe(false);
-  for (const id of ["meteo", "actus-tech", "daily-dev"]) {
+  for (const id of ["actus-tech", "daily-dev"]) {
     const d = DeclarationWidget.parse(JSON.parse(await readFile(join(c.widgets, id, "widget.json"), "utf8")));
     JSON.parse(await readFile(join(c.widgets, id, "example.json"), "utf8"));
-    if (id !== "meteo") expect(JSON.stringify(d.config)).toContain("sécurité informatique");
+    expect(JSON.stringify(d.config)).toContain("sécurité informatique");
   }
+  expect(DeclarationWidget.parse(JSON.parse(await readFile(join(c.widgets, "meteo-ressac", "widget.json"), "utf8"))).builtin).toBe("meteo-ressac");
   const daily = DeclarationWidget.parse(JSON.parse(await readFile(join(c.widgets, "daily-dev", "widget.json"), "utf8")));
   expect(daily.sources.account).toEqual(["app.daily.dev"]);
+});
+
+test("a browser-made home gets the AI starters once", async () => {
+  const c = spacePaths(await tempFolder());
+  await mkdir(join(c.widgets, "journee"), { recursive: true });
+  await mkdir(join(c.widgets, "meteo-ressac"));
+  await writeFile(join(c.home, BROWSER_HOME_MARKER), "");
+  await initSpace(c, "fr");
+  expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "daily-dev", "journee", "meteo-ressac"]);
+  expect(existsSync(join(c.home, BROWSER_HOME_MARKER))).toBe(false);
+  await rm(join(c.widgets, "actus-tech"), { recursive: true });
+  await initSpace(c, "fr");
+  expect(existsSync(join(c.widgets, "actus-tech"))).toBe(false);
+});
+
+test("a browser-made home whose Météo was removed does not get it back", async () => {
+  const c = spacePaths(await tempFolder());
+  await mkdir(join(c.widgets, "journee"), { recursive: true });
+  await writeFile(join(c.home, BROWSER_HOME_MARKER), "");
+  await initSpace(c, "fr");
+  expect((await readdir(c.widgets)).sort()).toEqual(["actus-tech", "daily-dev", "journee"]);
+});
+
+test("a home emptied by the user gets nothing", async () => {
+  const c = spacePaths(await tempFolder());
+  await mkdir(c.widgets, { recursive: true });
+  await initSpace(c, "fr");
+  expect(await readdir(c.widgets)).toEqual([]);
 });
 
 test("a v3 layout (Firefox) is kept at launch", async () => {
@@ -123,9 +159,9 @@ test("a v3 layout (Firefox) is kept at launch", async () => {
 test("a deleted starter widget does not come back at the next launch", async () => {
   const c = spacePaths(await tempFolder());
   await initSpace(c);
-  await rm(join(c.widgets, "meteo"), { recursive: true });
+  await rm(join(c.widgets, "actus-tech"), { recursive: true });
   await initSpace(c);
-  expect(existsSync(join(c.widgets, "meteo"))).toBe(false);
+  expect(existsSync(join(c.widgets, "actus-tech"))).toBe(false);
 });
 
 test("AGENTS.md is recreated if missing", async () => {
@@ -353,6 +389,7 @@ for (const file of readdirSync(DISPLAYS).sort()) {
     const old = await readFile(join(DISPLAYS, file), "utf8");
     const c = spacePaths(await tempFolder());
     await initSpace(c, "fr");
+    if (id === "meteo") await oldMeteo(c, "fr");
     await writeFile(join(c.widgets, id, "display.html"), old);
     const { created: crees } = await initSpace(c, "fr");
     expect(await readFile(join(c.widgets, id, "display.html"), "utf8")).toBe(
@@ -370,6 +407,7 @@ test("a starter display modified by the user is left alone", async () => {
   const modified = `${old}\n<!-- le mien -->`;
   const c = spacePaths(await tempFolder());
   await initSpace(c, "fr");
+  await oldMeteo(c, "fr");
   await writeFile(join(c.widgets, "meteo", "display.html"), modified);
   const { created: crees } = await initSpace(c, "fr");
   expect(await readFile(join(c.widgets, "meteo", "display.html"), "utf8")).toBe(modified);
@@ -378,7 +416,7 @@ test("a starter display modified by the user is left alone", async () => {
 
 // ——— Templates per language and the swap on a language change ———
 
-const WIDGETS = ["actus-tech", "daily-dev", "meteo"] as const;
+const WIDGETS = ["actus-tech", "daily-dev"] as const;
 
 async function expectWidgetsIn(c: ReturnType<typeof spacePaths>, models: string) {
   for (const [id, files] of Object.entries(START_FILES)) {
@@ -397,7 +435,7 @@ test("a new space in English gets the English AGENTS.md, CLAUDE.md, notes and wi
   expect(await readFile(join(c.widgets, "actus-tech", "workflow.json"), "utf8")).not.toContain("next.ink");
   for (const id of WIDGETS) {
     expect(await readFile(join(c.widgets, id, "display.html"), "utf8"), id).toContain('<html lang="en">');
-    if (id !== "meteo") expect(await readFile(join(c.widgets, id, "workflow.json"), "utf8"), id).toContain("Summarize in English");
+    expect(await readFile(join(c.widgets, id, "workflow.json"), "utf8"), id).toContain("Summarize in English");
   }
 });
 
@@ -417,10 +455,12 @@ test("a path-like language never leaves the templates folder", async () => {
 test("a French space left untouched switches to English: AGENTS.md, CLAUDE.md, notes, widgets; data files are kept", async () => {
   const c = spacePaths(await tempFolder());
   await initSpace(c, "fr");
+  await oldMeteo(c, "fr");
   await writeFile(join(c.widgets, "meteo", "data.json"), '{"ville":"Bordeaux"}');
   const { created } = await initSpace(c, "en");
   for (const f of ["AGENTS.md", "CLAUDE.md"]) expect(await readFile(join(c.root, f), "utf8"), f).toBe(await readFile(join(EN, f), "utf8"));
   await expectWidgetsIn(c, EN);
+  expect(await readFile(join(c.widgets, "meteo", "widget.json"), "utf8")).toBe(await readFile(join(EN, "widgets", "meteo", "widget.json"), "utf8"));
   expect(await readFile(join(c.widgets, "meteo", "data.json"), "utf8")).toBe('{"ville":"Bordeaux"}');
   expect(created).toContain(join(c.root, "AGENTS.md"));
   expect((await initSpace(c, "en")).created).toEqual([]);
@@ -457,11 +497,12 @@ test("an AGENTS.md left at an old shipped version goes to the language asked", a
 test("a widget with an edited display.html is kept whole on a switch; the others switch", async () => {
   const c = spacePaths(await tempFolder());
   await initSpace(c, "fr");
+  await oldMeteo(c, "fr");
   const display = (await readFile(join(c.widgets, "meteo", "display.html"), "utf8")) + "<!-- mine -->";
   await writeFile(join(c.widgets, "meteo", "display.html"), display);
   await initSpace(c, "en");
   expect(await readFile(join(c.widgets, "meteo", "display.html"), "utf8")).toBe(display);
-  for (const f of START_FILES.meteo!.filter((f) => f !== "display.html")) {
+  for (const f of METEO_FILES.filter((f) => f !== "display.html")) {
     expect(await readFile(join(c.widgets, "meteo", f), "utf8"), f).toBe(await readFile(join(FR, "widgets", "meteo", f), "utf8"));
   }
   expect(await readFile(join(c.widgets, "actus-tech", "widget.json"), "utf8")).toBe(await readFile(join(EN, "widgets", "actus-tech", "widget.json"), "utf8"));
@@ -479,10 +520,11 @@ test("a widget with an edited workflow.json is kept whole, its old shipped displ
 test("a starter widget with a template file deleted is kept whole on a switch", async () => {
   const c = spacePaths(await tempFolder());
   await initSpace(c, "fr");
+  await oldMeteo(c, "fr");
   await rm(join(c.widgets, "meteo", "example.json"));
   await initSpace(c, "en");
   expect(existsSync(join(c.widgets, "meteo", "example.json"))).toBe(false);
-  for (const f of START_FILES.meteo!.filter((f) => f !== "example.json")) {
+  for (const f of METEO_FILES.filter((f) => f !== "example.json")) {
     expect(await readFile(join(c.widgets, "meteo", f), "utf8"), f).toBe(await readFile(join(FR, "widgets", "meteo", f), "utf8"));
   }
 });
@@ -523,6 +565,7 @@ test("an English starter display left at its pre-kit version is refreshed in Eng
   const old = await readFile(join(DISPLAYS, "meteo-ab2b701.html"), "utf8");
   const c = spacePaths(await tempFolder());
   await initSpace(c, "en");
+  await oldMeteo(c, "en");
   // An edited widget.json keeps swapWidget away: only updateStartDisplay can refresh the display.
   await writeFile(join(c.widgets, "meteo", "widget.json"), (await readFile(join(c.widgets, "meteo", "widget.json"), "utf8")) + "\n");
   await writeFile(join(c.widgets, "meteo", "display.html"), await readFile(join(import.meta.dirname, "../fixtures/old-displays/meteo-en-before-kit.html")));

@@ -53,9 +53,10 @@ export const DeclarationWidget = z
     config: z.unknown().optional(),
     /**
      * Ressac's own widgets, in the folder of the same name: « Votre journée » (a tile drawn by Ressac, never a summary source),
-     * Agenda and Mails (harvested by the host from the login profile's connections). No harvest nor sources of their own.
+     * Agenda and Mails (harvested by the host from the login profile's connections), Météo and Flux (collected by the host
+     * from open-meteo and the user's feeds). No harvest nor sources of their own.
      */
-    builtin: z.enum(["journee", "agenda", "mails"]).optional(),
+    builtin: z.enum(["journee", "agenda", "mails", "meteo-ressac", "flux"]).optional(),
   })
   .superRefine((d, ctx) => {
     checkSources(d.sources, ctx);

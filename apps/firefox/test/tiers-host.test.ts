@@ -36,8 +36,8 @@ test("Atelier mode: in use", async () => {
 
 test("a tier-3 widget: in use, asked with its folder", async () => {
   const asked: string[] = [];
-  expect(await labInUse(paths, "browser", async (f) => (asked.push(f), f.endsWith("meteo")))).toBe(true);
-  expect(asked).toContain(join(paths.widgets, "meteo"));
+  expect(await labInUse(paths, "browser", async (f) => (asked.push(f), f.endsWith("actus-tech")))).toBe(true);
+  expect(asked).toContain(join(paths.widgets, "actus-tech"));
 });
 
 test("a widget link is not followed", async () => {

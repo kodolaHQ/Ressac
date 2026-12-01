@@ -1,15 +1,17 @@
 import { expect, test } from "vitest";
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
-import { initSpace } from "../../src/workspace/initialize.js";
+import { DEFAULT_TEMPLATES, initSpace } from "../../src/workspace/initialize.js";
 import { isTier3Widget } from "../../src/widgets/tier.js";
 import { declarationWidget, writeWidget } from "../helpers/home.js";
 import { tempFolder } from "../helpers/temp.js";
 
-async function space() {
+/** A space with the agent's old Météo too: no longer placed on a new home, still on existing ones. */
+async function space(lang: "fr" | "en" = "fr") {
   const c = spacePaths(await tempFolder());
-  await initSpace(c, "fr");
+  await initSpace(c, lang);
+  await cp(join(DEFAULT_TEMPLATES, lang, "widgets", "meteo"), join(c.widgets, "meteo"), { recursive: true });
   return c;
 }
 
@@ -40,8 +42,7 @@ test("an untouched starter is tier 2", async () => {
 });
 
 test("an untouched English starter is tier 2", async () => {
-  const c = spacePaths(await tempFolder());
-  await initSpace(c, "en");
+  const c = await space("en");
   for (const id of ["actus-tech", "daily-dev", "meteo"]) expect(await isTier3Widget(join(c.widgets, id)), id).toBe(false);
 });
 

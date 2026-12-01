@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { spacePaths } from "../../src/paths.js";
 import { readFreeLayout, readHome, readOneWidget } from "../../src/home/read.js";
 import { RESUME_MAX_BYTES } from "../../src/home/resume.js";
 import { tempFolder } from "../helpers/temp.js";
+import { DEFAULT_TEMPLATES } from "../../src/workspace/initialize.js";
 import { declarationWidget, writeWidget } from "../helpers/home.js";
 
 async function space() {
@@ -75,10 +76,10 @@ test("example.json is read; hasHarvest and hasDisplay reflect the files present"
 
 test("hasHarvest true with workflow.json alone; hasWorkflow says so", async () => {
   const { c, widgetsFolder } = await space();
-  await writeWidget(c, "flux", declarationWidget(), { "workflow.json": '{"version":1,"blocs":[]}' });
+  await writeWidget(c, "releve", declarationWidget(), { "workflow.json": '{"version":1,"blocs":[]}' });
   await writeWidget(c, "ancien", declarationWidget(), { "harvest.mjs": "export default async () => 1" });
   const { widgets } = await readHome(c, widgetsFolder);
-  const stream = widgets.find((w) => w.id === "flux")!;
+  const stream = widgets.find((w) => w.id === "releve")!;
   const old = widgets.find((w) => w.id === "ancien")!;
   expect("declaration" in stream && [stream.hasHarvest, stream.hasWorkflow]).toEqual([true, true]);
   expect("declaration" in old && [old.hasHarvest, old.hasWorkflow]).toEqual([true, false]);
@@ -170,4 +171,15 @@ test("only the journee folder may declare builtin, and it must", async () => {
   expect("error" in widgets.find((w) => w.id === "autre")!).toBe(true);
   await writeWidget(c, "journee", declarationWidget());
   expect("error" in (await readOneWidget(c, widgetsFolder, "journee"))!).toBe(true);
+});
+
+test("meteo-ressac and flux are reserved: an agent widget there is an error tile", async () => {
+  const { c, widgetsFolder } = await space();
+  await writeWidget(c, "flux", declarationWidget(undefined, { sources: { account: [], public: [] } }));
+  expect("error" in (await readOneWidget(c, widgetsFolder, "flux"))!).toBe(true);
+  for (const id of ["flux", "meteo-ressac"]) {
+    await writeWidget(c, id, await readFile(join(DEFAULT_TEMPLATES, "fr", "widgets", id, "widget.json"), "utf8"));
+    const w = (await readOneWidget(c, widgetsFolder, id))!;
+    expect("declaration" in w && w.declaration.builtin, id).toBe(id);
+  }
 });

@@ -79,3 +79,23 @@ test("a stale journal whose space move never happened leaves the built-in that c
   expect(Object.keys(await readGrants(widgetsFolder))).toEqual(["mails"]);
   expect(existsSync(join(widgetsFolder, ".moving-mails"))).toBe(false);
 });
+
+test("an agent widget in flux/ or meteo-ressac/ moves to <id>-2 with its state and place", async () => {
+  const root = await tempFolder();
+  const c = spacePaths(join(root, "workspace"));
+  const widgetsFolder = join(root, "widgets");
+  for (const id of ["flux", "meteo-ressac"]) {
+    await mkdir(join(c.widgets, id), { recursive: true });
+    await writeFile(join(c.widgets, id, "widget.json"), JSON.stringify(declaration({ sources: { account: [], public: ["a.test"] } })));
+    await writeWidgetState(widgetsFolder, id, { status: "ok", lastUpdate: "2026-11-27T08:00:00.000Z", lastAttempt: null });
+  }
+  await writeFile(c.layout, JSON.stringify({ version: 3, widgets: [{ id: "flux", x: 0, y: 0, w: 333, h: 270 }, { id: "meteo-ressac", x: 340, y: 0, w: 333, h: 270 }] }));
+  expect((await freeReservedFolders(c, widgetsFolder)).sort()).toEqual(["flux-2", "meteo-ressac-2"]);
+  const home = await readHome(c, widgetsFolder);
+  for (const id of ["flux", "meteo-ressac"]) {
+    expect(existsSync(join(c.widgets, id)), id).toBe(false);
+    expect(home.widgets.find((w) => w.id === `${id}-2`), id).not.toHaveProperty("error");
+    expect((await readWidgetState(widgetsFolder, `${id}-2`)).lastUpdate, id).toBe("2026-11-27T08:00:00.000Z");
+  }
+  expect(JSON.parse(await readFile(c.layout, "utf8")).widgets.map((p: { id: string }) => p.id)).toEqual(["flux-2", "meteo-ressac-2"]);
+});
