@@ -89,7 +89,7 @@ Widget displays, site homes and action components (`apps/firefox/chrome/window/r
   - Gmail's unread feed;
   - Outlook web's inbox (in an invisible page).
 - What it reads is kept in Ressac's data folder (`connections/`), never in a widget's folder. No agent tool, widget or harvest reads it.
-- The webmail pages' text is never kept in the history.
+- The text of webmail pages and of the sensitive sites (bank, health, tax, chats, password vaults, account pages: `packages/kernel/src/access/sensitive.ts`) is never kept in the history; their visit is.
 
 ## Ressac's own interface
 

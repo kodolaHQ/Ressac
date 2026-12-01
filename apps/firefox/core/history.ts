@@ -4,6 +4,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { HistoryResult, KeptPage } from "@ressac/kernel";
 import type { Visit } from "../shared/model";
 import { isWebmail, webmailName } from "../shared/page-text";
+import { isSensitive } from "../../../packages/kernel/src/access/sensitive";
 
 export type { HistoryResult, Visit };
 /** A ⌘T hit: the agent's result plus the site's favicon (the agent never needs it). */
@@ -276,6 +277,12 @@ export class History {
         }
         this.db.exec("PRAGMA user_version = 3");
       }
+      // The same for the sensitive sites' texts (bank, health, tax, chats, vaults), once (user_version 4).
+      if (version < 4) {
+        const forget = this.db.prepare("DELETE FROM texts WHERE id = ?");
+        for (const r of this.db.prepare("SELECT id, url FROM texts").all() as { id: number; url: string }[]) if (isSensitive(r.url)) forget.run(r.id);
+        this.db.exec("PRAGMA user_version = 4");
+      }
       const model = this.db.prepare("SELECT name FROM vector_model").get() as { name: string } | undefined;
       if (vectorModel !== undefined && model?.name !== vectorModel) {
         this.db.exec("DELETE FROM vectors; DELETE FROM vector_model;");
@@ -363,7 +370,7 @@ export class History {
   keep(r: { url: string; spaceId: string; title: string; text: string; byAgent: boolean; date?: Date }): void {
     if (!this.db.isOpen) return;
     if (this.req.isPrivate.get(r.url, r.spaceId)) return; // defense: nothing is kept from a private visit
-    if (isWebmail(r.url)) return; // defense: a webmail page is the user's mail
+    if (isWebmail(r.url) || isSensitive(r.url)) return; // a webmail, bank, health, tax, chat or vault page: never its text
     let text = noNul(r.text).slice(0, TEXT_MAX);
     if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1); // no half character
     const date = (r.date ?? new Date()).toISOString();

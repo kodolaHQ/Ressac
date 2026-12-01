@@ -546,8 +546,8 @@ describe("webmail pages: the visit is kept, never the text", () => {
     expect(h.recents().every((v) => v.title === webmailName(v.url))).toBe(true);
   });
 
-  test("other iCloud and Google pages keep their text", () => {
-    for (const url of ["https://www.icloud.com/photos/", "https://www.icloud.com/mailbox", "https://docs.google.com/d/1"]) {
+  test("other Google pages keep their text", () => {
+    for (const url of ["https://news.google.com/topics/1", "https://www.google.com/maps/place/x"]) {
       h.note({ url, spaceId: "s", title: "t", private: false, byAgent: false });
       keep(url);
       expect(h.keptText(url)?.text).toBe("Objet zorglubmail");
@@ -573,7 +573,46 @@ describe("webmail pages: the visit is kept, never the text", () => {
     const check = new DatabaseSync(path);
     expect(check.prepare("SELECT rowid FROM texts_fts WHERE texts_fts MATCH 'inbox'").all()).toEqual([]);
     expect(check.prepare("SELECT url FROM vectors").all()).toEqual([{ url: "https://a.fr/" }]);
-    expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+    expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+    check.close();
+    h = new History(path);
+  });
+});
+
+describe("sensitive pages (bank, health, tax, chats, vaults): the visit is kept, never the text", () => {
+  const SENSITIVE = ["https://www.labanquepostale.fr/particulier.html", "https://assure.ameli.fr/", "https://www.icloud.com/photos/", "https://docs.google.com/d/1", "https://web.whatsapp.com/", "https://shop.example/compte/commandes"];
+  const keep = (url: string) => h.keep({ url, spaceId: "s", title: "t", text: "Solde zorglubsolde", byAgent: false });
+
+  test("keep() refuses their text; the visit stays", () => {
+    for (const url of SENSITIVE) {
+      h.note({ url, spaceId: "s", title: "Mon espace", private: false, byAgent: false });
+      keep(url);
+    }
+    expect(SENSITIVE.map((u) => h.keptText(u))).toEqual(SENSITIVE.map(() => null));
+    expect(h.searchForAgent({ query: "zorglubsolde" })).toEqual([]);
+    expect(h.recents()).toHaveLength(SENSITIVE.length);
+    h.note({ url: "https://a.fr/", spaceId: "s", title: "t", private: false, byAgent: false });
+    keep("https://a.fr/");
+    expect(h.keptText("https://a.fr/")?.text).toBe("Solde zorglubsolde");
+  });
+
+  test("their texts kept by an older version are erased once at open, from the full-text index too", () => {
+    h.close();
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA user_version = 3");
+    for (const url of ["https://www.labanquepostale.fr/releve", "https://a.fr/"]) {
+      db.prepare("INSERT INTO visits (url, space_id, title, last_visit) VALUES (?, 's', 't', '2026-11-01T00:00:00Z')").run(url);
+      db.prepare("INSERT INTO texts (url, space_id, title, date, text, bytes, by_user) VALUES (?, 's', 't', '2026-11-01', ?, 10, 1)").run(url, `zorglubsolde ${url}`);
+    }
+    db.close();
+    h = new History(path);
+    expect(h.keptText("https://www.labanquepostale.fr/releve")).toBeNull();
+    expect(h.searchForAgent({ query: "zorglubsolde" }).map((r) => r.url)).toEqual(["https://a.fr/"]);
+    expect(h.recents()).toHaveLength(2);
+    h.close();
+    const check = new DatabaseSync(path);
+    expect(check.prepare("SELECT rowid FROM texts_fts WHERE texts_fts MATCH 'releve'").all()).toEqual([]);
+    expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
     check.close();
     h = new History(path);
   });
