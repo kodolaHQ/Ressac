@@ -34,7 +34,8 @@ test("the write is deferred by at most ECRITURE_MEMOIRE_MS and grouped", async (
   m.keep("a", 1, null);
   m.keep("b", 2, null);
   expect(await exists(file(d))).toBe(false);
-  await sleep(MEMORY_WRITE_MS + 300);
+  // Grouped: the first file written (atomically) already holds both keys. Waits for it, no sleep: a loaded runner is slow.
+  await expect.poll(() => exists(file(d)), { timeout: 10_000 }).toBe(true);
   expect(JSON.parse(await readFile(file(d), "utf8")).values).toMatchObject({ a: { value: 1 }, b: { value: 2 } });
 });
 

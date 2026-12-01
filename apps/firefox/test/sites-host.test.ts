@@ -676,15 +676,17 @@ describe("workspace lock", () => {
     await m.sites.openById("vidola");
     expect(m.calls.open.at(-1)![2]).toEqual({ js: {}, css: {} });
     paused = false;
-    const before = m.calls.tweaks.length;
+    // A re-read starts with a synchronous tabsChange, so counting them right after lockLifted() is exact: a late watcher
+    // event for the files written above may re-read too (and update the chrome again), but never between these lines.
+    const tabs = m.calls.tabs.length;
     m.sites.lockLifted();
-    await vi.waitFor(() => expect(m.calls.tweaks.at(-1)).toEqual({ js: { "a.js": "A" }, css: {} }));
-    expect(m.calls.tweaks.length).toBe(before + 1);
+    expect(m.calls.tabs.length).toBe(tabs + 1);
+    await vi.waitFor(() => expect(m.calls.tweaks.at(-1)).toEqual({ js: { "a.js": "A" }, css: {} }), { timeout: 5000 });
     expect(await m.sites.tools.errors("vidola")).toEqual([]);
     // Nothing paused any more: a second lift reads nothing again.
+    const tabsAfter = m.calls.tabs.length;
     m.sites.lockLifted();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(m.calls.tweaks.length).toBe(before + 1);
+    expect(m.calls.tabs.length).toBe(tabsAfter);
   });
 });
 
