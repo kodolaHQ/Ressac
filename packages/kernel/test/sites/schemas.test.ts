@@ -63,7 +63,7 @@ test("a tweak path with .. or absolute is refused", () => {
 });
 
 test("a tweak under a folder the review leaves out (node_modules, target, .venv, __pycache__, .next) is refused", () => {
-  for (const path of ["node_modules/x.js", "lib/node_modules/x.js", "target/x.js", ".venv/x.js", "a/__pycache__/x.js", ".next/x.js"]) {
+  for (const path of ["node_modules/x.js", "Node_Modules/x.js", "a/.VENV/x.js", "lib/node_modules/x.js", "target/x.js", ".venv/x.js", "a/__pycache__/x.js", ".next/x.js"]) {
     expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], js: [path] }] }).success, path).toBe(false);
     expect(DeclarationSite.safeParse({ ...vidola, tweaks: [{ matches: ["/*"], css: [path.replace(/js$/, "css")] }] }).success, path).toBe(false);
   }

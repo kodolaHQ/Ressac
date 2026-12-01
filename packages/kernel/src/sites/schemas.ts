@@ -39,7 +39,7 @@ const tweakPath = (extensions: RegExp, text: string) => z
   .regex(extensions, text)
   .refine((p) => !p.startsWith("/") && !p.split("/").some((s) => s === ".." || s === "." || s === ""), "chemin relatif sans « .. »")
   // The review leaves these folders out: code there would run in the user's site unseen.
-  .refine((p) => !p.split("/").some((s) => AGENT_EXCLUDED_NAMES.includes(s)), `pas dans un dossier ${AGENT_EXCLUDED_NAMES.join(", ")}`);
+  .refine((p) => !p.split("/").some((s) => AGENT_EXCLUDED_NAMES.includes(s.toLowerCase())), `pas dans un dossier ${AGENT_EXCLUDED_NAMES.join(", ")}`);
 
 const framePattern = z
   .string()
