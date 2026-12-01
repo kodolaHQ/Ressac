@@ -30,8 +30,6 @@
 
   const placed = $derived(placeMoments(moments, day));
   const allDay = $derived(moments.filter((m) => m.allDay));
-  // No moment: no row under the axis, the hours sit right under it.
-  const rows = $derived(Math.max(0, ...placed.map((p) => p.row + 1)));
   const shape = $derived(curve ? curveShape(curve.points, day) : null);
   const nowPos = $derived(now ? linePos(now, day) : null);
   // The list's « Maintenant » goes before the first moment still to start.
@@ -86,26 +84,24 @@
       {/each}
     </div>
   {/if}
-  <div class="line" style:--rows={rows} data-testid="journee-timeline">
+  <div class="line" data-testid="journee-timeline">
     {@render sparkline(100)}
     <div class="axis" aria-hidden="true"></div>
     {#if nowPos !== null}
       <div class="now" class:late={nowPos > 80} style:left="{nowPos}%" aria-hidden="true"><span>{t("home-journee-now")}</span></div>
     {/if}
-    {#each placed as p, i (i)}
-      <span
-        class="mark {tone(p.m)}"
-        class:span={p.width > 0}
-        aria-hidden="true"
-        style:left="{p.left}%"
-        style:width={p.width > 0 ? `${p.width}%` : null}
-        style:top="calc(var(--axis) + {p.row} * var(--row) - 6px)"
-      ></span>
-      <div class="slot" style:left="{p.labelLeft}%" style:width="{p.room}%" style:top="calc(var(--axis) + {p.row} * var(--row) + 12px)">
-        <button class="go {tone(p.m)}" data-key="{p.m.widget}:moment:{i}" data-testid="journee-moment" onclick={() => open(p.m.widget, day)}>{@render item(p.m)}</button>
-        {@render join(p.m)}
-      </div>
-    {/each}
+    <!-- One grid row per line of moments, as tall as its tallest moment (a « Rejoindre » under it included). -->
+    <div class="rows">
+      {#each placed as p, i (i)}
+        <div class="moment" style:grid-area="{p.row + 1} / 1">
+          <span class="mark {tone(p.m)}" class:span={p.width > 0} aria-hidden="true" style:left="{p.left}%" style:width={p.width > 0 ? `${p.width}%` : null}></span>
+          <div class="slot" style:margin-left="calc({p.labelLeft}% - 8px)" style:width="{p.room}%">
+            <button class="go {tone(p.m)}" data-key="{p.m.widget}:moment:{i}" data-testid="journee-moment" onclick={() => open(p.m.widget, day)}>{@render item(p.m)}</button>
+            {@render join(p.m)}
+          </div>
+        </div>
+      {/each}
+    </div>
     <div class="hours" aria-hidden="true">
       {#each hours as h (h)}<span>{h}</span>{/each}<span>{t("home-journee-midnight")}</span>
     </div>
@@ -131,7 +127,7 @@
   .top { position: absolute; top: -4px; font: 400 15px/1 var(--font-display); }
 
   .all-day { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .line { --axis: 124px; --row: 92px; position: relative; height: calc(var(--axis) + max(var(--rows) * var(--row), 16px) + 8px); }
+  .line { --axis: 124px; position: relative; }
   .line .curve { position: absolute; left: 0; right: 0; top: 0; }
   .axis { position: absolute; left: 0; right: 0; top: var(--axis); height: 1px; background: var(--home-border); }
   /* It crosses the axis only: lower, it would run through the moments' labels. */
@@ -139,9 +135,13 @@
   .now span { position: absolute; left: 8px; top: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
   /* Late in the day the label goes left of the line: on its right it would leave the tile. */
   .now.late span { left: auto; right: 8px; }
-  .mark { position: absolute; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 3px solid var(--tone); box-sizing: border-box; }
+  /* The first row's marks sit on the axis; no moment: the hours come right under it. */
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 8px; margin-top: calc(var(--axis) - 6px); min-height: 9px; }
+  /* Moments of one row share its cell: only their own label and button take the pointer. */
+  .moment { position: relative; padding-top: 18px; min-width: 0; pointer-events: none; }
+  .mark { position: absolute; top: 0; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 3px solid var(--tone); box-sizing: border-box; }
   .mark.span { margin-left: 0; height: 12px; border: 0; border-radius: 6px; background: var(--tone); min-width: 12px; }
-  .slot { position: absolute; margin-left: -8px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+  .slot { box-sizing: border-box; pointer-events: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
   .slot .go { max-width: 100%; }
   /* Accented: it only shows from 10 minutes before the meeting. */
   .join { all: unset; margin-left: 8px; padding: 4px 12px; border-radius: 10px; background: var(--home-accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; cursor: pointer; animation: ressac-rise var(--spring-d) var(--spring) backwards; transition: transform var(--tap); }
@@ -149,7 +149,7 @@
   .join:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 2px; }
   .list li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
   .list li .go { align-self: stretch; }
-  .hours { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--home-text-muted); font-size: 11px; }
+  .hours { margin-top: 8px; display: flex; justify-content: space-between; color: var(--home-text-muted); font-size: 11px; }
 
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .list .go { border-left: 3px solid var(--tone); border-radius: 0 10px 10px 0; padding-left: 10px; }
