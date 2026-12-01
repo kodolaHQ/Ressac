@@ -31,5 +31,7 @@ export RESSAC_VM_IMAGE_URL RESSAC_VM_IMAGE_SHA256 RESSAC_CONTAINER_PORTS=5300-53
 export RESSAC_LIMACTL=$app/dist/cache/vm-tools/lima-$lima_version/bin/limactl
 export RESSAC_PODMAN=$app/dist/cache/vm-tools/podman-$podman_version/podman
 export RESSAC_VM_TEMPLATE=$here/lima.yaml
+# RESSAC_VM_DRIVER=<lima-driver-ressac-vz>: the app's macOS 14+ machine; the script's own limactl calls need to find it too.
+[[ -n ${RESSAC_VM_DRIVER:-} ]] && export LIMA_DRIVERS_PATH=$RESSAC_VM_DRIVER
 unset RESSAC_CONTAINER
 "$repo/packages/kernel/node_modules/.bin/tsx" "$here/security-check.ts"

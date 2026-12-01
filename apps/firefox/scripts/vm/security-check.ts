@@ -13,7 +13,13 @@ const env = (k: string) => process.env[k] ?? (() => { throw new Error(`${k} miss
 const home = env("LIMA_HOME");
 const root = env("RESSAC_ROOT");
 const engineDir = join(DEFAULT_DOCKER_FOLDER, "engine");
-const tools = { limactl: env("RESSAC_LIMACTL"), podman: env("RESSAC_PODMAN"), template: env("RESSAC_VM_TEMPLATE") };
+const tools = {
+  limactl: env("RESSAC_LIMACTL"),
+  podman: env("RESSAC_PODMAN"),
+  template: env("RESSAC_VM_TEMPLATE"),
+  // Set: the machine runs as the app runs it on macOS 14+ (lima-driver-ressac-vz, pause instead of stop).
+  ...(process.env.RESSAC_VM_DRIVER ? { driver: process.env.RESSAC_VM_DRIVER } : {}),
+};
 const kernelDir = join(import.meta.dirname, "..", "..", "..", "..", "packages", "kernel");
 const ports = env("RESSAC_CONTAINER_PORTS").split("-").map(Number) as [number, number];
 
