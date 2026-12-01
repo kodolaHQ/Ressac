@@ -86,7 +86,8 @@ export function findFeedLink(html: string, base: string): string | null {
   for (const [tag] of html.matchAll(/<link\b[^<>]*>/gi)) {
     const attr = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag)?.slice(1).find((x) => x !== undefined) ?? null;
     const rel = attr("rel")?.toLowerCase().split(/\s+/) ?? [];
-    const type = attr("type")?.toLowerCase().trim();
+    // A media type may carry parameters: « application/rss+xml; charset=utf-8 ».
+    const type = attr("type")?.split(";")[0]!.trim().toLowerCase();
     const href = attr("href");
     if (!rel.includes("alternate") || (type !== "application/rss+xml" && type !== "application/atom+xml") || !href) continue;
     try {

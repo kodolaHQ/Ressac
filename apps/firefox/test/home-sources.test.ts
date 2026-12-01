@@ -176,6 +176,12 @@ it("findFeedLink: first declared feed, relative href resolved, none → null", (
   expect(findFeedLink("<p>rien</p>", "https://s.test/")).toBeNull();
 });
 
+it("findFeedLink: a media type with parameters is still a feed", () => {
+  expect(findFeedLink(`<link rel="alternate" type="Application/RSS+XML; charset=utf-8" href="/rss">`, "https://s.test/")).toBe("https://s.test/rss");
+  expect(findFeedLink(`<link rel="alternate" type="application/atom+xml ;charset=UTF-8" href="/atom">`, "https://s.test/")).toBe("https://s.test/atom");
+  expect(findFeedLink(`<link rel="alternate" type="text/html; charset=utf-8" href="/en">`, "https://s.test/")).toBeNull();
+});
+
 it("addFeed refuses a page without feed, a bad address and a 21st feed", async () => {
   const { s, asked } = sources({ "https://site.test/": "<html><p>Bonjour</p></html>", "https://down.test/": new Error("HTTP 500") });
   await s.started;
