@@ -20,6 +20,7 @@ node_cache=$app_dir/dist/cache
 sentry_cli=@sentry/cli@2.58.6
 source $app_dir/scripts/llama-server.sh
 source $app_dir/scripts/vm-tools.sh
+source $app_dir/scripts/dmg.sh
 
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
@@ -297,7 +298,7 @@ fi
 step "DMG"
 ln -s /Applications $work/Applications
 dmg=$app_dir/dist/Ressac-$version.dmg
-hdiutil create -volname "Ressac $version" -srcfolder $work -format UDZO -ov $dmg
+make_dmg $work "Ressac $version" $app_dir/configs/branding/ressac/dmg/background.tiff $dmg $node_x || fail "could not build the DMG"
 if [[ -n $identity ]]; then
   codesign --timestamp --sign "$identity" $dmg
   if [[ -n ${RESSAC_NOTARY_PROFILE:-} ]]; then
