@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { CODEX_DISABLED_FEATURES, SYSTEM_PROMPT, claudeWriterArgv, codexWriterArgv, createAgentWriter, type WriterAgent } from "../../src/ai/agent-writer.js";
+import { CODEX_DISABLED_FEATURES, SYSTEM_PROMPT, claudeWriterArgv, codexWriterArgv, createAgentWriter, parseWriterJson, type WriterAgent } from "../../src/ai/agent-writer.js";
 import { WRITER_JSON_INVALID } from "../../src/ai/dispatcher.js";
+import { cpuMs } from "../helpers/cpu.js";
 
 const NONE = "Connectez Claude Code ou Codex dans Réglages › Agent pour les résumés";
 const ok = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
@@ -149,5 +150,20 @@ describe("claude timeout and switching", () => {
     const { w, log } = make(ok(claudeOut("Claude AI usage limit reached", true), 1));
     await expect(w({ prompt: "P" })).rejects.toThrow();
     expect(log.mock.calls[0]?.[0]).toMatch(/claude haiku \d+ms limit/);
+  });
+});
+
+describe("parseWriterJson", () => {
+  it("strips a code fence, with or without json, and parses bare JSON", () => {
+    expect(parseWriterJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(parseWriterJson('```\n[1, 2]  \n```')).toEqual([1, 2]);
+    expect(parseWriterJson('{"a":"x```"}')).toEqual({ a: "x```" });
+    expect(() => parseWriterJson("not json")).toThrow(WRITER_JSON_INVALID);
+  });
+
+  it("a long run of whitespace before the end is linear", () => {
+    // Before the fix: 16 s of CPU on an M5 Pro (the trailing-fence regex backtracked over every tab).
+    const ms = cpuMs(() => expect(() => parseWriterJson("1" + "\t".repeat(200_000) + "x")).toThrow(WRITER_JSON_INVALID));
+    expect(ms).toBeLessThan(1000);
   });
 });

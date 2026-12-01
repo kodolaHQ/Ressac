@@ -16,8 +16,10 @@ const JSON_SENTENCE = " Answer with JSON only: no prose, no code fence.";
 export const writerSystemPrompt = (json: boolean) => SYSTEM_PROMPT + (json ? JSON_SENTENCE : "");
 /** The writer's JSON answer, a code fence stripped; WRITER_JSON_INVALID when it does not parse. */
 export function parseWriterJson(text: string): unknown {
+  const body = text.replace(/^```(?:json)?\s*/i, "").trimEnd();
   try {
-    return JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+    // endsWith, not a /\s*```$/ regex: that one backtracks quadratically over long whitespace runs.
+    return JSON.parse(body.endsWith("```") ? body.slice(0, -3) : body);
   } catch {
     throw new Error(WRITER_JSON_INVALID);
   }
