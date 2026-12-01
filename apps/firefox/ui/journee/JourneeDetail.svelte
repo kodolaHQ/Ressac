@@ -5,6 +5,7 @@
   import { hourLabel } from "./view";
   import { fade } from "svelte/transition";
   import { api } from "../state.svelte";
+  import CitySearch from "../components/CitySearch.svelte";
 
   /** The source widget's own display, at the tile's size, with the way back. */
   let {
@@ -36,6 +37,8 @@
     // The button goes with the answer: the keyboard stays on the bar.
     button?.focus();
   }
+  /** Météo: « Changer de ville » opens the search above its display. */
+  let changingCity = $state(false);
 </script>
 
 <div class="detail" data-testid="journee-detail">
@@ -56,8 +59,16 @@
     {#if source.hidden}
       <button class="pin" data-testid="journee-show" disabled={sentFor === source} out:fade={{ duration: 150 }} onclick={show}>{t("home-journee-show")}</button>
     {/if}
+    {#if "meteo" in source}
+      <button class="pin" data-testid="journee-city-change" aria-expanded={changingCity} onclick={() => (changingCity = !changingCity)}>{t("home-city-change")}</button>
+    {/if}
     <button class="pin" data-testid="journee-remove" onclick={remove}>{t("home-remove")}</button>
   </nav>
+  {#if "meteo" in source && (changingCity || source.meteo?.place === null)}
+    <div class="settings" out:fade={{ duration: 150 }}>
+      <CitySearch focus={changingCity} chosen={(place) => ((changingCity = false), api.home.meteo.setPlace(place))} cancel={() => (changingCity = false)} />
+    </div>
+  {/if}
   <WidgetFrame
     widget={source}
     data={source.data ?? source.example}
@@ -78,6 +89,7 @@
   .back:focus-visible, .pin:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
   .crumb { color: color-mix(in oklab, var(--home-text-muted) 70%, transparent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .spacer { flex: 1; }
+  .settings { padding: 0 0 12px; max-width: 520px; }
   .pin:disabled { cursor: default; opacity: 0.6; }
   /* In the detail the widget sits on the tile itself; on the grid its card keeps --home-card. */
   .detail :global(.content) { border-radius: 12px; overflow: hidden; background: transparent; }

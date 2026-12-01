@@ -131,8 +131,9 @@ it("off: AI pages show the asleep card, action suggestions are hidden", async ()
     await writeAction(d, "tickets", { name: "Tickets GitLab", keywords: ["tickets"] });
     writeProject(d, "tickets", { manifest: { name: "Tickets board" } });
   });
-  await shown(tid("ai-asleep-widgets"));
-  expect(await inUi(m, "return !!doc.querySelector('[data-testid=\"home-empty\"]')")).toBe(false);
+  // The home without AI: « Votre journée » and Ressac's own widgets, no asleep card.
+  await shown(tid("widget-journee"));
+  expect(await inUi(m, `return !!doc.querySelector('${tid("ai-asleep-widgets")}, [data-testid="home-empty"]')`)).toBe(false);
   await inUi(m, `const f = doc.querySelector('${tid("empty-page-input")}'); f.value = "tickets"; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`);
   await new Promise((r) => setTimeout(r, 1_000));
   expect(await inUi(m, "return doc.querySelectorAll('[id^=\"suggestion-action-\"]').length")).toBe(0);

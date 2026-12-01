@@ -2,7 +2,8 @@
   import type { ShownWidget } from "../../shared/api";
   import { fade } from "svelte/transition";
   import { tick } from "svelte";
-  import { api, appState } from "../state.svelte";
+  import { aiOn, api, appState } from "../state.svelte";
+  import CitySearch from "../components/CitySearch.svelte";
   import { t } from "../i18n.svelte";
   import Timeline from "./Timeline.svelte";
   import Week from "./Week.svelte";
@@ -44,6 +45,14 @@
   });
   // « Maintenant » only on today's line, and only when the host's day is this clock's.
   const nowOnLine = $derived(j.period === "today" && localDay(now) === j.range.from ? now : null);
+
+  /** Météo is on the home without a city: the tile asks for it first. Hidden at once on a choice (the read follows). */
+  let cityChosen = $state(false);
+  const askCity = $derived(!cityChosen && widgets.some((w) => "meteo" in w && w.meteo?.place === null));
+  $effect(() => {
+    // A city removed again later (Météo re-added): ask again.
+    if (widgets.some((w) => "meteo" in w && w.meteo?.place)) cityChosen = false;
+  });
 
   const byId = $derived(new Map(widgets.flatMap((w) => ("name" in w ? [[w.id, w] as const] : []))));
   const nameOf = (source: string) => byId.get(source)?.name ?? source;
@@ -144,8 +153,15 @@
   class:narrow
   data-testid="journee"
 >
+  {#if askCity && !opened}
+    <div class="ask" out:fade={{ duration: 150 }}>
+      <CitySearch chosen={(place) => ((cityChosen = true), api.home.meteo.setPlace(place))} />
+    </div>
+  {/if}
   {#if j.empty}
-    <p class="hint" data-testid="journee-empty">{t("home-journee-empty")}</p>
+    {#if !askCity}
+      <p class="hint" data-testid="journee-empty">{t(aiOn() ? "home-journee-empty" : "home-journee-empty-browser")}</p>
+    {/if}
   {:else}
     <div class="stage">
       {#if detail && opened}
@@ -294,6 +310,7 @@
   .tile { container-type: inline-size; flex: 1 0 auto; display: flex; flex-direction: column; padding: 4px 20px 20px; }
   .tone-bon { color: var(--running); }
   .tone-mauvais { color: var(--in-error); }
+  .ask { padding: 12px 0 16px; max-width: 520px; }
   .hint { margin: 24px 0; text-align: center; color: var(--home-text-muted); }
   /* Views stacked in one cell: the leaving one fades over the arriving one. */
   /* Fills the tile (its height comes from the home): the detail's frame takes that room. */

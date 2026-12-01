@@ -270,6 +270,22 @@ home-migration-later = Later
 home-journee-add = Add Your day
 home-connections-add-agenda = Add Agenda
 home-connections-add-mails = Add Mail
+home-add-meteo = Add the weather
+home-feed-add = Add a feed
+home-feed-address = Address of a feed or a site
+home-feed-adding = Reading…
+home-feed-manage = Manage feeds
+home-feed-remove = Remove
+home-feed-none = No feed yet.
+home-city-ask = Your city?
+home-city-placeholder = Search for a city
+home-city-none = No city found
+home-city-change = Change city
+home-ai-needed = { $n ->
+    [one] 1 widget needs AI
+   *[other] { $n } widgets need AI
+}
+home-ai-needed-open = Settings
 home-journee-periods = Period
 home-journee-today = Today
 home-journee-tomorrow = Tomorrow
@@ -287,6 +303,7 @@ home-journee-mails = Mail
 home-journee-later = Later
 home-journee-missing = { $names }: no data yet
 home-journee-empty = Ask the agent to add a widget to Your day.
+home-journee-empty-browser = Add the weather, your calendar, your mail or a feed from the home's ··· menu.
 home-journee-quiet = Nothing planned for this period.
 home-journee-back = Your day
 home-journee-detail-meta = { $name } · updated at { $time }

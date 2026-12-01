@@ -5,7 +5,7 @@
   import { fade, fly } from "svelte/transition";
   import { backOut } from "svelte/easing";
   import { aiOn, api, currentWindow } from "./state.svelte";
-  import AiAsleep from "./components/AiAsleep.svelte";
+  import { showSection } from "./components/settings-section.svelte";
   import { t } from "./i18n.svelte";
   import { createPending } from "./pending";
   import AccountGrantCard from "./components/AccountGrantCard.svelte";
@@ -33,14 +33,17 @@
   let migrationOffer = $state(false);
   /** The first read is done: the empty screen does not flash before it. */
   let onLoaded = $state(false);
+  /** AI off: how many widgets the home leaves out because they need AI. */
+  let aiNeeded = $state(0);
   // Overlapping reads (burst of changes): only the last one counts.
   let last = 0;
   function load() {
     const n = ++last;
     api.home.read().then(
-      ({ widgets: reads, migrationDismissed }) => {
+      ({ widgets: reads, migrationDismissed, aiNeeded: needed }) => {
         if (n !== last) return;
         widgets = reads;
+        aiNeeded = needed ?? 0;
         migrationOffer = !migrationDismissed && reads.some((w) => "oldStyle" in w && w.oldStyle);
         onLoaded = true;
         checkPending();
@@ -50,9 +53,9 @@
   }
   // Agenda and Mails show the open space's login profile: a switch of space reads the home again.
   const space = $derived(currentWindow()?.activeSpace);
-  // AI off: no kernel, no widgets to read; the asleep card stands in for them.
+  // AI off too: the host reads Ressac's own widgets without the kernel. A switch of mode reads the home again.
   $effect(() => {
-    if (!aiOn()) return;
+    void aiOn();
     void space;
     load();
     return api.home.onChange(load);
@@ -106,11 +109,22 @@
     homeMenu = false;
     api.home.journee.add();
   }
-  /** Agenda and Mails not on this home (their folder, even unreadable, counts): offered once each. */
-  const connectionsLess = $derived((["agenda", "mails"] as const).filter((k) => !shown.some((w) => w.id === k)));
-  function addConnection(kind: "agenda" | "mails") {
+  /**
+   * Ressac's own widgets offered by the menu: Météo while not on this home (hidden under the tile counts as there),
+   * Agenda and Mails while not on the grid (« Ajouter » shows a hidden one).
+   */
+  const builtinsLess = $derived([
+    ...(widgets.some((w) => w.id === "meteo-ressac") ? [] : (["meteo-ressac"] as const)),
+    ...(["agenda", "mails"] as const).filter((k) => !shown.some((w) => w.id === k)),
+  ]);
+  const ADD_LABEL = { "meteo-ressac": "home-add-meteo", agenda: "home-connections-add-agenda", mails: "home-connections-add-mails" } as const;
+  function addBuiltin(id: (typeof builtinsLess)[number]) {
     homeMenu = false;
-    api.home.addBuiltin(kind);
+    api.home.addBuiltin(id);
+  }
+  function openAgentSettings() {
+    showSection("agent");
+    api.dispatch({ type: "openSettings", windowId: api.windowId });
   }
 
   // Drag and resize: a live free preview, then the layout sent on release.
@@ -259,9 +273,7 @@
 {/snippet}
 
 <section class="home" data-testid="home">
-  {#if !aiOn()}
-    <AiAsleep feature="widgets" />
-  {:else if shown.length}
+  {#if shown.length}
     {#if migrationOffer}
       <div class="migration" data-testid="home-migration" in:rise out:fade={{ duration: 150 }}>
         <p>{t("home-migration-text")}</p>
@@ -269,7 +281,7 @@
         <button data-testid="home-migration-later" onclick={() => ((migrationOffer = false), api.home.dismissMigration())}>{t("home-migration-later")}</button>
       </div>
     {/if}
-    {#if tileLess || connectionsLess.length}
+    {#if tileLess || builtinsLess.length}
       <div class="toolbar">
         <button class="menu" aria-label={t("home-options")} title={t("home-options")} data-testid="home-options" onclick={() => (homeMenu = !homeMenu)}>
           <Icon name="options" size={14} />
@@ -279,8 +291,8 @@
             {#if tileLess}
               <button role="menuitem" data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
             {/if}
-            {#each connectionsLess as kind (kind)}
-              <button role="menuitem" data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+            {#each builtinsLess as id (id)}
+              <button role="menuitem" data-testid="home-add-{id}" onclick={() => addBuiltin(id)}>{t(ADD_LABEL[id])}</button>
             {/each}
           </div>
         {/if}
@@ -314,12 +326,18 @@
         <div class="guide guide-y" data-testid="guide-y" style:top="{y}px"></div>
       {/each}
     </div>
+    {#if !aiOn() && aiNeeded > 0}
+      <p class="ai-needed" data-testid="home-ai-needed" in:rise out:fade={{ duration: 150 }}>
+        {t("home-ai-needed", { n: aiNeeded })}
+        <button data-testid="home-ai-needed-open" onclick={openAgentSettings}>{t("home-ai-needed-open")}</button>
+      </p>
+    {/if}
   {:else if onLoaded}
     <div class="empty" data-testid="home-empty">
       <p>{t("home-empty")}</p>
       <button data-testid="journee-add" onclick={addJournee}>{t("home-journee-add")}</button>
-      {#each connectionsLess as kind (kind)}
-        <button data-testid="home-add-{kind}" onclick={() => addConnection(kind)}>{t(`home-connections-add-${kind}`)}</button>
+      {#each builtinsLess as id (id)}
+        <button data-testid="home-add-{id}" onclick={() => addBuiltin(id)}>{t(ADD_LABEL[id])}</button>
       {/each}
     </div>
   {/if}
@@ -411,6 +429,11 @@
   .guide-y { left: 0; right: 0; height: 1px; }
   .empty { margin: 24px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 13px; color: var(--home-text-muted); }
   .empty p { margin: 0; }
+  .ai-needed { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px 0 0; font-size: 12px; color: var(--home-text-muted); }
+  .ai-needed button { all: unset; padding: 2px 8px; border-radius: 8px; color: var(--home-accent); cursor: pointer; transition: background var(--tap), transform var(--tap); }
+  .ai-needed button:hover { background: var(--bg-hover); }
+  .ai-needed button:active { transform: scale(0.97); }
+  .ai-needed button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 1px; }
   .empty button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .empty button:hover { background: var(--bg-active); }
   .empty button:active { transform: scale(0.97); }

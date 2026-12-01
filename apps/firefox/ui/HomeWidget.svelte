@@ -5,8 +5,9 @@
   import WidgetFrame from "./WidgetFrame.svelte";
   import Journee from "./journee/Journee.svelte";
   import Icon from "./components/Icon.svelte";
+  import CitySearch from "./components/CitySearch.svelte";
   import { nextRun } from "./components/next";
-  import { api, appState, currentWindow, labOn } from "./state.svelte";
+  import { aiOn, api, appState, currentWindow, labOn } from "./state.svelte";
   import { showSection } from "./components/settings-section.svelte";
   import { t } from "./i18n.svelte";
   import { freeUnits } from "./free-grid";
@@ -124,6 +125,10 @@
     showSection("connections");
     api.dispatch({ type: "openSettings", windowId: api.windowId });
   }
+  /** Météo: its city (null: the card asks « Votre ville ? » itself); « Changer de ville » shows the search over the frame. */
+  const meteo = $derived("meteo" in widget ? widget.meteo : undefined);
+  let changingCity = $state(false);
+  const citySearch = $derived(!!meteo && (meteo.place === null || changingCity));
   // Another space's data in the same widget: the new content fades in (the frame stays, its data changes by message).
   let body = $state<HTMLElement>();
   let shownProfile: string | null | undefined;
@@ -208,8 +213,11 @@
             </div>
           {:else if !("error" in widget)}
             <button role="menuitem" onclick={() => ((menuOpen = false), harvest())}>{t("home-widget-update-now")}</button>
-            <!-- Agenda and Mails: the agent never sees their content (v1). -->
-            {#if !connections}
+            {#if meteo?.place}
+              <button role="menuitem" data-testid="city-change" onclick={() => ((menuOpen = false), (changingCity = !changingCity))}>{t("home-city-change")}</button>
+            {/if}
+            <!-- Agenda, Mails, Météo and Flux: Ressac's data, the agent never sees it (v1). -->
+            {#if !connections && !("meteo" in widget) && !("flux" in widget)}
               <button role="menuitemcheckbox" aria-checked={widget.showData} data-testid="widget-show-data" onclick={() => ((menuOpen = false), api.home.showData(widget.id, !widget.showData))}
                 ><span class="check" aria-hidden="true">{widget.showData ? "✓" : ""}</span>{t("home-widget-show-data")}</button
               >
@@ -222,7 +230,10 @@
               <button role="menuitem" data-testid="widget-hide" onclick={() => ((menuOpen = false), api.home.onHome(widget.id, false))}>{t("home-widget-hide")}</button>
             {/if}
           {/if}
-          <button role="menuitem" onclick={() => ((menuOpen = false), remove())}>{t("home-remove")}</button>
+          <!-- Without AI the tile is the home: removed, it would come back at the next read. -->
+          {#if !(journee && !aiOn())}
+            <button role="menuitem" onclick={() => ((menuOpen = false), remove())}>{t("home-remove")}</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -266,6 +277,10 @@
             <p>{t(widget.id === "mails" ? "home-connections-mails-empty" : "home-connections-agenda-empty", { space: spaceName })}</p>
             <button data-testid="connections-connect" onclick={connect}>{t("home-connections-connect")}</button>
           {/if}
+        </div>
+      {:else if citySearch}
+        <div class="connect city" in:fade={{ duration: 150 }}>
+          <CitySearch focus={changingCity} chosen={(place) => ((changingCity = false), api.home.meteo.setPlace(place))} cancel={() => (changingCity = false)} />
         </div>
       {:else}
         <WidgetFrame
@@ -338,6 +353,7 @@
   .body { flex: 1; min-height: 0; display: flex; }
   .connect { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 13px; color: var(--home-text-muted); animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .connect p { margin: 0; }
+  .connect.city { align-items: stretch; justify-content: flex-start; text-align: left; }
   .connect button { padding: 6px 14px; border-radius: 10px; border: 1px solid var(--home-border); background: var(--glass-hi); color: var(--home-text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
   .connect button:hover { background: var(--bg-active); }
   .connect button:active { transform: scale(0.97); }

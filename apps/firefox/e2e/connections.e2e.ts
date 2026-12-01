@@ -529,8 +529,10 @@ describe("Agenda and Mails in Votre journée", () => {
     expect(await inUi(m, "return !!doc.querySelector(arguments[0]);", [tid("home-add-agenda")])).toBe(false);
     await click(m, tid("home-add-mails"));
     await has(tid("widget-mails"), 20_000);
-    // Nothing left to add: the menu goes.
-    await gone(menu);
+    // Both added: neither is offered again (the menu stays, for Météo and the feeds).
+    await click(m, menu);
+    await has(tid("home-add-meteo-ressac"));
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0]) || !!doc.querySelector(arguments[1]);", [tid("home-add-agenda"), tid("home-add-mails")])).toBe(false);
   });
 
   it("an Agenda hidden under the tile is offered again, in Réglages and in the home's menu", { timeout: 120_000 }, async () => {

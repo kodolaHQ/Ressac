@@ -270,6 +270,22 @@ home-migration-later = Plus tard
 home-journee-add = Ajouter Votre journée
 home-connections-add-agenda = Ajouter Agenda
 home-connections-add-mails = Ajouter Mails
+home-add-meteo = Ajouter la météo
+home-feed-add = Ajouter un flux
+home-feed-address = Adresse d'un flux ou d'un site
+home-feed-adding = Lecture…
+home-feed-manage = Gérer les flux
+home-feed-remove = Retirer
+home-feed-none = Aucun flux pour le moment.
+home-city-ask = Votre ville ?
+home-city-placeholder = Rechercher une ville
+home-city-none = Aucune ville trouvée
+home-city-change = Changer de ville
+home-ai-needed = { $n ->
+    [one] 1 widget demande l'IA
+   *[other] { $n } widgets demandent l'IA
+}
+home-ai-needed-open = Réglages
 home-journee-periods = Période
 home-journee-today = Aujourd'hui
 home-journee-tomorrow = Demain
@@ -287,6 +303,7 @@ home-journee-mails = Mails
 home-journee-later = Plus tard
 home-journee-missing = { $names } : pas encore de données
 home-journee-empty = Demandez à l'agent d'ajouter un widget à Votre journée.
+home-journee-empty-browser = Ajoutez la météo, l'agenda, les mails ou un flux depuis le menu « ··· » de l'accueil.
 home-journee-quiet = Rien de prévu pour cette période.
 home-journee-back = Votre journée
 home-journee-detail-meta = { $name } · mis à jour à { $time }
