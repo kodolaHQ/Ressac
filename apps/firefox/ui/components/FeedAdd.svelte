@@ -115,7 +115,7 @@
     <p class="error" data-testid="feed-error" role="alert" in:fade={{ duration: 150 }} out:fade={{ duration: 150 }}>{error}</p>
   {/if}
   {#if catalogue.length && !results.length}
-    <button type="button" class="browse" data-testid="feed-browse" aria-expanded={browsing} aria-controls="{uid}-catalogue" onclick={() => (browsing = !browsing)} in:fade={{ duration: 150 }}
+    <button type="button" class="browse" data-testid="feed-browse" aria-expanded={browsing} aria-controls="{uid}-catalogue" onclick={() => (browsing = !browsing)} in:fade={{ duration: 150 }} out:fade={{ duration: 150 }}
       >{t("home-feed-browse")}</button
     >
   {/if}
