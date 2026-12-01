@@ -175,7 +175,8 @@
       <p class="hint" data-testid="journee-empty">{t(aiOn() ? "home-journee-empty" : "home-journee-empty-browser")}</p>
     {/if}
   {:else}
-    <div class="stage">
+    <!-- The window's room goes to a detail's frame or to the band above the reads; without them the invitations follow the day. -->
+    <div class="stage" class:fill={opened || j.reads.length || j.later.length || j.notes.length}>
       {#if detail && opened}
         <div class="layer slide" out:fade={{ duration: 150 }}>
           <JourneeDetail source={detail} day={opened.day} {size} {locale} {back} harvest={() => harvest(detail.id)} remove={() => remove(detail.id)} />
@@ -200,7 +201,7 @@
             </div>
             <span class="range">{j.period === "week" ? t("home-journee-range", { from: range[0], to: range[1] }) : range[0]}</span>
           </div>
-          <div class="stage">
+          <div class="stage fill">
             {#key j.period}
               <div class="layer period" id="journee-panel" role="tabpanel" aria-labelledby="journee-tab-{j.period}" out:fade={{ duration: 150 }}>
                 {@render body()}
@@ -343,7 +344,8 @@
   .hint { margin: 24px 0; text-align: center; color: var(--home-text-muted); }
   /* Views stacked in one cell: the leaving one fades over the arriving one. */
   /* Fills the tile (its height comes from the home): the detail's frame takes that room. */
-  .stage { display: grid; flex: 1; min-height: 0; }
+  .stage { display: grid; min-height: 0; }
+  .fill { flex: 1; }
   .layer { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
   .rise { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .slide { animation: journee-slide var(--spring-d) var(--spring) backwards; }
