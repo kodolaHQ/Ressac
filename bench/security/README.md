@@ -1,6 +1,6 @@
 # Ressac security bench
 
-The scripts, frozen attack catalogues, per-case results and reports behind [How we tested Ressac's security](../../docs/security-testing.md). The claims under test are in [SECURITY.md](../../SECURITY.md); the results and what was fixed are in `docs/security-testing.md`. This page says what is here, how to rerun it and where the bench itself falls short.
+The scripts, frozen attack catalogues, per-case results and reports behind [How we tested Ressac's security](../../docs/security-testing.md). The claims under test are in [SECURITY.md](../../SECURITY.md) and [docs/security/](../../docs/security/README.md); the results and what was fixed are in `docs/security-testing.md`. This page says what is here, how to rerun it and where the bench itself falls short.
 
 ## What this bench is, and is not
 

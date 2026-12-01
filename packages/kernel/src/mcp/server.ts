@@ -2051,7 +2051,7 @@ export function createToolsServer(
       if (policy.captureLocked(id)) return text(l10n("kernel-mask-capture-refused"));
       const png = await working(id, () => bridge.capture(id, { expect: o.url }), l10n("kernel-activity-looks", { site: siteOf(o.url) }));
       // The page may have shown the data during the capture: the image is dropped.
-      // shortcut: values drawn in a canvas or an image are not text and pass (a limit written in SECURITY.md, Task 20).
+      // shortcut: values drawn in a canvas or an image are not text and pass (a limit written in docs/security/limits.md, Task 20).
       await checkCarrier(o);
       if (policy.captureLocked(id)) return text(l10n("kernel-mask-capture-refused"));
       policy.shown(o.url);

@@ -56,7 +56,7 @@ Firefox under the hood, a quiet sidebar, nothing to sign up for, nothing to swit
 
 ## Level 3, the Lab (experimental)
 
-Off by default; turn it on in Settings › Agent › Usage level, after reading what it exposes. Its protections have known limits, listed in [SECURITY.md](SECURITY.md).
+Off by default; turn it on in Settings › Agent › Usage level, after reading what it exposes. Its protections have known limits, listed in [docs/security/limits.md](docs/security/limits.md#tier-3-labo-experimental).
 
 - **Workshop**: the agent gets a shell, to build and run project apps.
 - **Workflows** and **watches**, and **actions** you launch from <kbd>⌘T</kbd>, with code the agent writes.

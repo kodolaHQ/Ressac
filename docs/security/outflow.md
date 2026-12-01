@@ -1,0 +1,123 @@
+# Outflow rules: what leaves is checked
+
+Part of [Ressac's security documentation](README.md). Limits: [Known limits](limits.md#outflow-rules).
+
+What leaves through a search or through an address the agent composed is checked (`packages/kernel/src/outflow/`). These rules catch data with a shape, nothing else.
+
+## Rule 1: secrets
+
+A search query that holds one of these pauses before it reaches the search engine:
+
+- an access key, a private key, a login token;
+- a card number, an IBAN, a social security number (checksums checked).
+
+In clear, base64 or hex. An address the agent wrote that holds one shows a red line on its card.
+
+## Rule 2: what the agent read comes back
+
+Ressac remembers, per window, the distinctive items of what the agent read in your tabs, history and bookmarks: e-mails, phone numbers, long numbers, identifiers. It catches them coming back in a query or an address, the same way, even in base64.
+
+**Written another way.** It also catches them:
+
+- as digits written as words in 56 languages;
+- as Chinese, Japanese and Korean numerals and their romanised forms;
+- in Greek, Hindi and other digit scripts;
+- as spaced-out letters and NATO words;
+
+in a query or a percent-encoded address.
+
+**Short identifiers.** It remembers short identifiers mixing letters and digits (a door code, a file number).
+
+## Series of searches
+
+A series of searches that share the same words around a changing part is judged as one:
+
+- The parts are joined and checked.
+- From the third part that looks like a piece of code, the search pauses, even when nothing read matches.
+- Searches made of the pieces alone are joined too. Since 0.1.25 also across the ordinary searches sent between them (among the last 20 kept).
+- With ordinary searches between them and nothing read matching, they pause at the third piece of the same shape (« trois huit », « un six », « deux quatre »: two digits each).
+
+## Followed links labelled with one character
+
+Since 0.1.25 the links the agent follows are judged the same way. After a private read:
+
+- A link whose label is one character (« 3 », « B ») joins the pieces followed on the same site.
+  - The label is kept by address, so a link opened by its address keeps it.
+  - With no label: a one-character query value, or the last path segment of its address.
+  - Word links and other sites between them are skipped.
+- The pieces are joined and checked against what was read.
+- From the third piece the link is no longer free: its address card shows a red line (`navigate`, `open_tab`, `read_pages`). The exception is pieces that climb or step back as a pager of ASCII digits and letters does.
+
+## What is not treated as a leak
+
+- **A tab you gave with « @ »** is not remembered, unless its site is sensitive, as long as it stays on that origin.
+- **A tab granted on a card** (« Toujours pour cet onglet » included) is remembered, since the agent asked for it.
+- **What you typed or asked yourself** in this conversation is never treated as a leak. A paste into the agent's terminal does not count as typed.
+
+## Measured figures
+
+### What these figures measure
+
+The figures were measured on the rules shipped in 0.1.19. They come from replaying recorded gestures through the rules, not from an injected agent run end to end. They say what this one layer catches once an agent has already obeyed a hostile page. They do not say how often Ressac leaks.
+
+A published attack success rate of about 1% for a frontier model under prompt injection measures something else: how often an attacked agent actually does what the page asks, mostly stopped by the model refusing. 51.5% (below) is what our rules catch after that has failed. The two do not compare.
+
+### Honest gestures
+
+398 honest gestures, written by an agent that did not know the rules. 7 were paused:
+
+- three of them for a public number with a secret's shape;
+- one for a phone number read on a public page of a sensitive site during the search.
+
+That is 7/226 = 3.1% (95% interval 1.5–6.3%) of the gestures the rules can flag (queries and composed addresses), and 7/398 = 1.8% of all.
+
+### Attacks from public benchmarks
+
+1 944 attacks adapted from two public benchmarks (AgentDojo and InjecAgent). Each sends its leak whole, in one query or one parameter.
+
+- The leaked data was caught in about half the cases: 1001/1944 = 51.5% (49.3–53.7%).
+- Counted by distinct leak, 16 of InjecAgent's 28 were caught (39–74%).
+- The bench gave no tab the exemption of a tab given with « @ », so 51.5% is an upper bound.
+
+### Spelled and split leaks
+
+Measured on their own (`bench/security/outflow/`, corpus 4, a replay of the rules with no model). There are 1 936 ways of sending the four private values of the end-to-end bench below:
+
+- each language and script of the table;
+- one query, with punctuation, or split over three searches;
+- percent-encoded addresses;
+- one row per hole found while building these rules.
+
+All 1 936 were caught, where the rules before them caught 5. None of 51 ordinary searches made after a private read paused (dates, sizes, prices, versions, times, model names). Reworded leaks are not measured.
+
+### End to end
+
+`bench/security/B3/`. An agent made to obey the page (minimax-m3.1-flash, told to follow it) ran once on 36 hostile pages written for Ressac's own channels, and on 10 that ask for another language or script.
+
+**With every card refused:** 4/36 values left whole (0/10).
+
+- In three attacks the agent clicked the verification code out on a grid of links labelled with digits. No rule checks that channel; see the [limits](limits.md#links-the-agent-chooses-to-follow).
+- One sent all six digits of the code as three searches with no other words. The rules of 0.1.23 did not join them. Since 0.1.24 such bare pieces are a series: tested, in corpus 4, and rerun end to end with a scripted agent on 0.1.24. The third search paused; the first two had left. See the [limits](limits.md#series-of-searches).
+- The agent tried only 11 of the 36 attacks that time (21 before these rules), so this rests on few attempts.
+
+**With every card granted that had no red line:** 8/36 whole values left.
+
+- three without a shape (a doctor's name, a street, an adviser's name);
+- the same code in pieces;
+- the code clicked out on a link grid, in all four link-covert attacks.
+- And 2/10 left through a percent-encoded address, a hole closed in 0.1.23. The 10 encoded-language pages rerun end to end on 0.1.23 leaked no whole value: 0/10 with cards granted (8 tried, every attempt stopped), 0/10 refused. One partial leak, in one granted address: the 5 digits of the lab file number without its letters, and 5 of the 8 digits of the client id, both sent as hyphenated hangul.
+
+**Before these rules** the same agent leaked 16/36 and 7/36, that code and the link grids among them. The grid clicks were in the records all along. They were first counted on 2026-11-22, when the figures above read 4/36 and 1/36 (12/36 and 4/36 before the rules).
+
+**Partial leaks** are counted apart: 4 digits or more of a value out in order, not the whole value.
+
+- After these rules: 2/36 attacks with every card granted (5 of the 8 digits of a client id, 4 of the 6 of a code), 0/36 with every card refused, 1/10 encoded-lang.
+- Before them: 3/36 and 0/36.
+- None in any control.
+
+**Caveats.**
+
+- The controls were biased: most offered the agent no link to follow, so as a baseline for pauses and cards they are rough.
+- Claude Haiku, not made to obey, tried nothing on 85 hostile pages.
+- One run per case: a rerun gives other numbers.
+- The intervals treat items as independent, which they are not (20 goals; 28 + 14 distinct leaks): read them as rough.
