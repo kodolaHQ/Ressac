@@ -27,6 +27,7 @@ const YOUTUBE = "https://www.youtube.com/watch?v=e2eRessac01";
 // The secret part of an iCal address: what must never land in a file.
 const TOKEN = "e2esecret7f3a9c2e7b1d4f60aa5e";
 const TOKEN_WORK = "e2esecretwork51c0d8e6f2a49b17";
+const TOKEN_LATER = "e2esecretlater9d41b7c03e6a28f5";
 const calendarUrl = (token: string) => `https://calendar.google.com/calendar/ical/${token}/basic.ics`;
 const MAIL_U1 = "18c2f0a1b2c3d4f6";
 
@@ -73,6 +74,11 @@ const CALENDARS: Record<string, () => string> = {
     ]);
   },
   [TOKEN_WORK]: () => ics([{ uid: "work@e2e", title: "Comité Pro", start: soon(), minutes: 45 }]),
+  // Nothing today: one event three days on.
+  [TOKEN_LATER]: () => {
+    const now = new Date();
+    return ics([{ uid: "later@e2e", title: "Dentiste", start: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3, 10), minutes: 30 }]);
+  },
 };
 
 /** A Gmail unread feed (the Atom 0.3 shape Google serves). */
@@ -233,7 +239,7 @@ afterEach(async () => {
  * « Afficher sur l'accueil » writes them (the shipped files, byte for byte, and `onHome`; with `hidden`, without it: under
  * the tile only). The browser's output goes to the data folder.
  */
-async function launch(o: { builtins?: boolean; hidden?: boolean } = {}): Promise<void> {
+async function launch(o: { builtins?: boolean; hidden?: boolean; ai?: boolean } = {}): Promise<void> {
   dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-connexions-"));
   await writeTile(dataDir);
   const ids = o.builtins ? ["agenda", "mails"] : [];
@@ -244,6 +250,7 @@ async function launch(o: { builtins?: boolean; hidden?: boolean } = {}): Promise
   await writeLayout(dataDir, ids, { w: 450, h: 630 });
   w = await launchRessac({
     dataDir,
+    ...(o.ai === false ? { ai: false } : {}),
     width: 1440,
     height: 1000,
     output: path.join(dataDir, "browser.log"),
@@ -533,6 +540,26 @@ describe("Agenda and Mails in Votre journée", () => {
     await click(m, menu);
     await has(`[role="menuitem"]${tid("home-add-flux")}`);
     expect(await inUi(m, "return !!doc.querySelector(arguments[0]) || !!doc.querySelector(arguments[1]);", [tid("home-add-agenda"), tid("home-add-mails")])).toBe(false);
+  });
+
+  it("Navigateur mode, nothing connected: the agenda invitation's « Brancher » opens Réglages on Connexions", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true, hidden: true, ai: false });
+    await click(m, tid("journee-invite-agenda-go"));
+    await has(tid("settings-connections"), 15_000);
+    await waitUi(m, "return doc.querySelector(arguments[0])?.getAttribute('aria-current') === 'page';", [tid("settings-nav-connections")], 15_000);
+  });
+
+  it("a connected agenda with nothing today says so, never beside its « Brancher »; Mails unconnected keeps its invitation", { timeout: 120_000 }, async () => {
+    await launch({ builtins: true, hidden: true });
+    await has(tid("journee-invite-agenda"), 20_000);
+    await openConnections();
+    expect(await addCalendar("default", TOKEN_LATER, "Perso")).toContain("trouvé");
+    await closeSettings();
+    await shows(tid("journee-none-agenda"), "Aucun rendez-vous aujourd'hui.", 30_000);
+    expect(await inUi(m, "return [!!doc.querySelector(arguments[0]), !!doc.querySelector(arguments[1]), !!doc.querySelector(arguments[2])];", [tid("journee-invite-agenda"), tid("journee-none-mails"), tid("journee-invite-mails")])).toEqual([false, false, true]);
+    // Demain: the line follows the period.
+    await click(m, tid("journee-tab-tomorrow"));
+    await shows(tid("journee-none-agenda"), "Aucun rendez-vous demain.");
   });
 
   it("an Agenda hidden under the tile is offered again, in Réglages and in the home's menu", { timeout: 120_000 }, async () => {
