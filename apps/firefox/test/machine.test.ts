@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Runner } from "../../../packages/kernel/src/index.ts";
+import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
 import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, type MachineStatus } from "../host/machine";
 
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -773,6 +773,36 @@ describe("the workshop machine", () => {
       await m.wake("user"); // now its own mounts: left running
       expect(w.s.starts).toBe(1);
     }
+  });
+
+  it("another Ressac's mounts: only inUse (what runs in the machine) refuses the restart, never busy (this launch's own start)", async () => {
+    for (const inUse of [false, true]) {
+      const w = world({ instance: { status: "Running" } });
+      writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/elsewhere/Ressac"));
+      const m = machine(w, { busy: async () => true, inUse: async () => inUse, idleMs: 60_000 });
+      await vi.waitFor(() => expect(m.status().kind).toBe("running"));
+      if (inUse) {
+        await expect(m.wake("user")).rejects.toThrow(/autre configuration|another configuration/);
+        expect(stops(w)).toBe(0);
+        continue;
+      }
+      await m.wake("user");
+      expect(stops(w)).toBe(1);
+      expect(w.s.starts).toBe(1);
+    }
+  });
+
+  it("after an update (the previous version's lima.yaml), the workshop's own start boots the machine again", async () => {
+    const w = world({ instance: { status: "Running" } });
+    writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/previous/Ressac"));
+    // Wired as host.ts does: the real Workshop.busy, which is true during its own ensureStarted.
+    const workshop = new Workshop({ paths: spacePaths(mkdtempSync(join(tmpdir(), "m-ws-"))), run: w.run, engine: () => m });
+    const m = machine(w, { busy: () => workshop.busy(m), inUse: () => workshop.busy(m, { ownStart: false }), idleMs: 60_000 });
+    await vi.waitFor(() => expect(m.status().kind).toBe("running"));
+    await workshop.ensureStarted().catch(() => {}); // the container start itself runs on the fake podman: only the boot matters here
+    expect(stops(w)).toBe(1);
+    expect(w.s.starts).toBe(1);
+    expect(readFileSync(join(w.dir, "lima.yaml"), "utf8")).toContain(`location: "${w.ressacRoot}"`);
   });
 
   it("a new image version deletes the files of the older ones, never the logins", async () => {

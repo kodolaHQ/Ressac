@@ -285,6 +285,8 @@ const machine: ReturnType<typeof createMachine> = testMachine
       run: runTool,
       // Not pausable: today's rule unchanged (a stop would cut an idle chat engine, nothing closes it first).
       busy: () => (machine.pausable() ? machineBusy() : workshop.busy(machine)),
+      // Booted with other mounts: only what runs in it counts, never this launch's start or the chat it is opening.
+      inUse: () => workshop.busy(machine, { ownStart: false }),
       beforePause,
       idleMs: () => machineIdleMinutes * 60_000,
       image: vmImage(),

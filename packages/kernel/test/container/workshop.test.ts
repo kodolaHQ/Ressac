@@ -1187,6 +1187,8 @@ describe("container engine", () => {
     const start = w.ensureStarted().catch(() => {});
     await new Promise((r) => setTimeout(r, 10));
     expect(await w.busy()).toBe(true);
+    // Without its own start: only what runs in the engine counts (here nothing: the probe finds no container).
+    expect(await w.busy(undefined, { ownStart: false })).toBe(false);
     release();
     await start;
   });

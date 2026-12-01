@@ -185,6 +185,11 @@ export function createMachine(o: {
   ressacRoot: string;
   run?: Runner;
   busy: () => Promise<boolean>;
+  /**
+   * Something really runs in the machine (not this launch's own start nor a chat it is opening): a machine booted with
+   * other mounts is then left running. `busy` by default.
+   */
+  inUse?: () => Promise<boolean>;
   /** Read at each poll: a change applies to a machine already running. */
   idleMs?: number | (() => number);
   pollMs?: number;
@@ -575,8 +580,9 @@ export function createMachine(o: {
   async function boot(reason: WakeReason, was: "Running" | "Stopped"): Promise<void> {
     const booted = was === "Running" ? await readFile(join(dir, "lima.yaml"), "utf8").catch(() => null) : null;
     if (booted !== null && booted !== (await render())) {
-      // Booted by another Ressac (a dev build next to the app) with its own folders mounted, not this one's.
-      if (await o.busy()) throw new Error(hostSay("host-machine-in-use"));
+      // Booted with other mounts: by the previous version before an update's relaunch, or by another Ressac (a dev build
+      // next to the app). Restarted unless something runs in it; this launch's own start must not count, or it never boots.
+      if (await (o.inUse ?? o.busy)()) throw new Error(hostSay("host-machine-in-use"));
       await stopInner();
       was = "Stopped";
     }
