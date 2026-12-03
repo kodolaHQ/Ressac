@@ -112,7 +112,10 @@ describe("one Ressac, essai and autre launched in each test", () => {
        c.width = shot.width; c.height = shot.height;
        const ctx = c.getContext("2d"); ctx.drawImage(shot, 0, 0);
        const at = (x, y) => [...ctx.getImageData(Math.round(x * win.devicePixelRatio), Math.round(y * win.devicePixelRatio), 1, 1).data].slice(0, 3);
-       return { button: at(fx + fw - 24, fy + fh / 2), corner: at(fx + 1, fy + 1), outside: at(bx + 100, by + 300) }; })();`,
+       // The button's darkest pixel: its ✎ glyph, wherever the system's font puts it (the pill itself is near white).
+       let button = [255, 255, 255];
+       for (let y = fy + 4; y < fy + fh - 4; y++) for (let x = fx + fw - 36; x < fx + fw - 4; x++) { const p = at(x, y); if (p[0] + p[1] + p[2] < button[0] + button[1] + button[2]) button = p; }
+       return { button, corner: at(fx + 1, fy + 1), outside: at(bx + 100, by + 300) }; })();`,
       [fx, fy, fw, fh, bx, by],
     );
     expect(shot.outside).toEqual([255, 255, 255]);
