@@ -1,5 +1,6 @@
 # Sourced (zsh) by scripts/vm/build-image.sh and scripts/package.sh: the tools that run the machine on the Mac.
 # Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the rootful Podman inside it.
+source ${${(%):-%x}:A:h}/portable.sh
 lima_version=2.3.0
 lima_tar=lima-$lima_version-Darwin-arm64.tar.gz
 # SHA-256 of the release assets (SHA256SUMS on github.com/lima-vm/lima, shasums on github.com/containers/podman).
@@ -22,7 +23,7 @@ vm_tools_download() {
     curl -fL --retry 3 -o $cache/$file.part $url || { print -u2 -- "could not download $file"; return 1 }
     mv $cache/$file.part $cache/$file
   fi
-  print -r -- "$sum  $cache/$file" | shasum -a 256 -c - >/dev/null || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
+  sha256_check $sum $cache/$file || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
 }
 
 # fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the aarch64 guest agent)
@@ -70,7 +71,7 @@ build_vm_driver() {
   local out=$cache/ressac-vz src=$vm_tools_app/vm-driver
   local bin=$out/lima-driver-ressac-vz sum
   # Names and contents of every source file, so a rename or a new file also rebuilds.
-  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | shasum -a 256 | cut -c1-12)
+  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | sha256_of /dev/stdin | cut -c1-12)
   [[ -x $bin && $(cat $out/stamp 2>/dev/null) == $sum ]] && return 0
   fetch_go $cache || return 1
   mkdir -p $out
