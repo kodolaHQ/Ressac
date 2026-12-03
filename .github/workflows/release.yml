@@ -13,6 +13,12 @@ on:
       tag:
         description: "The tag to build: v<version>, or v<version>-ci<n> for a test run that is never published"
         required: true
+  # TEMP (test runs before release.yml is on main, where workflow_dispatch needs it): remove before merging.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
 
 permissions:
   contents: read
