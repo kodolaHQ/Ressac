@@ -187,3 +187,20 @@ export function bindingLabel(x: Binding, p: KeyPlatform = keyPlatform(), languag
 /** The label of an action's current binding, for tooltips and hints. `state.locale`: the language shown (a PC's key words). */
 export const shortcutLabel = (id: ShortcutId, state: { settings: { shortcuts: Partial<Record<ShortcutId, Binding>> }; locale?: string } | undefined): string =>
   bindingLabel(state?.settings.shortcuts[id] ?? SHORTCUTS[id].default, keyPlatform(), state?.locale?.split("-")[0]);
+
+/** The keys no setting changes: each label per system and language. */
+export type FixedKey = "nthTab" | "nthSpace" | "recentTabs" | "recentTab" | "send";
+const FIXED_KEYS: Record<FixedKey, { mac: string; pc: (shift: string, enter: string) => string }> = {
+  nthTab: { mac: "⌘1–9", pc: () => "Ctrl+1–9" },
+  nthSpace: { mac: "⌃1–9", pc: () => "Alt+1–9" },
+  recentTabs: { mac: "⌃Tab / ⌃⇧Tab", pc: (shift) => `Ctrl+Tab / Ctrl+${shift}+Tab` },
+  recentTab: { mac: "⌃Tab", pc: () => "Ctrl+Tab" },
+  send: { mac: "⌘↩", pc: (_, enter) => `Ctrl+${enter}` },
+};
+
+/** A fixed key's label: `⌃Tab` on macOS, `Ctrl+Tab` on a PC (words in the UI's `language`, French when unknown). */
+export function fixedKeyLabel(id: FixedKey, p: KeyPlatform = keyPlatform(), language?: string | null): string {
+  if (p === "mac") return FIXED_KEYS[id].mac;
+  const en = language?.split("-")[0] === "en";
+  return FIXED_KEYS[id].pc(en ? "Shift" : "Maj", en ? "Enter" : "Entrée");
+}

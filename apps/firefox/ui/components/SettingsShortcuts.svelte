@@ -1,17 +1,15 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import { VIM_KEYS } from "../../shared/vim-keys";
-  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, keyPlatform, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
+  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, keyPlatform, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import SettingsRow from "./SettingsRow.svelte";
 
   const win = window.parent.ressacWindow!;
-  const FIXED = [
-    ["agent-shortcuts-fixed-tab", "⌘1–9"],
-    ["agent-shortcuts-fixed-space", "⌃1–9"],
-    ["agent-shortcuts-fixed-recent", "⌃Tab / ⌃⇧Tab"],
-  ];
+  const FIXED = $derived(
+    ([["agent-shortcuts-fixed-tab", "nthTab"], ["agent-shortcuts-fixed-space", "nthSpace"], ["agent-shortcuts-fixed-recent", "recentTabs"]] as const).map(([name, id]) => [name, fixedKeyLabel(id, keyPlatform(), appState.value?.locale)]),
+  );
   /** The vim table's Escape key is written in French there. */
   const vimKey = (k: string) => k.replace(/\u00c9chap$/, t("agent-vim-key-escape"));
   const MODIFIER_KEYS = ["meta", "shift", "alt", "control", "capslock", "fn", "os"];

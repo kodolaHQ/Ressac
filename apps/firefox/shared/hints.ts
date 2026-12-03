@@ -1,12 +1,12 @@
-import type { ShortcutId } from "./shortcuts";
+import type { FixedKey, ShortcutId } from "./shortcuts";
 
 export type TipId = "ctrl-tab" | "cmd-t" | "cmd-l" | "cmd-j" | "spaces" | "design-mode";
 export type FirstTimeId = "agent" | "design" | "actions";
 export type HintId = TipId | FirstTimeId;
 
 /** `text` and the first-time `title` / `text` are message ids (locales, sidebar.ftl): the screen calls t(). */
-export const TIPS: { id: TipId; text: string; /** A fixed key, shown as is. */ keys?: string; /** A remappable action: its current binding is the message's `$key`. */ shortcut?: ShortcutId; tryIt?: "command" | "agent" }[] = [
-  { id: "ctrl-tab", keys: "⌃Tab", text: "sidebar-tip-ctrl-tab" },
+export const TIPS: { id: TipId; text: string; /** A fixed key (fixedKeyLabel). */ keys?: FixedKey; /** A remappable action: its current binding is the message's `$key`. */ shortcut?: ShortcutId; tryIt?: "command" | "agent" }[] = [
+  { id: "ctrl-tab", keys: "recentTab", text: "sidebar-tip-ctrl-tab" },
   { id: "cmd-t", shortcut: "command", tryIt: "command", text: "sidebar-tip-cmd-t" },
   { id: "cmd-l", shortcut: "address", text: "sidebar-tip-cmd-l" },
   { id: "cmd-j", shortcut: "agent", tryIt: "agent", text: "sidebar-tip-cmd-j" },

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, keyPlatform, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
+import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, keyPlatform, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
 import { shortcutFor } from "../chrome/window/keys";
 import { accelOnly, terminalCopy } from "../shared/platform";
 import { CALL_SITES, callKey, callKeyInit } from "../shared/call-sites";
@@ -156,5 +156,16 @@ describe("a call site's keys", () => {
     expect(callKeyInit(callKey(site("app.zoom.us"), "mic", "mac"), "mac")).toMatchObject({ key: "A", metaKey: true, shiftKey: true, altKey: false });
     expect(callKeyInit(callKey(site("app.zoom.us"), "mic", "linux"), "linux")).toMatchObject({ key: "a", code: "KeyA", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false });
     expect(callKeyInit(callKey(site("app.zoom.us"), "camera", "windows"), "windows")).toMatchObject({ key: "v", altKey: true });
+  });
+});
+
+describe("fixed key labels", () => {
+  it("macOS symbols, a PC's words in the language shown", () => {
+    expect(fixedKeyLabel("recentTabs", "mac")).toBe("⌃Tab / ⌃⇧Tab");
+    expect(fixedKeyLabel("recentTabs", "linux", "fr")).toBe("Ctrl+Tab / Ctrl+Maj+Tab");
+    expect(fixedKeyLabel("recentTabs", "windows", "en-US")).toBe("Ctrl+Tab / Ctrl+Shift+Tab");
+    expect(fixedKeyLabel("nthSpace", "linux")).toBe("Alt+1–9");
+    expect(fixedKeyLabel("send", "mac")).toBe("⌘↩");
+    expect(fixedKeyLabel("send", "linux", "fr")).toBe("Ctrl+Entrée");
   });
 });
