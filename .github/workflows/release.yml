@@ -222,8 +222,17 @@ jobs:
             exit 1
           fi
           echo "RESSAC_SIGN_IDENTITY=$ids" >> "$GITHUB_ENV"
-          (umask 077; echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8")
+          # The .p8 as pasted (PEM) or base64 of the file; checked here, before minutes of signing.
+          if [[ $NOTARY_KEY_P8 == -----BEGIN* ]]; then
+            (umask 077; printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8")
+          else
+            (umask 077; echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8")
+          fi
           chmod 600 "$RUNNER_TEMP/notary.p8"
+          if ! /usr/bin/openssl pkey -in "$RUNNER_TEMP/notary.p8" -noout 2>/dev/null; then
+            echo "::error::NOTARY_KEY_P8 is not an App Store Connect .p8 key (PEM text or base64 of the file)"
+            exit 1
+          fi
       - name: Sign, notarize, DMG
         working-directory: apps/firefox
         env:
