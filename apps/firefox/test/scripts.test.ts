@@ -78,38 +78,125 @@ describe("engine.sh prune", () => {
   });
 });
 
-describe("package.sh update archive", () => {
-  const sh = readFileSync(new URL("../scripts/package.sh", import.meta.url), "utf8");
-  const at = (s: string) => {
-    const i = sh.indexOf(s);
-    expect(i, s).toBeGreaterThan(-1);
-    return i;
-  };
+const script = (name: string) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8");
+const finder = (sh: string) => (s: string) => {
+  const i = sh.indexOf(s);
+  expect(i, s).toBeGreaterThan(-1);
+  return i;
+};
+
+describe("package.sh chains stage.sh, sign.sh and mar.sh", () => {
+  const sh = script("package.sh");
+  const at = finder(sh);
+
+  it("`package` still runs package.sh, which runs the three in order and ends on the same Done line", () => {
+    expect(scripts.package).toBe("zsh scripts/env.sh zsh scripts/package.sh");
+    expect(at("read_update_key")).toBeLessThan(at("zsh scripts/stage.sh"));
+    expect(at("zsh scripts/stage.sh")).toBeLessThan(at("zsh scripts/sign.sh"));
+    expect(at("zsh scripts/sign.sh")).toBeLessThan(at("zsh scripts/mar.sh $app"));
+    expect(sh.trimEnd().split("\n").at(-1)).toBe('step "Done: $app_dir/dist/Ressac-$version.dmg"');
+  });
+
+  // Every check of package.sh before the split (git show main:apps/firefox/scripts/package.sh), each still made
+  // by one of the three scripts or a helper they source.
+  const checks = [
+    "no version in package.json",
+    "RESSAC_SENTRY_DSN is not a valid Sentry DSN",
+    "RESSAC_UPDATE_KEY must be 24 to 64 lowercase letters or digits",
+    "dead feeds in the catalogue (shared/feed-catalogue.ts); RESSAC_SKIP_FEED_CHECK=1 skips the check",
+    "the build did not run (unimported patches? run engine:import first)",
+    "mach package did not stage $staged",
+    "$icon in the app differs from configs/branding/ressac (copy it into engine/browser/branding/ressac, or run engine:import, then package again)",
+    "test files in the staged app:\\n$dev_files",
+    "old-name files in the staged app (stale build products, delete them from the object directory's dist/bin):\\n$old_files",
+    "application.ini still points at Mozilla's crash server (mozconfig MOZ_CRASHREPORTER_URL)",
+    "could not download $node_tar",
+    "$node_tar does not match its SHA-256, delete it from $node_cache and retry",
+    "could not fetch llama-server",
+    "could not fetch Lima or Podman",
+    "could not build the VM driver",
+    "no change list in vm-driver/README.md",
+    "go list could not read the VM driver's modules",
+    "no Go module listed for the VM driver",
+    "no licence file for the Go module $mod_path $mod_version in $mod_dir",
+    "no LICENSE in Go $go_version",
+    "no VM_IMAGE url in host/machine.ts",
+    "kernel resources not copied",
+    "empty third-party license list",
+    "could not set the crash ServerURL in application.ini",
+    "could not disable the crash reporter in application.ini",
+    "this Mac's paths ($HOME) found in:\\n$leaks",
+    "the staged app still disables updates (Contents/Resources/distribution)",
+    "could not write the update feed policy",
+    // mach macos-sign is gone: sign_app signs from the committed map.
+    "sign_app failed",
+    "codesign --verify failed",
+    "the VM driver lost its virtualization entitlement",
+    "the MAR key's password was not read (keychain prompt denied?): no update archive, nothing packaged",
+    "pk12util could not import $mar_p12",
+    "make_full_update.sh failed",
+    "signmar could not sign the update archive",
+    "the update archive's signature does not verify",
+    "expected one build ID in Contents/MacOS/ressac, found ${#build_ids}",
+    "could not build the DMG",
+    // The profile or the API key, whichever notarized.
+    "notarization refused, see: xcrun notarytool log <id> ",
+    "Gatekeeper rejects the DMG",
+  ];
+  const all = ["stage.sh", "sign.sh", "mar.sh", "package-env.sh", "vm-tools.sh"].map(script).join("\n");
+  it.each(checks)("still checks: %s", (msg) => expect(all).toContain(msg));
+});
+
+describe("stage.sh", () => {
+  const sh = script("stage.sh");
+  const at = finder(sh);
+
+  it("uses the portable helpers, never a Mac-only command (it runs on the Linux runner)", () => {
+    const code = sh.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    expect(code).not.toMatch(/sed -i ''|shasum|stat -f|\bditto\b|codesign|plutil/);
+    expect(sh).toContain("sha256_check $node_sha256 $node_cache/$node_tar");
+    expect(sh).toContain("copy_tree $staged $app");
+    expect(sh).toContain('leak_check $app "$HOME" "$repo_root"');
+  });
+
+  it("leaves the app unsigned and without policies.json", () => {
+    expect(sh).toContain("rm -f $res/distribution/policies.json");
+    expect(sh).not.toContain("AppUpdateURL");
+    expect(sh).not.toContain("sign_app");
+  });
+
+  it("builds the driver and copies it with its licences where host.ts looks for it, unless RESSAC_SKIP_DRIVER", () => {
+    const skip = at('if [[ -z ${RESSAC_SKIP_DRIVER:-} ]]; then\n  step "lima-driver-ressac-vz"');
+    expect(skip).toBeLessThan(at("build_vm_driver $node_cache/vm-tools"));
+    expect(at("build_vm_driver $node_cache/vm-tools")).toBeLessThan(at("cp $node_cache/vm-tools/ressac-vz/lima-driver-ressac-vz $host/vm/libexec/lima/lima-driver-ressac-vz"));
+    expect(sh).toMatch(/if \[\[ -z \$\{RESSAC_SKIP_DRIVER:-\} \]\]; then\n(  #.*\n)*  mkdir -p \$host\/vm\/libexec\/lima\n  cp .*\n  driver_licences \$host\/LICENSES \$node_cache\/vm-tools/);
+  });
+});
+
+describe("vm-tools.sh driver_licences", () => {
+  const sh = script("vm-tools.sh");
+  it("ships Lima's NOTICE and the driver's notice and third-party licences", () => {
+    expect(sh).toContain("cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE");
+    expect(sh).toContain("$out/lima-driver-ressac-vz-NOTICE.txt");
+    expect(sh).toContain("$out/lima-driver-ressac-vz-THIRD-PARTY.txt");
+    expect(sh).toContain("go list -deps -f");
+  });
+});
+
+describe("sign.sh", () => {
+  const sh = script("sign.sh");
+  const at = finder(sh);
+
+  it("signs from this checkout's map: the test hook is cleared", () => {
+    expect(at("unset RESSAC_SIGNING_DIR")).toBeLessThan(at("source $app_dir/scripts/sign-app.sh"));
+    expect(sh).toContain("sign_app $app ${identity:--} || fail");
+  });
 
   it("drops the dev update policy and regenerates precomplete before signing", () => {
     const signing = at('step "Signing"');
     expect(at("rm -f $res/distribution/policies.json")).toBeLessThan(signing);
     expect(at("grep -rq DisableAppUpdate $res/distribution")).toBeLessThan(signing);
-    expect(at("createprecomplete.py")).toBeLessThan(signing);
-  });
-
-  it("builds, signs and verifies the full MAR after codesign --verify, then writes update.xml", () => {
-    const verify = at("codesign --verify --deep --strict $app");
-    const full = at("make_full_update.sh");
-    const sign = at("-n ressac-mar -s");
-    const check = at("signmar -D $certs/dep1.der -v $mar");
-    const xml = at("scripts/update-xml.mjs");
-    expect(verify).toBeLessThan(full);
-    expect(full).toBeLessThan(sign);
-    expect(sign).toBeLessThan(check);
-    expect(check).toBeLessThan(xml);
-    expect(xml).toBeLessThan(at('step "DMG"'));
-    expect(sh).toContain("warning: no MAR key or no RESSAC_UPDATE_KEY, packaging without an update archive");
-  });
-
-  it("a MAR whose signature verifies with neither certificate is deleted and fails the build", () => {
-    const line = sh.split("\n").find((l) => l.includes("signmar -D $certs/dep1.der -v $mar"));
-    expect(line?.trim()).toMatch(/\|\| \{ rm -f \$mar; fail "the update archive's signature does not verify" \}$/);
+    expect(at("python3 $app_dir/scripts/createprecomplete.py")).toBeLessThan(signing);
   });
 
   it("points the app's update feed at the secret folder through the AppUpdateURL policy, after the dev policy is gone and before signing", () => {
@@ -118,19 +205,75 @@ describe("package.sh update archive", () => {
     expect(feed).toBeLessThan(at('step "Signing"'));
     expect(sh).toContain('{\\"policies\\": {\\"AppUpdateURL\\": \\"$feed\\"}}');
     expect(sh).not.toContain("[AppUpdate\\]");
+    expect(script("package-env.sh")).toContain("[[ -z $update_key || $update_key =~ '^[a-z0-9]{24,64}$' ]]");
+  });
+
+  it("places the VM driver and its licences from RESSAC_VM_DRIVER_DIR when the app lacks them, before signing", () => {
+    expect(at("cp $src/lima-driver-ressac-vz $driver")).toBeLessThan(at('step "Signing"'));
+    expect(sh).toContain("for f in $driver_files; do cp $src/$f $host/LICENSES/$f; done");
+  });
+
+  it("fails unless the shipped driver carries the virtualization entitlement, after verify and before the DMG", () => {
+    const check = at("ents=$(codesign -d --entitlements - $driver 2>/dev/null)");
+    expect(sh).toContain('[[ $ents == *com.apple.security.virtualization* ]] || fail "the VM driver lost its virtualization entitlement"');
+    expect(check).toBeGreaterThan(at("codesign --verify --deep --strict $app"));
+    expect(check).toBeLessThan(at('step "DMG"'));
+  });
+
+  it("notarizes with the keychain profile or the API key", () => {
+    expect(sh).toContain("notary=(--keychain-profile $RESSAC_NOTARY_PROFILE)");
+    expect(sh).toContain("notary=(--key $RESSAC_NOTARY_KEY --key-id $RESSAC_NOTARY_KEY_ID --issuer $RESSAC_NOTARY_ISSUER)");
+    expect(at("xcrun notarytool submit $dmg $notary --wait")).toBeLessThan(at("xcrun stapler staple $dmg"));
+  });
+
+  it("removes a stale MAR and update.xml before making the DMG (publish pairs them)", () => {
+    expect(at("rm -f $app_dir/dist/update.xml $app_dir/dist/Ressac-$version.mar $app_dir/dist/Ressac-$version.dmg")).toBeLessThan(at("make_dmg"));
+  });
+});
+
+describe("sign-app.sh driver", () => {
+  const sh = script("sign-app.sh");
+  it("signs the driver with the virtualization entitlement, and the ad hoc pass keeps nested entitlements", () => {
+    expect(sh).toMatch(/--entitlements \$_sign_app_scripts\/limactl-entitlements\.plist --sign \$identity \$h\/vm\/libexec\/lima\/lima-driver-ressac-vz/);
+    expect(sh).toContain("codesign --force --deep --preserve-metadata=entitlements --sign - $app");
+  });
+});
+
+describe("mar.sh update archive", () => {
+  const sh = script("mar.sh");
+  const at = finder(sh);
+
+  it("builds, signs and verifies the full MAR, then writes update.xml", () => {
+    const full = at("make_full_update.sh");
+    const sign = at("-n ressac-mar -s");
+    const check = at("signmar -D $certs/dep1.der -v $mar");
+    const xml = at("scripts/update-xml.mjs");
+    expect(full).toBeLessThan(sign);
+    expect(sign).toBeLessThan(check);
+    expect(check).toBeLessThan(xml);
+    expect(sh).toContain("warning: no MAR key or no RESSAC_UPDATE_KEY, packaging without an update archive");
     expect(sh).toContain("update-xml.mjs $mar $res/application.ini $version $update_key ${build_ids[1]}");
     expect(sh).toContain("strings -a $app/Contents/MacOS/ressac | grep -xE '20[0-9]{12}'");
-    expect(sh).toContain("[[ -z $update_key || $update_key =~ '^[a-z0-9]{24,64}$' ]]");
+  });
+
+  it("a MAR whose signature verifies with neither certificate is deleted and fails the build", () => {
+    const line = sh.split("\n").find((l) => l.includes("signmar -D $certs/dep1.der -v $mar"));
+    expect(line?.trim()).toMatch(/\|\| \{ rm -f \$mar; fail "the update archive's signature does not verify" \}$/);
   });
 
   it("hands the MAR key password to pk12util in a mode-600 file, never on its command line", () => {
     expect(sh).not.toMatch(/pk12util[^\n]*-W/);
-    expect(at("umask 077")).toBeLessThan(at("pk12util -i $mar_p12 -d $db -w $node_x/mar-pw"));
+    expect(at("umask 077")).toBeLessThan(at("pk12util -i $mar_p12 -d $db -w $tmp/mar-pw"));
+  });
+
+  it("never deletes the DMG sign.sh made before it", () => {
+    expect(sh).toContain("rm -f $app_dir/dist/update.xml $app_dir/dist/Ressac-$version.mar\n");
+    expect(sh).not.toMatch(/rm -f[^\n]*\.dmg/);
   });
 });
 
 describe("vm-tools.sh driver build", () => {
-  const sh = readFileSync(new URL("../scripts/vm-tools.sh", import.meta.url), "utf8");
+  const sh = script("vm-tools.sh");
   it("pins Go by version and SHA-256 and builds offline-safe", () => {
     expect(sh).toMatch(/^go_version=1\.26\.11$/m);
     expect(sh).toContain("e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57");
@@ -140,43 +283,5 @@ describe("vm-tools.sh driver build", () => {
   it("signs the driver with the virtualization entitlement and stamps its source hash", () => {
     expect(sh).toMatch(/codesign .*--entitlements .*limactl-entitlements\.plist .*lima-driver-ressac-vz/);
     expect(sh).toContain("-X main.version=2.3.0-ressac-");
-  });
-});
-
-describe("package.sh vm driver", () => {
-  const sh = readFileSync(new URL("../scripts/package.sh", import.meta.url), "utf8");
-  const at = (s: string) => {
-    const i = sh.indexOf(s);
-    expect(i, s).toBeGreaterThan(-1);
-    return i;
-  };
-  const driver = "$host/vm/libexec/lima/lima-driver-ressac-vz";
-
-  it("builds the driver and copies it where host.ts looks for it", () => {
-    expect(at("build_vm_driver $node_cache/vm-tools")).toBeLessThan(at(`cp $node_cache/vm-tools/ressac-vz/lima-driver-ressac-vz ${driver}`));
-  });
-
-  it("with an identity, signs it with the virtualization entitlement before the app reseal", () => {
-    const sign = at(`codesign --force --timestamp --options runtime --entitlements $app_dir/scripts/limactl-entitlements.plist --sign "$identity" ${driver}`);
-    expect(sign).toBeLessThan(at('--entitlements $node_x/app-entitlements.plist --sign "$identity" $app'));
-  });
-
-  it("the ad hoc signature keeps nested entitlements", () => {
-    expect(sh).toContain("codesign --force --deep --preserve-metadata=entitlements --sign - $app");
-  });
-
-  it("fails the build unless the shipped driver carries the virtualization entitlement", () => {
-    const check = at(`ents=$(codesign -d --entitlements - ${driver} 2>/dev/null)`);
-    expect(sh).toContain('[[ $ents == *com.apple.security.virtualization* ]] || fail "the VM driver lost its virtualization entitlement"');
-    expect(check).toBeGreaterThan(at("codesign --verify --deep --strict $app"));
-    expect(check).toBeLessThan(at('step "DMG"'));
-  });
-
-  it("ships Lima's NOTICE and the driver's notice and third-party licences", () => {
-    expect(sh).toContain("cp $node_cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE");
-    expect(sh).toContain("$host/LICENSES/lima-driver-ressac-vz-NOTICE.txt");
-    expect(sh).toContain("$host/LICENSES/lima-driver-ressac-vz-THIRD-PARTY.txt");
-    expect(sh).toContain("go list -deps -f");
-    expect(sh).toContain('fail "no licence file for the Go module');
   });
 });

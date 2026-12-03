@@ -1,4 +1,4 @@
-# Sourced (zsh) by scripts/package.sh: the DMG with its styled Finder window (background, icon positions).
+# Sourced (zsh) by scripts/sign.sh: the DMG with its styled Finder window (background, icon positions).
 # Finder writes the layout into the volume's .DS_Store, so it is laid out on a read-write image, then compressed.
 # Needs the terminal to be allowed to control Finder (System Settings › Privacy & Security › Automation), asked once.
 

@@ -1,4 +1,4 @@
-# Sourced (zsh) by scripts/vm/build-image.sh and scripts/package.sh: the tools that run the machine on the Mac.
+# Sourced (zsh) by scripts/vm/build-image.sh and scripts/stage.sh: the tools that run the machine on the Mac.
 # Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the rootful Podman inside it.
 source ${${(%):-%x}:A:h}/portable.sh
 lima_version=2.3.0
@@ -84,3 +84,38 @@ build_vm_driver() {
   mv $bin.part $bin
   print -r -- $sum > $out/stamp
 }
+
+# driver_licences <out_dir> [<cache>]: writes the driver's licence files into <out_dir> (lima-NOTICE,
+# lima-driver-ressac-vz-NOTICE.txt, lima-driver-ressac-vz-THIRD-PARTY.txt), read from the module cache
+# build_vm_driver <cache> built it from (default: dist/cache/vm-tools, where package builds it).
+driver_licences() (
+  setopt err_exit pipe_fail
+  local out=${1:A} cache=${${2:-$vm_tools_app/dist/cache/vm-tools}:A}
+  local go=$cache/go-$go_version mod_path mod_version mod_dir go_mods f
+  local -a mod_files
+  mkdir -p $out
+  # Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
+  cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE
+  {
+    print -r -- "lima-driver-ressac-vz is derived from Lima $lima_version pkg/driver/vz (https://github.com/lima-vm/lima),"
+    print -r -- "Apache License 2.0 (lima-LICENSE, lima-NOTICE), modified by Ressac. What was copied and every change:"
+    print
+    sed -n '/^## What is copied/,/^## Rebasing/p' $vm_tools_app/vm-driver/README.md | sed '$d'
+  } > $out/lima-driver-ressac-vz-NOTICE.txt
+  grep -q '^## Every change' $out/lima-driver-ressac-vz-NOTICE.txt || { print -u2 -- "no change list in vm-driver/README.md"; exit 1 }
+  # The LICENSE/NOTICE of every module the driver links, read from the module cache it was built from.
+  go_mods=$(cd $vm_tools_app/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
+    $go/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \
+    || { print -u2 -- "go list could not read the VM driver's modules"; exit 1 }
+  [[ -n $go_mods ]] || { print -u2 -- "no Go module listed for the VM driver"; exit 1 }
+  : > $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  while read -r mod_path mod_version mod_dir; do
+    # Any case: some modules name it License (and (#i) does not reach a [cs] class).
+    () { setopt localoptions extendedglob; mod_files=($mod_dir/(#i)(licence|license|notice|copying)*(N.)) }
+    (( ${#mod_files} )) || { print -u2 -- "no licence file for the Go module $mod_path $mod_version in $mod_dir"; exit 1 }
+    { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  done <<< $go_mods
+  # The Go runtime and standard library are linked in too (BSD-3-Clause); go list gives them no module.
+  [[ -f $go/LICENSE ]] || { print -u2 -- "no LICENSE in Go $go_version"; exit 1 }
+  { print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $go/LICENSE; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+)
