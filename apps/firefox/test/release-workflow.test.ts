@@ -75,6 +75,16 @@ describe("release workflow", () => {
     expect(outsideSign).not.toContain("DEVELOPER_ID_");
   });
 
+  it("builds only a tag, and the later jobs check out the commit build resolved", () => {
+    const ref = (j: string) => job(j).filter((l) => /^\s+ref:/.test(l)).map((l) => l.trim());
+    expect(ref("build")).toEqual(["ref: refs/tags/${{ inputs.tag }}"]);
+    expect(job("build").join("\n")).toContain("sha: ${{ steps.version.outputs.sha }}");
+    for (const j of ["vm-driver", "sign"]) {
+      expect(ref(j), j).toEqual(["ref: ${{ needs.build.outputs.sha }}"]);
+      expect(job(j).find((l) => /^ {4}needs:/.test(l)), j).toMatch(/\bbuild\b/);
+    }
+  });
+
   describe("the tag check", () => {
     const build = steps(job("build"));
     const checkout = build.findIndex((s) => s.some((l) => l.includes("uses: actions/checkout@")));
@@ -83,6 +93,9 @@ describe("release workflow", () => {
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     mkdirSync(`${tmp}/apps/firefox`, { recursive: true });
     writeFileSync(`${tmp}/apps/firefox/package.json`, JSON.stringify({ version: "0.1.35" }));
+    // The step outputs the checked-out commit: a repo with one commit stands for the checkout.
+    spawnSync("git", ["init", "-q"], { cwd: tmp });
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: tmp });
     const run = (tag: string) =>
       spawnSync("bash", ["-e", "-c", runs(check).join("\n")], { cwd: tmp, env: { ...process.env, TAG: tag, GITHUB_OUTPUT: `${tmp}/out` } }).status;
 
@@ -102,5 +115,11 @@ describe("release workflow", () => {
       ["v0x1x35", 1],
       ["0.1.35", 1],
     ])("%s → exit %i", (tag, code) => expect(run(tag)).toBe(code));
+
+    it("outputs the commit it checked", () => {
+      rmSync(`${tmp}/out`, { force: true });
+      expect(run("v0.1.35")).toBe(0);
+      expect(readFileSync(`${tmp}/out`, "utf8")).toMatch(/^sha=[0-9a-f]{40}$/m);
+    });
   });
 });

@@ -4,8 +4,9 @@ name: Release
 # encrypted to configs/release/recipient.pem; `pnpm run release:finish <run-id>` takes it from there (scripts/finish.sh
 # holds the artifact contract). The sign job runs no package manager, Go or download, and only actions/ pinned by hash
 # (test/release-workflow.test.ts).
-# GitHub's macOS arm64 runners are sometimes short: a dropped vm-driver or sign job is re-run from the Actions page
-# (Re-run failed jobs).
+# The tag is resolved once, in build: vm-driver and sign check out the commit build built, so a moved tag cannot change
+# what signs. sign runs on Intel (its work is CPU-agnostic, and arm64 runners have dropped jobs); vm-driver needs arm64
+# (cgo against Virtualization.framework). A dropped macOS job is re-run from the Actions page (Re-run failed jobs).
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +25,7 @@ jobs:
     timeout-minutes: 330
     outputs:
       version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
     env:
       SURFER_PLATFORM: darwin
       RESSAC_CROSS: "1"
@@ -33,7 +35,7 @@ jobs:
           tool-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
       - name: Tag matches the version
         id: version
@@ -46,6 +48,7 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -101,18 +104,16 @@ jobs:
           if-no-files-found: error
 
   vm-driver:
-    runs-on: macos-latest
+    needs: build
+    runs-on: macos-15
     timeout-minutes: 45
-    outputs:
-      version: ${{ steps.driver.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
       # Go is fetched and hash-checked by vm-tools.sh; the binary is ad hoc signed, sign.sh re-signs it.
       - name: Build the driver
-        id: driver
         working-directory: apps/firefox
         shell: zsh -euo pipefail {0}
         run: |
@@ -123,33 +124,33 @@ jobs:
           cp $cache/ressac-vz/lima-driver-ressac-vz $out/
           driver_licences $out $cache
           tar -C $out -czf $RUNNER_TEMP/ressac-vm-driver.tar.gz .
-          echo "version=$(node -p 'require("./package.json").version')" >> $GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ressac-vm-driver-${{ steps.driver.outputs.version }}
+          name: ressac-vm-driver-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/ressac-vm-driver.tar.gz
           retention-days: 1
           if-no-files-found: error
 
   # The Apple secrets and the update key live here only. The signing map, entitlements and scripts come from this
-  # job's own checkout of the tag, never from an artifact: only the unsigned app and the driver do.
+  # job's own checkout of the commit build built, never from an artifact: only the unsigned app and the driver do.
   sign:
     needs: [build, vm-driver]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 90
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
       - name: Preconditions
         working-directory: apps/firefox
         env:
+          TAG: ${{ inputs.tag }}
           RESSAC_UPDATE_KEY: ${{ secrets.RESSAC_UPDATE_KEY }}
         run: |
           if [[ ! -f configs/release/recipient.pem ]]; then
-            echo "::error::no apps/firefox/configs/release/recipient.pem in $GITHUB_REF_NAME: make it with scripts/release-key.sh and commit it, nothing can leave this job unencrypted"
+            echo "::error::no apps/firefox/configs/release/recipient.pem in $TAG: make it with scripts/release-key.sh and commit it, nothing can leave this job unencrypted"
             exit 1
           fi
           if [[ -z $RESSAC_UPDATE_KEY ]]; then
@@ -162,7 +163,7 @@ jobs:
           path: ${{ runner.temp }}/unsigned
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ressac-vm-driver-${{ needs['vm-driver'].outputs.version }}
+          name: ressac-vm-driver-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/driver
       - name: Unpack
         run: |
