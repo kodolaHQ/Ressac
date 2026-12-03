@@ -478,6 +478,10 @@ To reproduce:
 - **Folders** (`ui/components/Pinned.svelte`): a space has `folders` (`{ id, name, collapsed }`, one level), and a pinned tab names its folder in `Favorite.folder`. `pinned` stays one flat list, so everything that reads it is unchanged. The folders come first, then the pinned tabs outside any folder. Actions: `createFolder` (optionally around a pinned tab), `renameFolder`, `deleteFolder` (its tabs stay pinned), `toggleFolder`, `moveToFolder`, and `pinTab` with `folderId` (a tab dropped on a folder). A new folder's name is typed in place.
 - **Sending a tab** (`moveTabToSpace`): a normal tab goes to the end of another space's list, in the background. `TabSync.sync` already reopens a page whose container changed, so a space with another login profile reloads it at the same address. A pinned tab or an essential does not move.
 
+## Engine update: the signing map
+
+`scripts/sign-app.sh` signs the app without the engine tree, from `configs/macos/signing/` (committed): `map.json` (the signing groups of `mach macos-sign -e production-without-restricted -c release`, in its order), the entitlement plists it would pass (restricted entitlements stripped), and `machos.txt` (every Mach-O of a staged app). It refuses an app holding a Mach-O not in the list, or missing one. After each Firefox engine update, once a `package` has staged the new app: `scripts/signing-map.sh`, review the diff like code (whatever it lists gets the Developer ID) and commit it.
+
 ## Release notes
 
 `shared/release-notes.ts` lists what changed, newest first. At each start the store dispatches `noteVersion` with the running version: when it differs from `settings.seenVersion` and the newest entry is for that version, the internal page `ressac://release-notes` (« Nouveautés ») opens once. A first launch only records the version. The page stays reachable from Réglages › À propos. When bumping `version` in `package.json`, add its entry.

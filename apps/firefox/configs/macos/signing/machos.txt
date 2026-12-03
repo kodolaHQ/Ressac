@@ -1,0 +1,27 @@
+Contents/Frameworks/ChannelPrefs.framework/ChannelPrefs
+Contents/Library/LaunchServices/org.mozilla.dmgInstallHelper
+Contents/Library/LaunchServices/org.mozilla.updater
+Contents/MacOS/XUL
+Contents/MacOS/crashhelper
+Contents/MacOS/crashreporter.app/Contents/MacOS/crashreporter
+Contents/MacOS/gpu-helper.app/Contents/MacOS/Ressac GPU Helper
+Contents/MacOS/libEGL.dylib
+Contents/MacOS/libGLESv2.dylib
+Contents/MacOS/libfreebl3.dylib
+Contents/MacOS/libgkcodecs.dylib
+Contents/MacOS/liblgpllibs.dylib
+Contents/MacOS/libmozavcodec.dylib
+Contents/MacOS/libmozavutil.dylib
+Contents/MacOS/libmozglue.dylib
+Contents/MacOS/libmozinference.dylib
+Contents/MacOS/libnss3.dylib
+Contents/MacOS/libonnxruntime.dylib
+Contents/MacOS/libsoftokn3.dylib
+Contents/MacOS/media-plugin-helper.app/Contents/MacOS/Ressac Media Plugin Helper
+Contents/MacOS/nmhproxy
+Contents/MacOS/pingsender
+Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container
+Contents/MacOS/ressac
+Contents/MacOS/updater.app/Contents/Frameworks/UpdateSettings.framework/UpdateSettings
+Contents/MacOS/updater.app/Contents/MacOS/org.mozilla.updater
+Contents/Resources/gmp-clearkey/0.1/libclearkey.dylib
