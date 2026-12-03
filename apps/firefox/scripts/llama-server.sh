@@ -25,17 +25,20 @@ fetch_llama() {
   local src=$x/llama-$llama_version
   # The binary's rpath is @loader_path: every @rpath dependency sits next to it, under the name it is linked by.
   local -a todo seen
-  local f d
+  local f d otool
+  otool=$(otool_cmd) || return 1
   todo=(llama-server)
   while (( $#todo )); do
     f=$todo[1]
     shift todo
     if (( $seen[(Ie)$f] )); then continue; fi
     seen+=($f)
-    for d in ${(f)"$($(otool_cmd) -L $src/$f | sed -n 's|^[[:space:]]*@rpath/\([^[:space:]]*\).*|\1|p')"}; do
+    for d in ${(f)"$($otool -L $src/$f | sed -n 's|^[[:space:]]*@rpath/\([^[:space:]]*\).*|\1|p')"}; do
       if [[ $d != $f ]]; then todo+=($d); fi
     done
   done
+  # llama-server always links llama.cpp's own dylibs: none found means otool's output was not understood.
+  (( $#seen > 1 )) || { print -u2 -- "no @rpath library found in llama-server ($otool -L)"; return 1 }
   rm -rf $out.part
   mkdir -p $out.part
   for f in $seen; do cp -L $src/$f $out.part/$f; done

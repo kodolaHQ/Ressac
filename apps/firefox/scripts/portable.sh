@@ -24,16 +24,17 @@ file_size() {
   if [[ $(_portable_os) == Darwin ]]; then stat -f %z "$1"; else stat -c %s "$1"; fi
 }
 
-# otool_cmd: prints the otool to run on Mach-O files (the Mac's, or cctools' on the Linux runner). Unverified on Linux.
+# otool_cmd: prints the otool to run on Mach-O files (the Mac's, or the bootstrap's llvm-otool on the Linux runner).
 otool_cmd() {
   local c
   if [[ $(_portable_os) == Darwin ]]; then print -r -- otool; return; fi
   for c in otool llvm-otool; do
     if (( $+commands[$c] )); then print -r -- $c; return; fi
   done
-  c=(${HOME}/mac-cross/cctools/bin/*otool(N[1]))
-  if [[ -n $c ]]; then print -r -- $c; return; fi
-  print -u2 -- "no otool, llvm-otool or ~/mac-cross/cctools/bin/*otool found"
+  # The engine bootstrap's clang ships llvm-otool off PATH (cctools-port has no otool).
+  c=(${HOME}/.mozbuild/clang/bin/llvm-otool(N) ${HOME}/mac-cross/cctools/bin/*otool(N))
+  if [[ -n $c ]]; then print -r -- $c[1]; return; fi
+  print -u2 -- "no otool, llvm-otool, ~/.mozbuild/clang/bin/llvm-otool or ~/mac-cross/cctools/bin/*otool found"
   return 1
 }
 
