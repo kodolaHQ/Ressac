@@ -5,7 +5,7 @@
   "binaryName": "ressac",
   "version": {
     "product": "firefox",
-    "version": "161.0"
+    "version": "161.0.1"
   },
   "buildOptions": {
     "generateBranding": true
