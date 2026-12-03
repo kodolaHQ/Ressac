@@ -85,6 +85,11 @@ describe("release workflow", () => {
     }
   });
 
+  it("skips the feed check in the Stage step (release:finish runs it from the Mac)", () => {
+    const stage = steps(job("build")).find((st) => st.some((l) => l.includes("name: Stage")));
+    expect(stage?.join("\n")).toContain('RESSAC_SKIP_FEED_CHECK: "1"');
+  });
+
   describe("the tag check", () => {
     const build = steps(job("build"));
     const checkout = build.findIndex((s) => s.some((l) => l.includes("uses: actions/checkout@")));

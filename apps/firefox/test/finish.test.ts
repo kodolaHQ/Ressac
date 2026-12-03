@@ -44,7 +44,7 @@ function fixture(o: { appVersion?: string; feedKey?: string; stale?: boolean; co
 const finish = (root: string, env: Record<string, string>, args: string[] = []) =>
   spawnSync("zsh", [`${root}/scripts/finish.sh`, ...args], {
     encoding: "utf8",
-    env: { PATH: process.env.PATH ?? "", HOME: root, RESSAC_UPDATE_KEY: KEY, RESSAC_RELEASE_KEY: `${root}/key`, ...env },
+    env: { PATH: process.env.PATH ?? "", HOME: root, RESSAC_SKIP_FEED_CHECK: "1", RESSAC_UPDATE_KEY: KEY, RESSAC_RELEASE_KEY: `${root}/key`, ...env },
   });
 const test = (root: string) => ({ RESSAC_FINISH_FROM: `${root}/from`, RESSAC_FINISH_SKIP_APPLE: "1" });
 
@@ -55,6 +55,13 @@ describe("finish.sh", () => {
     expect(r.status, r.stderr).toBe(0);
     for (const f of ["Ressac-1.2.3.dmg", "Ressac-1.2.3.mar", "update.xml"]) expect(existsSync(`${root}/dist/${f}`), f).toBe(true);
     expect(existsSync(`${root}/dist/Ressac-1.2.3.dmg`)).toBe(true);
+  });
+
+  it("checks the feed catalogue before building the MAR", () => {
+    const sh = readFileSync(scripts("finish.sh"), "utf8");
+    const feed = sh.indexOf("node scripts/check-feed-catalogue.ts");
+    expect(feed).toBeGreaterThan(-1);
+    expect(feed).toBeLessThan(sh.indexOf("scripts/mar.sh $signed"));
   });
 
   it("refuses an app whose feed key is not RESSAC_UPDATE_KEY", () => {

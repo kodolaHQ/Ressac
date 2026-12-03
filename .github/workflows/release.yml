@@ -93,6 +93,8 @@ jobs:
         env:
           MOZ_PARALLEL_BUILD: "3"
           RESSAC_SKIP_DRIVER: "1"
+          # Datacenter IPs are blocked by some feeds; release:finish runs the check from the Mac.
+          RESSAC_SKIP_FEED_CHECK: "1"
           RESSAC_SENTRY_DSN: ${{ secrets.RESSAC_SENTRY_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}

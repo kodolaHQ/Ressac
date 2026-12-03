@@ -31,6 +31,13 @@ run_id=${1:-}
 [[ -n ${RESSAC_FINISH_FROM:-} || -n $run_id ]] || { print -u2 -- "usage: finish.sh <run-id>"; exit 2 }
 [[ -f $key ]] || fail "no private key at $key (scripts/release-key.sh makes it)"
 
+# The catalogue ships in the app and CI skips this check (datacenter IPs are blocked by some feeds): it runs here.
+# RESSAC_SKIP_FEED_CHECK=1 skips it, as in stage.sh.
+if [[ -z ${RESSAC_SKIP_FEED_CHECK:-} ]]; then
+  step "Feed catalogue"
+  node scripts/check-feed-catalogue.ts || fail "dead feeds in the catalogue (shared/feed-catalogue.ts); RESSAC_SKIP_FEED_CHECK=1 skips the check"
+fi
+
 # A stale file from an earlier run must not outlive a failed one (publish would pair it with the new DMG).
 mkdir -p $dist
 rm -f $dist/Ressac-$version.dmg $dist/Ressac-$version.mar $dist/update.xml
