@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { accelOnly } from "../../shared/platform";
   import "@xyflow/svelte/dist/style.css";
   import { SvelteFlowProvider } from "@xyflow/svelte";
   import { untrack } from "svelte";
@@ -111,9 +112,9 @@
     };
   }));
 
-  /** ⌘Z / ⇧⌘Z: undo and redo the canvas, except in a text field (it keeps its own). */
+  /** ⌘Z / ⇧⌘Z (Ctrl on a PC): undo and redo the canvas, except in a text field (it keeps its own). */
   function key(e: KeyboardEvent): void {
-    if (!e.metaKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== "z") return;
+    if (!accelOnly(e) || e.key.toLowerCase() !== "z") return;
     const target = e.target as HTMLElement | null;
     if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
     e.preventDefault();

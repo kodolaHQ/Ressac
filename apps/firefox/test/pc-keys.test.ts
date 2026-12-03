@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, keyPlatform, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
 import { shortcutFor } from "../chrome/window/keys";
+import { accelOnly, terminalCopy } from "../shared/platform";
+import { CALL_SITES, callKey, callKeyInit } from "../shared/call-sites";
 
 const asPlatform = (platform: string) => Object.defineProperty(globalThis.navigator, "platform", { value: platform, configurable: true });
 afterEach(() => asPlatform("MacIntel"));
@@ -118,5 +120,41 @@ describe("labels on Linux", () => {
     expect(shortcutLabel("reopen", { settings: { shortcuts: {} }, locale: "en-US" })).toBe("Ctrl+Shift+T");
     asPlatform("MacIntel");
     expect(shortcutLabel("reopen", { settings: { shortcuts: {} }, locale: "fr" })).toBe("⇧⌘T");
+  });
+});
+
+describe("the main modifier outside the window's shortcuts", () => {
+  const e = (m: { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean }, key = "s") => ({ key, metaKey: !!m.meta, ctrlKey: !!m.ctrl, altKey: !!m.alt, shiftKey: !!m.shift });
+
+  it("accelOnly: ⌘ on macOS, Ctrl on a PC", () => {
+    expect(accelOnly(e({ meta: true }), "mac")).toBe(true);
+    expect(accelOnly(e({ ctrl: true }), "mac")).toBe(false);
+    expect(accelOnly(e({ ctrl: true }), "linux")).toBe(true);
+    expect(accelOnly(e({ ctrl: true, shift: true }), "windows")).toBe(true);
+    expect(accelOnly(e({ meta: true }), "linux")).toBe(false);
+    expect(accelOnly(e({ ctrl: true, alt: true }), "linux")).toBe(false);
+  });
+
+  it("the terminal copies on ⌘C, or Ctrl+Shift+C on a PC: Ctrl+C stays the program's interrupt", () => {
+    expect(terminalCopy(e({ meta: true }, "c"), "mac")).toBe(true);
+    expect(terminalCopy(e({ ctrl: true }, "c"), "linux")).toBe(false);
+    expect(terminalCopy(e({ ctrl: true, shift: true }, "C"), "linux")).toBe(true);
+    expect(terminalCopy(e({ ctrl: true, shift: true }, "C"), "windows")).toBe(true);
+  });
+});
+
+describe("a call site's keys", () => {
+  const site = (host: string) => CALL_SITES.find((s) => new RegExp(s.host).test(host))!;
+
+  it("Meet and Teams take Ctrl for ⌘ on a PC", () => {
+    expect(callKeyInit(callKey(site("meet.google.com"), "mic", "mac"), "mac")).toMatchObject({ key: "d", metaKey: true, ctrlKey: false });
+    expect(callKeyInit(callKey(site("meet.google.com"), "mic", "linux"), "linux")).toMatchObject({ key: "d", metaKey: false, ctrlKey: true });
+    expect(callKeyInit(callKey(site("teams.microsoft.com"), "camera", "windows"), "windows")).toMatchObject({ key: "O", ctrlKey: true, shiftKey: true });
+  });
+
+  it("Zoom has its own PC keys", () => {
+    expect(callKeyInit(callKey(site("app.zoom.us"), "mic", "mac"), "mac")).toMatchObject({ key: "A", metaKey: true, shiftKey: true, altKey: false });
+    expect(callKeyInit(callKey(site("app.zoom.us"), "mic", "linux"), "linux")).toMatchObject({ key: "a", code: "KeyA", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false });
+    expect(callKeyInit(callKey(site("app.zoom.us"), "camera", "windows"), "windows")).toMatchObject({ key: "v", altKey: true });
   });
 });

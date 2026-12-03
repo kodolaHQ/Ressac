@@ -3,7 +3,8 @@
 // microphone and camera for the sidebar's call bar (chrome/window/calls.ts). The child acts only on the parent's demand; the parent only relays a state.
 // Packaged: a change here needs build:ui.
 
-import { CALL_SITES, type CallKey, type CallSite, type CallState } from "../../shared/call-sites";
+import { CALL_SITES, callKey, callKeyInit, type CallSite, type CallState } from "../../shared/call-sites";
+import type { Platform } from "../../shared/platform";
 
 const { setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
@@ -62,15 +63,17 @@ export class RessacCallChild extends JSWindowActorChild {
    */
   private press(which: "mic" | "camera"): void {
     const win = this.contentWindow as any;
-    const k: CallKey | undefined = this.site()?.[which];
-    if (!k) {
+    const site = this.site();
+    if (!site) {
       const on = this.capture()[which];
       const topic = `getUserMedia:${on ? "mute" : "unmute"}${which === "mic" ? "Audio" : "Video"}`;
       return Services.obs.notifyObservers(null, topic, String(win.windowGlobalChild.innerWindowId));
     }
     const target = this.document.activeElement ?? this.document.body ?? this.document.documentElement;
-    for (const type of ["keydown", "keyup"])
-      target.dispatchEvent(new win.KeyboardEvent(type, { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, metaKey: !!k.meta, shiftKey: !!k.shift, bubbles: true, cancelable: true, composed: true, view: win }));
+    // An actor module has no navigator: the system from appinfo.
+    const platform: Platform = Services.appinfo.OS === "Darwin" ? "mac" : Services.appinfo.OS === "WINNT" ? "windows" : "linux";
+    const init = callKeyInit(callKey(site, which, platform), platform);
+    for (const type of ["keydown", "keyup"]) target.dispatchEvent(new win.KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true, view: win }));
   }
 
   private unwatch(): void {

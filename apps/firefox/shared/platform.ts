@@ -11,3 +11,14 @@ export const platform = (): Platform => {
 /** Fluent's PLATFORM() values, as Firefox's own: a message selects `[macos]`, `[linux]`, `[windows]` or `*[other]`. */
 const FLUENT = { mac: "macos", linux: "linux", windows: "windows" } as const;
 export const fluentPlatform = (): (typeof FLUENT)[Platform] => FLUENT[platform()];
+
+/** The main modifier alone (⌘ on macOS, Ctrl on a PC), Shift allowed, Alt and the other modifier not. */
+export const accelOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }, p: Platform = platform()): boolean =>
+  !e.altKey && (p === "mac" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
+/**
+ * A terminal's copy key: ⌘C on macOS; Ctrl+Shift+C on a PC, where Ctrl+C interrupts the program, as in every Linux
+ * terminal.
+ */
+export const terminalCopy = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, p: Platform = platform()): boolean =>
+  e.key.toLowerCase() === "c" && accelOnly(e, p) && (p === "mac" ? !e.shiftKey : e.shiftKey);

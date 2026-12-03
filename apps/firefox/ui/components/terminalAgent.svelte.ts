@@ -1,4 +1,5 @@
 import { Terminal } from "@xterm/xterm";
+import { terminalCopy } from "../../shared/platform";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { AgentPanelState } from "../../shared/api";
@@ -153,7 +154,7 @@ function create(hostName: HTMLElement): void {
       if (e.type === "keydown") dismissBubble();
       return false;
     }
-    if (e.type !== "keydown" || !e.metaKey || e.key !== "c" || !terminal!.hasSelection()) return true;
+    if (e.type !== "keydown" || !terminalCopy(e) || !terminal!.hasSelection()) return true;
     void navigator.clipboard.writeText(terminal!.getSelection()).catch(() => {});
     return false;
   });
