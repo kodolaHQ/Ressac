@@ -1,4 +1,5 @@
 import type { Marionette } from "./marionette";
+import { platformKeys, platformModifier } from "./keys";
 
 /** The UI iframes: the sidebar (`#ressac-sidebar`), the agent panel (`#ressac-agent`) and the design overlays, with what shows each is mounted. */
 const FRAMES = {
@@ -125,18 +126,19 @@ const TIP = `const tip = (window.ressacTestTip ??= Cc["@mozilla.org/text-input-p
 
 /** Holds a key down in the browser window (trusted, nsITextInputProcessor): "Control", "Meta", "Tab"… */
 export function keyDown(m: Marionette, key: string): Promise<unknown> {
-  return m.execute(`${TIP} tip.keydown(ev(arguments[0]));`, [key]);
+  return m.execute(`${TIP} tip.keydown(ev(arguments[0]));`, [platformModifier(key)]);
 }
 
 export function keyUp(m: Marionette, key: string): Promise<unknown> {
-  return m.execute(`${TIP} tip.keyup(ev(arguments[0]));`, [key]);
+  return m.execute(`${TIP} tip.keyup(ev(arguments[0]));`, [platformModifier(key)]);
 }
 
-/** Presses a combo like "Meta+t", "Control+Tab" or "Escape": modifiers down in order, the key, then all up. */
+/** Presses a combo like "Meta+t", "Control+Tab" or "Escape", written as on macOS (e2e/keys.ts): modifiers down in order, the key, then all up. */
 export async function pressKeys(m: Marionette, combo: string): Promise<void> {
-  const keys = combo.split("+");
-  for (const k of keys) await keyDown(m, k);
-  for (const k of keys.reverse()) await keyUp(m, k);
+  // Written as on macOS: translated once here, then pressed as is (keyDown would translate a second time).
+  const keys = platformKeys(combo === "+" ? ["+"] : combo.split("+"));
+  for (const k of keys) await m.execute(`${TIP} tip.keydown(ev(arguments[0]));`, [k]);
+  for (const k of keys.reverse()) await m.execute(`${TIP} tip.keyup(ev(arguments[0]));`, [k]);
 }
 
 /** Types `text` key by key where the keyboard is (trusted keys). A character with no key of its own (« é », « « ») goes with

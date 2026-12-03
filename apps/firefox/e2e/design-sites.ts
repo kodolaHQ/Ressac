@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { platformKeys } from "./keys";
 import { expect } from "vitest";
 import { HOOKS_PAGE } from "./design";
 import type { Marionette } from "./marionette";
@@ -121,7 +122,7 @@ export const keyIn = (m: Marionette, winExpr: string, key: string, mods: string[
      const ev = new win.KeyboardEvent("", { key: arguments[0], code: arguments[0].length === 1 ? "Key" + arguments[0].toUpperCase() : arguments[0] });
      tip.keydown(ev); tip.keyup(ev);
      for (const e of mods.reverse()) tip.keyup(e);`,
-    [key, mods],
+    [key, platformKeys([...mods, key]).slice(0, -1)],
   );
 
 /** Trusted keys in the site window (nsITextInputProcessor), to its focused element. */
