@@ -1,6 +1,31 @@
 import type { Shortcut } from "../chrome/window/keys";
 
-/** A key combination: `key` is the lowercase `e.key`, or `Digit1`…`Digit9` for a digit (read on the physical key, AZERTY). */
+/**
+ * The keyboard's conventions: macOS (⌘ is the main modifier, ⌃ a second one), or a PC, Linux and Windows alike (Ctrl is
+ * the main one; Super, the Windows key, belongs to the desktop and is never bound). Read at each call, so a test can set
+ * `navigator.platform`.
+ */
+export type KeyPlatform = "mac" | "linux" | "windows";
+export const keyPlatform = (): KeyPlatform => {
+  const p = globalThis.navigator?.platform ?? "";
+  return /^Mac/.test(p) ? "mac" : /^Win/.test(p) ? "windows" : "linux";
+};
+
+export type KeyEvent = { key: string; code: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean };
+
+/**
+ * A key event in the bindings' terms: `metaKey` is the main modifier (⌘, or Ctrl on a PC), `ctrlKey` the second one
+ * (⌃ on macOS; on a PC the Super / Windows key, which every binding refuses).
+ */
+export const logicalKeys = (e: KeyEvent, p: KeyPlatform = keyPlatform()): KeyEvent =>
+  p === "mac"
+    ? { key: e.key, code: e.code, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey }
+    : { key: e.key, code: e.code, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.metaKey, metaKey: e.ctrlKey };
+
+/**
+ * A key combination: `key` is the lowercase `e.key`, or `Digit1`…`Digit9` for a digit (read on the physical key, AZERTY).
+ * `meta` is the main modifier (⌘, or Ctrl on a PC) and `ctrl` the second one (⌃, macOS only): see `logicalKeys`.
+ */
 export interface Binding {
   key: string;
   shift: boolean;
@@ -60,19 +85,29 @@ const RESERVED_CTRL_EDIT = [..."aebfnpdhk"];
 const ZOOM_CODES: Record<string, string> = { Digit0: "0", Minus: "-", Equal: "=" };
 
 /** The binding a keydown makes: a digit is read on the physical key (AZERTY types « & » for the 1 key), so are the zoom keys. */
-export const bindingFromKey = (e: { key: string; code: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): Binding => ({
-  key: /^Digit[1-9]$/.test(e.code) ? e.code : (ZOOM_CODES[e.code] ?? e.key.toLowerCase()),
-  shift: e.shiftKey,
-  alt: e.altKey,
-  ctrl: e.ctrlKey,
-  meta: e.metaKey,
-});
+export const bindingFromKey = (event: KeyEvent, p: KeyPlatform = keyPlatform()): Binding => {
+  const e = logicalKeys(event, p);
+  return {
+    key: /^Digit[1-9]$/.test(e.code) ? e.code : (ZOOM_CODES[e.code] ?? e.key.toLowerCase()),
+    shift: e.shiftKey,
+    alt: e.altKey,
+    ctrl: e.ctrlKey,
+    meta: e.metaKey,
+  };
+};
 
 /** Why a binding is refused; the screen words it (this file is also read by the host, which cannot load the messages). */
 export type BindingProblem = { problem: "modifier" | "reserved" } | { problem: "taken"; by: ShortcutId };
 
-/** Why a binding cannot be given to `id`: reserved by macOS or text editing, no ⌘ or ⌃, or another action's. Null when it can. */
-export function bindingProblem(id: ShortcutId, binding: Binding, effective: Bindings): BindingProblem | null {
+/** Why a binding cannot be given to `id`: reserved by the system or text editing, no ⌘ or ⌃ (Ctrl on a PC), or another action's. Null when it can. */
+export function bindingProblem(id: ShortcutId, binding: Binding, effective: Bindings, p: KeyPlatform = keyPlatform()): BindingProblem | null {
+  const reserved = p === "mac" ? reservedOnMac(binding) : reservedOnPc(binding);
+  if (reserved) return reserved;
+  const other = SHORTCUT_IDS.find((o) => o !== id && sameBinding(effective[o], binding));
+  return other ? { problem: "taken", by: other } : null;
+}
+
+function reservedOnMac(binding: Binding): BindingProblem | null {
   const { key, shift, alt, ctrl, meta } = binding;
   if (!meta && !ctrl) return { problem: "modifier" };
   const cmdOnly = meta && !ctrl && !alt;
@@ -93,18 +128,64 @@ export function bindingProblem(id: ShortcutId, binding: Binding, effective: Bind
     (ctrl && !meta && !alt && (key === "pageup" || key === "pagedown"))
   )
     return { problem: "reserved" };
-  const other = SHORTCUT_IDS.find((o) => o !== id && sameBinding(effective[o], binding));
-  return other ? { problem: "taken", by: other } : null;
+  return null;
+}
+
+// A PC (Linux, Windows): Ctrl is the main modifier (`meta` in a binding). The same clipboard, undo, find, print, save, open,
+// quit and zoom keys as on macOS; Ctrl+H stays free (⌘H hides the app on macOS). Ctrl+Y is redo only on Windows (Linux:
+// Ctrl+Shift+Z): it stays the history's default. shortcut: on Windows it should be reserved, with another history default.
+const LINUX_RESERVED_PLAIN = ["q", "c", "v", "x", "a", "z", "f", "g", "p", "s", "o"];
+const LINUX_EDIT = ["arrowleft", "arrowright", "arrowup", "arrowdown", "backspace", "delete", "home", "end"];
+// Ctrl+Alt: the desktops' own (Linux: workspaces on the arrows, a terminal on T, lock on L, logout on Delete, X's zap on
+// Backspace; Windows: the secure attention sequence on Delete). AltGr reaches the page as Ctrl+Alt on Windows: those keys
+// stay bindable, as Firefox's own Ctrl+Alt ones.
+const LINUX_DESKTOP_CTRL_ALT = ["arrowleft", "arrowright", "arrowup", "arrowdown", "t", "l", "d", "delete", "backspace"];
+
+function reservedOnPc(binding: Binding): BindingProblem | null {
+  const { key, shift, alt, ctrl: superKey, meta: ctrl } = binding;
+  if (!ctrl) return { problem: "modifier" };
+  if (
+    // Super belongs to the desktop (launcher, tiling, workspaces).
+    superKey ||
+    // Fixed: Ctrl+1–9 (tabs), Ctrl+Tab (recent tabs), Ctrl+PageUp/PageDown (consumed by the window, keys.ts).
+    (/^Digit[1-9]$/.test(key) && !shift && !alt) ||
+    key === "tab" ||
+    key === "pageup" ||
+    key === "pagedown" ||
+    // Zoom, with or without Shift.
+    (!alt && ["+", "=", "-", "−", "0"].includes(key)) ||
+    (!alt && !shift && LINUX_RESERVED_PLAIN.includes(key)) ||
+    (!alt && shift && key === "z") ||
+    // Ctrl + arrows, Home, End, Backspace and Delete move and delete in text fields, with or without Shift.
+    (!alt && LINUX_EDIT.includes(key)) ||
+    (alt && LINUX_DESKTOP_CTRL_ALT.includes(key)) ||
+    (alt && /^f\d+$/.test(key)) ||
+    // The input method switch.
+    key === " "
+  )
+    return { problem: "reserved" };
+  return null;
 }
 
 const KEY_NAMES: Record<string, string> = { " ": "Espace", arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", enter: "↩", backspace: "⌫", escape: "⎋", tab: "⇥" };
+// A PC writes key names, as GNOME, KDE and Windows do (French: Maj, Suppr, Échap…).
+const PC_KEY_NAMES: Record<"fr" | "en", Record<string, string>> = {
+  fr: { " ": "Espace", arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", enter: "Entrée", backspace: "Retour arrière", delete: "Suppr", escape: "Échap", tab: "Tab", pageup: "Page préc.", pagedown: "Page suiv.", home: "Début", end: "Fin" },
+  en: { " ": "Space", arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓", enter: "Enter", backspace: "Backspace", delete: "Delete", escape: "Esc", tab: "Tab", pageup: "Page Up", pagedown: "Page Down", home: "Home", end: "End" },
+};
 
-/** `⇧⌘D`: macOS order ⌃⌥⇧⌘. */
-export function bindingLabel(x: Binding): string {
-  const key = /^Digit\d$/.test(x.key) ? x.key.slice(5) : (KEY_NAMES[x.key] ?? x.key.toUpperCase());
-  return `${x.ctrl ? "⌃" : ""}${x.alt ? "⌥" : ""}${x.shift ? "⇧" : ""}${x.meta ? "⌘" : ""}${key}`;
+/**
+ * `⇧⌘D` on macOS (its order ⌃⌥⇧⌘), `Ctrl+Maj+D` on a PC (`Ctrl+Shift+D` in English). `language`: the UI's, French
+ * when unknown (macOS labels have no words but « Espace »).
+ */
+export function bindingLabel(x: Binding, p: KeyPlatform = keyPlatform(), language?: string | null): string {
+  const digit = /^Digit\d$/.test(x.key) ? x.key.slice(5) : null;
+  if (p === "mac") return `${x.ctrl ? "⌃" : ""}${x.alt ? "⌥" : ""}${x.shift ? "⇧" : ""}${x.meta ? "⌘" : ""}${digit ?? KEY_NAMES[x.key] ?? x.key.toUpperCase()}`;
+  const lang = language === "en" ? "en" : "fr";
+  const parts = [x.meta && "Ctrl", x.ctrl && (p === "windows" ? "Win" : "Super"), x.alt && "Alt", x.shift && (lang === "fr" ? "Maj" : "Shift")].filter((m): m is string => !!m);
+  return [...parts, digit ?? PC_KEY_NAMES[lang][x.key] ?? x.key.toUpperCase()].join("+");
 }
 
-/** The label of an action's current binding, for tooltips and hints. */
-export const shortcutLabel = (id: ShortcutId, settings: { shortcuts: Partial<Record<ShortcutId, Binding>> } | undefined): string =>
-  bindingLabel(settings?.shortcuts[id] ?? SHORTCUTS[id].default);
+/** The label of an action's current binding, for tooltips and hints. `state.locale`: the language shown (a PC's key words). */
+export const shortcutLabel = (id: ShortcutId, state: { settings: { shortcuts: Partial<Record<ShortcutId, Binding>> }; locale?: string } | undefined): string =>
+  bindingLabel(state?.settings.shortcuts[id] ?? SHORTCUTS[id].default, keyPlatform(), state?.locale?.split("-")[0]);

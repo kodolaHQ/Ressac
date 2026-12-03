@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import { VIM_KEYS } from "../../shared/vim-keys";
-  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
+  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, keyPlatform, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import SettingsRow from "./SettingsRow.svelte";
@@ -103,7 +103,7 @@
         {#if capturing === id}
           <span class="muted" data-testid="shortcut-{id}-prompt">{t("agent-shortcuts-prompt")}</span>
         {:else}
-          <kbd data-testid="shortcut-{id}-key">{bindingLabel(effective[id])}</kbd>
+          <kbd data-testid="shortcut-{id}-key">{bindingLabel(effective[id], keyPlatform(), appState.value?.locale?.split("-")[0])}</kbd>
           {#if !sameBinding(effective[id], SHORTCUTS[id].default)}
             <button data-testid="shortcut-{id}-reset" onclick={() => api.dispatch({ type: "resetShortcut", id })}>{t("agent-shortcuts-reset")}</button>
           {/if}

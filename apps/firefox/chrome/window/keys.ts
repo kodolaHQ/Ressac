@@ -1,5 +1,5 @@
 import type { Panel, ShortcutAction } from "../../shared/api";
-import { effectiveBindings, SHORTCUT_IDS, SHORTCUTS, type Bindings } from "../../shared/shortcuts";
+import { effectiveBindings, keyPlatform, logicalKeys, SHORTCUT_IDS, SHORTCUTS, type Bindings, type KeyPlatform } from "../../shared/shortcuts";
 
 export type Shortcut =
   | { type: "shortcut"; r: Extract<ShortcutAction, "command" | "address" | "closeTab" | "jumpTab" | `settings:${string}`> }
@@ -31,8 +31,37 @@ export type Shortcut =
 
 type Keys = { key: string; code: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean };
 
-/** Ressac's menu accelerators (macOS: ⌘ is Meta), the fixed ones and `bindings`. Digits are read on the physical key: ⌘1 types “&” in AZERTY. */
-export function shortcutFor(e: Keys, bindings: Bindings): Shortcut | null {
+/**
+ * Ressac's menu accelerators, the fixed ones and `bindings`. Digits are read on the physical key: ⌘1 types “&” in AZERTY.
+ * macOS: ⌘ is Meta. A PC (Linux, Windows): Ctrl is the main modifier (Ctrl+T, Ctrl+1–9, Ctrl+Tab), Alt+1–9 picks a space.
+ */
+export function shortcutFor(e: Keys, bindings: Bindings, p: KeyPlatform = keyPlatform()): Shortcut | null {
+  return p === "mac" ? macShortcut(e, bindings) : pcShortcut(e, bindings, p);
+}
+
+function bound(e: Keys, bindings: Bindings): Shortcut | null {
+  const key = e.key.toLowerCase();
+  const id = SHORTCUT_IDS.find((i) => {
+    const b = bindings[i];
+    return (b.key.startsWith("Digit") ? b.key === e.code : b.key === key) && b.shift === e.shiftKey && b.alt === e.altKey && b.ctrl === e.ctrlKey && b.meta === e.metaKey;
+  });
+  return id ? SHORTCUTS[id].run : null;
+}
+
+/** A PC: the physical keys. Super (the Windows key) is the desktop's: never ours. */
+function pcShortcut(e: Keys, bindings: Bindings, p: KeyPlatform): Shortcut | null {
+  if (e.metaKey) return null;
+  // Firefox's next/previous tab (Ctrl+PageUp/PageDown) and tab moves (Ctrl+Shift+PageUp/PageDown) walk every XUL tab.
+  if (e.ctrlKey && !e.altKey && (e.key === "PageUp" || e.key === "PageDown")) return { type: "ignore" };
+  const digit = !e.shiftKey && /^Digit([1-9])$/.exec(e.code)?.[1];
+  if (e.ctrlKey && !e.altKey && e.key === "Tab") return { type: "cycle", delta: e.shiftKey ? -1 : 1 };
+  if (digit && e.altKey && !e.ctrlKey) return { type: "space", n: Number(digit) };
+  if (digit && e.ctrlKey && !e.altKey) return { type: "nth", n: Number(digit) };
+  if (!e.ctrlKey) return null;
+  return bound(logicalKeys(e, p), bindings);
+}
+
+function macShortcut(e: Keys, bindings: Bindings): Shortcut | null {
   // ShortcutUtils' PREVIOUS_TAB/NEXT_TAB (and ⌃⇧PageUp/PageDown, which move the tab) on macOS.
   if (
     (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "PageUp" || e.key === "PageDown")) ||
@@ -46,12 +75,7 @@ export function shortcutFor(e: Keys, bindings: Bindings): Shortcut | null {
   if (digit && e.ctrlKey) return { type: "space", n: Number(digit) };
   if (digit && e.metaKey) return { type: "nth", n: Number(digit) };
   if (!e.metaKey && !e.ctrlKey) return null;
-  const key = e.key.toLowerCase();
-  const id = SHORTCUT_IDS.find((i) => {
-    const b = bindings[i];
-    return (b.key.startsWith("Digit") ? b.key === e.code : b.key === key) && b.shift === e.shiftKey && b.alt === e.altKey && b.ctrl === e.ctrlKey && b.meta === e.metaKey;
-  });
-  return id ? SHORTCUTS[id].run : null;
+  return bound(e, bindings);
 }
 
 /** For windows that have no store at hand: the bindings from the store's state at each keydown, the defaults until it is ready. */

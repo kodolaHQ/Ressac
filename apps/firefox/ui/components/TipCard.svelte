@@ -12,7 +12,7 @@
   // And not beside the agent note, which shows in the open panel: one hint at a time.
   const tip = $derived(hints?.enabled && appState.value?.settings.onboarded !== false && !agentNoteShowing() ? nextTip(hints.seen) : null);
 
-  const key = $derived(tip?.shortcut ? shortcutLabel(tip.shortcut, appState.value?.settings) : tip?.keys);
+  const key = $derived(tip?.shortcut ? shortcutLabel(tip.shortcut, appState.value) : tip?.keys);
 
   function tryIt() {
     if (!tip) return;

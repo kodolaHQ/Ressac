@@ -39,7 +39,7 @@
   const at = $derived(pages.indexOf(page));
   const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]] as const;
   const space = $derived(appState.value?.spaces.find((s) => s.id === win.activeSpace));
-  const label = (id: "command" | "agent") => shortcutLabel(id, appState.value?.settings);
+  const label = (id: "command" | "agent") => shortcutLabel(id, appState.value);
   const profile = $derived(appState.value?.settings.agentProfile);
   // A replay starts on the tier in use; a first launch on none, so that « Continuer » waits for a choice.
   step.tier ??= untrack(() => (appState.value?.welcomeReplay ? (aiOn() ? "ai" : "browser") : undefined));

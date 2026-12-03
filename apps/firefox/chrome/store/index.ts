@@ -665,7 +665,7 @@ async function start(): Promise<RessacStore> {
     store.dispatch({ type: "openTab", windowId: windowId, url });
     toFront(windowId);
   };
-  const design = createDesign({ agent, windows, apps, sites, dispatch: store.dispatch, mainWindow, toFront, shortcutLabel: () => shortcutLabel("design", store.state.settings), locale: () => store.state.locale, aiOn: () => store.state.settings.aiEnabled, labOn: () => labOn(store.state.settings), giveAgent });
+  const design = createDesign({ agent, windows, apps, sites, dispatch: store.dispatch, mainWindow, toFront, shortcutLabel: () => shortcutLabel("design", store.state), locale: () => store.state.locale, aiOn: () => store.state.settings.aiEnabled, labOn: () => labOn(store.state.settings), giveAgent });
   bindSites(agent, dataDir, openInTab, design, () => store.state.locale, () => {
     const s = store.state, w = s.windows.find((x) => x.id === windows.active());
     return s.spaces.find((x) => x.id === w?.activeSpace)?.aura ?? DEFAULT_AURA;
@@ -673,7 +673,7 @@ async function start(): Promise<RessacStore> {
   design.overlays = createOverlays({ design, host: agent });
   // A remapped design shortcut: the windows re-read the label (a site app's « Mode design (⇧⌘D) » tooltip).
   store.subscribe((s, p) => {
-    if (shortcutLabel("design", s.settings) !== shortcutLabel("design", p.settings) || s.locale !== p.locale) design.refresh();
+    if (shortcutLabel("design", s) !== shortcutLabel("design", p) || s.locale !== p.locale) design.refresh();
     if (s.locale !== p.locale) relabelSiteWindows();
     // The effective lab off (AI off included): design mode stops, the site apps' windows and essential tabs close (tier 3).
     if (labOn(p.settings) && !labOn(s.settings)) {
