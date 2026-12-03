@@ -27,13 +27,15 @@ function fixture(o: { appVersion?: string; feedKey?: string; stale?: boolean; co
   mkdirSync(`${app}/Resources/distribution`, { recursive: true });
   writeFileSync(`${app}/Info.plist`, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${o.appVersion ?? "1.2.3"}</string></dict></plist>\n`);
   writeFileSync(`${app}/Resources/distribution/policies.json`, `{"policies": {"AppUpdateURL": "https://x.test/updates/${o.feedKey ?? KEY}/update.xml"}}\n`);
-  writeFileSync(`${root}/in/Ressac-1.2.3.dmg`, "dmg");
-  execFileSync("tar", ["-C", `${root}/in`, "-cf", `${root}/in/Ressac.app.tar`, "Ressac.app"]);
+  // A real DMG: finish.sh mounts it to take the app out.
+  mkdirSync(`${root}/dmgsrc`);
+  execFileSync("mv", [`${root}/in/Ressac.app`, `${root}/dmgsrc/Ressac.app`]);
+  execFileSync("hdiutil", ["create", "-quiet", "-srcfolder", `${root}/dmgsrc`, "-format", "UDZO", `${root}/in/Ressac-1.2.3.dmg`]);
   execFileSync("/usr/bin/openssl", ["req", "-x509", "-newkey", "rsa:2048", "-days", "1", "-nodes", "-subj", "/CN=test",
     "-keyout", `${root}/key`, "-out", `${root}/cert.pem`], { stdio: "ignore" });
   mkdirSync(`${root}/from`);
-  const enc = spawnSync("zsh", ["-c", `source ${scripts("release-crypt.sh")}; encrypt_release "$1" "$2" "$3" "$4"`, "zsh",
-    `${root}/cert.pem`, `${root}/from/ressac-signed.enc`, `${root}/in/Ressac-1.2.3.dmg`, `${root}/in/Ressac.app.tar`], { encoding: "utf8" });
+  const enc = spawnSync("zsh", ["-c", `source ${scripts("release-crypt.sh")}; encrypt_release "$1" "$2" "$3"`, "zsh",
+    `${root}/cert.pem`, `${root}/from/ressac-signed.enc`, `${root}/in/Ressac-1.2.3.dmg`], { encoding: "utf8" });
   expect(enc.status, enc.stderr).toBe(0);
   if (o.corrupt) writeFileSync(`${root}/from/ressac-signed.enc`, "not an archive");
   return root;
@@ -52,7 +54,7 @@ describe("finish.sh", () => {
     const r = finish(root, test(root));
     expect(r.status, r.stderr).toBe(0);
     for (const f of ["Ressac-1.2.3.dmg", "Ressac-1.2.3.mar", "update.xml"]) expect(existsSync(`${root}/dist/${f}`), f).toBe(true);
-    expect(readFileSync(`${root}/dist/Ressac-1.2.3.dmg`, "utf8")).toBe("dmg");
+    expect(existsSync(`${root}/dist/Ressac-1.2.3.dmg`)).toBe(true);
   });
 
   it("refuses an app whose feed key is not RESSAC_UPDATE_KEY", () => {
@@ -78,22 +80,68 @@ describe("finish.sh", () => {
     for (const f of ["Ressac-1.2.3.mar", "update.xml", "Ressac-1.2.3.dmg"]) expect(existsSync(`${root}/dist/${f}`), f).toBe(false);
   });
 
+  // Fake gh (logs every call, "downloads" the fixture) and fake Apple tools (log their arguments, fail on request).
+  const fakes = (root: string) => {
+    mkdirSync(`${root}/bin`);
+    const put = (n: string, body: string) => { writeFileSync(`${root}/bin/${n}`, `#!/bin/sh\n${body}\n`); chmodSync(`${root}/bin/${n}`, 0o755); };
+    put("gh", `echo "gh $@" >> ${root}/calls.log
+case "$1" in
+  api) case "$*" in *DELETE*) ;; *) echo 42 ;; esac ;;
+  run) while [ $# -gt 0 ]; do [ "$1" = -D ] && cp -R ${root}/from "$2"; shift; done ;;
+esac`);
+    for (const n of ["codesign", "xcrun", "spctl"]) put(n, `echo "${n} $@" >> ${root}/calls.log\n[ "$FAKE_FAIL" = ${n} ] && exit 1\nexit 0`);
+    return `${root}/bin:${process.env.PATH}`;
+  };
+  const ID = "Developer ID Application: Someone (ABCDE12345)";
+  const calls = (root: string) => readFileSync(`${root}/calls.log`, "utf8").trim().split("\n");
+
+  it("Apple branch on a good build: checks the DMG, pins the Team ID, then deletes the artifacts last", () => {
+    const root = fixture();
+    const r = finish(root, { PATH: fakes(root), RESSAC_SIGN_IDENTITY: ID }, ["123"]);
+    expect(r.status, r.stderr).toBe(0);
+    const log = calls(root);
+    expect(log.some((l) => l.startsWith("xcrun stapler validate"))).toBe(true);
+    expect(log.some((l) => l.startsWith("spctl -a -t open"))).toBe(true);
+    expect(log.some((l) => l.startsWith("spctl -a -t exec"))).toBe(true);
+    expect(log.some((l) => l.startsWith("codesign --verify --deep --strict"))).toBe(true);
+    expect(log.some((l) => l.includes('-R=anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"'))).toBe(true);
+    expect(existsSync(`${root}/dist/update.xml`)).toBe(true);
+    const del = log.filter((l) => l.includes("DELETE"));
+    expect(del).toHaveLength(1);
+    expect(log[log.length - 1]).toContain("DELETE");
+  });
+
+  it.each(["xcrun", "spctl", "codesign"])("never deletes the artifacts when %s refuses", (tool) => {
+    const root = fixture();
+    const r = finish(root, { PATH: fakes(root), RESSAC_SIGN_IDENTITY: ID, FAKE_FAIL: tool }, ["123"]);
+    expect(r.status).not.toBe(0);
+    expect(calls(root).join("\n")).not.toContain("DELETE");
+    expect(existsSync(`${root}/dist/update.xml`)).toBe(false);
+  });
+
+  it("refuses without a Developer ID identity to take the Team ID from", () => {
+    const root = fixture();
+    const r = finish(root, { PATH: fakes(root), RESSAC_SIGN_IDENTITY: "-" }, ["123"]);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("RESSAC_SIGN_IDENTITY");
+  });
+
   it("ignores RESSAC_FINISH_SKIP_APPLE without RESSAC_FINISH_FROM: the Apple checks run", () => {
     const root = fixture();
-    // A fake gh that "downloads" the fixture and logs every call, so nothing real is reached.
+    // Real Apple tools: the fixture DMG is not notarized. Only gh is faked.
     mkdirSync(`${root}/bin`);
     writeFileSync(`${root}/bin/gh`, `#!/bin/sh
-echo "$@" >> ${root}/gh.log
+echo "gh $@" >> ${root}/calls.log
 case "$1" in
   api) case "$*" in *DELETE*) ;; *) echo 42 ;; esac ;;
   run) while [ $# -gt 0 ]; do [ "$1" = -D ] && cp -R ${root}/from "$2"; shift; done ;;
 esac
 `);
     chmodSync(`${root}/bin/gh`, 0o755);
-    const r = finish(root, { RESSAC_FINISH_SKIP_APPLE: "1", PATH: `${root}/bin:${process.env.PATH}` }, ["123"]);
+    const r = finish(root, { RESSAC_FINISH_SKIP_APPLE: "1", RESSAC_SIGN_IDENTITY: ID, PATH: `${root}/bin:${process.env.PATH}` }, ["123"]);
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("signature");
+    expect(r.stderr).toContain("not notarized");
     expect(existsSync(`${root}/dist/update.xml`)).toBe(false);
-    expect(readFileSync(`${root}/gh.log`, "utf8")).not.toContain("DELETE");
+    expect(readFileSync(`${root}/calls.log`, "utf8")).not.toContain("DELETE");
   });
 });

@@ -6,11 +6,12 @@
 # The artifact contract with the workflow (one place, keep the workflow in step):
 #   artifact name:  ressac-signed-<version>          (<version> = package.json's)
 #   its one file:   ressac-signed.enc = encrypt_release <configs/release/recipient.pem> ressac-signed.enc \
-#                       Ressac-<version>.dmg Ressac.app.tar        (scripts/release-crypt.sh)
-#   Ressac.app.tar: `tar -C <dir> -cf Ressac.app.tar Ressac.app`  (the signed, stapled app)
+#                       Ressac-<version>.dmg                (scripts/release-crypt.sh; the DMG alone, no separate app)
+# The app the MAR is built from is the one inside the validated DMG, so it cannot differ from what is notarized.
 #
 # The encryption has no authenticity (anyone with the public certificate can encrypt): the codesign, stapler and spctl
-# checks below are the real guard and are never skippable outside a test. Test hooks (dry runs only, like publish.sh):
+# checks below are the real guard (the DMG is notarized, its app is signed by our Team ID, taken from
+# RESSAC_SIGN_IDENTITY) and are never skippable outside a test. Test hooks (dry runs only, like publish.sh):
 # RESSAC_FINISH_FROM=<dir> takes an already downloaded artifact dir and never calls gh; RESSAC_FINISH_SKIP_APPLE=1 skips
 # the Apple checks and counts only with RESSAC_FINISH_FROM. RESSAC_RELEASE_KEY replaces the private key's path.
 set -euo pipefail
@@ -51,21 +52,34 @@ step "Decrypting"
 mkdir $tmp/out
 decrypt_release $key $from/ressac-signed.enc $tmp/out || fail "could not decrypt the artifact"
 dmg=$tmp/out/Ressac-$version.dmg
-[[ -f $dmg && -f $tmp/out/Ressac.app.tar ]] || fail "the artifact does not hold Ressac-$version.dmg and Ressac.app.tar"
-mkdir $tmp/app
-tar -xf $tmp/out/Ressac.app.tar -C $tmp/app || fail "Ressac.app.tar does not unpack"
-signed=$tmp/app/Ressac.app
-[[ -d $signed ]] || fail "Ressac.app.tar holds no Ressac.app"
+[[ -f $dmg ]] || fail "the artifact does not hold Ressac-$version.dmg"
 
 step "Checking"
+if [[ -z ${RESSAC_FINISH_SKIP_APPLE:-} ]]; then
+  [[ ${RESSAC_SIGN_IDENTITY:-} =~ '^Developer ID Application: .+ \(([A-Z0-9]{10})\)$' ]] \
+    || fail "RESSAC_SIGN_IDENTITY must be the 'Developer ID Application: Name (TEAMID)' identity the release was signed with"
+  team=$match[1]
+  xcrun stapler validate $dmg || fail "the DMG is not notarized"
+  spctl -a -t open --context context:primary-signature $dmg || fail "Gatekeeper rejects the DMG"
+  codesign --verify $dmg || fail "the DMG's signature does not verify"
+fi
+# The app is copied out of the DMG, mounted read-only, and everything below runs on that copy.
+mkdir $tmp/mnt $tmp/app
+hdiutil attach -readonly -nobrowse -noverify -mountpoint $tmp/mnt $dmg >/dev/null || fail "could not mount the DMG"
+trap 'hdiutil detach -quiet -force $tmp/mnt 2>/dev/null; rm -rf $tmp' EXIT
+[[ -d $tmp/mnt/Ressac.app ]] || fail "the DMG holds no Ressac.app"
+ditto $tmp/mnt/Ressac.app $tmp/app/Ressac.app || fail "could not copy the app out of the DMG"
+hdiutil detach -quiet $tmp/mnt || fail "could not unmount the DMG"
+signed=$tmp/app/Ressac.app
 built=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $signed/Contents/Info.plist 2>/dev/null || true)
 [[ $built == $version ]] || fail "the app is version '$built', package.json says $version"
 grep -qF "/updates/$update_key/" $signed/Contents/Resources/distribution/policies.json 2>/dev/null \
   || fail "the app's update feed is not under RESSAC_UPDATE_KEY: it was built with another key (or none)"
 if [[ -z ${RESSAC_FINISH_SKIP_APPLE:-} ]]; then
   codesign --verify --deep --strict $signed || fail "the app's signature does not verify"
-  xcrun stapler validate $dmg || fail "the DMG is not notarized"
-  spctl -a -t open --context context:primary-signature $dmg || fail "Gatekeeper rejects the DMG"
+  codesign --verify -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" $signed \
+    || fail "the app is not signed by Team ID $team"
+  spctl -a -t exec $signed || fail "Gatekeeper rejects the app"
 fi
 
 scripts/mar.sh $signed
