@@ -12,6 +12,7 @@ set -euo pipefail
 unset RESSAC_SIGNING_DIR
 cd "$(dirname "$0")/.."
 source scripts/package-env.sh
+source $app_dir/scripts/portable.sh
 source $app_dir/scripts/sign-app.sh
 source $app_dir/scripts/dmg.sh
 read_update_key
@@ -34,6 +35,11 @@ if [[ ! -f $driver ]]; then
   src=${RESSAC_VM_DRIVER_DIR:-}
   [[ -n $src && -f $src/lima-driver-ressac-vz ]] || fail "the app has no VM driver and RESSAC_VM_DRIVER_DIR has none"
   for f in $driver_files; do [[ -s $src/$f ]] || fail "no $f in RESSAC_VM_DRIVER_DIR"; done
+  # Built on another machine: the same leak check stage.sh ran on the app.
+  leak_rc=0
+  leaks=$(leak_check $src $leak_paths) || leak_rc=$?
+  (( leak_rc != 2 )) || fail "the leak check could not run on $src"
+  (( leak_rc == 0 )) || fail "build-machine paths found in RESSAC_VM_DRIVER_DIR:\n$leaks"
   mkdir -p ${driver:h}
   cp $src/lima-driver-ressac-vz $driver
   for f in $driver_files; do cp $src/$f $host/LICENSES/$f; done

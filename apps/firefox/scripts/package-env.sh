@@ -9,6 +9,10 @@ app=$work/Ressac.app
 res=$app/Contents/Resources
 host=$res/ressac-host
 
+# What no shipped file may name: this machine's home and checkout, and the CI runners' (setup-node, Rust, Go live
+# under /opt/hostedtoolcache on ubuntu-24.04).
+leak_paths=("$HOME" "$repo_root" /home/runner /opt/hostedtoolcache)
+
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
 

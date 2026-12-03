@@ -7,6 +7,8 @@
 # and the MAR signature, not by this.
 source ${${(%):-%x}:A:h}/portable.sh
 
+# The system's openssl (LibreSSL on the Mac, OpenSSL 3 on the runner), never one a PATH entry could put first.
+_release_crypt_ssl=/usr/bin/openssl
 _release_crypt_enc=(enc -aes-256-cbc -pbkdf2 -iter 100000 -md sha256)
 
 # encrypt_release <recipient.pem> <out.enc> <file>...: files are stored by their base name.
@@ -26,9 +28,9 @@ encrypt_release() (
     ln -s ${f:A} $tmp/files/${f:t}
   done
   (cd $tmp/files && for f in *(N); do print -r -- "$(sha256_of $f)  $f"; done > ../SHA256SUMS && mv ../SHA256SUMS .)
-  (umask 077; openssl rand -hex 32 > $tmp/pw)
-  openssl pkeyutl -encrypt -certin -inkey $cert -pkeyopt rsa_padding_mode:oaep -in $tmp/pw -out $tmp/key.bin
-  (cd $tmp/files && tar -chf - *(N)) | openssl $_release_crypt_enc -salt -pass file:$tmp/pw -out $tmp/data.bin
+  (umask 077; $_release_crypt_ssl rand -hex 32 > $tmp/pw)
+  $_release_crypt_ssl pkeyutl -encrypt -certin -inkey $cert -pkeyopt rsa_padding_mode:oaep -in $tmp/pw -out $tmp/key.bin
+  (cd $tmp/files && tar -chf - *(N)) | $_release_crypt_ssl $_release_crypt_enc -salt -pass file:$tmp/pw -out $tmp/data.bin
   rm -f $out
   tar -cf $out -C $tmp key.bin data.bin
 )
@@ -45,9 +47,9 @@ decrypt_release() (
   mkdir $tmp/files
   fail() { print -u2 -- "decrypt_release: $*"; exit 1 }
   tar -xf $in -C $tmp key.bin data.bin 2>/dev/null || fail "$in is not a release archive"
-  (umask 077; openssl pkeyutl -decrypt -inkey $key -pkeyopt rsa_padding_mode:oaep -in $tmp/key.bin -out $tmp/pw 2>/dev/null) \
+  (umask 077; $_release_crypt_ssl pkeyutl -decrypt -inkey $key -pkeyopt rsa_padding_mode:oaep -in $tmp/key.bin -out $tmp/pw 2>/dev/null) \
     || fail "the key does not open $in (wrong private key?)"
-  openssl $_release_crypt_enc -d -pass file:$tmp/pw -in $tmp/data.bin 2>/dev/null | tar -xf - -C $tmp/files 2>/dev/null \
+  $_release_crypt_ssl $_release_crypt_enc -d -pass file:$tmp/pw -in $tmp/data.bin 2>/dev/null | tar -xf - -C $tmp/files 2>/dev/null \
     || fail "$in does not decrypt (corrupt or truncated)"
   [[ -f $tmp/files/SHA256SUMS ]] || fail "no SHA256SUMS in $in"
   # Exactly the listed files, each with its digest: nothing extra, nothing missing, no path.

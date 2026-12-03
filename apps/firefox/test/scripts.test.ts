@@ -156,7 +156,9 @@ describe("stage.sh", () => {
     expect(code).not.toMatch(/sed -i ''|shasum|stat -f|\bditto\b|codesign|plutil/);
     expect(sh).toContain("sha256_check $node_sha256 $node_cache/$node_tar");
     expect(sh).toContain("copy_tree $staged $app");
-    expect(sh).toContain('leak_check $app "$HOME" "$repo_root"');
+    expect(sh).toContain("leaks=$(leak_check $app $leak_paths) || leak_rc=$?");
+    expect(sh).toContain('fail "the leak check could not run on $app"');
+    expect(script("package-env.sh")).toContain('leak_paths=("$HOME" "$repo_root" /home/runner /opt/hostedtoolcache)');
   });
 
   it("leaves the app unsigned and without policies.json", () => {
@@ -211,6 +213,7 @@ describe("sign.sh", () => {
   it("places the VM driver and its licences from RESSAC_VM_DRIVER_DIR when the app lacks them, before signing", () => {
     expect(at("cp $src/lima-driver-ressac-vz $driver")).toBeLessThan(at('step "Signing"'));
     expect(sh).toContain("for f in $driver_files; do cp $src/$f $host/LICENSES/$f; done");
+    expect(at("leaks=$(leak_check $src $leak_paths) || leak_rc=$?")).toBeLessThan(at("cp $src/lima-driver-ressac-vz $driver"));
   });
 
   it("fails unless the shipped driver carries the virtualization entitlement, after verify and before the DMG", () => {

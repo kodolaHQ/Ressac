@@ -172,7 +172,10 @@ fi
 # 7. No path of this machine may ship. The dev app's update policy (scripts/dev-policy.sh) does not either: sign.sh
 # writes the packaged one.
 step "Leak check"
-leaks=$(leak_check $app "$HOME" "$repo_root") || fail "this Mac's paths ($HOME) found in:\n$leaks"
+leak_rc=0
+leaks=$(leak_check $app $leak_paths) || leak_rc=$?
+(( leak_rc != 2 )) || fail "the leak check could not run on $app"
+(( leak_rc == 0 )) || fail "this Mac's paths ($HOME) found in:\n$leaks"
 rm -f $res/distribution/policies.json
 
 # 11. Native crash symbols (optional).
