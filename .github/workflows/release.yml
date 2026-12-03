@@ -1,0 +1,236 @@
+name: Release
+# Builds a release from a tag: the app is cross-compiled on Linux (build), the VM driver is built on a Mac (vm-driver),
+# then a Mac signs, notarizes and packs the DMG behind the `release` environment (sign). The DMG leaves the run
+# encrypted to configs/release/recipient.pem; `pnpm run release:finish <run-id>` takes it from there (scripts/finish.sh
+# holds the artifact contract). The sign job runs no package manager, Go or download, and only actions/ pinned by hash
+# (test/release-workflow.test.ts).
+# GitHub's macOS arm64 runners are sometimes short: a dropped vm-driver or sign job is re-run from the Actions page
+# (Re-run failed jobs).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to build: v<version>, or v<version>-ci<n> for a test run that is never published"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      SURFER_PLATFORM: darwin
+      RESSAC_CROSS: "1"
+    steps:
+      - uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
+        with:
+          tool-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Tag matches the version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(node -p "require('./apps/firefox/package.json').version")
+          if [[ ! $TAG =~ ^v${version//./\\.}(-ci[0-9]+)?$ ]]; then
+            echo "::error::tag $TAG does not match package.json's version $version (v$version or v$version-ci<n>)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # 15 GB of RAM for 4 C++ jobs: the build died silently in dom/ (out of memory). Swap from the free disk, one job fewer.
+      - name: Swap
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh python3 python3-pip zstd yasm nasm build-essential m4 uuid libasound2-dev libcurl4-openssl-dev libdbus-1-dev libdrm-dev libdbus-glib-1-dev libgtk-3-dev libpulse-dev libx11-xcb-dev libxt-dev
+          corepack enable
+      # surfer download commits the Firefox sources: without an identity the engine repo has no commit and mach fails.
+      - name: Git identity
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Download Firefox
+        working-directory: apps/firefox
+        run: zsh scripts/env.sh ./node_modules/.bin/surfer download
+      - name: Import patches
+        working-directory: apps/firefox
+        run: echo N | corepack pnpm run engine:import
+      - name: macOS cross tools
+        working-directory: apps/firefox
+        run: bash scripts/cross-tools.sh
+      - name: Bootstrap
+        working-directory: apps/firefox
+        run: corepack pnpm run engine:bootstrap
+      # Builds (RESSAC_PACKAGE=1), packs and leak-checks the unsigned app; the VM driver comes from the vm-driver job.
+      - name: Stage
+        working-directory: apps/firefox
+        env:
+          MOZ_PARALLEL_BUILD: "3"
+          RESSAC_SKIP_DRIVER: "1"
+          RESSAC_SENTRY_DSN: ${{ secrets.RESSAC_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: echo N | zsh scripts/env.sh zsh scripts/stage.sh
+      # A tar keeps the bundle's symlinks and modes, which an artifact's zip loses.
+      - name: Pack the app
+        run: tar -C apps/firefox/dist/package -czf "$RUNNER_TEMP/ressac-unsigned.tar.gz" Ressac.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ressac-unsigned-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/ressac-unsigned.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  vm-driver:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.driver.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      # Go is fetched and hash-checked by vm-tools.sh; the binary is ad hoc signed, sign.sh re-signs it.
+      - name: Build the driver
+        id: driver
+        working-directory: apps/firefox
+        shell: zsh -euo pipefail {0}
+        run: |
+          source scripts/vm-tools.sh
+          cache=$RUNNER_TEMP/vm-tools out=$RUNNER_TEMP/vm-driver
+          build_vm_driver $cache
+          mkdir -p $out
+          cp $cache/ressac-vz/lima-driver-ressac-vz $out/
+          driver_licences $out $cache
+          tar -C $out -czf $RUNNER_TEMP/ressac-vm-driver.tar.gz .
+          echo "version=$(node -p 'require("./package.json").version')" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ressac-vm-driver-${{ steps.driver.outputs.version }}
+          path: ${{ runner.temp }}/ressac-vm-driver.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # The Apple secrets and the update key live here only. The signing map, entitlements and scripts come from this
+  # job's own checkout of the tag, never from an artifact: only the unsigned app and the driver do.
+  sign:
+    needs: [build, vm-driver]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Preconditions
+        working-directory: apps/firefox
+        env:
+          RESSAC_UPDATE_KEY: ${{ secrets.RESSAC_UPDATE_KEY }}
+        run: |
+          if [[ ! -f configs/release/recipient.pem ]]; then
+            echo "::error::no apps/firefox/configs/release/recipient.pem in $GITHUB_REF_NAME: make it with scripts/release-key.sh and commit it, nothing can leave this job unencrypted"
+            exit 1
+          fi
+          if [[ -z $RESSAC_UPDATE_KEY ]]; then
+            echo "::error::the RESSAC_UPDATE_KEY secret is empty: a release without it never updates"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ressac-unsigned-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ressac-vm-driver-${{ needs['vm-driver'].outputs.version }}
+          path: ${{ runner.temp }}/driver
+      - name: Unpack
+        run: |
+          mkdir -p apps/firefox/dist/package "$RUNNER_TEMP/vm-driver"
+          tar -xzf "$RUNNER_TEMP/unsigned/ressac-unsigned.tar.gz" -C apps/firefox/dist/package
+          tar -xzf "$RUNNER_TEMP/driver/ressac-vm-driver.tar.gz" -C "$RUNNER_TEMP/vm-driver"
+      # A throwaway keychain with a random password: the .p12 and the .p8 never leave $RUNNER_TEMP.
+      - name: Keychain
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          kc=$RUNNER_TEMP/signing.keychain-db
+          pw=$(openssl rand -hex 32)
+          echo "::add-mask::$pw"
+          (umask 077; echo "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/id.p12")
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/id.p12" -k "$kc" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          ids=$(security find-identity -v -p codesigning "$kc" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: .+)"$/\1/p')
+          if [[ -z $ids || $(wc -l <<< "$ids") -ne 1 ]]; then
+            echo "::error::DEVELOPER_ID_P12 must hold exactly one Developer ID Application identity"
+            exit 1
+          fi
+          echo "RESSAC_SIGN_IDENTITY=$ids" >> "$GITHUB_ENV"
+          (umask 077; echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8")
+          chmod 600 "$RUNNER_TEMP/notary.p8"
+      - name: Sign, notarize, DMG
+        working-directory: apps/firefox
+        env:
+          RESSAC_UPDATE_KEY: ${{ secrets.RESSAC_UPDATE_KEY }}
+          RESSAC_VM_DRIVER_DIR: ${{ runner.temp }}/vm-driver
+          RESSAC_NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          RESSAC_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          RESSAC_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: zsh scripts/sign.sh
+      # The signed app carries the secret feed path: only the encrypted DMG leaves the job (scripts/finish.sh's contract).
+      - name: Encrypt
+        working-directory: apps/firefox
+        shell: zsh -euo pipefail {0}
+        env:
+          RESSAC_UPDATE_KEY: ${{ secrets.RESSAC_UPDATE_KEY }}
+        run: |
+          source scripts/package-env.sh
+          source scripts/portable.sh
+          source scripts/release-crypt.sh
+          out=$RUNNER_TEMP/ressac-signed.enc
+          rc=0
+          hits=$(leak_check $app $RESSAC_UPDATE_KEY) || rc=$?
+          (( rc == 1 )) && [[ $hits == *Contents/Resources/distribution/policies.json* ]] \
+            || fail "sanity: the update key is not in the signed app's policies.json (leak_check $rc)"
+          encrypt_release configs/release/recipient.pem $out dist/Ressac-$version.dmg
+          n=$(grep -caF -- $RESSAC_UPDATE_KEY $out) || (( $? == 1 )) || fail "grep could not read $out"
+          [[ $n == 0 ]] || fail "the update key is in clear in $out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ressac-signed-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/ressac-signed.enc
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Delete the keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/id.p12" "$RUNNER_TEMP/notary.p8"
