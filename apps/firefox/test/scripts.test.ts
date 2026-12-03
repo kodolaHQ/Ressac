@@ -158,7 +158,12 @@ describe("stage.sh", () => {
     expect(sh).toContain("copy_tree $staged $app");
     expect(sh).toContain("leaks=$(leak_check $app $leak_paths) || leak_rc=$?");
     expect(sh).toContain('fail "the leak check could not run on $app"');
-    expect(script("package-env.sh")).toContain('leak_paths=("$HOME" "$repo_root" /home/runner /opt/hostedtoolcache)');
+    const env = (ci: boolean) =>
+      execFileSync("zsh", ["-c", 'source scripts/package-env.sh >/dev/null 2>&1; print -rl -- $leak_paths'], {
+        env: { ...process.env, GITHUB_ACTIONS: ci ? "true" : "" },
+      }).toString().trim().split("\n");
+    expect(env(false)).toEqual([process.env.HOME, path.resolve(__dirname, "../../..")]);
+    expect(env(true)).toEqual([path.resolve(__dirname, "../../.."), "/opt/hostedtoolcache"]);
   });
 
   it("leaves the app unsigned and without policies.json", () => {
