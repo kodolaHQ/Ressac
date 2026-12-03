@@ -64,6 +64,13 @@ describe("portable helpers", () => {
     expect(lstatSync(`${d}/dst/link`).isSymbolicLink()).toBe(true);
     expect(statSync(`${d}/dst/run`).mode & 0o111).toBeTruthy();
   });
+  it("leak_check fails loudly on a missing app, sha256_check on an empty hash", () => {
+    const d = tmp();
+    writeFileSync(`${d}/f`, "abc");
+    expect(run(`leak_check ${d}/nope /x 2>&1`).out).toContain("not a directory");
+    expect(run(`leak_check ${d}/nope /x 2>/dev/null`).status).toBe(2);
+    expect(run(`sha256_check "" ${d}/f`).status).not.toBe(0);
+  });
   it("leak_check names the files holding a build-machine path", () => {
     const d = tmp();
     mkdirSync(`${d}/app`);

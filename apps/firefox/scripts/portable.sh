@@ -7,7 +7,7 @@ sha256_of() {
   if [[ $(_portable_os) == Darwin ]]; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi
 }
 # sha256_check <sha256> <file>: exit 0 when the file has that digest, silent.
-sha256_check() { [[ $(sha256_of "$2" 2>/dev/null) == $1 ]]; }
+sha256_check() { [[ -n $1 && $(sha256_of "$2" 2>/dev/null) == $1 ]]; }
 
 # sed_inplace <expr> <file>: no backup file on either sed.
 sed_inplace() {
@@ -37,13 +37,17 @@ otool_cmd() {
   return 1
 }
 
-# leak_check <app> <path>...: prints the files under <app> that contain any of the paths; exit 1 if there are some.
+# leak_check <app> <path>...: prints the files under <app> that contain any of the paths; exit 1 if there are some,
+# 2 if <app> is missing or grep itself fails (never "clean" on an error).
 leak_check() {
-  local app=$1 p hits
+  local app=$1 p hits rc=0
   shift
+  [[ -d $app ]] || { print -u2 -- "leak_check: $app is not a directory"; return 2 }
   local -a args
   for p in "$@"; do args+=(-e "$p"); done
-  hits=$(grep -rlF --binary-files=text $args "$app" 2>/dev/null || true)
+  hits=$(grep -rlF --binary-files=text $args "$app") || rc=$?
+  # grep: 0 = matches, 1 = none, more = error
+  if (( rc > 1 )); then print -u2 -- "leak_check: grep failed ($rc)"; return 2; fi
   [[ -z $hits ]] && return 0
   print -r -- $hits
   return 1
