@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
-import { RELAUNCH_SCRIPT, relaunchArgs } from "../chrome/store/relaunch";
+import { RELAUNCH_SCRIPT, RELAUNCH_SCRIPT_PC, relaunchArgs, relaunchTarget } from "../chrome/store/relaunch";
 
 test("the relaunch waits for the app to be gone, then opens the bundle with the variables", () => {
   expect(relaunchArgs(42, "/A b/Ressac.app", { K: "v w" })).toEqual(["-c", RELAUNCH_SCRIPT, "sh", "42", "--env", "K=v w", "/A b/Ressac.app"]);
@@ -12,4 +12,19 @@ test("the relaunch waits for the app to be gone, then opens the bundle with the 
   args[1] = RELAUNCH_SCRIPT.replace("/usr/bin/open", "printf '%s|'");
   expect(execFileSync("/bin/sh", args, { encoding: "utf8" })).toBe("-n|--env|K=v w|/A b/Ressac.app|");
   expect(Date.now() - started).toBeGreaterThan(400);
+});
+
+test("on a PC the relaunch starts the program through env, with the variables", () => {
+  expect(relaunchArgs(42, "/opt/Ressac/ressac", { K: "v w" }, "linux")).toEqual(["-c", RELAUNCH_SCRIPT_PC, "sh", "42", "K=v w", "/opt/Ressac/ressac"]);
+  const pid = Number(execFileSync("/bin/sh", ["-c", "sleep 0.6 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }));
+  const args = relaunchArgs(pid, "/bin/sh", { RESSAC_K: "v w" }, "linux");
+  // The program run is a shell printing the variable it received: the real script, nothing replaced.
+  args.push("-c", 'printf "%s" "$RESSAC_K"');
+  expect(execFileSync("/bin/sh", args, { encoding: "utf8" })).toBe("v w");
+});
+
+test("the target: the bundle on macOS, the AppImage file when there is one", () => {
+  expect(relaunchTarget("macosx", "/Applications/Ressac.app/Contents/MacOS/ressac", undefined)).toBe("/Applications/Ressac.app");
+  expect(relaunchTarget("linux", "/tmp/.mount_RessacX/usr/lib/ressac/ressac", "/home/a/Ressac.AppImage")).toBe("/home/a/Ressac.AppImage");
+  expect(relaunchTarget("linux", "/opt/ressac/ressac", undefined)).toBe("/opt/ressac/ressac");
 });
