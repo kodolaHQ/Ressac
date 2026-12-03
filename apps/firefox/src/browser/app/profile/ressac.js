@@ -10,8 +10,13 @@ pref("devtools.chrome.enabled", false);
 pref("devtools.debugger.remote-enabled", false);
 pref("devtools.debugger.prompt-connection", true);
 
-// No title bar: the sidebar goes up to the top of the window, with the macOS window buttons in its first row.
+// macOS: no title bar, the sidebar goes up to the top of the window, with the window buttons in its first row.
+// Linux and Windows keep the system's title bar: Firefox draws their window buttons in its tab strip, which Ressac hides.
+#ifdef XP_MACOSX
 pref("browser.tabs.inTitlebar", 1);
+#else
+pref("browser.tabs.inTitlebar", 0);
+#endif
 
 // No first-run screens.
 pref("browser.shell.checkDefaultBrowser", false);

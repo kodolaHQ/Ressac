@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { perSystem } from "./platform";
 import os from "node:os";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dispatch, state, waitFor } from "./firefox";
@@ -34,7 +35,7 @@ describe("Ressac foundation", () => {
       await w.marionette.execute(
         "return [Services.prefs.getBoolPref('devtools.chrome.enabled'), Services.prefs.getBoolPref('devtools.debugger.remote-enabled'), Services.prefs.getIntPref('browser.tabs.inTitlebar')]",
       ),
-    ).toEqual([false, false, 1]);
+    ).toEqual([false, false, perSystem(1, 0)]);
   });
 
   it("ships the first-run prefs as defaults, not only through Marionette", async () => {
