@@ -46,6 +46,9 @@ describe("sign_app", () => {
     for (const p of listed) execFileSync("codesign", ["-v", `${app}/${p}`]);
     const ents = execFileSync("codesign", ["-d", "--entitlements", "-", "--xml", `${app}/Contents/MacOS/helper`], { encoding: "utf8" });
     expect(ents).toContain("com.apple.security.cs.allow-jit");
+    // 16 KB pages wherever it signs (an Intel CI Mac defaults to 4 KB).
+    const info = spawnSync("codesign", ["-dvvvv", `${app}/Contents/MacOS/helper`], { encoding: "utf8" }).stderr;
+    expect(info).toContain("Page size=16384");
   });
 
   it("refuses a Mach-O the map does not list", () => {

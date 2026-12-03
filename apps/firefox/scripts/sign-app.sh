@@ -66,20 +66,21 @@ sign_app() {
   # The host first, so the app's seal below covers it in one pass (package.sh signed it after mach, then resealed).
   if (( ${#host_found} )); then
     local h=$app/$_sign_app_host pty=$app/$_sign_app_host/node_modules/node-pty/prebuilds/darwin-arm64
-    codesign --force --timestamp $rt --sign $identity $pty/pty.node $pty/spawn-helper || return 1
-    codesign --force --timestamp $rt --entitlements $_sign_app_scripts/node-entitlements.plist --sign $identity $h/node || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --sign $identity $pty/pty.node $pty/spawn-helper || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --entitlements $_sign_app_scripts/node-entitlements.plist --sign $identity $h/node || return 1
     # The dylibs before the binary that loads them; no entitlement: llama-server only maps the model and serves on 127.0.0.1.
-    codesign --force --timestamp $rt --sign $identity $h/llama/*.dylib(N) || return 1
-    codesign --force --timestamp $rt --sign $identity $h/llama/llama-server || return 1
-    codesign --force --timestamp $rt --entitlements $_sign_app_scripts/limactl-entitlements.plist --sign $identity $h/vm/bin/limactl || return 1
-    codesign --force --timestamp $rt --entitlements $_sign_app_scripts/limactl-entitlements.plist --sign $identity $h/vm/libexec/lima/lima-driver-ressac-vz || return 1
-    codesign --force --timestamp $rt --sign $identity $h/vm/podman || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --sign $identity $h/llama/*.dylib(N) || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --sign $identity $h/llama/llama-server || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --entitlements $_sign_app_scripts/limactl-entitlements.plist --sign $identity $h/vm/bin/limactl || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --entitlements $_sign_app_scripts/limactl-entitlements.plist --sign $identity $h/vm/libexec/lima/lima-driver-ressac-vz || return 1
+    codesign --force --timestamp --pagesize 16384 $rt --sign $identity $h/vm/podman || return 1
   fi
 
+  # 16 KB code pages (Apple silicon), like a Mac signs by default: an Intel CI Mac would use 4 KB.
   # The map's groups, in mach's order (helpers, then libraries, then the app itself, glob "/").
   n=$(plutil -extract groups raw -o - $map) || return 1
   for (( i = 0; i < n; i++ )); do
-    cmd=(codesign --force --timestamp)
+    cmd=(codesign --force --timestamp --pagesize 16384)
     [[ $(plutil -extract groups.$i.deep raw -o - $map) == true ]] && cmd+=(--deep)
     [[ $(plutil -extract groups.$i.runtime raw -o - $map) == true ]] && cmd+=($rt)
     if [[ $(plutil -type groups.$i.entitlements $map) == string ]]; then
