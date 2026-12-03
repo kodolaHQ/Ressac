@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { hostSay } from "./locale.ts";
 
@@ -27,17 +28,40 @@ export interface Keychain {
 /** An origin as `URL.origin` gives it: nothing that could break out of the quoted `security -i` line. */
 const ORIGIN = /^https?:\/\/[A-Za-z0-9.:[\]-]{1,300}$/;
 
+/** Seals and opens a secret with the OS key store, through the chrome (chrome/store/sealed-secrets.ts). */
+export interface Sealer {
+  seal(plain: string): Promise<string>;
+  open(sealed: string): Promise<string>;
+}
+
+export interface KeychainOptions {
+  service?: string;
+  account?: string;
+  command?: string;
+  delayMs?: number;
+  env?: NodeJS.ProcessEnv;
+  /** `process.platform` by default: macOS uses its keychain (`security`), the others `sealed`. */
+  platform?: NodeJS.Platform;
+  /** Outside macOS: where the sealed items live (`<dataDir>/secrets`) and the chrome's sealer. */
+  sealed?: { dir: string; sealer: Sealer };
+}
+
 /**
- * A compatible API key in the macOS keychain (Codex's by default). The key goes to `security` through stdin only (never argv, visible in `ps`),
- * and the output of `security` is never logged. `env.RESSAC_TEST_KEYCHAIN` = a file standing in for the keychain (tests, e2e).
+ * A compatible API key (Codex's by default), kept by the system. macOS: in the keychain; the key goes to `security` through
+ * stdin only (never argv, visible in `ps`), and the output of `security` is never logged. Linux and Windows: `sealedKeychain`.
+ * `env.RESSAC_TEST_KEYCHAIN` = a file standing in for the keychain (tests, e2e), on every platform.
  */
-export function keychain(o: { service?: string; account?: string; command?: string; delayMs?: number; env?: NodeJS.ProcessEnv } = {}): Keychain {
+export function keychain(o: KeychainOptions = {}): Keychain {
   const command = o.command ?? "security";
   const timeout = o.delayMs ?? KEYCHAIN_DELAY_MS;
   const service = o.service ?? CODEX_KEY.service;
   const account = o.account ?? CODEX_KEY.account;
   const testFile = (o.env ?? process.env).RESSAC_TEST_KEYCHAIN;
   const file = testFile && (service === CLAUDE_KEY.service ? `${testFile}.claude` : service === OWN_KEY.service ? `${testFile}.own` : testFile);
+  if (!file && (o.platform ?? process.platform) !== "darwin") {
+    if (!o.sealed) throw new Error("keychain: no sealed store outside macOS");
+    return sealedKeychain({ ...o.sealed, service, account });
+  }
   const ids = ["-s", service, "-a", account];
   /** The output, or `absent` (not found), or null (locked, refused or too slow). */
   const find = async (extra: string[]): Promise<string | "absent" | null> => {
@@ -89,6 +113,52 @@ export function keychain(o: { service?: string; account?: string; command?: stri
   return self;
 }
 
+/** What a sealed item's file holds: never the plain key. */
+interface SealedItem {
+  sealed: string;
+  origin?: string;
+}
+
+/**
+ * A key sealed by the OS key store (through the chrome) in `<dir>/<service>.<account>.json`, readable by this user only.
+ * Without a key store answering, a read gives null (as a locked keychain) and a write fails.
+ */
+export function sealedKeychain(o: { dir: string; sealer: Sealer; service: string; account: string }): Keychain {
+  if (!/^[A-Za-z0-9._-]+$/.test(o.service) || !/^[A-Za-z0-9._-]+$/.test(o.account)) throw new Error("keychain: invalid item name");
+  const file = join(o.dir, `${o.service}.${o.account}.json`);
+  const item = async (): Promise<SealedItem | null> => {
+    try {
+      const v = JSON.parse(await readFile(file, "utf8")) as SealedItem;
+      return typeof v?.sealed === "string" && v.sealed ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    async read() {
+      const i = await item();
+      if (!i) return null;
+      return o.sealer.open(i.sealed).catch(() => null);
+    },
+    has: async () => (await item()) !== null,
+    async write(key, origin) {
+      if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      let sealed: string;
+      try {
+        sealed = await o.sealer.seal(key);
+      } catch {
+        throw new Error("Écriture au trousseau impossible");
+      }
+      await mkdir(o.dir, { recursive: true, mode: 0o700 });
+      const part = `${file}.${process.pid}.part`;
+      await writeFile(part, JSON.stringify({ sealed, ...(origin === undefined ? {} : { origin }) } satisfies SealedItem), { mode: 0o600 });
+      await rename(part, file);
+    },
+    origin: async () => (await item())?.origin ?? null,
+    remove: () => rm(file, { force: true }),
+  };
+}
+
 /** The Mozilla (AMO) developer account the agent's extensions were signed with, until 0.1.26. */
 export const AMO_SERVICE = "ressac-amo";
 
@@ -96,9 +166,11 @@ export const AMO_SERVICE = "ressac-amo";
  * Deletes every item under AMO_SERVICE (`delete-generic-password` removes one per call: until none is left, 44 = absent).
  * `env.RESSAC_TEST_KEYCHAIN` = its ".amo" file (tests, e2e).
  */
-export async function removeAmoAccount(o: { command?: string; delayMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<void> {
+export async function removeAmoAccount(o: { command?: string; delayMs?: number; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {}): Promise<void> {
   const file = (o.env ?? process.env).RESSAC_TEST_KEYCHAIN;
   if (file) return rm(`${file}.amo`, { force: true });
+  // Those extensions only ever existed on macOS.
+  if ((o.platform ?? process.platform) !== "darwin") return;
   for (let i = 0; i < 20; i++) {
     try {
       await run(o.command ?? "security", ["delete-generic-password", "-s", AMO_SERVICE], { timeout: o.delayMs ?? KEYCHAIN_DELAY_MS });

@@ -355,7 +355,9 @@ let claudeEngine = DEFAULT_CLAUDE_ENGINE;
 let ownSetting: OwnEngine = DEFAULT_OWN_ENGINE;
 /** The model new Claude and Codex discussions take on their subscription (the state's `chatModels`): the last one picked in the chat. */
 let chatModels = { claude: "", codex: "" };
-const keys = { codex: keychain(), claude: keychain(CLAUDE_KEY), own: keychain(OWN_KEY) };
+// Outside macOS the keys are sealed by the OS key store, which the chrome holds (chrome/store/sealed-secrets.ts).
+const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) => rpc.request("secrets.seal", [plain]) as Promise<string>, open: (s: string) => rpc.request("secrets.open", [s]) as Promise<string> } };
+const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */
 let keysChanged = 0;

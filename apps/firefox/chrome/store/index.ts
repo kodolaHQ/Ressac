@@ -1,4 +1,5 @@
 import { shortcutLabel } from "../../shared/shortcuts";
+import { sealedSecretsHandlers } from "./sealed-secrets";
 import { DEFAULT_AURA } from "../../shared/aura";
 import { AGENT_PROFILE, keptLoaded, privateTab, tabProfile, profilesInUse, permissionProfiles, siteProfile, type BrowserState, type Tab, type Decision, type AccessState, type WindowId, type ProfileId, type Appearance, type Notice } from "../../shared/model";
 import type { ReportedError } from "../../shared/telemetry";
@@ -626,6 +627,8 @@ async function start(): Promise<RessacStore> {
       ...bridgeHandlers(store, questions, windows, devtools, () => agent, sites, apps),
       ...sites.handlers,
       ...apps.handlers,
+      // Outside macOS the host's API keys are sealed by the OS key store, which only the chrome reaches (host/keychain.ts).
+      ...sealedSecretsHandlers(),
       "bookmarks.search": ([text, limit]: [string, number]) => searchBookmarks(text, limit),
       // A review batch for the agent (host/design.ts): its window, then its panel with the keyboard, in front.
       "design.agentWindow": async () => (await mainWindow()) ?? null,
