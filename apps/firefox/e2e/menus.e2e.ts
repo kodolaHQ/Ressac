@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { MAC } from "./platform";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -120,11 +121,16 @@ const WINDOWS = {
   main: `[...Services.wm.getEnumerator("navigator:browser")].find((w) => w.document.documentElement.hasAttribute("ressac-main"))`,
   popup: `[...Services.wm.getEnumerator("navigator:browser")].find((w) => !w.toolbar.visible && !w.document.documentElement.hasAttribute("ressac-site"))`,
   site: siteWindowExpr("menus"),
-  hidden: "Services.appShell.hiddenDOMWindow",
-  // Firefox's Page Info window (still reachable from code paths Ressac does not use): it has its own menu bar.
-  pageInfo: `Services.wm.getMostRecentWindow("Browser:page-info")`,
-};
-type Kind = keyof typeof WINDOWS;
+  // macOS only: the hidden window (its menu bar shows with no window open), and Page Info's own menu bar (still reachable
+  // from code paths Ressac does not use). Linux has neither; there Alt shows the browser windows' menu bar.
+  ...(MAC
+    ? {
+        hidden: "Services.appShell.hiddenDOMWindow",
+        pageInfo: `Services.wm.getMostRecentWindow("Browser:page-info")`,
+      }
+    : {}),
+} as Record<string, string>;
+type Kind = string;
 
 /** The items a person can reach in window `kind`'s menu bar: shown, and enabled (the app menu's: not collapsed). */
 const reachable = (m: Marionette, kind: Kind) =>
@@ -279,8 +285,8 @@ describe("the menu bar", () => {
       expect(problems).toEqual([]);
     });
 
-  // Last: it closes the main window.
-  it("with no main window open, Réglages opens one", async () => {
+  // Last: it closes the main window. macOS only: elsewhere the app quits with its last window.
+  it.runIf(MAC)("with no main window open, Réglages opens one", async () => {
     for (const h of await windowHandles(m)) {
       await m.command("WebDriver:SwitchToWindow", { handle: h, focus: false });
       if (await m.execute<boolean>(`return document.documentElement.hasAttribute("ressac-site");`)) break;

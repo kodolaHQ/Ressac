@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MAC } from "./platform";
 import { dispatch, inWindow, newWindow as newWindowIn, pressClosing as pressClosingIn, state, waitFor, waitReady as waitReadyIn, waitWindowCount, windowHandles } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
@@ -60,6 +61,8 @@ async function closeLastWindow(reopen: string): Promise<{ closed: number; afterE
 }
 
 describe("the Ressac window", () => {
+  // macOS keeps the app running with no window (its Dock and hidden window reopen one); Linux and Windows quit with the
+  // last window, as Firefox: the tests of a windowless app are macOS's.
   it("⌘N opens a second Ressac window on the active space, with its own sidebar", async () => {
     const first = await windowId();
     const s = await dispatch(m, { type: "createSpace", name: "Travail", icon: "💼", private: false, profile: "default", windowId: first });
@@ -99,7 +102,7 @@ describe("the Ressac window", () => {
     await waitFor(m, `return gBrowser.tabs.some((t) => t.getAttribute('ressac-tab-id') === ${JSON.stringify(tab)})`, (v) => v === true);
   });
 
-  it("macOS: closing the last window keeps the app and its tabs in the state; no XUL tab is left; chooseEngine does not reopen it; the Dock reopens it with its tabs listed", async () => {
+  it.runIf(MAC)("macOS: closing the last window keeps the app and its tabs in the state; no XUL tab is left; chooseEngine does not reopen it; the Dock reopens it with its tabs listed", async () => {
     const id = await windowId();
     const tab = await openTab(id, "/a.html");
     await waitFor(m, "return gBrowser.selectedTab.getAttribute('ressac-tab-id')", (v) => v === tab);
@@ -117,7 +120,14 @@ describe("the Ressac window", () => {
     await waitFor(m, "return gBrowser.selectedTab.getAttribute('ressac-tab-id')", (v) => v === next);
   });
 
-  it("with no window open, OpenBrowserWindow (the hidden window's ⌘N) brings the closed window back, and no second one", async () => {
+  it.skipIf(MAC)("Linux and Windows: closing the last window quits the app, as Firefox", async () => {
+    const pid = w.pid;
+    // Marionette goes with the app: the close is not awaited.
+    void m.execute("window.close()").catch(() => {});
+    await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }, { timeout: 30_000 }).toBe(false);
+  });
+
+  it.runIf(MAC)("with no window open, OpenBrowserWindow (the hidden window's ⌘N) brings the closed window back, and no second one", async () => {
     const id = await windowId();
     await closeLastWindow("Services.appShell.hiddenDOMWindow.OpenBrowserWindow()");
     await sleep(300);
@@ -126,7 +136,7 @@ describe("the Ressac window", () => {
     expect((await state(m)).windows.map((f) => f.id)).toEqual([id]);
   });
 
-  it("⌘W on the empty page of a window without tabs closes it; the app stays", async () => {
+  it.runIf(MAC)("⌘W on the empty page of a window without tabs closes it; the app stays", async () => {
     await pressClosing("Meta+w");
     await waitWindowCount(m, 0);
     await sleep(300);
@@ -135,7 +145,7 @@ describe("the Ressac window", () => {
     expect(() => process.kill(w.pid, 0)).not.toThrow();
   });
 
-  it("a private window is never Ressac, with a Ressac window open or after the last one closed", async () => {
+  it.runIf(MAC)("a private window is never Ressac, with a Ressac window open or after the last one closed", async () => {
     const id = await windowId();
     const old = await handle();
     const notRessac = "return [document.documentElement.hasAttribute('ressac-main'), !!window.ressacWindow]";
