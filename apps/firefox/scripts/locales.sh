@@ -26,3 +26,5 @@ fi
 if [[ ${1:-} == fetch ]]; then print -r -- $locales; exit 0; fi
 for l in $locales; do make -s -C $obj chrome-$l MOZ_CHROME_MULTILOCALE="$locales" >/dev/null; done
 print -r -- "${(j:,:)locales},en-US" > $obj/dist/bin/res/multilocale.txt
+# The engine build assembles Ressac.app from dist/bin before this script runs: assemble it again with the languages.
+make -s -C $obj/browser/app repackage >/dev/null
