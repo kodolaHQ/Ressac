@@ -219,7 +219,7 @@ setInterval(wakeGrace.tick, 5_000).unref();
 const calm = async () => wakeGrace.ok() && memoryAllows(saveMemory);
 // Critical pressure while saving memory: the chrome unloads tabs now, and again every 10 s while it lasts (warn is left
 // to Firefox's own unloading). On entering it the models unload and an unused machine stops too, at once; later in the
-// episode only the tab unloads relieve again (chrome/window/tabs.ts, at most every 60 s). The sysctl, not Firefox's
+// episode only the tab unloads relieve again (chrome/window/tabs.ts, at most every 60 s). memoryLevel (sysctl, /proc), not Firefox's
 // topic: Firefox does not tell warn from critical.
 let critical = false;
 setInterval(() => {

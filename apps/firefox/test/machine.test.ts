@@ -1277,3 +1277,29 @@ describe("vmImage", () => {
     });
   });
 });
+
+describe("linuxMemoryLevel", () => {
+  const meminfo = (totalKb: number, availableKb: number) => `MemTotal:       ${totalKb} kB\nMemFree:          1000 kB\nMemAvailable:   ${availableKb} kB\n`;
+  const psi = (some: number, full: number) => `some avg10=${some.toFixed(2)} avg60=0.00 avg300=0.00 total=1\nfull avg10=${full.toFixed(2)} avg60=0.00 avg300=0.00 total=1\n`;
+
+  it("reads what is available and the stalls, on macOS's scale", async () => {
+    const { linuxMemoryLevel } = await import("../host/machine");
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(0, 0))).toBe(1);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 1_500_000), psi(0, 0))).toBe(2);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 700_000), psi(0, 0))).toBe(4);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(25, 0))).toBe(2);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(40, 12.5))).toBe(4);
+  });
+
+  it("an older kernel without PSI, or nothing readable, is calm", async () => {
+    const { linuxMemoryLevel } = await import("../host/machine");
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), "")).toBe(1);
+    expect(linuxMemoryLevel("", "")).toBe(1);
+  });
+
+  it("this machine's /proc gives a level", async () => {
+    const { memoryLevel } = await import("../host/machine");
+    expect([1, 2, 4]).toContain(await memoryLevel({}, "linux"));
+    expect(await memoryLevel({}, "win32")).toBe(1);
+  });
+});

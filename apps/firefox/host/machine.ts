@@ -48,15 +48,37 @@ export const MACHINE_HOME = process.env.RESSAC_VM_HOME || join(homedir(), ".ress
 /** A Mac of 8 GiB or less (shared/settings.ts isSmallMac): the VM boots smaller and the local models unload sooner. */
 export const smallMac = (total = totalmem()) => isSmallMac(total, process.env.RESSAC_TEST_SMALL_MAC);
 /**
- * macOS memory pressure level: kern.memorystatus_vm_pressure_level, 1 normal, 2 warn, 4 critical. RESSAC_TEST_PRESSURE_FILE
- * (tests): a file holding the level instead. Unreadable: calm.
+ * The memory pressure level, on macOS's scale: 1 normal, 2 warn, 4 critical. macOS: kern.memorystatus_vm_pressure_level.
+ * Linux: `linuxMemoryLevel` from /proc. Windows: calm (shortcut: not read yet). RESSAC_TEST_PRESSURE_FILE (tests): a file
+ * holding the level instead. Unreadable: calm.
  */
-export async function memoryLevel(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function memoryLevel(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<number> {
   const file = env.RESSAC_TEST_PRESSURE_FILE;
-  const level = file
-    ? await readFile(file, "utf8").catch(() => "1")
-    : await promisify(execFile)("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).then((r) => r.stdout, () => "1");
-  return Number(level.trim()) || 1;
+  if (file) return Number((await readFile(file, "utf8").catch(() => "1")).trim()) || 1;
+  if (platform === "darwin") {
+    const level = await promisify(execFile)("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).then((r) => r.stdout, () => "1");
+    return Number(level.trim()) || 1;
+  }
+  if (platform === "linux") {
+    const [meminfo, psi] = await Promise.all([readFile("/proc/meminfo", "utf8").catch(() => ""), readFile("/proc/pressure/memory", "utf8").catch(() => "")]);
+    return linuxMemoryLevel(meminfo, psi);
+  }
+  return 1;
+}
+
+/**
+ * Linux's level from /proc/meminfo and /proc/pressure/memory (PSI, absent on older kernels). Critical: under 5 % of memory
+ * available (Firefox's own low-memory threshold on Linux, browser.low_commit_space_threshold_percent) or every task
+ * stalled on memory 10 % of the last 10 s; warn: under 10 % available or some task stalled 20 %. Unreadable: calm.
+ */
+export function linuxMemoryLevel(meminfo: string, psi: string): number {
+  const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(meminfo)?.[1] ?? NaN);
+  const avg10 = (kind: "some" | "full") => Number(new RegExp(`^${kind} avg10=([\\d.]+)`, "m").exec(psi)?.[1] ?? 0);
+  const total = kb("MemTotal"), available = kb("MemAvailable");
+  const share = total > 0 && Number.isFinite(available) ? available / total : 1;
+  if (share < 0.05 || avg10("full") >= 10) return 4;
+  if (share < 0.1 || avg10("some") >= 20) return 2;
+  return 1;
 }
 export const memoryCalm = async (env: NodeJS.ProcessEnv = process.env) => (await memoryLevel(env)) <= 1;
 /** Scheduled harvests and page indexing may start: always, unless saving memory under macOS pressure. */
