@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { reauth, reauthAccepted, onNoLoginPassword } from "../chrome/agent/reauth";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { reauth, reauthAccepted, onNoLoginPassword, sessionPasswordReauth } from "../chrome/agent/reauth";
 
 const g = globalThis as { Services?: unknown; ChromeUtils?: unknown; __RESSAC_PACKAGED__?: boolean };
 afterEach(() => {
@@ -73,4 +73,49 @@ it("no login password tells the store why; a cancel stays silent", async () => {
   expect(await reauth("r")).toBe(false);
   expect(told).toHaveBeenCalledTimes(1);
   onNoLoginPassword(() => {});
+});
+
+describe("Linux: the session password, checked by unix_chkpwd", () => {
+  const run = (codes: (number | null)[], typed: (string | null)[]) => {
+    const prompts: boolean[] = [];
+    const checked: string[] = [];
+    const noPassword = vi.fn();
+    onNoLoginPassword(noPassword);
+    const done = sessionPasswordReauth({
+      prompt: async (wrong) => (prompts.push(wrong), typed.shift() ?? null),
+      check: async (p) => (checked.push(p), codes.length ? codes.shift()! : 7),
+    });
+    return { done, prompts, checked, noPassword };
+  };
+
+  it("accepts the right password", async () => {
+    const r = run([0], ["secret"]);
+    expect(await r.done).toBe(true);
+    expect(r.checked).toEqual(["secret"]);
+  });
+
+  it("asks again after a wrong one, three tries at most", async () => {
+    const r = run([7, 0], ["nope", "secret"]);
+    expect(await r.done).toBe(true);
+    expect(r.prompts).toEqual([false, true]);
+    const three = run([7, 7, 7, 0], ["a", "b", "c", "d"]);
+    expect(await three.done).toBe(false);
+    expect(three.checked).toEqual(["a", "b", "c"]);
+    expect(three.noPassword).not.toHaveBeenCalled();
+  });
+
+  it("a cancel is a silent no", async () => {
+    const r = run([], [null]);
+    expect(await r.done).toBe(false);
+    expect(r.checked).toEqual([]);
+    expect(r.noPassword).not.toHaveBeenCalled();
+  });
+
+  it("no helper, or an account it cannot check, is a no that says why", async () => {
+    for (const code of [null, 9]) {
+      const r = run([code], ["secret"]);
+      expect(await r.done).toBe(false);
+      expect(r.noPassword).toHaveBeenCalledOnce();
+    }
+  });
 });
