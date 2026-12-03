@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { platformKeys } from "./keys";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -230,11 +231,11 @@ const pressKeysLater = (combo: string) =>
      setTimeout(() => {
        const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
        tip.beginInputTransactionForTests(window);
-       const ev = (key) => new KeyboardEvent("", { key, code: key === "Meta" ? "MetaLeft" : "Key" + key.toUpperCase() });
+       const ev = (key) => new KeyboardEvent("", { key, code: key === "Meta" ? "MetaLeft" : key === "Control" ? "ControlLeft" : "Key" + key.toUpperCase() });
        for (const k of keys) tip.keydown(ev(k));
        for (const k of [...keys].reverse()) tip.keyup(ev(k));
      }, 0);`,
-    [combo],
+    [platformKeys(combo.split("+")).join("+")],
   );
 /** The text of the prompt open in the window (WebDriver's user prompt), once it shows. Any other command would dismiss it. */
 async function promptText(): Promise<string> {

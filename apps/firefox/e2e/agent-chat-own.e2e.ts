@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { COMPUTER } from "./platform";
 import { rm } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -161,7 +162,7 @@ async function ollamaOnFake(): Promise<void> {
   expect(await inUi(m, "const o = [...doc.querySelector(arguments[0]).options].find((o) => o.value === 'gros:cloud'); return [o?.disabled, o?.textContent]", [`${OWN} [data-testid="ollama-model"]`])).toEqual([false, "gros:cloud · en ligne"]);
   await fill("ollama-model", MODEL);
   await ownSaved((e) => e.kind === "ollama" && e.ollamaModel === MODEL);
-  await shows("Ce que le modèle lit et écrit reste sur votre Mac");
+  await shows(`Ce que le modèle lit et écrit reste sur votre ${COMPUTER}`);
 }
 
 const waitAgent = <T>(body: string, args: unknown[] = [], ms = 20_000) => waitUi<T>(m, body, args, ms, "agent");
@@ -364,7 +365,7 @@ it("une adresse d'Ollama hors du Mac est refusée", async () => {
   await launch();
   await openSettings();
   await fill("ollama-url", "http://192.168.1.4:11434");
-  await shows("Adresse refusée : pour une adresse hors de votre Mac, choisissez « API compatible OpenAI ».");
+  await shows(`Adresse refusée : pour une adresse hors de votre ${COMPUTER}, choisissez « API compatible OpenAI ».`);
   // Must not happen: the refused address saved. The refusal came from the host, after which nothing saves.
   expect(savedOwn()?.ollamaUrl).toBe("http://127.0.0.1:11434");
   await click(m, '[data-testid="agent-button"]');
@@ -391,7 +392,7 @@ it("une API hors du Mac est signalée dans Réglages, sur la puce et sous la sai
   await ownSaved((e) => e.kind === "api" && e.apiUrl === "https://127.0.0.2/v1");
   await fill("own-api-model-typed", "gpt-test");
   await ownSaved((e) => e.apiModel === "gpt-test");
-  await shows("Ce modèle n'est pas sur votre Mac : ce que l'agent lit et ce que vous lui écrivez sont envoyés à 127.0.0.2.");
+  await shows(`Ce modèle n'est pas sur votre ${COMPUTER} : ce que l'agent lit et ce que vous lui écrivez sont envoyés à 127.0.0.2.`);
   await ownDiscussion();
   expect(await textOf("chat-engine-remote")).toBe("en ligne");
   expect(await waitAgent<string>("return doc.querySelector('[data-testid=\"chat-engine-remote\"]')?.title")).toContain("vont à 127.0.0.2");
@@ -403,7 +404,7 @@ it("un modèle cloud d'Ollama se choisit, marqué en ligne ; la discussion dit o
   await ollamaOnFake();
   await fill("ollama-model", "gros:cloud");
   await ownSaved((e) => e.ollamaModel === "gros:cloud");
-  await shows("Ce modèle n'est pas sur votre Mac : ce que l'agent lit et ce que vous lui écrivez sont envoyés à ollama.com.");
+  await shows(`Ce modèle n'est pas sur votre ${COMPUTER} : ce que l'agent lit et ce que vous lui écrivez sont envoyés à ollama.com.`);
   await ownDiscussion();
   // Known once the host checked the model at open (its /api/tags entry names its remote host).
   await waitAgent("return doc.querySelector('[data-testid=\"chat-sent-to\"]')?.textContent === 'Envoyé à ollama.com'");

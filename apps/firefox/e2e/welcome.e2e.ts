@@ -4,7 +4,7 @@ import os from "node:os";
 import { join } from "node:path";
 import type { BrowserState } from "../shared/model";
 import { DOCKER_INSTALL_URL } from "../shared/settings";
-import { PLATFORM, perSystem } from "./platform";
+import { COMPUTER, PLATFORM, perSystem } from "./platform";
 import { afterEach, describe, expect, it } from "vitest";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
@@ -83,7 +83,7 @@ describe("welcome", () => {
     await press("welcome-next");
     // No other browser in the test home: no « Plus tard », only « Continuer ».
     await shows("welcome-2", "Vous venez d'un autre navigateur ?");
-    await shows("import-none", "Aucun autre navigateur trouvé sur ce Mac.");
+    await shows("import-none", `Aucun autre navigateur trouvé sur ce ${COMPUTER}.`);
     expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [`${LAYER} [data-testid="welcome-later"]`])).toBe(false);
     await press("welcome-next");
     await shows("welcome-3", "Vos onglets vivent à gauche");

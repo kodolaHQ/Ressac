@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { MAC } from "./platform";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Action } from "../shared/api";
@@ -268,7 +269,8 @@ describe("several windows", () => {
     expect(settled - closed).toBeLessThan(10_000);
   });
 
-  it("with the last window closed (kept), the agent sees no active tab and a read is refused at once", async () => {
+  // macOS only: elsewhere the app quits with its last window.
+  it.runIf(MAC)("with the last window closed (kept), the agent sees no active tab and a read is refused at once", async () => {
     const id = await openTab("/a.html");
     await pressClosing(m, "Meta+Shift+w");
     await waitWindowCount(m, 0);

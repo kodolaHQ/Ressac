@@ -23,3 +23,8 @@ export function keys(mac: string): string {
   b.key = MAC_KEYS[rest] ?? (/^\d$/.test(rest) ? `Digit${rest}` : rest.toLowerCase());
   return bindingLabel(b, PLATFORM, "fr");
 }
+
+/** The French UI's words for this system (locales' -computer, -file-manager, -key-store-name terms). */
+export const COMPUTER = perSystem("Mac", "PC");
+export const FILE_MANAGER = MAC ? "le Finder" : PLATFORM === "windows" ? "l'Explorateur de fichiers" : "le gestionnaire de fichiers";
+export const KEY_STORE_NAME = MAC ? "Trousseau macOS" : PLATFORM === "windows" ? "Gestionnaire d'identification Windows" : "trousseau de la session";

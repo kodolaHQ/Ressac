@@ -109,9 +109,17 @@ const BRANDED = '[groupid="passwords"], [data-srd-groupid="passwords"]';
 it("no brand: the panes Ressac keeps name neither Firefox nor Mozilla", async () => {
   await launch();
   await openPrefs();
+  const systemApps = (
+    await m.execute<string[]>(
+      `const eps = Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(Ci.nsIExternalProtocolService);
+       return ["mailto", "webcal", "irc", "ircs"].map((p) => eps.getProtocolHandlerInfo(p).defaultDescription).filter(Boolean);`,
+    )
+  ).filter((n) => n !== "Ressac");
   for (const [pane, rendered] of KEPT) {
     await showPane(pane, [...rendered]);
-    const text = await inPrefs<string>(`return deepText(doc.querySelector(".main-content"), arguments[0]).replace(/\\s+/g, " ");`, [BRANDED]);
+    let text = await inPrefs<string>(`return deepText(doc.querySelector(".main-content"), arguments[0]).replace(/\\s+/g, " ");`, [BRANDED]);
+    // The system's own apps, named in the downloads' handler list (a Linux machine's mail app can be Firefox): not ours.
+    for (const name of systemApps) text = text.replaceAll(name, "");
     expect(text.match(/.{0,60}(Firefox|Mozilla).{0,60}/g), pane).toBeNull();
   }
 });
