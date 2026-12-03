@@ -50,6 +50,8 @@ for g in groups:
             ent = ent["by-build-platform"]["default"]["by-project"]["default"]
         stripped = mc.strip_restricted_entitlements(mc.entitlement_repo_path("production", ent))
         name = os.path.splitext(os.path.basename(ent))[0] + ".plist"
+        if name in (r["entitlements"] for r in result):
+            sys.exit(f"signing-map: two groups would write entitlements/{name}")
         shutil.copyfile(stripped, os.path.join(out, "entitlements", name))
         os.remove(stripped)
     result.append({"deep": bool(g.get("deep")), "runtime": bool(g.get("runtime")), "entitlements": name, "globs": g["globs"]})

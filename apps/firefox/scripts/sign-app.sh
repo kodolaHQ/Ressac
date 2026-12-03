@@ -17,11 +17,15 @@ _sign_app_host_bins=(
 
 # macho_list <app>: every Mach-O file under <app>, app-relative, sorted.
 macho_list() {
-  local app=${1:A} line
+  setopt localoptions pipefail
+  local app=${1:A} line listing
   local -a out
   # file -0 ends the name with a NUL, so a ": " in a name cannot split it wrong; a universal binary's
   # per-architecture lines carry no NUL and are skipped.
-  for line in ${(f)"$(find $app -type f -print0 | xargs -0 file -0 --)"}; do
+  listing=$(find $app -type f -print0 | xargs -0 file -0 --) || { print -u2 -- "macho_list: find or file failed"; return 1 }
+  for line in ${(f)listing}; do
+    # Fail closed: file exits 0 on a file it cannot read, which would hide a Mach-O from the check.
+    [[ $line == *$'\0'": "(cannot open|ERROR)* ]] && { print -u2 -r -- "macho_list: ${line//$'\0'/}"; return 1 }
     [[ $line == *$'\0'*Mach-O* ]] && out+=(${${line%%$'\0'*}#$app/})
   done
   print -rl -- $out | LC_ALL=C sort
@@ -34,7 +38,9 @@ sign_app() {
   [[ -d $app && -n $identity ]] || { print -u2 -- "usage: sign_app <app> <identity>"; return 2 }
 
   # Refuse before signing anything: a Mach-O nobody reviewed must not get the Developer ID.
-  found=(${(f)"$(macho_list $app)"})
+  local found_list
+  found_list=$(macho_list $app) || return 1
+  found=(${(f)found_list})
   listed=(${(f)"$(<$signing/machos.txt)"})
   local -a host_found=(${(M)found:#$_sign_app_host/*}) host_allowed=($_sign_app_host_bins)
   # shortcut: any dylib next to llama-server is allowed (no entitlement); list them if llama's set gets stable.

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -64,5 +64,60 @@ describe("sign_app", () => {
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("Contents/MacOS/libfoo.dylib");
     expect(r.stderr).toContain("signing-map.sh");
+  });
+
+  // The bundled host's Mach-Os, as package.sh copies them.
+  const hostBins = [
+    "node",
+    "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
+    "node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
+    "llama/llama-server",
+    "llama/libllama.1.dylib",
+    "vm/bin/limactl",
+    "vm/libexec/lima/lima-driver-ressac-vz",
+    "vm/podman",
+  ];
+  const withHost = () => {
+    const f = fixture();
+    for (const b of hostBins) {
+      const p = `${f.app}/Contents/Resources/ressac-host/${b}`;
+      mkdirSync(path.dirname(p), { recursive: true });
+      copyFileSync("/bin/ls", p);
+    }
+    return f;
+  };
+
+  it("signs the bundled host when every host binary is there", () => {
+    const { app, signing } = withHost();
+    const r = signApp(app, signing);
+    expect(r.status, r.stderr).toBe(0);
+    for (const b of hostBins) execFileSync("codesign", ["-v", `${app}/Contents/Resources/ressac-host/${b}`]);
+  });
+
+  it("refuses a stray Mach-O under the host", () => {
+    const { app, signing } = withHost();
+    copyFileSync("/bin/ls", `${app}/Contents/Resources/ressac-host/foo.node`);
+    const r = signApp(app, signing);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("ressac-host/foo.node");
+    expect(r.stderr).toContain("not in the signing map");
+  });
+
+  it("refuses a host missing one of its binaries", () => {
+    const { app, signing } = withHost();
+    rmSync(`${app}/Contents/Resources/ressac-host/vm/podman`);
+    const r = signApp(app, signing);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("ressac-host/vm/podman");
+  });
+
+  it("refuses when a file cannot be read (it could hide a Mach-O)", () => {
+    const { app, signing } = fixture();
+    copyFileSync("/bin/ls", `${app}/Contents/MacOS/hidden`);
+    chmodSync(`${app}/Contents/MacOS/hidden`, 0);
+    const r = signApp(app, signing);
+    chmodSync(`${app}/Contents/MacOS/hidden`, 0o644);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("hidden");
   });
 });
