@@ -1,0 +1,16 @@
+diff --git a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp
+index da9fc8dbd10c1646261957ab5bdcc9c7323a40d9..6b9bca8875a1db62cdf7788cdfc029e4157b814a 100644
+--- a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp
++++ b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp
+@@ -762,7 +762,10 @@ void SandboxBrokerPolicyFactory::InitContentPolicy() {
+         nsAutoCString tmpPath;
+         rv = workDir->GetNativePath(tmpPath);
+         if (NS_SUCCEEDED(rv)) {
+-          policy->AddTree(rdonly, tmpPath.get());
++          // Ressac: its frames (widgets, site homes) are served from
++          // <profile>/chrome/ressac-frames, which a new profile only gets after
++          // the first content process built this policy: a future dir.
++          policy->AddFutureDir(rdonly, tmpPath.get());
+         }
+       }
+     }
