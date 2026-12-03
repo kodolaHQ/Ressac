@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { MAC } from "./platform";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -434,7 +435,8 @@ describe("design service", () => {
   });
 
   // Review minor 4: the last window's id is reused when it reopens (windows.ts kept).
-  it("closing the last window forgets its overlay context: reopened, the context is fresh", async () => {
+  // macOS only: elsewhere the app quits with its last window (e2e/window.e2e.ts).
+  it.runIf(MAC)("closing the last window forgets its overlay context: reopened, the context is fresh", async () => {
     await open("/");
     // The window's UI closes its cart column once it reads the last test's stop: a close that would overtake this
     // openCart. ✎ unpressed, that read is applied, and its effect (designPanel(false)) ran in the same flush.

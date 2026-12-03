@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { MAC } from "./platform";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -77,6 +78,8 @@ const layout = () =>
      return { bar: [fr.top, fr.height, win.getComputedStyle(f).display], view: [b.top, b.left, b.width, b.height], inner: [win.innerWidth, win.innerHeight] };`,
   );
 /** A WebDriver pointer click on `selector` in the app view, with `button` and the keys held. */
+/** WebDriver's key for ⌘ on macOS, Ctrl on a PC (a link opened in a new tab). */
+const ACCEL = MAC ? "\uE03D" : "\uE009";
 async function clickInView(selector: string, o: { button?: number; meta?: boolean } = {}): Promise<void> {
   const main = (await m.command<{ value: string }>("WebDriver:GetWindowHandle")).value;
   const handle = await m.execute<string>(`return ChromeUtils.importESModule("${NAVIGABLES}").NavigableManager.getIdForBrowser(${view});`);
@@ -86,7 +89,7 @@ async function clickInView(selector: string, o: { button?: number; meta?: boolea
     const el = await m.command<{ value: Record<string, string> }>("WebDriver:FindElement", { using: "css selector", value: selector });
     const button = o.button ?? 0;
     const pointer = { type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", origin: el.value, x: 0, y: 0 }, { type: "pointerDown", button }, { type: "pointerUp", button }] };
-    const keys = { type: "key", id: "keys", actions: o.meta ? [{ type: "keyDown", value: "" }, { type: "pause" }, { type: "pause" }, { type: "pause" }, { type: "keyUp", value: "" }] : [{ type: "pause" }] };
+    const keys = { type: "key", id: "keys", actions: o.meta ? [{ type: "keyDown", value: ACCEL }, { type: "pause" }, { type: "pause" }, { type: "pause" }, { type: "keyUp", value: ACCEL }] : [{ type: "pause" }] };
     await m.command("WebDriver:PerformActions", { actions: [keys, pointer] });
     await m.command("WebDriver:ReleaseActions");
   } finally {
