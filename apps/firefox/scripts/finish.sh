@@ -89,7 +89,7 @@ if [[ -z ${RESSAC_FINISH_SKIP_APPLE:-} ]]; then
   spctl -a -t exec $signed || fail "Gatekeeper rejects the app"
 fi
 
-scripts/mar.sh $signed
+zsh scripts/mar.sh $signed
 [[ -f $dist/Ressac-$version.mar && -f $dist/update.xml ]] || fail "mar.sh built no update archive (MAR key or RESSAC_UPDATE_KEY missing?)"
 mv $dmg $dist/Ressac-$version.dmg
 

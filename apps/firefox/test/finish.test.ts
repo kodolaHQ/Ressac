@@ -19,7 +19,7 @@ function fixture(o: { appVersion?: string; feedKey?: string; stale?: boolean; co
   mkdirSync(`${root}/scripts`);
   for (const f of ["finish.sh", "package-env.sh", "release-crypt.sh", "portable.sh"]) copyFileSync(scripts(f), `${root}/scripts/${f}`);
   writeFileSync(`${root}/scripts/mar.sh`, `#!/bin/zsh\ntouch dist/Ressac-1.2.3.mar dist/update.xml\n`);
-  chmodSync(`${root}/scripts/mar.sh`, 0o755);
+  chmodSync(`${root}/scripts/mar.sh`, 0o644); // as in the repo: finish.sh must call it through zsh
   writeFileSync(`${root}/package.json`, JSON.stringify({ version: "1.2.3" }));
   mkdirSync(`${root}/dist`);
   if (o.stale) for (const f of ["Ressac-1.2.3.mar", "update.xml", "Ressac-1.2.3.dmg"]) writeFileSync(`${root}/dist/${f}`, "stale");
