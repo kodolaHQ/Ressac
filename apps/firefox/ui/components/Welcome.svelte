@@ -4,7 +4,8 @@
   import { AURA_IDS, AURAS, auraVariables, type AuraId } from "../../shared/aura";
   import type { ImportSource, SettingsApi } from "../../shared/api";
   import { SEARCH_MODEL, type DockerStatus, type MachineStatus } from "../../shared/settings";
-  import { AGENT_CLIS, VM_IMAGE_BYTES, aboutMb } from "../../shared/downloads";
+  import { AGENT_CLI_PINS, VM_IMAGE_BYTES, aboutMb, guestArch } from "../../shared/downloads";
+  import { hostArch } from "../../shared/platform";
   import { SEARCH_ENGINES, type SearchEngine } from "../../shared/search";
   import { APPEARANCES } from "../../shared/model";
   import { shortcutLabel } from "../../shared/shortcuts";
@@ -45,7 +46,7 @@
   step.tier ??= untrack(() => (appState.value?.welcomeReplay ? (aiOn() ? "ai" : "browser") : undefined));
   const mb = (bytes: number) => t("agent-size-mb", { n: aboutMb(bytes) });
   // A custom profile shows Claude Code's size: both CLIs weigh about the same.
-  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES), agent: mb(AGENT_CLIS[profile === "codex" ? "codex" : "claude"].bytes) });
+  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES), agent: mb(AGENT_CLI_PINS[guestArch(hostArch())][profile === "codex" ? "codex" : "claude"].bytes) });
   let name = $state(untrack(() => space?.name ?? ""));
   let aura = $state<AuraId>(untrack(() => space?.aura ?? "aube"));
 

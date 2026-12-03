@@ -22,3 +22,6 @@ export const accelOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boole
  */
 export const terminalCopy = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, p: Platform = platform()): boolean =>
   e.key.toLowerCase() === "c" && accelOnly(e, p) && (p === "mac" ? !e.shiftKey : e.shiftKey);
+
+/** The computer's processor as Node names it ("x64", "arm64"), read in a page: navigator.oscpu says "Linux x86_64". */
+export const hostArch = (): "x64" | "arm64" => (/x86_64|x64|amd64|Win64|WOW64/i.test((globalThis.navigator as { oscpu?: string } | undefined)?.oscpu ?? "") ? "x64" : "arm64");

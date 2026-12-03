@@ -11,10 +11,11 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_CLIS } from "../shared/downloads.ts";
+import { AGENT_CLI_PINS } from "../shared/downloads.ts";
 
 const MANIFEST = new URL("../../../packages/kernel/src/workspace/codex-system-skills.ts", import.meta.url);
-const pin = AGENT_CLIS.codex;
+// The skills are the same in every architecture's package.
+const pin = AGENT_CLI_PINS.arm64.codex;
 const work = mkdtempSync(join(tmpdir(), "ressac-codex-skills-"));
 
 async function download(url, file) {
