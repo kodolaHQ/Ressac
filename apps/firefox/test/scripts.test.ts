@@ -288,3 +288,23 @@ describe("vm-tools.sh driver build", () => {
     expect(sh).toContain("-X main.version=2.3.0-ressac-");
   });
 });
+
+describe("cross-compiling config", () => {
+  const mozconfig = script("../configs/macos/mozconfig");
+  const [native, cross] = mozconfig.split(/^else$/m);
+  it("keeps the 26.5 SDK outside RESSAC_CROSS and bootstraps the SDK only inside it", () => {
+    expect(native).toContain("--with-macos-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk");
+    expect(native).not.toContain("enable-bootstrap");
+    expect(cross).toContain("--enable-bootstrap=-sccache");
+    expect(cross).not.toContain("with-macos-sdk");
+  });
+  it("exports MACOS_SDK_DIR only on Darwin", () => {
+    expect(script("env.sh")).toMatch(/^\[\[ \$\(uname\) != Darwin \]\] \|\| export MACOS_SDK_DIR=/m);
+  });
+  it("cross-tools.sh refuses Darwin and installs cctools and the Rust target", () => {
+    const sh = script("cross-tools.sh");
+    expect(sh).toMatch(/uname\) != Darwin .*Linux only/);
+    expect(sh).toContain("linux64-cctools-port");
+    expect(sh).toContain("rustup target add aarch64-apple-darwin");
+  });
+});

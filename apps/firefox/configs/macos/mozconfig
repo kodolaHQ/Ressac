@@ -1,3 +1,10 @@
 ac_add_options --target=aarch64-apple-darwin
-# The macOS 27 SDK breaks Mozilla's linker (arm64e.x1): stay on 26.5, like Zen.
-ac_add_options --with-macos-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+if test -z "$RESSAC_CROSS"; then
+  # The macOS 27 SDK breaks Mozilla's linker (arm64e.x1): stay on 26.5, like Zen.
+  ac_add_options --with-macos-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+else
+  # Built on Linux (spike): Mozilla's cctools (mach artifact toolchain), the SDK bootstrapped by configure.
+  mk_add_options "export PATH=$HOME/mac-cross/cctools/bin:$PATH"
+  # Lets configure fetch Mozilla's macOS SDK (as Zen's common mozconfig does).
+  ac_add_options --enable-bootstrap=-sccache
+fi
