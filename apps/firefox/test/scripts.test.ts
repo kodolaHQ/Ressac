@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -311,5 +312,26 @@ describe("cross-compiling config", () => {
     expect(sh).toMatch(/uname\) != Darwin .*Linux only/);
     expect(sh).toContain("linux64-cctools-port");
     expect(sh).toContain("rustup target add aarch64-apple-darwin");
+  });
+});
+
+describe("compare-apps.sh", () => {
+  const run = (a: string, b: string) => spawnSync("zsh", [fileURLToPath(new URL("../scripts/compare-apps.sh", import.meta.url)), a, b], { encoding: "utf8" });
+  const fake = (extra: boolean) => {
+    const app = path.join(mkdtempSync(path.join(os.tmpdir(), "cmp-")), "A.app");
+    mkdirSync(path.join(app, "Contents/Resources/ressac-host/LICENSES"), { recursive: true });
+    writeFileSync(path.join(app, "Contents/Resources/ressac-host/LICENSES/third-party.txt"), "x\n");
+    if (extra) writeFileSync(path.join(app, "Contents/extra.txt"), "x\n");
+    return app;
+  };
+
+  it("exits 0 for identical apps", () => {
+    expect(run(fake(false), fake(false)).status).toBe(0);
+  });
+
+  it("exits 1 when a file is missing and the file list is the only difference", () => {
+    const r = run(fake(false), fake(true));
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("extra.txt");
   });
 });
