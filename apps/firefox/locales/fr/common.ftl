@@ -52,6 +52,21 @@ frame-stopped = Cet affichage s'est arrêté plusieurs fois : il reste vide.
     [windows] Docker Desktop
    *[other] Docker
 }
+-reauth = { PLATFORM() ->
+    [macos] Touch ID
+    [windows] Windows Hello
+   *[other] votre mot de passe de session
+}
+-reauth-bare = { PLATFORM() ->
+    [macos] Touch ID
+    [windows] Windows Hello
+   *[other] mot de passe de session
+}
+-reauth-start = { PLATFORM() ->
+    [macos] Touch ID
+    [windows] Windows Hello
+   *[other] Mot de passe de session
+}
 -key-store-name = { PLATFORM() ->
     [macos] Trousseau macOS
     [windows] Gestionnaire d'identification Windows

@@ -186,7 +186,7 @@ chrome-vim-paused = vim paused · ⇧Esc to resume
 chrome-host-stopped = The agent kernel stopped.
 chrome-display-denied = Display refused: it contains &lt;link&gt;, &lt;meta http-equiv&gt; or speculation rules, which would send data out. See guides/widgets.md.
 
-# Touch ID after a masking card's « Yes »: macOS shows it as « Ressac is trying to … ».
+# Touch ID after a masking card's « Yes »: macOS shows it as « Ressac is trying to … »; Linux as « Ressac wants to … » (chrome-reauth-password).
 chrome-reauth-password = Ressac wants to { $reason }. Enter your session password to allow it.
 chrome-reauth-password-wrong = Wrong password. Ressac wants to { $reason }: enter your session password.
 chrome-mask-reauth-reveal = show { $name } to the agent
