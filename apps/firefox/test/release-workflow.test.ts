@@ -85,6 +85,15 @@ describe("release workflow", () => {
     }
   });
 
+  it("keeps the self-hosted box to the build job, and never runs GitHub's machine cleanup there", () => {
+    for (const j of ["vm-driver", "sign"]) expect(job(j).join("\n")).not.toContain("self-hosted");
+    const build = steps(job("build"));
+    const step = (needle: string) => build.find((s) => s.join("\n").includes(needle))!.join("\n");
+    for (const n of ["jlumbroso/free-disk-space", "name: Swap", "name: Tools"])
+      expect(step(n)).toContain("if: runner.environment == 'github-hosted'");
+    expect(step("name: Clobber")).toContain("!contains(inputs.tag, '-ci')");
+  });
+
   it("skips the feed check in the Stage step (release:finish runs it from the Mac)", () => {
     const stage = steps(job("build")).find((st) => st.some((l) => l.includes("name: Stage")));
     expect(stage?.join("\n")).toContain('RESSAC_SKIP_FEED_CHECK: "1"');

@@ -27,7 +27,9 @@ concurrency: release
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # The repo variable RESSAC_BUILD_RUNNER=self-hosted sends this job to our own Linux box (label ressac-build): it keeps
+    # the engine and its objdir between runs. Only this job may run there: it gets no Apple or update secret.
+    runs-on: ${{ vars.RESSAC_BUILD_RUNNER == 'self-hosted' && fromJSON('["self-hosted","ressac-build"]') || 'ubuntu-24.04' }}
     timeout-minutes: 330
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -36,13 +38,17 @@ jobs:
       SURFER_PLATFORM: darwin
       RESSAC_CROSS: "1"
     steps:
-      - uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
+      # Deletes system packages to free disk: GitHub's throwaway runners only.
+      - if: runner.environment == 'github-hosted'
+        uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
         with:
           tool-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
+          # Our box keeps the git-ignored engine (and its objdir) between runs.
+          clean: ${{ runner.environment == 'github-hosted' }}
       - name: Tag matches the version
         id: version
         env:
@@ -60,10 +66,13 @@ jobs:
           node-version: 24
       # 15 GB of RAM for 4 C++ jobs: the build died silently in dom/ (out of memory). Swap from the free disk, one job fewer.
       - name: Swap
+        if: runner.environment == 'github-hosted'
         run: |
           sudo swapoff -a || true
           sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+      # Our box has these installed once (README « Build machine »).
       - name: Tools
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y zsh python3 python3-pip zstd yasm nasm build-essential m4 uuid libasound2-dev libcurl4-openssl-dev libdbus-1-dev libdrm-dev libdbus-glib-1-dev libgtk-3-dev libpulse-dev libx11-xcb-dev libxt-dev
@@ -75,9 +84,20 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
       - name: Install
         run: corepack pnpm install --frozen-lockfile
+      # A kept engine is reused when it is surfer.json's Firefox; any other is replaced (surfer refuses an existing one).
       - name: Download Firefox
         working-directory: apps/firefox
-        run: zsh scripts/env.sh ./node_modules/.bin/surfer download
+        run: |
+          want=$(node -p "require('./surfer.json').version.version")
+          have=$(grep -v '^#' engine/config/milestone.txt 2>/dev/null | tail -1 || true)
+          if [[ -d engine && $have == "$want" ]]; then echo "engine $have kept"; exit 0; fi
+          rm -rf engine
+          zsh scripts/env.sh ./node_modules/.bin/surfer download
+      # A release is built from scratch; -ci test runs on our box build incrementally.
+      - name: Clobber
+        if: runner.environment == 'self-hosted' && !contains(inputs.tag, '-ci')
+        working-directory: apps/firefox
+        run: rm -rf engine/obj-*
       - name: Import patches
         working-directory: apps/firefox
         run: echo N | corepack pnpm run engine:import
@@ -91,7 +111,7 @@ jobs:
       - name: Stage
         working-directory: apps/firefox
         env:
-          MOZ_PARALLEL_BUILD: "3"
+          MOZ_PARALLEL_BUILD: ${{ runner.environment == 'self-hosted' && '12' || '3' }}
           RESSAC_SKIP_DRIVER: "1"
           # Datacenter IPs are blocked by some feeds; release:finish runs the check from the Mac.
           RESSAC_SKIP_FEED_CHECK: "1"
