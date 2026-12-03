@@ -1,3 +1,4 @@
+import { platform, type Platform } from "./platform";
 import type { Shortcut } from "../chrome/window/keys";
 
 /**
@@ -5,11 +6,8 @@ import type { Shortcut } from "../chrome/window/keys";
  * the main one; Super, the Windows key, belongs to the desktop and is never bound). Read at each call, so a test can set
  * `navigator.platform`.
  */
-export type KeyPlatform = "mac" | "linux" | "windows";
-export const keyPlatform = (): KeyPlatform => {
-  const p = globalThis.navigator?.platform ?? "";
-  return /^Mac/.test(p) ? "mac" : /^Win/.test(p) ? "windows" : "linux";
-};
+export type KeyPlatform = Platform;
+export const keyPlatform = platform;
 
 export type KeyEvent = { key: string; code: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean };
 

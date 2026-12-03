@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NO_WORKFLOW_OPEN, navigationOutsideSite } from "../../../packages/kernel/src/index";
 import { PRIVATE_TEXT } from "../../../packages/kernel/src/mcp/bridge";
 import { hostPath, nodePath, tsxPath } from "../scripts/paths";
+// The host process means macOS too, as this suite (test/setup-platform.ts).
+const SETUP_PLATFORM = new URL("./setup-platform.ts", import.meta.url).href;
 import { createRpc, type Handler, type Rpc } from "../shared/rpc";
 import { callMcpTool } from "./mcp";
 
@@ -42,7 +44,7 @@ function startHost(env: Record<string, string> = {}, prepare?: (dataDir: string)
   const root = join(dataDir, "workspace");
   const log = join(dataDir, "docker.log");
   const { RESSAC_CONTAINER: _, RESSAC_CONTAINER_PORTS: __, ...parent } = process.env;
-  const child = spawn(nodePath, ["--import", tsxPath, hostPath], {
+  const child = spawn(nodePath, ["--import", tsxPath, "--import", SETUP_PLATFORM, hostPath], {
     env: {
       ...parent,
       RESSAC_DATA_DIR: dataDir,

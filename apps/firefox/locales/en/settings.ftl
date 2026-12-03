@@ -66,14 +66,14 @@ settings-agent-logout = Sign out
 settings-agent-account = Account
 settings-lock-title = Workshop lock
 settings-quarantine-title = Quarantine
-settings-quarantine-help = In quarantine: the agent no longer sees them, you read them in the Finder.
+settings-quarantine-help = In quarantine: the agent no longer sees them, you read them in { -file-manager }.
 settings-quarantine-restore = Give back to the workshop
 
-settings-ai-intro = A small AI runs on your Mac, alongside the agent: it finds your pages by their meaning for ⌘T Ask. It is free and nothing it reads leaves your machine. It uses one model, which Ressac downloads and runs itself.
+settings-ai-intro = A small AI runs on your { -computer }, alongside the agent: it finds your pages by their meaning for { -key-command } Ask. It is free and nothing it reads leaves your machine. It uses one model, which Ressac downloads and runs itself.
 settings-starting = Starting…
 settings-ai-model-failed = Download failed: { $reason }. Another try at the next launch.
 settings-ai-search-model = Search model
-settings-ai-search-detail = EmbeddingGemma (Google), 334 MB: finds the pages of your history for ⌘T Ask.
+settings-ai-search-detail = EmbeddingGemma (Google), 334 MB: finds the pages of your history for { -key-command } Ask.
 settings-ai-writer = Writing
 settings-ai-writer-none = No account connected
 settings-ai-writer-workshop-stopped = The workshop is not started
@@ -152,8 +152,14 @@ settings-crash-reports-help = Off by default. A crash report holds a piece of Re
 settings-telemetry-unavailable = This version sends nothing.
 
 settings-language-label = Language
-settings-language-system-named = Mac language ({ $name })
-settings-language-system = Mac language
+settings-language-system-named = { PLATFORM() ->
+    [macos] Mac language ({ $name })
+   *[other] System language ({ $name })
+}
+settings-language-system = { PLATFORM() ->
+    [macos] Mac language
+   *[other] System language
+}
 settings-language-agent-note = The agent will speak { $language } from its next session.
 settings-engine-label = Search engine
 settings-engine-help = The agent searches with this engine too. An engine that asks for an account may get in its way.
@@ -170,11 +176,14 @@ settings-default-browser-set = Make default
 settings-aura-motion-label = Moving aura
 settings-aura-motion-help = The aura drifts slowly behind Ressac's pages. Off, it stays still everywhere.
 settings-save-memory-label = Save memory
-settings-save-memory-help = Essentials load on first click and may be unloaded when memory runs short, except messaging and calendar ones allowed to notify, kept loaded for their notifications (change it in their menu); widgets and the search index wait for memory to be calm; the aura stays still unless you chose it. How essentials load at launch changes at the next start. Up to 2 GB less at launch. On by default on 8 GB Macs.
+settings-save-memory-help = Essentials load on first click and may be unloaded when memory runs short, except messaging and calendar ones allowed to notify, kept loaded for their notifications (change it in their menu); widgets and the search index wait for memory to be calm; the aura stays still unless you chose it. How essentials load at launch changes at the next start. Up to 2 GB less at launch. On by default on 8 GB { -computers }.
 settings-spellcheck-label = Spellcheck
 settings-spellcheck-help = Checks spelling in text fields (Gmail, forms…).
 settings-appearance-label = Appearance
-settings-appearance-system = Like the Mac
+settings-appearance-system = { PLATFORM() ->
+    [macos] Like the Mac
+   *[other] Like the system
+}
 settings-appearance-light = Light
 settings-appearance-dark = Dark
 settings-sidebar-label = Navigation bar
@@ -399,18 +408,18 @@ settings-passport-unmute = Remove { $site }
 
 own-title = Your model
 own-help = A Ressac agent that uses the model of your choice. It searches, opens and reads pages, without clicking. With an online model (an Ollama cloud model, a remote API), it also fills in forms, with the same cards as Claude.
-own-kind-ollama = Ollama on this Mac
+own-kind-ollama = Ollama on this { -computer }
 own-kind-api = OpenAI-compatible API
 own-ollama-url = Ollama address
 own-api-url = API address (often ends with /v1)
 own-api-key = API key (optional)
-own-api-key-saved = Key saved in your Mac's keychain
+own-api-key-saved = Key saved in { -key-store }
 own-api-key-delete = Delete the key
 own-model = Model
 own-model-typed = Or type its name
 own-none = Choose a model to offer it in conversations.
-own-on-mac = What the model reads and writes stays on your Mac; searches and opened pages go through the web like any browsing.
-own-off-mac = This model is not on your Mac: what the agent reads and what you write to it are sent to { $host }. Your passport data stays masked.
+own-on-mac = What the model reads and writes stays on your { -computer }; searches and opened pages go through the web like any browsing.
+own-off-mac = This model is not on your { -computer }: what the agent reads and what you write to it are sent to { $host }. Your passport data stays masked.
 own-check = Check
 own-check-ok = Connected to { $model }.
 

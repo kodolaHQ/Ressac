@@ -5,3 +5,10 @@ kernel-test = { $n ->
     [one] { $n } item
    *[other] { $n } items
 }
+
+## Words that change with the system: PLATFORM() is macos, linux or windows (src/i18n.ts).
+
+-computer = { PLATFORM() ->
+    [macos] Mac
+   *[other] computer
+}

@@ -19,7 +19,7 @@ agent-engine-key = Key
 agent-engine-key-saved = key saved
 agent-engine-key-delete = Delete the key
 agent-engine-key-save = Save the key
-agent-engine-api-note = { $format } The key stays in your Mac's Keychain: { $agent } never sees it.
+agent-engine-api-note = { $format } The key stays in { -key-store }: { $agent } never sees it.
 agent-engine-url-invalid = Invalid address
 agent-engine-url-invalid-https = Invalid address (https://…)
 agent-engine-model-invalid = Invalid model
@@ -34,13 +34,13 @@ agent-ollama-choose = Choose a model
 agent-ollama-missing = { $name } (not installed)
 agent-ollama-refresh = Refresh
 # A model run on ollama.com, not on this Mac: shown after its name in the picker.
-agent-ollama-cloud = cloud (off this Mac)
+agent-ollama-cloud = cloud (off this { -computer })
 agent-ollama-silent = Ollama does not answer at this address.
 
 ## Settings › Data
 
 agent-data-folder = Folder
-agent-data-reveal = Show in Finder
+agent-data-reveal = Show in { -file-manager }
 agent-data-notes = Research notebook
 agent-data-notes-help = The lessons the agent draws from searches where it got lost, dated by Ressac with the sites they come from. It rereads the latest ones at the start of each search: delete any line that reads like an instruction.
 agent-data-import-title = Import
@@ -53,7 +53,7 @@ agent-data-none = No backups.
 agent-data-export = Export
 agent-data-exported = Exported to { $path }
 agent-data-reset = Reset
-agent-data-reset-confirm = Reset Ressac? Its data (spaces, tabs, history, settings, widget and action data) is set aside in a backup, then Ressac restarts from scratch. These stay in place: the workspace folder (your projects and what the agent created), the local AI models, the Claude and Codex sign-ins (Sign out buttons, Agent section), Codex's compatible API key (macOS Keychain), the browser's cookies and passwords (the browser's advanced settings), your passports (to delete in Settings › Passport).
+agent-data-reset-confirm = Reset Ressac? Its data (spaces, tabs, history, settings, widget and action data) is set aside in a backup, then Ressac restarts from scratch. These stay in place: the workspace folder (your projects and what the agent created), the local AI models, the Claude and Codex sign-ins (Sign out buttons, Agent section), Codex's compatible API key ({ -key-store-name }), the browser's cookies and passwords (the browser's advanced settings), your passports (to delete in Settings › Passport).
 agent-data-reset-go = Reset and restart
 agent-data-reset-cancelled = Restart cancelled: nothing was reset.
 agent-cancel = Cancel
@@ -354,7 +354,7 @@ chat-composer-sent-to = Sent to { $host }
 chat-composer-own-warning = Your model can make mistakes
 chat-engine-own = Your model
 chat-engine-own-remote = online
-chat-engine-own-remote-title = This model is not on your Mac: your messages and what the agent reads go to { $host }.
+chat-engine-own-remote-title = This model is not on your { -computer }: your messages and what the agent reads go to { $host }.
 chat-send = Send
 chat-stop = Stop
 chat-prefix = Attached to your next message

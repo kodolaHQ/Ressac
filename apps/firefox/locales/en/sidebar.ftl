@@ -159,7 +159,7 @@ sidebar-download-canceled = Canceled
 sidebar-download-interrupted = Interrupted
 sidebar-download-of = { $received } of { $total }
 sidebar-download-open = Open
-sidebar-download-show = Show in Finder
+sidebar-download-show = Show in { -file-manager }
 sidebar-download-none = No downloads during this session.
 sidebar-size-b = { $n } B
 sidebar-size-kb = { $n } KB
@@ -237,15 +237,18 @@ sidebar-shortcut-downloads = Downloads
 sidebar-shortcut-compact = Compact mode
 sidebar-shortcut-apps = Applications
 sidebar-shortcut-design = Design mode
-sidebar-binding-modifier = Use ⌘ or ⌃
-sidebar-binding-reserved = Reserved by macOS or text editing
+sidebar-binding-modifier = { PLATFORM() ->
+    [macos] Use ⌘ or ⌃
+   *[other] Use Ctrl
+}
+sidebar-binding-reserved = Reserved by { -system } or text editing
 sidebar-binding-taken = Already used by { $action }
 
 sidebar-tip-title = Tip
 sidebar-tip-try = Try it
 sidebar-tip-next = Another one
 sidebar-tip-close = Close the tip
-sidebar-tip-ctrl-tab = Switch between recent tabs with ⌃Tab; hold ⌃ to pick from the list.
+sidebar-tip-ctrl-tab = Switch between recent tabs with { -key-recent-tabs }; hold { -key-ctrl } to pick from the list.
 sidebar-tip-cmd-t = { $key } opens a tab or finds a page among your tabs, your history and the web.
 sidebar-tip-cmd-l = { $key } edits the address of the tab you're on.
 sidebar-tip-cmd-j = { $key } opens or closes the agent panel.
@@ -253,7 +256,7 @@ sidebar-tip-spaces = One space per topic: the + at the bottom of the sidebar cre
 sidebar-tip-design-mode = The pencil at the top of the sidebar starts design mode: point at an element of the page to show it to the agent.
 sidebar-first-ok = Got it
 sidebar-first-agent-title = The agent
-sidebar-first-agent-text = Claude Code or Codex works in a separate container on your Mac. It only reads a tab or acts on a page with your approval, and a halo surrounds the page when it acts.
+sidebar-first-agent-text = Claude Code or Codex works in a separate container on your { -computer }. It only reads a tab or acts on a page with your approval, and a halo surrounds the page when it acts.
 sidebar-first-design-title = Design mode
 sidebar-first-design-text = Click an element of the page to leave a remark on it. Your remarks go into the basket, then to the agent.
 sidebar-first-actions-title = Actions

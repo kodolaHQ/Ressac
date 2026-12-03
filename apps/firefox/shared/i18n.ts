@@ -1,5 +1,6 @@
 import { FluentBundle, FluentResource, type FluentVariable } from "@fluent/bundle";
 import { negotiateLanguages } from "@fluent/langneg";
+import { fluentPlatform } from "./platform";
 
 /** Every locales/<lang>/*.ftl, bundled at build time: adding a language is adding its folder. */
 const FILES = import.meta.glob("../locales/*/*.ftl", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -34,7 +35,8 @@ function bundle(locale: Locale): FluentBundle | undefined {
   let b = bundles.get(locale);
   if (!b) {
     // No bidi isolation marks: the shipped languages are left to right (spec: no RTL layout yet).
-    b = new FluentBundle(locale, { useIsolating: false });
+    // PLATFORM(): a message or term worded per system (`-computer`: « Mac », « PC »).
+    b = new FluentBundle(locale, { useIsolating: false, functions: { PLATFORM: () => fluentPlatform() } });
     const errors = b.addResource(new FluentResource(SOURCES[locale]!));
     if (errors.length) console.error(`[i18n] ${locale}:`, ...errors);
     bundles.set(locale, b);

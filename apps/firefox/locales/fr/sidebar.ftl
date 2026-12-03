@@ -159,7 +159,7 @@ sidebar-download-canceled = Annulé
 sidebar-download-interrupted = Interrompu
 sidebar-download-of = { $received } sur { $total }
 sidebar-download-open = Ouvrir
-sidebar-download-show = Afficher dans le Finder
+sidebar-download-show = Afficher dans { -file-manager }
 sidebar-download-none = Aucun téléchargement pendant cette session.
 sidebar-size-b = { $n } o
 sidebar-size-kb = { $n } Ko
@@ -237,15 +237,18 @@ sidebar-shortcut-downloads = Téléchargements
 sidebar-shortcut-compact = Mode compact
 sidebar-shortcut-apps = Applications
 sidebar-shortcut-design = Mode design
-sidebar-binding-modifier = Utilisez ⌘ ou ⌃
-sidebar-binding-reserved = Réservé par macOS ou l'édition de texte
+sidebar-binding-modifier = { PLATFORM() ->
+    [macos] Utilisez ⌘ ou ⌃
+   *[other] Utilisez Ctrl
+}
+sidebar-binding-reserved = Réservé par { -system } ou l'édition de texte
 sidebar-binding-taken = Déjà utilisé par { $action }
 
 sidebar-tip-title = Astuce
 sidebar-tip-try = Essayer
 sidebar-tip-next = Une autre
 sidebar-tip-close = Fermer l'astuce
-sidebar-tip-ctrl-tab = Passez d'un onglet récent à l'autre avec ⌃Tab ; maintenez ⌃ pour choisir dans la liste.
+sidebar-tip-ctrl-tab = Passez d'un onglet récent à l'autre avec { -key-recent-tabs } ; maintenez { -key-ctrl } pour choisir dans la liste.
 sidebar-tip-cmd-t = { $key } ouvre un onglet ou retrouve une page parmi vos onglets, votre historique et le web.
 sidebar-tip-cmd-l = { $key } modifie l'adresse de l'onglet affiché.
 sidebar-tip-cmd-j = { $key } ouvre ou ferme le panneau de l'agent.
@@ -253,7 +256,7 @@ sidebar-tip-spaces = Un espace par sujet : le + en bas de la barre en crée un, 
 sidebar-tip-design-mode = Le crayon en haut de la barre lance le mode design : montrez un élément de la page à l'agent.
 sidebar-first-ok = Compris
 sidebar-first-agent-title = L'agent
-sidebar-first-agent-text = Claude Code ou Codex travaille dans un conteneur à part, sur votre Mac. Il ne lit un onglet ou n'agit sur une page qu'avec votre accord, et un halo entoure la page quand il agit.
+sidebar-first-agent-text = Claude Code ou Codex travaille dans un conteneur à part, sur votre { -computer }. Il ne lit un onglet ou n'agit sur une page qu'avec votre accord, et un halo entoure la page quand il agit.
 sidebar-first-design-title = Le mode design
 sidebar-first-design-text = Cliquez sur un élément de la page pour y laisser une remarque. Vos remarques vont dans le panier, puis à l'agent.
 sidebar-first-actions-title = Les actions

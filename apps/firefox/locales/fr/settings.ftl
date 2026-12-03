@@ -66,14 +66,14 @@ settings-agent-logout = Se déconnecter
 settings-agent-account = Compte
 settings-lock-title = Verrou de l'atelier
 settings-quarantine-title = Quarantaine
-settings-quarantine-help = En quarantaine : l'agent ne les voit plus, vous les lisez dans le Finder.
+settings-quarantine-help = En quarantaine : l'agent ne les voit plus, vous les lisez dans { -file-manager }.
 settings-quarantine-restore = Rendre à l'atelier
 
-settings-ai-intro = Une petite IA tourne sur votre Mac, en plus de l'agent : elle retrouve vos pages par leur sens pour ⌘T Demander. Elle est gratuite et rien de ce qu'elle lit ne quitte votre machine. Elle utilise un modèle, que Ressac télécharge et fait tourner lui-même.
+settings-ai-intro = Une petite IA tourne sur votre { -computer }, en plus de l'agent : elle retrouve vos pages par leur sens pour { -key-command } Demander. Elle est gratuite et rien de ce qu'elle lit ne quitte votre machine. Elle utilise un modèle, que Ressac télécharge et fait tourner lui-même.
 settings-starting = Démarrage…
 settings-ai-model-failed = Téléchargement échoué : { $reason }. Nouvel essai au prochain lancement.
 settings-ai-search-model = Modèle de recherche
-settings-ai-search-detail = EmbeddingGemma (Google), 334 Mo : retrouve les pages de votre historique pour ⌘T Demander.
+settings-ai-search-detail = EmbeddingGemma (Google), 334 Mo : retrouve les pages de votre historique pour { -key-command } Demander.
 settings-ai-writer = Rédaction
 settings-ai-writer-none = Aucun compte connecté
 settings-ai-writer-workshop-stopped = L'atelier n'est pas démarré
@@ -152,8 +152,14 @@ settings-crash-reports-help = Désactivé par défaut. Un rapport de plantage co
 settings-telemetry-unavailable = Cette version n'envoie rien.
 
 settings-language-label = Langue
-settings-language-system-named = Langue du Mac ({ $name })
-settings-language-system = Langue du Mac
+settings-language-system-named = { PLATFORM() ->
+    [macos] Langue du Mac ({ $name })
+   *[other] Langue du système ({ $name })
+}
+settings-language-system = { PLATFORM() ->
+    [macos] Langue du Mac
+   *[other] Langue du système
+}
 settings-language-agent-note = L'agent parlera { $language } à sa prochaine session.
 settings-engine-label = Moteur de recherche
 settings-engine-help = L'agent cherche aussi avec ce moteur. Un moteur qui demande un compte peut le gêner.
@@ -170,11 +176,14 @@ settings-default-browser-set = Définir par défaut
 settings-aura-motion-label = Aura animée
 settings-aura-motion-help = L'aura bouge lentement derrière les pages de Ressac. Coupée, elle reste figée partout.
 settings-save-memory-label = Économiser la mémoire
-settings-save-memory-help = Les essentiels se chargent au premier clic et peuvent être déchargés quand la mémoire manque, sauf ceux de messagerie et d'agenda autorisés à notifier, gardés chargés pour leurs notifications (à changer dans leur menu) ; les widgets et l'index de recherche attendent que la mémoire soit calme ; l'aura reste figée sauf si vous l'avez choisie. Le chargement des essentiels au lancement change au prochain démarrage. Jusqu'à 2 Go de moins au lancement. Activé par défaut sur les Mac de 8 Go.
+settings-save-memory-help = Les essentiels se chargent au premier clic et peuvent être déchargés quand la mémoire manque, sauf ceux de messagerie et d'agenda autorisés à notifier, gardés chargés pour leurs notifications (à changer dans leur menu) ; les widgets et l'index de recherche attendent que la mémoire soit calme ; l'aura reste figée sauf si vous l'avez choisie. Le chargement des essentiels au lancement change au prochain démarrage. Jusqu'à 2 Go de moins au lancement. Activé par défaut sur les { -computers } de 8 Go.
 settings-spellcheck-label = Correction orthographique
 settings-spellcheck-help = Vérifie l'orthographe dans les champs de texte (Gmail, formulaires…).
 settings-appearance-label = Apparence
-settings-appearance-system = Comme le Mac
+settings-appearance-system = { PLATFORM() ->
+    [macos] Comme le Mac
+   *[other] Comme le système
+}
 settings-appearance-light = Claire
 settings-appearance-dark = Sombre
 settings-sidebar-label = Barre de navigation
@@ -399,18 +408,18 @@ settings-passport-unmute = Retirer { $site }
 
 own-title = Votre modèle
 own-help = Un agent de Ressac qui utilise le modèle de votre choix. Il cherche, ouvre et lit des pages, sans cliquer. Avec un modèle en ligne (cloud d'Ollama, API distante), il remplit aussi les formulaires, avec les mêmes cartes que Claude.
-own-kind-ollama = Ollama sur ce Mac
+own-kind-ollama = Ollama sur ce { -computer }
 own-kind-api = API compatible OpenAI
 own-ollama-url = Adresse d'Ollama
 own-api-url = Adresse de l'API (se termine souvent par /v1)
 own-api-key = Clé d'API (facultative)
-own-api-key-saved = Clé enregistrée dans le trousseau de votre Mac
+own-api-key-saved = Clé enregistrée dans { -key-store }
 own-api-key-delete = Supprimer la clé
 own-model = Modèle
 own-model-typed = Ou saisissez son nom
 own-none = Choisissez un modèle pour le proposer dans les discussions.
-own-on-mac = Ce que le modèle lit et écrit reste sur votre Mac ; les recherches et les pages ouvertes passent par le web comme toute navigation.
-own-off-mac = Ce modèle n'est pas sur votre Mac : ce que l'agent lit et ce que vous lui écrivez sont envoyés à { $host }. Les données de votre passeport restent masquées.
+own-on-mac = Ce que le modèle lit et écrit reste sur votre { -computer } ; les recherches et les pages ouvertes passent par le web comme toute navigation.
+own-off-mac = Ce modèle n'est pas sur votre { -computer } : ce que l'agent lit et ce que vous lui écrivez sont envoyés à { $host }. Les données de votre passeport restent masquées.
 own-check = Vérifier
 own-check-ok = Connexion réussie avec { $model }.
 
