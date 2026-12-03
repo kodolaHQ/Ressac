@@ -7,6 +7,13 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.35",
+    date: "décembre 2026",
+    items: [
+      "Moteur Firefox 161.0.1 : WebGL refonctionne sur les Mac plus anciens (Mac mini fin 2014, MacBook Pro et Air 2015), les images avec un filtre CSS s'impriment de nouveau, et les sites qui demandent à passer en HTTPS y passent bien.",
+    ],
+  },
+  {
     version: "0.1.34",
     date: "décembre 2026",
     items: [
