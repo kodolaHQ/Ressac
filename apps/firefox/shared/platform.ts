@@ -1,11 +1,14 @@
 /**
- * The system Ressac runs on, read from `navigator.platform` (the UI, the chrome and Node all have it: « MacIntel »,
- * « Linux x86_64 », « Win32 »). Read at each call, so a test can set it (test/setup-platform.ts pins macOS).
+ * The system Ressac runs on, read from `navigator.platform` (the UI, the chrome windows and Node have it: « MacIntel »,
+ * « Linux x86_64 », « Win32 »), else from Gecko's appinfo (a system module, the store, has no navigator). Read at each
+ * call, so a test can set it (test/setup-platform.ts pins macOS).
  */
 export type Platform = "mac" | "linux" | "windows";
 export const platform = (): Platform => {
-  const p = globalThis.navigator?.platform ?? "";
-  return /^Mac/.test(p) ? "mac" : /^Win/.test(p) ? "windows" : "linux";
+  const p = globalThis.navigator?.platform;
+  if (p !== undefined) return /^Mac/.test(p) ? "mac" : /^Win/.test(p) ? "windows" : "linux";
+  const os: string = (globalThis as { Services?: { appinfo?: { OS?: string } } }).Services?.appinfo?.OS ?? "";
+  return os === "Darwin" ? "mac" : os === "WINNT" ? "windows" : "linux";
 };
 
 /** Fluent's PLATFORM() values, as Firefox's own: a message selects `[macos]`, `[linux]`, `[windows]` or `*[other]`. */

@@ -4,7 +4,7 @@
 // Packaged: a change here needs build:ui.
 
 import { CALL_SITES, callKey, callKeyInit, type CallSite, type CallState } from "../../shared/call-sites";
-import type { Platform } from "../../shared/platform";
+import { platform } from "../../shared/platform";
 
 const { setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
@@ -70,9 +70,8 @@ export class RessacCallChild extends JSWindowActorChild {
       return Services.obs.notifyObservers(null, topic, String(win.windowGlobalChild.innerWindowId));
     }
     const target = this.document.activeElement ?? this.document.body ?? this.document.documentElement;
-    // An actor module has no navigator: the system from appinfo.
-    const platform: Platform = Services.appinfo.OS === "Darwin" ? "mac" : Services.appinfo.OS === "WINNT" ? "windows" : "linux";
-    const init = callKeyInit(callKey(site, which, platform), platform);
+    const p = platform();
+    const init = callKeyInit(callKey(site, which, p), p);
     for (const type of ["keydown", "keyup"]) target.dispatchEvent(new win.KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true, view: win }));
   }
 

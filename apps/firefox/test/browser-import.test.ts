@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isAccessDenied, pruneBookmarks, summary, visitBatches } from "../chrome/store/import/importer";
-import { chromiumProfiles, detectSources, firefoxProfiles } from "../chrome/store/import/sources";
+import { chromiumProfiles, detectSources, firefoxProfiles, sourceRoot, sourcesFor } from "../chrome/store/import/sources";
 
 let home = "";
 afterEach(() => home && rmSync(home, { recursive: true, force: true }));
@@ -100,5 +100,33 @@ describe("access refused by macOS", () => {
     expect(isAccessDenied(new Error("database is locked"))).toBe(false);
     expect(isAccessDenied(Object.assign(new Error("gone"), { name: "NotFoundError" }))).toBe(false);
     expect(isAccessDenied(null)).toBe(false);
+  });
+});
+
+describe("sources per system", () => {
+  const exists = (paths: string[]) => async (p: string) => paths.includes(p);
+
+  it("Linux: ~/.config, a Flatpak or a Snap; no Arc or Safari; Chromium passwords by CSV", async () => {
+    const found = await detectSources("/home/a", exists(["/home/a/.config/google-chrome", "/home/a/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser", "/home/a/snap/firefox/common/.mozilla/firefox", "/home/a/.zen", "/home/a/Library/Safari"]), "linux");
+    expect(found.map((d) => [d.id, sourceRoot("/home/a", d)])).toEqual([
+      ["chrome", "/home/a/.config/google-chrome"],
+      ["brave", "/home/a/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"],
+      ["firefox", "/home/a/snap/firefox/common/.mozilla/firefox"],
+      ["zen", "/home/a/.zen"],
+    ]);
+    expect(found[0]).toMatchObject({ types: ["bookmarks", "history"], passwordsByCsv: true });
+    expect(sourcesFor("linux").some((d) => d.id === "arc" || d.id === "safari")).toBe(false);
+  });
+
+  it("macOS keeps its folders and Chromium's passwords", async () => {
+    const found = await detectSources("/Users/a", exists(["/Users/a/Library/Application Support/Google/Chrome", "/Users/a/Library/Safari"]), "mac");
+    expect(found.map((d) => d.id)).toEqual(["chrome", "safari"]);
+    expect(found[0]).toMatchObject({ types: ["bookmarks", "history", "passwords"], passwordsByCsv: false });
+  });
+
+  it("Windows: AppData's folders, Chromium's passwords read", () => {
+    const chrome = sourcesFor("windows").find((d) => d.id === "chrome")!;
+    expect(chrome.dir).toEqual(["AppData", "Local", "Google", "Chrome", "User Data"]);
+    expect(chrome.passwordsByCsv).toBe(false);
   });
 });

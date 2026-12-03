@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fromChromiumRows, fromFirefoxJson, readAddresses } from "../chrome/passport/addresses";
-import { SOURCES } from "../chrome/store/import/sources";
+import { sourcesFor } from "../chrome/store/import/sources";
 
 describe("fromChromiumRows", () => {
   const addresses = [
@@ -68,7 +68,7 @@ describe("readAddresses (Chromium)", () => {
     };
     vi.stubGlobal("ChromeUtils", { importESModule: () => ({ Sqlite: { openConnection: async () => db } }) });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const out = await readAddresses(SOURCES.find((d) => d.id === "chrome")!, "/root", "/scratch");
+    const out = await readAddresses(sourcesFor("mac").find((d) => d.id === "chrome")!, "/root", "/scratch");
     expect(out.map((a) => a.given)).toEqual(["Camille"]);
     expect(error).toHaveBeenCalledWith(expect.any(String), "NotReadableError");
     for (const suffix of ["", "-wal", "-shm", "-journal"]) expect(removed.filter((p) => p === `/scratch/Web Data${suffix}`)).toHaveLength(2);

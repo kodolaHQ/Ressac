@@ -1,4 +1,5 @@
 import type { ImportSourceId, ImportType } from "../../../shared/api";
+import { platform, type Platform } from "../../../shared/platform";
 
 /** How a source is read: the engine's Chromium migrators, its Safari migrator, or our Firefox-format reader. */
 export type SourceKind = "chromium" | "safari" | "firefox";
@@ -9,7 +10,7 @@ export interface SourceDef {
   /** Its application bundle's name: the screen shows the installed app's own icon. */
   app: string;
   kind: SourceKind;
-  /** The data folder, under the home folder. */
+  /** The data folder, under the home folder, on this system (detectSources picks it). */
   dir: string[];
   types: ImportType[];
   passwordsByCsv: boolean;
@@ -19,31 +20,68 @@ export interface SourceDef {
   keychain?: { service: string; account: string };
 }
 
+/** A source as the table gives it: its data folders per system, the first that exists wins (a package, a Flatpak, a Snap). */
+type SourceRow = Omit<SourceDef, "dir"> & { dirs: Partial<Record<Platform, string[][]>> };
+
 const SUPPORT = ["Library", "Application Support"];
+const LOCAL = ["AppData", "Local"];
+const ROAMING = ["AppData", "Roaming"];
 const CHROMIUM: ImportType[] = ["bookmarks", "history", "passwords"];
 // Safari's passwords cannot be read by another app; Firefox's and Zen's are encrypted by their own NSS key.
 const NO_PASSWORDS: ImportType[] = ["bookmarks", "history"];
+/** A Chromium browser's Linux folder under ~/.config, and its Flatpak's. */
+const linuxChromium = (flatpak: string, ...dir: string[]) => [[".config", ...dir], [".var", "app", flatpak, "config", ...dir]];
 
-export const SOURCES: SourceDef[] = [
+// Linux and Windows folders: the engine's own (ChromeMigrationUtils.getDataPath). shortcut: the Windows ones are not tried yet.
+const ROWS: SourceRow[] = [
   // Folder and keychain names follow Chromium's usual pattern, checked on a real Arc import.
-  { id: "arc", app: "Arc", name: "Arc", kind: "chromium", dir: [...SUPPORT, "Arc", "User Data"], types: [...CHROMIUM, "spaces", "tabs"], passwordsByCsv: false, engineClass: "ChromeProfileMigrator", keychain: { service: "Arc Safe Storage", account: "Arc" } },
-  { id: "chrome", app: "Google Chrome", name: "Google Chrome", kind: "chromium", dir: [...SUPPORT, "Google", "Chrome"], types: CHROMIUM, passwordsByCsv: false, engineClass: "ChromeProfileMigrator" },
-  { id: "brave", app: "Brave Browser", name: "Brave", kind: "chromium", dir: [...SUPPORT, "BraveSoftware", "Brave-Browser"], types: CHROMIUM, passwordsByCsv: false, engineClass: "BraveProfileMigrator" },
-  { id: "edge", app: "Microsoft Edge", name: "Microsoft Edge", kind: "chromium", dir: [...SUPPORT, "Microsoft Edge"], types: CHROMIUM, passwordsByCsv: false, engineClass: "ChromiumEdgeMigrator" },
-  { id: "vivaldi", app: "Vivaldi", name: "Vivaldi", kind: "chromium", dir: [...SUPPORT, "Vivaldi"], types: CHROMIUM, passwordsByCsv: false, engineClass: "VivaldiProfileMigrator" },
-  { id: "opera", app: "Opera", name: "Opera", kind: "chromium", dir: [...SUPPORT, "com.operasoftware.Opera"], types: CHROMIUM, passwordsByCsv: false, engineClass: "OperaProfileMigrator" },
-  { id: "safari", app: "Safari", name: "Safari", kind: "safari", dir: ["Library", "Safari"], types: NO_PASSWORDS, passwordsByCsv: true },
-  { id: "firefox", app: "Firefox", name: "Firefox", kind: "firefox", dir: [...SUPPORT, "Firefox"], types: NO_PASSWORDS, passwordsByCsv: true },
-  { id: "zen", app: "Zen", name: "Zen", kind: "firefox", dir: [...SUPPORT, "zen"], types: [...NO_PASSWORDS, "spaces", "tabs"], passwordsByCsv: true },
+  { id: "arc", app: "Arc", name: "Arc", kind: "chromium", dirs: { mac: [[...SUPPORT, "Arc", "User Data"]] }, types: [...CHROMIUM, "spaces", "tabs"], passwordsByCsv: false, engineClass: "ChromeProfileMigrator", keychain: { service: "Arc Safe Storage", account: "Arc" } },
+  { id: "chrome", app: "Google Chrome", name: "Google Chrome", kind: "chromium", dirs: { mac: [[...SUPPORT, "Google", "Chrome"]], linux: linuxChromium("com.google.Chrome", "google-chrome"), windows: [[...LOCAL, "Google", "Chrome", "User Data"]] }, types: CHROMIUM, passwordsByCsv: false, engineClass: "ChromeProfileMigrator" },
+  { id: "brave", app: "Brave Browser", name: "Brave", kind: "chromium", dirs: { mac: [[...SUPPORT, "BraveSoftware", "Brave-Browser"]], linux: linuxChromium("com.brave.Browser", "BraveSoftware", "Brave-Browser"), windows: [[...LOCAL, "BraveSoftware", "Brave-Browser", "User Data"]] }, types: CHROMIUM, passwordsByCsv: false, engineClass: "BraveProfileMigrator" },
+  { id: "edge", app: "Microsoft Edge", name: "Microsoft Edge", kind: "chromium", dirs: { mac: [[...SUPPORT, "Microsoft Edge"]], linux: linuxChromium("com.microsoft.Edge", "microsoft-edge"), windows: [[...LOCAL, "Microsoft", "Edge", "User Data"]] }, types: CHROMIUM, passwordsByCsv: false, engineClass: "ChromiumEdgeMigrator" },
+  { id: "vivaldi", app: "Vivaldi", name: "Vivaldi", kind: "chromium", dirs: { mac: [[...SUPPORT, "Vivaldi"]], linux: linuxChromium("com.vivaldi.Vivaldi", "vivaldi"), windows: [[...LOCAL, "Vivaldi", "User Data"]] }, types: CHROMIUM, passwordsByCsv: false, engineClass: "VivaldiProfileMigrator" },
+  { id: "opera", app: "Opera", name: "Opera", kind: "chromium", dirs: { mac: [[...SUPPORT, "com.operasoftware.Opera"]], linux: linuxChromium("com.opera.Opera", "opera"), windows: [[...ROAMING, "Opera Software", "Opera Stable"]] }, types: CHROMIUM, passwordsByCsv: false, engineClass: "OperaProfileMigrator" },
+  { id: "safari", app: "Safari", name: "Safari", kind: "safari", dirs: { mac: [["Library", "Safari"]] }, types: NO_PASSWORDS, passwordsByCsv: true },
+  {
+    id: "firefox",
+    app: "Firefox",
+    name: "Firefox",
+    kind: "firefox",
+    dirs: { mac: [[...SUPPORT, "Firefox"]], linux: [[".mozilla", "firefox"], [".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"], ["snap", "firefox", "common", ".mozilla", "firefox"]], windows: [[...ROAMING, "Mozilla", "Firefox"]] },
+    types: NO_PASSWORDS,
+    passwordsByCsv: true,
+  },
+  { id: "zen", app: "Zen", name: "Zen", kind: "firefox", dirs: { mac: [[...SUPPORT, "zen"]], linux: [[".zen"], [".var", "app", "app.zen_browser.zen", ".zen"]], windows: [[...ROAMING, "zen"]] }, types: [...NO_PASSWORDS, "spaces", "tabs"], passwordsByCsv: true },
 ];
 
-/** macOS only: plain `/` joins keep this module loadable by the unit tests. */
+/**
+ * The sources a system can have, each with its folders there. The engine reads Chromium's saved passwords on macOS and
+ * Windows only (ChromeProfileMigrator's login crypto): on Linux they come by CSV, as Safari's.
+ */
+export function sourcesFor(p: Platform): (SourceDef & { dirs: string[][] })[] {
+  return ROWS.flatMap(({ dirs, ...row }) => {
+    const options = dirs[p];
+    if (!options) return [];
+    const csv = p === "linux" && row.kind === "chromium";
+    return [{ ...row, dir: options[0]!, dirs: options, types: csv ? row.types.filter((t) => t !== "passwords") : row.types, passwordsByCsv: row.passwordsByCsv || csv }];
+  });
+}
+
+/** Every source of every system (the screen's ids and names). */
+export const SOURCES: readonly SourceRow[] = ROWS;
+
+/** Plain `/` joins keep this module loadable by the unit tests; Windows takes them too. */
 export const sourceRoot = (home: string, def: SourceDef) => [home, ...def.dir].join("/");
 
-/** The sources whose data folder exists under `home` (a test home too: there the importer never runs Safari's migrator). */
-export async function detectSources(home: string, exists: (path: string) => Promise<boolean>): Promise<SourceDef[]> {
-  const found = await Promise.all(SOURCES.map((d) => exists(sourceRoot(home, d))));
-  return SOURCES.filter((_, i) => found[i]);
+/** The sources whose data folder exists under `home` (a test home too: there the importer never runs Safari's migrator), each with the folder found. */
+export async function detectSources(home: string, exists: (path: string) => Promise<boolean>, p: Platform = platform()): Promise<SourceDef[]> {
+  const found = await Promise.all(
+    sourcesFor(p).map(async ({ dirs, ...def }) => {
+      for (const dir of dirs) if (await exists([home, ...dir].join("/"))) return { ...def, dir };
+      return null;
+    }),
+  );
+  return found.filter((d) => d !== null);
 }
 
 /** The installed app's bundle, or null when it is not in an Applications folder. */
