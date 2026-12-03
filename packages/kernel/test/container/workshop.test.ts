@@ -424,7 +424,7 @@ test("stopApp: the dot in a folder name is not a grep wildcard", async () => {
   const { run: runCall, calls } = fakeRunner([]);
   await new Workshop({ paths: paths, docker: "docker", run: runCall }).stopApp("my.app");
   const script = calls.find((x) => x.args[0] === "exec")!.args[4]!;
-  const pattern = /grep -qzx '([^']*)'/.exec(script)![1]!;
+  const pattern = /grep -lzx '([^']*)'/.exec(script)![1]!;
   expect(pattern).toBe("RESSAC_APP=my\\.app");
   // The pattern as grep reads it: « my.app » is targeted, « myxapp » is not.
   const targets = (value: string) =>
