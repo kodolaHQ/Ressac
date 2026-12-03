@@ -1,0 +1,225 @@
+#!/bin/zsh
+# Builds the Linux AppImage: dist/Ressac-<version>-<arch>.AppImage. Run through scripts/env.sh (`pnpm run package`
+# on Linux: scripts/package.sh hands over here). The steps follow scripts/package.sh (macOS, DMG); what differs: no
+# signature (an AppImage carries none that a desktop checks), no MAR (the AppImage replaces itself: shortcut, its updater
+# is still to write), and the app folder goes into an AppDir that appimagetool packs.
+#
+# Built on the architecture it is for (x86_64 or aarch64): node-pty is compiled here and libgomp comes from this system.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app_dir=$PWD
+repo_root=${app_dir:h:h}
+engine=$app_dir/engine
+source $app_dir/scripts/platform.sh
+objdist=$RESSAC_OBJ/dist
+work=$app_dir/dist/package-linux
+appdir=$work/AppDir
+# The app folder inside the AppImage, and its host (chrome/agent/command.ts: <resources>/ressac-host).
+app=$appdir/usr/lib/ressac
+host=$app/ressac-host
+kernel=$repo_root/packages/kernel
+cache=$app_dir/dist/cache
+
+arch=${RESSAC_ARCH:-$(uname -m)}
+[[ $arch == arm64 ]] && arch=aarch64
+machine=$(uname -m)
+[[ $machine == arm64 ]] && machine=aarch64
+
+node_version=v22.23.5
+typeset -A node_sha256s=(x86_64 cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8 aarch64 2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09)
+typeset -A node_archs=(x86_64 x64 aarch64 arm64)
+node_dir=node-$node_version-linux-$node_archs[$arch]
+node_tar=$node_dir.tar.xz
+# appimagetool and the type 2 runtime it prepends, both tagged releases (SHA-256 from GitHub's asset digests).
+appimagetool_version=1.9.1
+typeset -A appimagetool_sha256s=(x86_64 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 aarch64 f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158)
+runtime_version=20251108
+typeset -A runtime_sha256s=(x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d aarch64 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444)
+source $app_dir/scripts/llama-server.sh
+
+step() { print -r -- "==> $*" }
+fail() { print -u2 -- "package: $*"; exit 1 }
+[[ $arch == $machine ]] || fail "build the $arch AppImage on an $arch machine (node-pty is compiled here, libgomp comes from this system)"
+[[ -n $node_sha256s[$arch] ]] || fail "no AppImage for $arch"
+
+# download <file> <url> <sha256>: into $cache once, then checked.
+download() {
+  local file=$1 url=$2 sum=$3
+  mkdir -p $cache
+  if [[ ! -f $cache/$file ]]; then
+    curl -fL --retry 3 -o $cache/$file.part $url || fail "could not download $file"
+    mv $cache/$file.part $cache/$file
+  fi
+  print -r -- "$sum  $cache/$file" | sha256sum -c - >/dev/null || fail "$file does not match its SHA-256, delete it from $cache and retry"
+}
+
+dev_ui_dirty=
+restore_dev_ui() {
+  step "Restoring the dev UI bundles"
+  env -u RESSAC_PACKAGE -u RESSAC_SENTRY_DSN corepack pnpm run build:ui || { print -u2 -- "package: could not restore the dev UI, run build:ui"; exit 1 }
+  dev_ui_dirty=
+}
+scratch=
+cleanup() {
+  if [[ -n $scratch ]]; then rm -rf $scratch; fi
+  if [[ -n $dev_ui_dirty ]]; then restore_dev_ui; fi
+}
+trap cleanup EXIT
+
+# 1. Version and telemetry, as scripts/package.sh.
+version=$(node -p 'require("./package.json").version')
+[[ -n $version ]] || fail "no version in package.json"
+dsn=${RESSAC_SENTRY_DSN:-}
+minidump_url=
+if [[ -z $dsn ]]; then
+  print -ru2 -- "warning: RESSAC_SENTRY_DSN is empty, packaging without telemetry"
+else
+  [[ $dsn =~ '^(https?)://([^@/[:space:]]+)@([^/[:space:]]+)/([0-9]+)$' ]] || fail "RESSAC_SENTRY_DSN is not a valid Sentry DSN"
+  minidump_url="${match[1]}://${match[3]}/api/${match[4]}/minidump/?sentry_key=${match[2]}"
+fi
+step "Packaging Ressac $version for Linux $arch"
+if [[ -z ${RESSAC_SKIP_FEED_CHECK:-} ]]; then
+  step "Feed catalogue"
+  node scripts/check-feed-catalogue.ts || fail "dead feeds in the catalogue (shared/feed-catalogue.ts); RESSAC_SKIP_FEED_CHECK=1 skips the check"
+fi
+
+# 2. Build, as scripts/package.sh.
+export RESSAC_PACKAGE=1
+build_id() { grep -s '^BuildID=' $objdist/bin/application.ini || true }
+before=$(build_id)
+dev_ui_dirty=1
+corepack pnpm run build
+[[ $(build_id) != "$before" && -n $(build_id) ]] || fail "the build did not run (unimported patches? run engine:import first)"
+corepack pnpm run build:host
+
+# 3. mach stages the app folder (dist/ressac) with Firefox's own pages in Ressac's languages.
+locales=($(zsh scripts/locales.sh fetch))
+step "mach package-multi-locale (en-US $locales)"
+(cd $engine && ./mach package-multi-locale --locales en-US $locales)
+staged=$objdist/ressac
+[[ -x $staged/ressac ]] || fail "mach package did not stage $staged"
+rm -rf $work
+mkdir -p $app:h
+cp -a $staged $app
+dev_files=$(find $app \( -iname '*gtest*' -o -name 'xpcshell*' \) -print)
+[[ -z $dev_files ]] || fail "test files in the staged app:\n$dev_files"
+if grep -q 'mozilla.com' $app/application.ini; then fail "application.ini still points at Mozilla's crash server (mozconfig MOZ_CRASHREPORTER_URL)"; fi
+restore_dev_ui
+
+# 4. Node, checked against the hash published on nodejs.org.
+step "Node $node_version"
+download $node_tar https://nodejs.org/dist/$node_version/$node_tar $node_sha256s[$arch]
+scratch=$(mktemp -d)
+tar -xJf $cache/$node_tar -C $scratch $node_dir/bin/node $node_dir/LICENSE
+step "llama-server $llama_version"
+fetch_llama $cache || fail "could not fetch llama-server"
+llama_src=$cache/llama-$llama_version
+
+# 5. The bundled host: the layout chrome/agent/command.ts expects (see test/host-bundle.test.ts).
+step "ressac-host"
+pty=$(realpath $kernel/node_modules/node-pty)
+[[ -f $pty/build/Release/pty.node ]] || fail "node-pty is not built ($pty/build/Release/pty.node): run pnpm install"
+mkdir -p $host/node_modules/node-pty/build/Release $host/kernel $host/LICENSES $host/llama
+cp $scratch/$node_dir/bin/node $host/node
+cp $scratch/$node_dir/LICENSE $host/LICENSES/node-LICENSE
+# llama-server, its libraries and ggml's CPU backends side by side (its runpath is $ORIGIN); libgomp, which ggml links
+# and a desktop may lack, from this system (GPL-3.0 with the GCC Runtime Library Exception).
+cp $llama_src/llama-server $llama_src/*.so* $host/llama/
+cp $llama_src/LICENSE $host/LICENSES/llama.cpp-LICENSE
+# ldconfig's lines: « libgomp.so.1 (libc6,x86-64) => /usr/lib/libgomp.so.1 » (AArch64 on aarch64).
+typeset -A ld_tags=(x86_64 x86-64 aarch64 AArch64)
+# awk reads to the end: an early exit would SIGPIPE ldconfig, which pipefail turns into a failure.
+gomp=$(ldconfig -p | awk -v tag="$ld_tags[$arch]" '!found && $1 == "libgomp.so.1" && index($0, tag) { print $NF; found = 1 }')
+[[ -f $gomp ]] || fail "libgomp.so.1 not found on this system (install GCC's runtime: libgomp1, libgomp)"
+cp -L $gomp $host/llama/libgomp.so.1
+print -r -- "libgomp.so.1 (GCC's OpenMP runtime), GPL-3.0-or-later WITH GCC-exception-3.1, https://gcc.gnu.org" > $host/LICENSES/libgomp-NOTICE.txt
+# shortcut: the agent machine (Cloud Hypervisor driver, VM tools) is not shipped yet: the AppImage's agents run in
+# Docker until it is.
+cp $app_dir/dist-host/host.mjs $host/host.mjs
+cp -R $pty/package.json $pty/lib $pty/LICENSE $host/node_modules/node-pty/
+cp $pty/build/Release/pty.node $host/node_modules/node-pty/build/Release/
+(cd $kernel && git ls-files -z -- templates docker | tar --null -T - -cf -) | tar -xf - -C $host/kernel
+[[ -f $host/kernel/docker/workshop.Dockerfile ]] || fail "kernel resources not copied"
+(cd $kernel && corepack pnpm licenses list --prod --json) > $scratch/kernel.json
+corepack pnpm licenses list --json > $scratch/app.json
+node -e '
+  const seen = new Map();
+  for (const f of process.argv.slice(1)) for (const p of Object.values(JSON.parse(require("fs").readFileSync(f, "utf8"))).flat())
+    for (const v of p.versions) seen.set(`${p.name}@${v}`, `${p.name} ${v}  ${p.license}${p.homepage ? "  " + p.homepage : ""}`);
+  process.stdout.write([...seen.keys()].sort().map((k) => seen.get(k)).join("\n") + "\n");
+' $scratch/kernel.json $scratch/app.json > $host/LICENSES/third-party.txt
+[[ -s $host/LICENSES/third-party.txt ]] || fail "empty third-party license list"
+
+# 6. Crash reports go to our Sentry, or nowhere.
+crash_section() { sed -n '/^\[Crash Reporter\]/,/^\[/p' $app/application.ini }
+if [[ -n $minidump_url ]]; then
+  sed -i "/^\[Crash Reporter\]/,/^\[/s|^ServerURL=.*|ServerURL=$minidump_url|" $app/application.ini
+  crash_section | grep -xF "ServerURL=$minidump_url" >/dev/null || fail "could not set the crash ServerURL in application.ini"
+else
+  sed -i '/^\[Crash Reporter\]/,/^\[/s|^Enabled=.*|Enabled=0|' $app/application.ini
+  crash_section | grep -x 'Enabled=0' >/dev/null || fail "could not disable the crash reporter in application.ini"
+fi
+
+# about:buildconfig lists the compiler with its sysroot, in this machine's ~/.mozbuild (macOS's SDK path is fixed):
+# written as ~ in the packaged page.
+buildconfig=chrome/toolkit/content/global/buildconfig.html
+x=$(mktemp -d)
+(cd $x && unzip -q $app/omni.ja $buildconfig) || fail "no $buildconfig in omni.ja"
+sed -i "s|$HOME/|~/|g" $x/$buildconfig
+(cd $x && zip -q $app/omni.ja $buildconfig) || fail "could not update $buildconfig in omni.ja"
+rm -rf $x
+
+# 7. No path of this machine may ship.
+step "Leak check"
+leaks=$(grep -rl --binary-files=text -e "$HOME" -e "$repo_root" $app || true)
+[[ -z $leaks ]] || fail "this machine's paths ($HOME) found in:\n$leaks"
+rm -f $app/distribution/policies.json
+if grep -rq DisableAppUpdate $app/distribution 2>/dev/null; then fail "the staged app still disables updates (distribution/)"; fi
+
+# 8. The AppDir: AppRun starts the app (relaunch.ts restarts the AppImage file itself, $APPIMAGE), the desktop entry
+# and the icon at the root, as appimagetool wants them, and in usr/share for the desktop's own integration.
+step "AppDir"
+remoting=$(sed -n 's/^RemotingName=//p' $app/application.ini)
+[[ -n $remoting ]] || fail "no RemotingName in application.ini"
+cat > $appdir/AppRun <<'APPRUN'
+#!/bin/sh
+exec "${APPDIR:-$(dirname "$(readlink -f "$0")")}/usr/lib/ressac/ressac" "$@"
+APPRUN
+chmod +x $appdir/AppRun
+mkdir -p $appdir/usr/share/applications $appdir/usr/share/icons/hicolor/256x256/apps $appdir/usr/share/icons/hicolor/512x512/apps
+# StartupWMClass: the window's class, Gecko's remoting name, so the dock groups the window under this entry.
+cat > $appdir/usr/share/applications/ressac.desktop <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Ressac
+GenericName=Web Browser
+GenericName[fr]=Navigateur web
+Comment=A browser with an AI agent in its own workshop
+Comment[fr]=Un navigateur avec un agent IA dans son propre atelier
+Exec=ressac %u
+Icon=ressac
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=$remoting
+X-AppImage-Version=$version
+DESKTOP
+cp $app_dir/configs/branding/ressac/logo256.png $appdir/usr/share/icons/hicolor/256x256/apps/ressac.png
+cp $app_dir/configs/branding/ressac/logo512.png $appdir/usr/share/icons/hicolor/512x512/apps/ressac.png
+cp $appdir/usr/share/applications/ressac.desktop $appdir/ressac.desktop
+cp $app_dir/configs/branding/ressac/logo256.png $appdir/ressac.png
+ln -s ressac.png $appdir/.DirIcon
+
+# 9. The AppImage: squashfs (zstd) behind the pinned runtime. appimagetool is itself an AppImage: extracted and run, so
+# the build machine needs no FUSE.
+step "AppImage"
+download appimagetool-$appimagetool_version-$arch.AppImage https://github.com/AppImage/appimagetool/releases/download/$appimagetool_version/appimagetool-$arch.AppImage $appimagetool_sha256s[$arch]
+download appimage-runtime-$runtime_version-$arch https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch $runtime_sha256s[$arch]
+chmod +x $cache/appimagetool-$appimagetool_version-$arch.AppImage
+out=$app_dir/dist/Ressac-$version-$arch.AppImage
+rm -f $out
+ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 $cache/appimagetool-$appimagetool_version-$arch.AppImage --no-appstream --comp zstd \
+  --runtime-file $cache/appimage-runtime-$runtime_version-$arch $appdir $out || fail "appimagetool failed"
+[[ -x $out ]] || fail "no AppImage written"
+step "Done: $out ($(( $(stat -c %s $out) / 1048576 )) MB)"

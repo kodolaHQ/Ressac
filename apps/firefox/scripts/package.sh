@@ -2,6 +2,8 @@
 # Builds the friends' beta DMG: dist/Ressac-<version>.dmg. Run through scripts/env.sh (`pnpm run package`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Linux builds an AppImage instead.
+[[ $(uname -s) == Linux ]] && exec zsh scripts/package-appimage.sh "$@"
 app_dir=$PWD
 repo_root=${app_dir:h:h}
 engine=$app_dir/engine
