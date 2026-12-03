@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "ui": "zsh scripts/ui.sh",
     "package": "zsh scripts/env.sh zsh scripts/package.sh",
+    "release:finish": "zsh scripts/env.sh zsh scripts/finish.sh",
     "release:publish": "zsh scripts/env.sh zsh scripts/publish.sh",
     "release:invite": "node scripts/invite-link.mjs",
     "feeds:check": "node scripts/check-feed-catalogue.ts",
