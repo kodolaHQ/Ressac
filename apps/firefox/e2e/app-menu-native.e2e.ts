@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { keys } from "./platform";
 import { describe, expect, it } from "vitest";
 import { launchRessac } from "./launch";
 
@@ -29,7 +30,7 @@ describe.skipIf(!process.env.RESSAC_NATIVE_MENU)("the native app menu", () => {
       }
       expect(items).toMatch(/Ressac/);
       // Ressac's « Commandes » menu, read by AppKit the way the Help menu's search reads it.
-      expect(items).toMatch(/Mode compact \(⇧⌘S\)/);
+      expect(items).toContain(`Mode compact (${keys("⇧⌘S")})`);
     } finally {
       await r.close().catch(() => {});
     }

@@ -1,4 +1,5 @@
-import { SHORTCUT_IDS } from "../shared/shortcuts";
+import { fixedKeyLabel, SHORTCUT_IDS } from "../shared/shortcuts";
+import { PLATFORM, keys, perSystem } from "./platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dispatch, state, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
@@ -38,7 +39,7 @@ const edit = async (id: string) => {
 
 describe("Settings › Raccourcis", () => {
   it("remaps, refuses, cancels and resets", async () => {
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘J");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘J"));
 
     await edit("agent");
     expect(await row("agent")).toContain("Appuyez sur la nouvelle combinaison…");
@@ -46,7 +47,7 @@ describe("Settings › Raccourcis", () => {
     expect(await has('[data-testid="shortcut-agent-prompt"]')).toBe(true);
     await pressKeys(m, "Meta+k");
     await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="shortcut-agent-reset"]']);
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘K");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘K"));
     expect(await agentOpen()).toBe(false); // ⌘K did not run while capturing
 
     await dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url: "about:blank", activate: true });
@@ -63,28 +64,28 @@ describe("Settings › Raccourcis", () => {
 
     await edit("agent");
     await pressKeys(m, "Meta+c");
-    await waitAlert("Réservé par macOS ou l'édition de texte");
+    await waitAlert(`Réservé par ${perSystem("macOS", "le système")} ou l'édition de texte`);
     expect(await has('[data-testid="shortcut-agent-edit"]')).toBe(true); // the capture ended, binding unchanged
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘K");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘K"));
 
     await edit("agent");
     await pressKeys(m, "Meta+t");
     await waitAlert("Déjà utilisé par Barre de commande");
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘K");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘K"));
 
     await edit("agent");
     await pressKeys(m, "Escape");
     await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="shortcut-agent-edit"]']);
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘K");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘K"));
 
     await click(m, '[data-testid="shortcuts-reset-all"]');
     await waitUi(m, "return !doc.querySelector(arguments[0])", ['[data-testid="shortcut-agent-reset"]']);
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘J");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘J"));
   });
 
   it("shows the fixed shortcuts without a way to change them, and the vim switch off", async () => {
     const page = await text('[data-testid="settings-shortcuts"]');
-    for (const keys of ["⌘1–9", "⌃1–9", "⌃Tab / ⌃⇧Tab"]) expect(page).toContain(keys);
+    for (const id of ["nthTab", "nthSpace", "recentTabs"] as const) expect(page).toContain(fixedKeyLabel(id, PLATFORM, "fr"));
     expect(await inUi<number>(m, "return doc.querySelectorAll('[data-testid^=\"shortcut-\"][data-testid$=\"-edit\"]').length")).toBe(SHORTCUT_IDS.length);
     expect(await inUi<boolean>(m, "return doc.querySelector('[data-testid=\"vim-mode\"]').checked")).toBe(false);
     await click(m, '[data-testid="vim-mode"]');
@@ -106,14 +107,14 @@ describe("Settings › Raccourcis", () => {
     await edit("agent");
     await pressKeys(m, "Meta+k");
     await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="shortcut-agent-reset"]']);
-    expect(await inUi<string>(m, "return doc.querySelector('[data-testid=\"agent-button\"]').title")).toBe("Agent (⌘K)");
+    expect(await inUi<string>(m, "return doc.querySelector('[data-testid=\"agent-button\"]').title")).toBe(`Agent (${keys("⌘K")})`);
   });
 
   it("the capture ends when the focus leaves the Settings frame", async () => {
     await edit("agent");
     await m.execute("gBrowser.selectedBrowser.focus(); return 1;");
     await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="shortcut-agent-edit"]']);
-    expect(await text('[data-testid="shortcut-agent-key"]')).toBe("⌘J");
+    expect(await text('[data-testid="shortcut-agent-key"]')).toBe(keys("⌘J"));
   });
 
   it("a remapped design shortcut reaches the design state's listeners at once", async () => {
@@ -124,7 +125,7 @@ describe("Settings › Raccourcis", () => {
     await waitUi(m, "return !!doc.querySelector(arguments[0])", ['[data-testid="shortcut-design-reset"]']);
     expect(await m.execute<number>("return window.__designChanges;")).toBeGreaterThan(0);
     const label = await m.execute<string>(`return (async () => (await (await ChromeUtils.importESModule("${STORE}").ready).design.state({ type: "window", windowId: window.ressacWindow.windowId })).shortcut)();`);
-    expect(label).toBe("⇧⌘E");
+    expect(label).toBe(keys("⇧⌘E"));
   });
 
   async function waitAgent(open: boolean): Promise<boolean> {

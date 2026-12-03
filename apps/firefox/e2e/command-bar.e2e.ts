@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { keys, perSystem } from "./platform";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserState } from "../shared/model";
@@ -212,7 +213,7 @@ describe("Command bar", () => {
     await withPageA();
     await pressKeys(m, "Meta+t");
     await type("compact");
-    await waitUi(m, "return doc.querySelector('[data-testid=\"command-row\"][data-type=\"command\"]')?.textContent.includes('⇧⌘S')");
+    await waitUi(m, "return doc.querySelector('[data-testid=\"command-row\"][data-type=\"command\"]')?.textContent.includes(arguments[0])", [keys("⇧⌘S")]);
     expect(await inUi<string>(m, "return doc.querySelector('[data-testid=\"command-section\"]')?.textContent")).toBe("Commandes");
     await pressKeys(m, "ArrowDown");
     expect(await selectedType()).toBe("command");
@@ -228,7 +229,7 @@ describe("Command bar", () => {
     await waitState((s) => s.settings.appearance, (a) => a === "dark");
     await pressKeys(m, "Meta+t");
     await type("theme");
-    await waitUi(m, "return [...doc.querySelectorAll('[data-testid=\"command-row\"][data-type=\"command\"]')].map((r) => r.textContent).join('|').includes('Comme le Mac')");
+    await waitUi(m, "return [...doc.querySelectorAll('[data-testid=\"command-row\"][data-type=\"command\"]')].map((r) => r.textContent).join('|').includes(arguments[0])", [perSystem("Comme le Mac", "Comme le système")]);
     expect(await inUi<string>(m, "return [...doc.querySelectorAll('[data-testid=\"command-row\"]')].map((r) => r.textContent).join('|')")).not.toContain("Sombre");
     // A section of Réglages.
     await type("confidentialité");
@@ -257,7 +258,7 @@ describe("Command bar", () => {
     await withPageA();
     const labels = () => m.execute<string[]>(`return [...document.querySelectorAll("#ressac-commands-menu menuitem")].map((i) => i.label)`);
     expect(await m.execute("return document.getElementById('ressac-commands-menu').label")).toBe("Commandes");
-    expect(await labels()).toContain("Mode compact (⇧⌘S)");
+    expect(await labels()).toContain(`Mode compact (${keys("⇧⌘S")})`);
     expect(await labels()).toContain("Activer le mode vim");
     const fire = (id: string) => m.execute(`document.getElementById(arguments[0]).doCommand()`, [id]);
     await fire("ressac-command-compact");
@@ -276,7 +277,7 @@ describe("Command bar", () => {
     expect(await m.execute(`return document.getElementById("ressac-command-vim").getAttribute("type")`)).toBe(null);
     // A binding changed in Réglages shows in the menu.
     await dispatch(m, { type: "setShortcut", id: "compact", binding: { key: "k", shift: true, alt: false, ctrl: false, meta: true } });
-    await waitFor(m, `return document.getElementById("ressac-command-compact").label`, (l) => l === "Mode compact (⇧⌘K)");
+    await waitFor(m, `return document.getElementById("ressac-command-compact").label`, (l) => l === `Mode compact (${keys("⇧⌘K")})`);
   });
 
   it("⌘E: a letter on each tab of the sidebar, typing it shows the tab; in compact mode the sidebar shows until Escape", async () => {
