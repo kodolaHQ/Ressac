@@ -93,8 +93,10 @@ zsh scripts/mar.sh $signed
 [[ -f $dist/Ressac-$version.mar && -f $dist/update.xml ]] || fail "mar.sh built no update archive (MAR key or RESSAC_UPDATE_KEY missing?)"
 mv $dmg $dist/Ressac-$version.dmg
 
-# Last: only a build that passed every check is allowed to take its artifacts away.
+# Last: only a build that passed every check is allowed to take its artifacts away, all of them (the unsigned app and
+# the VM driver too: on a public repo anyone can download them until they expire).
 if [[ -z ${RESSAC_FINISH_FROM:-} ]]; then
+  artifact_ids=($(gh api --paginate repos/$repo/actions/runs/$run_id/artifacts --jq '.artifacts[].id'))
   for id in $artifact_ids; do gh api -X DELETE repos/$repo/actions/artifacts/$id >/dev/null; done
 fi
 step "Ressac $version is ready in dist/. Next:"
