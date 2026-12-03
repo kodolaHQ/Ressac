@@ -490,13 +490,16 @@ async function start(): Promise<RessacStore> {
     safeForUntrustedWebProcess: true,
   });
   // Windows with Firefox's menu bar that are not Ressac's (browser.xhtml windows do this in window/index.ts): the hidden
-  // one, whose menu bar macOS shows with no window open, and Page Info, the Library, Firefox's About…
-  const hidden = Services.appShell.hiddenDOMWindow;
-  const hiddenMenus = (tries = 50) => {
-    if (hidden.document.getElementById("main-menubar")) neutralizeFirefoxWindow(hidden);
-    else if (tries > 0) setTimeout(() => hiddenMenus(tries - 1), 200);
-  };
-  hiddenMenus();
+  // one, whose menu bar macOS shows with no window open, and Page Info, the Library, Firefox's About… Only macOS has a
+  // hidden window: reading it elsewhere throws.
+  if (Services.appShell.hasHiddenWindow) {
+    const hidden = Services.appShell.hiddenDOMWindow;
+    const hiddenMenus = (tries = 50) => {
+      if (hidden.document.getElementById("main-menubar")) neutralizeFirefoxWindow(hidden);
+      else if (tries > 0) setTimeout(() => hiddenMenus(tries - 1), 200);
+    };
+    hiddenMenus();
+  }
   Services.ww.registerNotification((subject: unknown, topic: string) => {
     if (topic !== "domwindowopened") return;
     const win = subject as unknown as Window;
