@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createRunner, type Runner } from "./runner.js";
 
 export type WakeReason = "user" | "harvest";
@@ -29,7 +29,7 @@ export function findDocker(
   exists: (path: string) => boolean = existsSync,
 ): string | null {
   const candidates = [
-    ...(env.PATH ?? "").split(":").filter(Boolean).map((d) => join(d, "docker")),
+    ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "docker")),
     "/usr/local/bin/docker",
     "/opt/homebrew/bin/docker",
     ...(env.HOME ? [join(env.HOME, ".orbstack", "bin", "docker"), join(env.HOME, ".docker", "bin", "docker")] : []),

@@ -47,6 +47,11 @@ frame-stopped = Cet affichage s'est arrêté plusieurs fois : il reste vide.
     [windows] le Gestionnaire d'identification de Windows
    *[other] le trousseau de votre session
 }
+-docker-app = { PLATFORM() ->
+    [macos] OrbStack
+    [windows] Docker Desktop
+   *[other] Docker
+}
 -key-store-name = { PLATFORM() ->
     [macos] Trousseau macOS
     [windows] Gestionnaire d'identification Windows

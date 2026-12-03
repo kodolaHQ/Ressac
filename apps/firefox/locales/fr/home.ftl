@@ -26,7 +26,10 @@ home-welcome-tier-browser-detail = Un navigateur calme, sans IA. Rien ne tourne 
 home-welcome-tier-ai = IA
 home-welcome-tier-ai-detail = Un agent navigue et cherche pour vous, sous vos règles : passeport, masquage, widgets, recherche par le sens. Il lui faut un compte Claude ou ChatGPT.
 home-welcome-tier-ai-needs-machine = Ressac télécharge son atelier (environ { $machine }), votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
-home-welcome-tier-ai-needs = Il lui faut OrbStack (ou Docker Desktop). Ressac télécharge votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
+home-welcome-tier-ai-needs = Il lui faut { PLATFORM() ->
+        [macos] OrbStack (ou Docker Desktop)
+       *[other] { -docker-app }
+    }. Ressac télécharge votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
 home-welcome-tier-later = Vous pourrez changer d'avis dans Réglages › Agent. Les fonctions expérimentales, le labo, s'activent là aussi.
 home-welcome-checking = Vérification…
 home-welcome-recheck = Vérifier à nouveau
@@ -42,11 +45,14 @@ home-welcome-engine-later = Vous pourrez le changer dans Réglages › Général
 home-welcome-appearance-title = Claire ou sombre ?
 home-welcome-appearance-later = Vous pourrez la changer dans Réglages › Général.
 home-welcome-agent-title = Brancher un agent
-home-welcome-agent-intro = Claude Code et Codex travaillent dans un conteneur à part, sur votre { -computer }. Il leur faut OrbStack (ou Docker Desktop).
+home-welcome-agent-intro = Claude Code et Codex travaillent dans un conteneur à part, sur votre { -computer }. Il leur faut { PLATFORM() ->
+        [macos] OrbStack (ou Docker Desktop)
+       *[other] { -docker-app }
+    }.
 home-welcome-docker-stopped = { $app } est installé mais arrêté.
 home-welcome-docker-start = Démarrer { $app }
-home-welcome-docker-absent = OrbStack n'est pas lancé ou pas installé.
-home-welcome-docker-install = Installer OrbStack
+home-welcome-docker-absent = { -docker-app } n'est pas lancé ou pas installé.
+home-welcome-docker-install = Installer { -docker-app }
 home-welcome-docker-unreachable = Impossible de vérifier pour l'instant.
 home-welcome-docker-ready = Docker est prêt.
 home-welcome-agent-intro-machine = Claude Code et Codex travaillent dans un atelier à part, une petite machine que Ressac télécharge sur votre { -computer } (environ { $machine }).

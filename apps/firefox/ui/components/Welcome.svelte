@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { DOCKER_INSTALL_URL } from "../../shared/settings";
+  import { platform } from "../../shared/platform";
   import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { AURA_IDS, AURAS, auraVariables, type AuraId } from "../../shared/aura";
@@ -246,7 +248,7 @@
               <button type="button" data-testid="welcome-start-docker" onclick={() => void startDocker()}>{t("home-welcome-docker-start", { app: dockerApp.app })}</button>
             {:else if docker === "docker-absent"}
               {@render status("welcome-docker", "warn", t("home-welcome-docker-absent"))}
-              <button type="button" data-testid="welcome-install-docker" onclick={() => install("https://orbstack.dev/download")}>{t("home-welcome-docker-install")}</button>
+              <button type="button" data-testid="welcome-install-docker" onclick={() => install(DOCKER_INSTALL_URL[platform()])}>{t("home-welcome-docker-install")}</button>
               <button type="button" data-testid="welcome-recheck" onclick={() => void checkDocker()}>{t("home-welcome-recheck")}</button>
             {:else if docker === null}
               {@render status("welcome-docker", "off", t("home-welcome-docker-unreachable"))}

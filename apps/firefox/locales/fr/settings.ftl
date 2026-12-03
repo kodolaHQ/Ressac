@@ -107,7 +107,10 @@ settings-workshop-name = Atelier de l'agent
 settings-workshop-started = Démarré
 settings-workshop-stopped = Arrêté
 settings-workshop-absent = Atelier pas encore créé : il se construit à la première ouverture de l'agent.
-settings-workshop-docker-absent = Docker (OrbStack) n'est pas lancé ou pas installé.
+settings-workshop-docker-absent = { PLATFORM() ->
+    [macos] Docker (OrbStack)
+   *[other] { -docker-app }
+} n'est pas lancé ou pas installé.
 settings-workshop-restarting = Redémarrage…
 settings-workshop-rebuilding = Reconstruction… (quelques minutes)
 settings-workshop-confirm-restart = Les agents et les applis en cours s'arrêtent, puis les agents se relancent.
@@ -141,7 +144,7 @@ settings-workshop-machine-confirm-remove = Les agents et les applis en cours s'a
 settings-workshop-machine-force-remove = Supprimer quand même
 settings-workshop-machine-confirm-force-remove = La machine ne démarre plus, ses connexions Claude et Codex ne peuvent pas être sauvées. La supprimer quand même ? Il faudra vous reconnecter.
 settings-docker-start = Démarrer { $app }
-settings-docker-install = Installer OrbStack
+settings-docker-install = Installer { -docker-app }
 settings-restart = Redémarrer
 settings-rebuild = Reconstruire
 settings-cancel = Annuler

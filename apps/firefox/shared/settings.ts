@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Platform } from "./platform";
 
 /** Same syntax as the kernel's validDomain and the image's ressac-network.mjs (a test keeps them in agreement). */
 export const MAX_AGENT_DOMAINS = 100;
@@ -219,6 +220,13 @@ export function apiUrlProblem(url: string): string | null {
 
 /** What Ressac found of Docker on this machine. `stopped`: an app it can start (`app`: its name). `unmanaged`: under tests. */
 export type DockerStatus = { kind: "ready" | "absent" | "unmanaged" } | { kind: "stopped"; app: string };
+
+/** Where to get the container app the messages name (-docker-app): OrbStack on macOS, Docker Desktop on Windows, Docker Engine on Linux. */
+export const DOCKER_INSTALL_URL: Record<Platform, string> = {
+  mac: "https://orbstack.dev/download",
+  windows: "https://docs.docker.com/desktop/setup/install/windows-install/",
+  linux: "https://docs.docker.com/engine/install/",
+};
 /** Ressac's workshop machine (host/machine.ts). */
 export type MachineStatus =
   | { kind: "unsupported" | "stopped" | "starting" | "running" }

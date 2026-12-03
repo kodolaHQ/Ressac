@@ -26,7 +26,10 @@ home-welcome-tier-browser-detail = A calm browser, without AI. Nothing runs in t
 home-welcome-tier-ai = AI
 home-welcome-tier-ai-detail = An agent browses and searches for you, under your rules: passport, masking, widgets, search by meaning. It needs a Claude or ChatGPT account.
 home-welcome-tier-ai-needs-machine = Ressac downloads its workshop (about { $machine }), your agent (about { $agent }) and a small search model (334 MB).
-home-welcome-tier-ai-needs = It needs OrbStack (or Docker Desktop). Ressac downloads your agent (about { $agent }) and a small search model (334 MB).
+home-welcome-tier-ai-needs = It needs { PLATFORM() ->
+        [macos] OrbStack (or Docker Desktop)
+       *[other] { -docker-app }
+    }. Ressac downloads your agent (about { $agent }) and a small search model (334 MB).
 home-welcome-tier-later = You can change your mind in Settings › Agent. The experimental features, the lab, are turned on there too.
 home-welcome-checking = Checking…
 home-welcome-recheck = Check again
@@ -42,11 +45,14 @@ home-welcome-engine-later = You can change it in Settings › General.
 home-welcome-appearance-title = Light or dark?
 home-welcome-appearance-later = You can change it in Settings › General.
 home-welcome-agent-title = Connect an agent
-home-welcome-agent-intro = Claude Code and Codex work in a separate container on your { -computer }. They need OrbStack (or Docker Desktop).
+home-welcome-agent-intro = Claude Code and Codex work in a separate container on your { -computer }. They need { PLATFORM() ->
+        [macos] OrbStack (or Docker Desktop)
+       *[other] { -docker-app }
+    }.
 home-welcome-docker-stopped = { $app } is installed but not running.
 home-welcome-docker-start = Start { $app }
-home-welcome-docker-absent = OrbStack is not running or not installed.
-home-welcome-docker-install = Install OrbStack
+home-welcome-docker-absent = { -docker-app } is not running or not installed.
+home-welcome-docker-install = Install { -docker-app }
 home-welcome-docker-unreachable = Can't check right now.
 home-welcome-docker-ready = Docker is ready.
 home-welcome-agent-intro-machine = Claude Code and Codex work in a separate workshop, a small machine Ressac downloads to your { -computer } (about { $machine }).

@@ -49,6 +49,11 @@ frame-stopped = This display stopped several times: it stays empty.
     [windows] the Windows Credential Manager
    *[other] your session's keyring
 }
+-docker-app = { PLATFORM() ->
+    [macos] OrbStack
+    [windows] Docker Desktop
+   *[other] Docker
+}
 -key-store-name = { PLATFORM() ->
     [macos] macOS Keychain
     [windows] Windows Credential Manager

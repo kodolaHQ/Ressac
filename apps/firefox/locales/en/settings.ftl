@@ -107,7 +107,10 @@ settings-workshop-name = Agent workshop
 settings-workshop-started = Started
 settings-workshop-stopped = Stopped
 settings-workshop-absent = Workshop not created yet: it is built the first time the agent opens.
-settings-workshop-docker-absent = Docker (OrbStack) is not running or not installed.
+settings-workshop-docker-absent = { PLATFORM() ->
+    [macos] Docker (OrbStack)
+   *[other] { -docker-app }
+} is not running or not installed.
 settings-workshop-restarting = Restarting…
 settings-workshop-rebuilding = Rebuilding… (a few minutes)
 settings-workshop-confirm-restart = Running agents and apps stop, then the agents start again.
@@ -141,7 +144,7 @@ settings-workshop-machine-confirm-remove = Running agents and apps stop. Your Cl
 settings-workshop-machine-force-remove = Remove anyway
 settings-workshop-machine-confirm-force-remove = The machine no longer starts, its Claude and Codex sign-ins cannot be saved. Remove it anyway? You will have to sign in again.
 settings-docker-start = Start { $app }
-settings-docker-install = Install OrbStack
+settings-docker-install = Install { -docker-app }
 settings-restart = Restart
 settings-rebuild = Rebuild
 settings-cancel = Cancel

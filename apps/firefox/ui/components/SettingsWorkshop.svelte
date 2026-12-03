@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { DOCKER_INSTALL_URL } from "../../shared/settings";
+  import { platform } from "../../shared/platform";
   import { fade } from "svelte/transition";
   import type { SettingsApi } from "../../shared/api";
   import { MACHINE_IDLE_MINUTES, type DockerStatus, type MachineIdleMinutes, type MachineShown, type MachineStatus, type WorkshopOperation } from "../../shared/settings";
@@ -112,7 +114,7 @@
         {#if workshop === "docker-absent" && docker?.kind === "stopped"}
           <button class="primary" data-testid="docker-start" disabled={startingDocker} onclick={() => void startDocker()}>{startingDocker ? t("settings-starting") : t("settings-docker-start", { app: docker.app })}</button>
         {:else if workshop === "docker-absent"}
-          <button class="primary" onclick={() => s.openUrl("https://orbstack.dev/download")}>{t("settings-docker-install")}</button>
+          <button class="primary" onclick={() => s.openUrl(DOCKER_INSTALL_URL[platform()])}>{t("settings-docker-install")}</button>
         {/if}
         <button data-testid="workshop-restart" disabled={!!operation} onclick={() => (asking = "restart")}>{t("settings-restart")}</button>
         <button data-testid="workshop-rebuild" disabled={!!operation} onclick={() => (asking = "rebuild")}>{t("settings-rebuild")}</button>

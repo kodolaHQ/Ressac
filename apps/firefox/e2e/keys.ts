@@ -3,7 +3,7 @@
  * app expects there (shared/shortcuts.ts, chrome/window/keys.ts): ⌘ becomes Ctrl; ⌃Tab stays Ctrl+Tab; ⌃1–9 (spaces)
  * becomes Alt+1–9; any other ⌃ combo, the second modifier, becomes Super ("Meta").
  */
-const MAC = process.platform === "darwin";
+import { MAC } from "./platform";
 
 /** `keys` (modifiers first, the key last) as pressed on this system. */
 export function platformKeys(keys: string[]): string[] {
