@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { RELAUNCH_SCRIPT, RELAUNCH_SCRIPT_PC, relaunchArgs, relaunchTarget } from "../chrome/store/relaunch";
 
@@ -14,17 +17,28 @@ test("the relaunch waits for the app to be gone, then opens the bundle with the 
   expect(Date.now() - started).toBeGreaterThan(400);
 });
 
-test("on a PC the relaunch starts the program through env, with the variables", () => {
-  expect(relaunchArgs(42, "/opt/Ressac/ressac", { K: "v w" }, "linux")).toEqual(["-c", RELAUNCH_SCRIPT_PC, "sh", "42", "K=v w", "/opt/Ressac/ressac"]);
+test("on a PC the relaunch starts the program with the variables, whatever its path holds", () => {
+  expect(relaunchArgs(42, "/opt/Ressac/ressac", { K: "v w" }, "linux")).toEqual(["-c", RELAUNCH_SCRIPT_PC, "sh", "42", "/opt/Ressac/ressac", "K=v w"]);
   const pid = Number(execFileSync("/bin/sh", ["-c", "sleep 0.6 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }));
   const args = relaunchArgs(pid, "/bin/sh", { RESSAC_K: "v w" }, "linux");
   // The program run is a shell printing the variable it received: the real script, nothing replaced.
   args.push("-c", 'printf "%s" "$RESSAC_K"');
   expect(execFileSync("/bin/sh", args, { encoding: "utf8" })).toBe("v w");
+  // A program in a folder named with « = » (env would read it as a variable and run nothing).
+  const dir = mkdtempSync(join(tmpdir(), "a=b-"));
+  try {
+    const prog = join(dir, "x=y");
+    writeFileSync(prog, '#!/bin/sh\nprintf "%s" "$RESSAC_K"\n', { mode: 0o755 });
+    expect(execFileSync("/bin/sh", relaunchArgs(process.pid + 4_000_000, prog, { RESSAC_K: "ok" }, "linux"), { encoding: "utf8" })).toBe("ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the target: the bundle on macOS, the AppImage file when there is one", () => {
   expect(relaunchTarget("macosx", "/Applications/Ressac.app/Contents/MacOS/ressac", undefined)).toBe("/Applications/Ressac.app");
-  expect(relaunchTarget("linux", "/tmp/.mount_RessacX/usr/lib/ressac/ressac", "/home/a/Ressac.AppImage")).toBe("/home/a/Ressac.AppImage");
+  expect(relaunchTarget("linux", "/tmp/.mount_RessacX/usr/lib/ressac/ressac", "/home/a/Ressac.AppImage", "/tmp/.mount_RessacX")).toBe("/home/a/Ressac.AppImage");
   expect(relaunchTarget("linux", "/opt/ressac/ressac", undefined)).toBe("/opt/ressac/ressac");
+  // Started from a terminal inside another AppImage: its APPIMAGE and APPDIR are not this program's.
+  expect(relaunchTarget("linux", "/opt/ressac/ressac", "/home/a/Editor.AppImage", "/tmp/.mount_EditorY")).toBe("/opt/ressac/ressac");
 });

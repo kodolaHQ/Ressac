@@ -1232,6 +1232,14 @@ describe("Linux (Cloud Hypervisor)", () => {
     expect(w.s.calls).toEqual([]);
   });
 
+  it("tools the host could not put in place (the AppImage's copy failed): unsupported, saying where, and nothing runs", async () => {
+    const w = world();
+    const m = linux(w, { supported: undefined, unusable: { id: "host-machine-tools-copy", args: { path: "/x/tools" } } });
+    await expect(m.install()).rejects.toThrow("/x/tools");
+    expect(m.status().kind).toBe("unsupported");
+    expect(w.s.calls).toEqual([]);
+  });
+
   it("linuxSupport: the driver, then /dev/kvm absent, closed to the user, or open", async () => {
     const root = mkdtempSync(join(tmpdir(), "kvm-"));
     dirs.push(root);
@@ -1338,42 +1346,49 @@ describe("engineCopy", () => {
 });
 
 describe("vmToolsCopy", () => {
-  it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from, falls back to the shipped folder", () => {
+  it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from and cut-short copies, null when it fails", () => {
     const d = mkdtempSync(join(tmpdir(), "v-"));
     dirs.push(d);
     const shipped = join(d, "shipped");
     mkdirSync(join(shipped, "bin"), { recursive: true });
     writeFileSync(join(shipped, "bin", "limactl"), "#!/bin/sh\n", { mode: 0o755 });
     writeFileSync(join(shipped, "content.sha256"), "aa  bin/limactl\n");
-    const data = join(d, "data");
-    mkdirSync(data);
+    // The tools folder reached through a symlink (a home moved to another disk): running processes show real paths.
+    mkdirSync(join(d, "real"));
+    symlinkSync(join(d, "real"), join(d, "link"));
+    const tools = join(d, "link", "tools");
     const proc = join(d, "proc");
     mkdirSync(join(proc, "1"), { recursive: true });
-    const first = vmToolsCopy(shipped, data, proc);
+    const first = vmToolsCopy(shipped, tools, proc)!;
     expect(first).toMatch(/\/vm-[0-9a-f]{12}$/);
     expect(statSync(join(first, "bin", "limactl")).mode & 0o111).not.toBe(0); // still executable
-    expect(vmToolsCopy(shipped, data, proc)).toBe(first);
+    expect(vmToolsCopy(shipped, tools, proc)).toBe(first);
     // A new build: its own copy; the older one stays while a process runs from it (a machine that outlived the app).
     writeFileSync(join(shipped, "content.sha256"), "bb  bin/limactl\n");
-    symlinkSync(join(first, "bin", "limactl"), join(proc, "1", "exe"));
-    const second = vmToolsCopy(shipped, data, proc);
+    symlinkSync(join(d, "real", "tools", first.split("/").at(-1)!, "bin", "limactl"), join(proc, "1", "exe"));
+    mkdirSync(join(tools, ".vm-part-1")); // a copy by a live process: left alone
+    mkdirSync(join(tools, ".vm-part-999999")); // cut short: its process is gone
+    const second = vmToolsCopy(shipped, tools, proc)!;
     expect(second).not.toBe(first);
     expect(existsSync(first)).toBe(true);
+    expect(existsSync(join(tools, ".vm-part-1"))).toBe(true);
+    expect(existsSync(join(tools, ".vm-part-999999"))).toBe(false);
     rmSync(join(proc, "1", "exe"));
     writeFileSync(join(shipped, "content.sha256"), "cc  bin/limactl\n");
-    const third = vmToolsCopy(shipped, data, proc);
+    const third = vmToolsCopy(shipped, tools, proc)!;
     expect(existsSync(first)).toBe(false);
     expect(existsSync(second)).toBe(false);
     expect(existsSync(third)).toBe(true);
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      rmSync(join(shipped, "content.sha256")); // no list: never a copy keyed on nothing
-      expect(vmToolsCopy(shipped, data, proc)).toBe(shipped);
+      rmSync(join(shipped, "content.sha256")); // no list: never a copy keyed on nothing, and never the mount instead
+      expect(vmToolsCopy(shipped, tools, proc)).toBeNull();
       expect(err).toHaveBeenCalled();
     } finally {
       err.mockRestore();
     }
   });
+
 });
 
 describe("vmImage", () => {

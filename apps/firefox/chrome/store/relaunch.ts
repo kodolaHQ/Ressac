@@ -1,10 +1,12 @@
 /**
  * Waits for the app (pid $1) to be gone, 60 s at most, then starts it again with the remaining arguments: on macOS
- * through `open -n` (`--env K=V … <bundle>`), elsewhere through `env` (`K=V … <program>`).
+ * through `open -n` (`--env K=V … <bundle>`), elsewhere `<program> K=V …`: the variables exported, then the program run
+ * (with any arguments after them). Not through `env`, which takes a program path holding « = » for a variable.
  */
 const WAIT = 'i=0; while kill -0 "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt 300 ] && exit 1; sleep 0.2; done; shift; ';
 export const RELAUNCH_SCRIPT = WAIT + 'exec /usr/bin/open -n "$@"';
-export const RELAUNCH_SCRIPT_PC = WAIT + 'exec /usr/bin/env "$@"';
+export const RELAUNCH_SCRIPT_PC =
+  WAIT + 't=$1; shift; while [ $# -gt 0 ] && case $1 in *=*) true ;; *) false ;; esac; do export "$1"; shift; done; exec "$t" "$@"';
 
 export type RelaunchPlatform = "macosx" | "linux" | "win";
 
@@ -14,16 +16,17 @@ export type RelaunchPlatform = "macosx" | "linux" | "win";
  */
 export function relaunchArgs(pid: number, target: string, env: Record<string, string> = {}, platform: RelaunchPlatform = "macosx"): string[] {
   if (platform === "macosx") return ["-c", RELAUNCH_SCRIPT, "sh", String(pid), ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), target];
-  return ["-c", RELAUNCH_SCRIPT_PC, "sh", String(pid), ...Object.entries(env).map(([k, v]) => `${k}=${v}`), target];
+  return ["-c", RELAUNCH_SCRIPT_PC, "sh", String(pid), target, ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 }
 
 /**
  * What to start again: macOS, the bundle (Ressac.app/Contents/MacOS/ressac → Ressac.app); Linux, the AppImage file when
- * running from one (its mount goes away with the app), else the program.
+ * running from one (its mount goes away with the app), else the program. From one: the program is in its mount
+ * ($APPDIR), not an APPIMAGE passed on by another AppImage this Ressac was started from (a terminal in one).
  */
-export function relaunchTarget(platform: RelaunchPlatform, exe: string, appImage: string | undefined): string {
+export function relaunchTarget(platform: RelaunchPlatform, exe: string, appImage: string | undefined, appDir?: string): string {
   if (platform === "macosx") return exe.split("/").slice(0, -3).join("/");
-  return appImage || exe;
+  return appImage && appDir && exe.startsWith(appDir + "/") ? appImage : exe;
 }
 
 /** The variables a relaunched process must keep (its profile): `open` passes none of ours otherwise. */
@@ -47,7 +50,7 @@ export function relaunchAfterQuit(env: Record<string, string> = {}): boolean {
   const process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
   process.init(sh);
   process.startHidden = true;
-  const args = relaunchArgs(Services.appinfo.processID, relaunchTarget(platform, exe, Services.env.get("APPIMAGE") || undefined), env, platform);
+  const args = relaunchArgs(Services.appinfo.processID, relaunchTarget(platform, exe, Services.env.get("APPIMAGE") || undefined, Services.env.get("APPDIR") || undefined), env, platform);
   process.runw(false, args, args.length);
   return true;
 }

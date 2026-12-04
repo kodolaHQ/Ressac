@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -182,40 +182,60 @@ const SAVED_STATE = "ressac-vz.state.json";
  * copy falls back to the shipped folder.
  */
 export function engineCopy(shipped: string, dataDir: string): string {
-  return stableCopy(shipped, dataDir, "engine", () => {
-    const hash = createHash("sha256");
-    for (const f of (readdirSync(shipped, { recursive: true }) as string[]).sort()) {
-      const p = join(shipped, f);
-      if (statSync(p).isFile()) hash.update(`${f}\0`).update(readFileSync(p));
-    }
-    return hash.digest("hex");
-  });
+  return (
+    stableCopy(shipped, dataDir, "engine", () => {
+      const hash = createHash("sha256");
+      for (const f of (readdirSync(shipped, { recursive: true }) as string[]).sort()) {
+        const p = join(shipped, f);
+        if (statSync(p).isFile()) hash.update(`${f}\0`).update(readFileSync(p));
+      }
+      return hash.digest("hex");
+    }) ?? shipped
+  );
 }
 
+/** Where vmToolsCopy puts the machine's tools: next to the machine's own folder, out of the user's data (exports, resets). */
+export const MACHINE_TOOLS = `${MACHINE_HOME}-tools`;
+
 /**
- * The machine's tools (ressac-host/vm) copied to `<dataDir>/vm-<hash>` when the app runs from an AppImage: its files are
+ * The machine's tools (ressac-host/vm) copied to `<toolsDir>/vm-<hash>` when the app runs from an AppImage: its files are
  * in a mount that changes at each launch and goes when the app quits, while the quit's stop script (limactl) and the
  * machine's processes (Cloud Hypervisor, virtiofsd, passt) outlive it. Keyed by `content.sha256`, the list of every file's
  * SHA-256 written at packaging, so a launch reads one small file instead of hashing the tools. The copies of older
- * builds go once no process runs from them (`<proc>/<pid>/exe`). A failed copy falls back to the shipped folder.
+ * builds go once no process runs from them (`<proc>/<pid>/exe`, compared as real paths), and so do the temporary folders
+ * of copies cut short. Null when the copy fails: the machine must not run from the mount.
  */
-export function vmToolsCopy(shipped: string, dataDir: string, proc = "/proc"): string {
-  const target = stableCopy(shipped, dataDir, "vm", () => createHash("sha256").update(readFileSync(join(shipped, "content.sha256"))).digest("hex"));
-  if (target === shipped) return target;
+export function vmToolsCopy(shipped: string, toolsDir: string, proc = "/proc"): string | null {
+  try {
+    mkdirSync(toolsDir, { recursive: true, mode: 0o700 });
+  } catch (e) {
+    console.error(`[ressac] ${toolsDir} could not be made:`, e);
+    return null;
+  }
+  const target = stableCopy(shipped, toolsDir, "vm", () => createHash("sha256").update(readFileSync(join(shipped, "content.sha256"))).digest("hex"));
+  if (!target) return null;
   try {
     const running = new Set<string>();
+    const live = new Set<string>();
     for (const pid of readdirSync(proc)) {
       if (!/^\d+$/.test(pid)) continue;
+      live.add(pid);
       try {
-        running.add(readlinkSync(join(proc, pid, "exe")));
+        running.add(readlinkSync(join(proc, pid, "exe")).replace(/ \(deleted\)$/, ""));
       } catch {
         // gone, or another user's
       }
     }
-    for (const old of readdirSync(dataDir)) {
-      const dir = join(dataDir, old);
+    const real = realpathSync(toolsDir);
+    for (const old of readdirSync(toolsDir)) {
+      const dir = join(toolsDir, old);
+      const part = /^\.vm-part-(\d+)$/.exec(old);
+      if (part) {
+        if (!live.has(part[1]!)) rmSync(dir, { recursive: true, force: true });
+        continue;
+      }
       if (!/^vm-[0-9a-f]{12}$/.test(old) || dir === target) continue;
-      if (![...running].some((exe) => exe.startsWith(dir + "/"))) rmSync(dir, { recursive: true, force: true });
+      if (![...running].some((exe) => exe.startsWith(join(real, old) + "/"))) rmSync(dir, { recursive: true, force: true });
     }
   } catch (e) {
     console.error("[ressac] older machine tools could not be removed:", e);
@@ -223,12 +243,12 @@ export function vmToolsCopy(shipped: string, dataDir: string, proc = "/proc"): s
   return target;
 }
 
-/** `shipped` copied once to `<dataDir>/<prefix>-<first 12 of key()>`, through a temporary folder; `shipped` if it fails. */
-function stableCopy(shipped: string, dataDir: string, prefix: string, key: () => string): string {
+/** `shipped` copied once to `<dir>/<prefix>-<first 12 of key()>`, through a temporary folder; null if it fails. */
+function stableCopy(shipped: string, dir: string, prefix: string, key: () => string): string | null {
   try {
-    const target = join(dataDir, `${prefix}-${key().slice(0, 12)}`);
+    const target = join(dir, `${prefix}-${key().slice(0, 12)}`);
     if (existsSync(target)) return target;
-    const part = join(dataDir, `.${prefix}-part-${process.pid}`);
+    const part = join(dir, `.${prefix}-part-${process.pid}`);
     rmSync(part, { recursive: true, force: true });
     cpSync(shipped, part, { recursive: true });
     try {
@@ -239,8 +259,8 @@ function stableCopy(shipped: string, dataDir: string, prefix: string, key: () =>
     }
     return target;
   } catch (e) {
-    console.error(`[ressac] ${shipped} could not be copied, the shipped one is used:`, e);
-    return shipped;
+    console.error(`[ressac] ${shipped} could not be copied:`, e);
+    return null;
   }
 }
 
@@ -309,6 +329,8 @@ export function createMachine(o: {
   /** How long a "Broken" listing is waited out before it counts as damaged (tests shorten it). */
   brokenWaitMs?: number;
   supported?: () => Promise<boolean>;
+  /** Why the host already knows the machine cannot run (its tools could not be put in place): shown as is. */
+  unusable?: { id: string; args?: Record<string, string> };
   /** Runs the quit stop script (`sh -c <script> <args>`) so that it outlives the host; tests replace it. */
   detach?: (args: string[], env: Record<string, string>) => void;
   /** Seconds the quit stop leaves the sessions and apps in the machine to stop cleanly. */
@@ -407,6 +429,8 @@ export function createMachine(o: {
   const whyNot = (): Promise<WhyNot> =>
     (hv ??= !image
       ? Promise.resolve({ id: "host-machine-no-image", args: { arch: o.arch ?? process.arch } })
+      : o.unusable
+      ? Promise.resolve(o.unusable)
       : o.supported
       ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
       : ch
