@@ -8,6 +8,7 @@ package hcs
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/reflectutil"
+	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 
@@ -196,13 +198,30 @@ func validateConfig(_ context.Context, cfg *limatype.LimaYAML) error {
 	return nil
 }
 
-// BootScripts mounts each share (m0, m1… in the order of Lima's mounts) at its mountPoint, with the image's
-// ressac-9p-mount (vsock to the host's Plan 9 server).
+// guestHelper is ressac-9p-mount (vm-driver/guest, built for the guest), shipped next to this driver: the boot script
+// brings it into the guest, so the image stays the same for every system.
+var guestHelper = func() string {
+	exe, _ := os.Executable()
+	return filepath.Join(filepath.Dir(exe), "ressac-9p-mount")
+}()
+
+// BootScripts writes ressac-9p-mount into the guest's /run and mounts each share (m0, m1… in the order of Lima's
+// mounts) at its mountPoint, at every boot.
 func (l *LimaHcsDriver) BootScripts(_ context.Context) (map[string][]byte, error) {
+	bin, err := os.ReadFile(guestHelper)
+	if err != nil {
+		return nil, fmt.Errorf("ressac-hcs: the guest's mount helper: %w", err)
+	}
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\nset -eu\nfor m in hv_sock 9pnet_fd 9p; do modprobe $m; done\n")
+	b.WriteString("#!/bin/sh\nset -eu\nbase64 -d >/run/ressac-9p-mount <<'EOF'\n")
+	enc := base64.StdEncoding.EncodeToString(bin)
+	for len(enc) > 76 {
+		b.WriteString(enc[:76] + "\n")
+		enc = enc[76:]
+	}
+	b.WriteString(enc + "\nEOF\nchmod 700 /run/ressac-9p-mount\nfor m in hv_sock 9pnet_fd 9p; do modprobe $m; done\n")
 	for i, m := range l.Instance.Config.Mounts {
-		fmt.Fprintf(&b, "mkdir -p %s\nressac-9p-mount m%d %s", shQuote(*m.MountPoint), i, shQuote(*m.MountPoint))
+		fmt.Fprintf(&b, "mkdir -p %s\n/run/ressac-9p-mount m%d %s", shQuote(*m.MountPoint), i, shQuote(*m.MountPoint))
 		if !*m.Writable {
 			b.WriteString(" ro")
 		}
@@ -243,9 +262,13 @@ func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
 		return nil, err
 	}
 
-	// A killed driver leaves its endpoint and network: the next start would fail on them.
+	// A killed driver leaves its endpoint and network, and the guest agent's socket file (Windows keeps an AF_UNIX
+	// socket's file once its process is gone): the next start would fail on them.
 	if err := removeLeft(networkName, endpointName); err != nil {
 		return nil, fmt.Errorf("failed to remove the left HCN network: %w", err)
+	}
+	if err := os.Remove(filepath.Join(inst.Dir, filenames.GuestAgentSock)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	network, err := ensureNetwork(networkName)
 	if err != nil {
@@ -297,6 +320,12 @@ func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
 	if err := startComputeSystem(ctx, system); err != nil {
 		return nil, err
 	}
+	// Lima reads the machine as Running only with <vmType>.pid naming a live process: this driver's own, whose exit
+	// ends the machine (ShouldTerminateOnLastHandleClosed), so `limactl stop -f` stops it.
+	pidFile := filepath.Join(inst.Dir, filenames.PIDFile(*inst.Config.VMType))
+	if err := store.WritePIDFile(pidFile, os.Getpid()); err != nil {
+		return nil, err
+	}
 	props, err := getComputeSystemProperties(ctx, vmID)
 	if err != nil {
 		return nil, err
@@ -330,6 +359,7 @@ func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
 	errCh := make(chan error, 1)
 	go func() {
 		result, waitErr := hcsWaitForComputeSystemExit(ctx, system, hcsTimeoutInfinite)
+		_ = os.Remove(pidFile)
 		if waitErr != nil {
 			errCh <- fmt.Errorf("HCS compute system exited: %w (result=%s)", waitErr, result)
 			return

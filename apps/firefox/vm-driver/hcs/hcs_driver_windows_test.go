@@ -1,8 +1,11 @@
 package hcs
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -94,6 +97,10 @@ func TestStartRemovesLeftNetwork(t *testing.T) {
 }
 
 func TestBootScriptMountsShares(t *testing.T) {
+	helper := filepath.Join(t.TempDir(), "ressac-9p-mount")
+	assert.NilError(t, os.WriteFile(helper, []byte("BIN"), 0o644))
+	defer func(p string) { guestHelper = p }(guestHelper)
+	guestHelper = helper
 	rw, ro := true, false
 	a, b := "/ressac/data", "/ressac/en'gine"
 	l := &LimaHcsDriver{Instance: &limatype.Instance{Config: &limatype.LimaYAML{Mounts: []limatype.Mount{
@@ -102,6 +109,7 @@ func TestBootScriptMountsShares(t *testing.T) {
 	scripts, err := l.BootScripts(t.Context())
 	assert.NilError(t, err)
 	s := string(scripts["05-ressac-9p.sh"])
-	assert.Assert(t, strings.Contains(s, "ressac-9p-mount m0 '/ressac/data'\n"), s)
-	assert.Assert(t, strings.Contains(s, `ressac-9p-mount m1 '/ressac/en'\''gine' ro`), s)
+	assert.Assert(t, strings.Contains(s, "\n"+base64.StdEncoding.EncodeToString([]byte("BIN"))+"\n"), s)
+	assert.Assert(t, strings.Contains(s, "/run/ressac-9p-mount m0 '/ressac/data'\n"), s)
+	assert.Assert(t, strings.Contains(s, `/run/ressac-9p-mount m1 '/ressac/en'\''gine' ro`), s)
 }
