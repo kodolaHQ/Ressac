@@ -47,7 +47,12 @@ crate_licenses() {
       cat "$f"
       found=1
     done
-    [ -n "$found" ] || echo "(no license file in the crate: $license, see https://crates.io/crates/$name/$version)"
+    if [ -z "$found" ]; then
+      authors=$(sed -n 's/^authors = \[\(.*\)\]/\1/p' "$toml" | head -1)
+      repo=$(sed -n 's/^repository = "\(.*\)"/\1/p' "$toml" | head -1)
+      echo "(No license file in the crate: its Cargo.toml says $license, authors ${authors:-not named: those of $repo}. The Apache-2.0 and"
+      echo "BSD-3-Clause texts are at the top of this file, the MIT text at the end, with these authors as its holders.)"
+    fi
     echo
   done
 }
@@ -129,5 +134,23 @@ for d in libseccomp libcap-ng; do
   done
 done
 grep -q 'GNU LESSER GENERAL PUBLIC LICENSE' /out/licenses/ch-tools-LICENSES.txt
+# The MIT text, for the crates above that name MIT and ship no license file.
+cat >>/out/licenses/ch-tools-LICENSES.txt <<'EOF'
+
+######## MIT License (for the crates above without a license file of their own; copyright: their authors)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+EOF
 # What the static programs were built with (compiler, Rust, the static libraries), for the record.
 apk list -I 2>/dev/null | sort >/out/sources/build-packages.txt
