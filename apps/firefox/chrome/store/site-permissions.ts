@@ -73,7 +73,7 @@ const defaultFiles: Files = {
     }
   },
   write: async (path, text) => {
-    await IOUtils.makeDirectory(path.slice(0, path.lastIndexOf("/")), { createAncestors: true, ignoreExisting: true });
+    await IOUtils.makeDirectory(PathUtils.parent(path)!, { createAncestors: true, ignoreExisting: true });
     const tmp = `${path}.tmp`;
     await IOUtils.writeUTF8(tmp, text);
     await IOUtils.move(tmp, path);

@@ -55,6 +55,14 @@ export async function exportData(dataDir: string, toDir: string, now: Date = new
       }
     }
     const history = snapshot ? [HISTORY, `${HISTORY}-wal`, `${HISTORY}-shm`] : [];
+    if (process.platform === "win32") {
+      // No zip there: Windows' own tar (bsdtar) writes one. Top-level names, so the snapshot's history is not excluded with the live one.
+      const skipped = new Set([...EXPORT_EXCLUDED, ...history]);
+      const members = (await readdir(dataDir)).filter((n) => !skipped.has(n));
+      const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+      await run(tar, ["-a", "-cf", out, "-C", dataDir, ...members, ...(snapshot ? ["-C", snapshot, HISTORY] : [])]);
+      return out;
+    }
     await run("/usr/bin/zip", ["-r", "-q", "-y", out, ".", "-x", ...EXPORT_EXCLUDED.flatMap((n) => [`${n}/*`, n]), ...history], { cwd: dataDir });
     if (snapshot) await run("/usr/bin/zip", ["-q", out, HISTORY], { cwd: snapshot });
   } finally {

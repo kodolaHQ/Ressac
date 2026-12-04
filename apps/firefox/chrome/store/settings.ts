@@ -2,6 +2,7 @@ import { backupDate, RESET_FILE } from "../../core/state/format";
 import { updateDownloadUrl } from "../../core/update";
 import { relaunchAfterQuit } from "./relaunch";
 import { testEnv } from "../test-env";
+import { filePath, platform, type Platform } from "../../shared/platform";
 import { NOTICE_SEEN } from "./telemetry";
 import { setSpellcheck, spellcheck, type Dictionary } from "./spellcheck";
 
@@ -56,12 +57,13 @@ export interface SettingsChrome {
  * What « Afficher dans le Finder » may show: the data folder, the agent's browsing notes, a backup, a file a lift put in
  * quarantine, or an export file directly in the export folder.
  */
-export function revealable(dataDir: string, exportFolder: string, path: string): boolean {
+export function revealable(dataDir: string, exportFolder: string, path: string, p: Platform = platform()): boolean {
   if (typeof path !== "string" || path.includes("\0")) return false;
-  if (path === dataDir || path === `${dataDir}/workspace/.ressac/browsing-notes.md` || backupDate(dataDir, path) !== null) return true;
-  const quarantine = `${dataDir}/masking/quarantine/`;
-  if (path.startsWith(quarantine)) return path.slice(quarantine.length).split("/").every((p) => p !== "" && p !== "." && p !== "..");
-  if (!exportFolder || !path.startsWith(exportFolder + "/")) return false;
+  const sep = filePath("/", p);
+  if (path === dataDir || path === filePath(`${dataDir}/workspace/.ressac/browsing-notes.md`, p) || backupDate(dataDir, path) !== null) return true;
+  const quarantine = filePath(`${dataDir}/masking/quarantine/`, p);
+  if (path.startsWith(quarantine)) return path.slice(quarantine.length).split(sep).every((part) => part !== "" && part !== "." && part !== "..");
+  if (!exportFolder || !path.startsWith(exportFolder + sep)) return false;
   return EXPORT_NAME.test(path.slice(exportFolder.length + 1));
 }
 

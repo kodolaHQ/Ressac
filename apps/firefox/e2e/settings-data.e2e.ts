@@ -61,6 +61,11 @@ describe("Settings page, permissions and data", () => {
     await prepare();
     await launch();
     await openPage("privacy");
+    if (process.platform !== "darwin") {
+      // macOS only (tccutil): the row is not shown elsewhere. The page is up once its telemetry row is.
+      await waitUi(m, `return !!doc.querySelector('#telemetry-switch') && !doc.querySelector('[data-testid="screen-sharing-repair"]')`);
+      return;
+    }
     await click(m, '[data-testid="screen-sharing-repair-button"]');
     await waitUi(m, `return doc.querySelector('[data-testid="screen-sharing-repair"]')?.textContent.includes("Quittez puis rouvrez Ressac")`);
   });
