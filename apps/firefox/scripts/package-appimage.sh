@@ -188,7 +188,7 @@ cp $ch_out/ch-tools/licenses/ch-tools-LICENSES.txt $host/LICENSES/
 (cd $host/vm && find . -type f ! -name content.sha256 -print0 | sort -z | xargs -0 sha256sum) > $host/vm/content.sha256
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
 # Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
-cp $cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE
+install -m 644 $cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE
 # The driver is Ressac's own code (vm-driver/ch); the LICENSE/NOTICE of every module it links, from its module cache.
 go_mods=$(cd $app_dir/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$cache/vm-tools/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
   $cache/vm-tools/go-$go_version/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \

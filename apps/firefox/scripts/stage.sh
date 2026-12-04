@@ -174,6 +174,9 @@ fi
 
 # 7. No path of this machine may ship. The dev app's update policy (scripts/dev-policy.sh) does not either: sign.sh
 # writes the packaged one.
+# A file the user cannot write stops the updater from replacing the app (Ressac never asks to elevate): 0.1.36 shipped one.
+ro=$(find $app ! -perm -u+w -print -quit)
+[[ -z $ro ]] || fail "read-only in the app, updates would stop: $ro"
 step "Leak check"
 leak_rc=0
 leaks=$(leak_check $app $leak_paths) || leak_rc=$?

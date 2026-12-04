@@ -223,7 +223,8 @@ driver_licences() (
   local -a mod_files
   mkdir -p $out
   # Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
-  cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE
+  # install -m: the module cache is read-only, and a read-only file in the app blocks its updates (0.1.36).
+  install -m 644 $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE
   {
     print -r -- "lima-driver-ressac-vz is derived from Lima $lima_version pkg/driver/vz (https://github.com/lima-vm/lima),"
     print -r -- "Apache License 2.0 (lima-LICENSE, lima-NOTICE), modified by Ressac. What was copied and every change:"
