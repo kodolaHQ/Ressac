@@ -137,9 +137,12 @@ describe("vm-tools.sh driver build", () => {
     expect(sh).toContain("GOTOOLCHAIN=local");
     expect(sh).toMatch(/-mod=readonly/);
   });
-  it("signs the driver with the virtualization entitlement and stamps its source hash", () => {
-    expect(sh).toMatch(/codesign .*--entitlements .*limactl-entitlements\.plist .*lima-driver-ressac-vz/);
-    expect(sh).toContain("-X main.version=2.3.0-ressac-");
+  it("signs the macOS driver (ressac-vz) with the virtualization entitlement and stamps its source hash", () => {
+    // The binary is lima-driver-ressac-<name>, signed (before its move to that name) only when it is the vz one.
+    expect(sh).toContain("local bin=$out/lima-driver-ressac-$name");
+    expect(sh).toMatch(/if \[\[ \$name == vz \]\]; then\n\s+codesign --force --sign - --entitlements \S+limactl-entitlements\.plist \$bin\.part/);
+    expect(sh).toContain("-X main.version=$lima_version-ressac-$sum");
+    expect(sh).toMatch(/^lima_version=2\.3\.0$/m);
   });
 });
 
