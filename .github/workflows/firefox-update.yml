@@ -98,16 +98,18 @@ jobs:
           PSL: ${{ steps.psl.outcome }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ $RESULT == success ]]; then text="✅ Tests unitaires OK et nos patchs s'appliquent. La compilation pour macOS tourne (environ 2 h) : son résultat arrive ici."
+          if [[ $RESULT == success ]]; then text="✅ Tests unitaires OK et nos patchs s'appliquent. La compilation pour macOS a son propre compte rendu ici."
           elif [[ $IMPORT == failure ]]; then text="❌ Un de nos patchs ne s'applique plus sur cette version."
           else text="❌ Échec (tests unitaires ou téléchargement de Firefox)."; fi
           if [[ $PSL == failure ]]; then text="$text ⚠️ La liste des suffixes publics a changé : lancer \`node packages/kernel/scripts/public-suffixes.mjs\` et committer \`public-suffixes.ts\`."; fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$text Détails : $RUN"
 
   # Cross-compiles the macOS app on a free Linux runner, as release.yml's build does on GitHub (keep the two in step).
-  # Only to know the new Firefox builds with our patches: no secret, no artifact, nothing signed.
+  # Only to know the new Firefox builds with our patches: no secret, no artifact, nothing signed. It does not wait for
+  # patches: macOS arm64 runners can stay unavailable for hours, and its own import fails fast on a broken patch.
   build:
-    needs: [check, patches]
+    needs: check
+    if: needs.check.outputs.branch != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     permissions:
