@@ -1,4 +1,5 @@
 name: Release
+run-name: Release ${{ inputs.tag }}
 # Builds a release from a tag: the app is cross-compiled on Linux (build), the VM driver is built on a Mac (vm-driver),
 # then a Mac signs, notarizes and packs the DMG behind the `release` environment (sign). The DMG leaves the run
 # encrypted to configs/release/recipient.pem; `pnpm run release:finish <run-id>` takes it from there (scripts/finish.sh
@@ -12,12 +13,6 @@ on:
     inputs:
       tag:
         description: "The tag to build: v<version>, or v<version>-ci<n> for a test run that is never published"
-        required: true
-  # TEMP (test runs before release.yml is on main, where workflow_dispatch needs it): remove before merging.
-  workflow_call:
-    inputs:
-      tag:
-        type: string
         required: true
 
 permissions:
@@ -82,6 +77,11 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
+      # A release on our box starts from a clean checkout (no stale git-ignored file, node_modules or dist-host); the
+      # kept engine is reset below.
+      - name: Clean the checkout
+        if: runner.environment == 'self-hosted' && !contains(inputs.tag, '-ci')
+        run: git clean -qffdx -e apps/firefox/engine
       - name: Install
         run: corepack pnpm install --frozen-lockfile
       # A kept engine is reused when it is surfer.json's Firefox; any other is replaced (surfer refuses an existing one).
@@ -93,11 +93,16 @@ jobs:
           if [[ -d engine && $have == "$want" ]]; then echo "engine $have kept"; exit 0; fi
           rm -rf engine
           zsh scripts/env.sh ./node_modules/.bin/surfer download
-      # A release is built from scratch; -ci test runs on our box build incrementally.
-      - name: Clobber
-        if: runner.environment == 'self-hosted' && !contains(inputs.tag, '-ci')
+      # surfer's import never reverts a dropped patch or another edit: the kept engine goes back to its pristine commit.
+      # -ci runs keep the git-ignored objdir (incremental); a release also removes it, so it builds from scratch.
+      - name: Reset the kept engine
+        if: runner.environment == 'self-hosted'
         working-directory: apps/firefox
-        run: rm -rf engine/obj-*
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git -C engine reset -q --hard
+          if [[ $TAG == *-ci* ]]; then git -C engine clean -qffd; else git -C engine clean -qffdx; fi
       - name: Import patches
         working-directory: apps/firefox
         run: echo N | corepack pnpm run engine:import

@@ -91,7 +91,25 @@ describe("release workflow", () => {
     const step = (needle: string) => build.find((s) => s.join("\n").includes(needle))!.join("\n");
     for (const n of ["jlumbroso/free-disk-space", "name: Swap", "name: Tools"])
       expect(step(n)).toContain("if: runner.environment == 'github-hosted'");
-    expect(step("name: Clobber")).toContain("!contains(inputs.tag, '-ci')");
+  });
+
+  it("on our box, resets the kept engine before importing; a release also clears ignored files and the checkout", () => {
+    const build = steps(job("build"));
+    const at = (needle: string) => build.findIndex((s) => s.join("\n").includes(needle));
+    const reset = build[at("name: Reset the kept engine")].join("\n");
+    expect(reset).toContain("if: runner.environment == 'self-hosted'");
+    expect(reset).toContain("git -C engine reset -q --hard");
+    expect(reset).toMatch(/\*-ci\*.*clean -qffd;.*else git -C engine clean -qffdx/);
+    expect(at("name: Reset the kept engine")).toBeGreaterThan(at("name: Download Firefox"));
+    expect(at("name: Reset the kept engine")).toBeLessThan(at("name: Import patches"));
+    const clean = build[at("name: Clean the checkout")].join("\n");
+    expect(clean).toContain("if: runner.environment == 'self-hosted' && !contains(inputs.tag, '-ci')");
+    expect(clean).toContain("git clean -qffdx -e apps/firefox/engine");
+    expect(at("name: Clean the checkout")).toBeLessThan(at("name: Install"));
+  });
+
+  it("names each run after its tag (release:finish checks it)", () => {
+    expect(lines).toContain("run-name: Release ${{ inputs.tag }}");
   });
 
   it("skips the feed check in the Stage step (release:finish runs it from the Mac)", () => {
