@@ -31,6 +31,8 @@ export RESSAC_VM_IMAGE_URL RESSAC_VM_IMAGE_SHA256 RESSAC_CONTAINER_PORTS=5300-53
 export RESSAC_LIMACTL=$app/dist/cache/vm-tools/lima-$lima_version/bin/limactl
 export RESSAC_PODMAN=$app/dist/cache/vm-tools/podman-$podman_version/podman
 export RESSAC_VM_TEMPLATE=$here/lima.yaml
+# As host/host.ts: Ressac's storage.conf, never the host's own (podman-storage.conf).
+export CONTAINERS_STORAGE_CONF=$here/podman-storage.conf
 # RESSAC_VM_DRIVER=<lima-driver-ressac-vz>: the app's macOS 14+ machine. Linux always runs the machine through
 # lima-driver-ressac-ch, built here. The script's own limactl calls need to find it too.
 if [[ $vm_host == linux-* && -z ${RESSAC_VM_DRIVER:-} ]]; then

@@ -250,7 +250,7 @@ const vmTools = (() => {
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
     const vm = join(shipped, "..", "vm");
-    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`) };
+    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), storageConf: join(vm, "podman-storage.conf"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`) };
   }
   const app = join(import.meta.dirname, "..");
   const pins = readFileSync(join(app, "scripts", "vm-tools.sh"), "utf8");
@@ -260,9 +260,13 @@ const vmTools = (() => {
     limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"),
     podman: join(cache, `podman-${version("podman")}`, "podman"),
     template: join(app, "scripts", "vm", "lima.yaml"),
+    storageConf: join(app, "scripts", "vm", "podman-storage.conf"),
     driver: driverName && join(cache, driverName, `lima-driver-${driverName}`),
   };
 })();
+// Every podman call of the host and the processes it starts (the kernel's Workshop) reads Ressac's storage.conf, never
+// the host's own (see scripts/vm/podman-storage.conf).
+process.env.CONTAINERS_STORAGE_CONF = vmTools.storageConf;
 // Tests never touch a real machine. RESSAC_TEST_MACHINE (e2e): a fake one with a fixed status (or removed), that never
 // takes over from the fake Docker (no hand-over nor Docker start, its own marker).
 const testMachine = process.env.RESSAC_TEST_MACHINE;

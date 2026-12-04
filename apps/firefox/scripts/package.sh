@@ -138,6 +138,7 @@ cp $lima_src/share/lima/lima-guestagent.Linux-aarch64.gz $host/vm/share/lima/
 cp -R $lima_src/share/lima/templates $host/vm/share/lima/
 cp $node_cache/vm-tools/podman-$podman_version/podman $host/vm/podman
 cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
+cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
 # Our Lima driver (vm-driver/), where host/host.ts vmTools.driver looks for it; LIMA_DRIVERS_PATH points limactl there.
 mkdir -p $host/vm/libexec/lima
