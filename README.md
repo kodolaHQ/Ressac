@@ -92,7 +92,7 @@ During the beta, Ressac sends crash and error reports (without page addresses) a
 Download it from the **[latest release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Ressac then updates itself.
 
 - **macOS (beta)**: the DMG, signed and notarized by Apple. macOS 13.3 or later, Apple Silicon.
-- **Linux (alpha)**: the AppImage, for x86_64 or aarch64, on Ubuntu 22.04 or a newer system. Expect rough edges. It updates through AppImageUpdate, Gear Lever or AppImageLauncher. The agent's machine needs KVM (`/dev/kvm` open to your user).
+- **Linux (alpha)**: the AppImage, for x86_64, on Ubuntu 22.04 or a newer system. Expect rough edges. It updates through AppImageUpdate, Gear Lever or AppImageLauncher. The agent's machine needs KVM (`/dev/kvm` open to your user).
 - **For the agent**: a Claude or ChatGPT account (or an API key, or, optionally, your own [Ollama](https://ollama.com) for local models). Nothing else to install: Ressac downloads the agent's machine at first use.
 - **For local AI**: nothing to install. When you switch AI on, Ressac downloads its small search model once, EmbeddingGemma (334 MB), checked against its SHA-256. Widget sorting, summaries and action pages are written by your agent instead (your Claude Code or Codex account, an API key, or your Ollama), so one of them must be set up.
 
