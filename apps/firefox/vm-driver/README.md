@@ -53,3 +53,31 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
 3. Set the new version in `go.mod`, run `GOTOOLCHAIN=local go mod tidy` with the pinned Go, check that the versions in
    `go.mod` match Lima's own `go.mod`, and bump `lima_version` and `-X main.version=<lima>-ressac-` in `scripts/vm-tools.sh`.
 4. Build, then boot and stop a machine with the matching stock `limactl`.
+
+# lima-driver-ressac-hcs (Windows)
+
+Lima's `hcs` driver (Hyper-V through the Host Compute Service), built as the external driver `ressac-hcs`
+(`vmType: ressac-hcs`). It runs without elevation for a member of `Hyper-V Administrators` (`S-1-5-32-578`).
+
+## What is copied (hcs)
+
+From Lima v2.3.0: `pkg/driver/hcs/{hcs_driver_windows,hcs_api_windows,helper_windows,errors_windows}.go` → `hcs/`,
+without `register.go` and Lima's tests. `main_windows.go` is `main_linux.go`'s, waiting on the parent's process handle
+(Windows keeps the first parent's pid in `Getppid`).
+
+## Every change (hcs)
+
+- Names: the compute system, HCN network, endpoint and serial pipe are `ressac-<RID>-<sha256(SID)[:4]>-<instance>`
+  (`names_windows.go`), never `lima-<instance>`: HCS names are PC-wide. Start, Stop and Delete touch only these names;
+  Start first deletes this user's left endpoint and network (a killed driver leaves them).
+- `buildVMConfig` takes a `vmConfig`; `Owner` is `Ressac`; it adds `Devices.Plan9.Shares` (one per Lima mount, `m<i>`,
+  port 564, flags LinuxMetadata|CaseSensitive, plus ReadOnly for `writable: false`: enforced by the host) and
+  `Devices.HvSocket.HvSocketConfig` granting the user's SID (else only an elevated process reaches the guest's vsock).
+- `BootScripts`: `05-ressac-9p.sh` loads `hv_sock 9pnet_fd 9p` and mounts each share at its `mountPoint` with the
+  image's `ressac-9p-mount`. `mountType` must be `9p` (the default); Lima's own 9p fstab lines fail, `nofail`.
+- Normal mode: `GuestAgentConn` dials the guest agent (vsock 2222) through hvsocket, `ForwardGuestAgent` is false.
+- SSH: `127.0.0.1:SSHLocalPort` is forwarded to the guest's sshd on the HCN network, and `SSHAddress` is `127.0.0.1`.
+  Lima's client never asks an external driver for `InspectStatus` or the guest's address, so `limactl shell` goes to
+  127.0.0.1. Features `DynamicSSHAddress`, `StaticSSHPort`, `SkipSocketForwarding` are off.
+- `Stop` closes the compute system handle and the listeners; `Idle`; `RunGUI` refuses.
+- `getComputeSystemState` returns the properties (`RuntimeId`, the VM id hvsocket addresses).

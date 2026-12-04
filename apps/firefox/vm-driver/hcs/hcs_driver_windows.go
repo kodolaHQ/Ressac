@@ -1,0 +1,506 @@
+// SPDX-FileCopyrightText: Copyright The Lima Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package hcs is Ressac's Lima driver for Windows hosts: Lima's hcs driver (Hyper-V, through the Host Compute
+// Service), served as the external driver ressac-hcs, with the shared folders as HCS Plan 9 shares and the guest agent
+// over hvsocket (see ../README.md for every change).
+package hcs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Microsoft/go-winio"
+	"github.com/Microsoft/go-winio/pkg/guid"
+	"github.com/Microsoft/hcsshim/hcn"
+	"github.com/docker/go-units"
+	"github.com/lima-vm/go-qcow2reader/image/qcow2"
+	"github.com/lima-vm/go-qcow2reader/image/raw"
+	"github.com/lima-vm/go-qcow2reader/image/vhdx"
+	"github.com/sirupsen/logrus"
+
+	"github.com/lima-vm/lima/v2/pkg/driver"
+	"github.com/lima-vm/lima/v2/pkg/driverutil"
+	"github.com/lima-vm/lima/v2/pkg/iso9660util"
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/lima-vm/lima/v2/pkg/reflectutil"
+)
+
+
+var knownYamlProperties = []string{
+	"AdditionalDisks",
+	"Arch",
+	"Audio",
+	"CACertificates",
+	"Containerd",
+	"CopyToHost",
+	"CPUs",
+	"CPUType",
+	"Disk",
+	"DNS",
+	"Env",
+	"Firmware",
+	"GuestInstallPrefix",
+	"HostResolver",
+	"Images",
+	"Memory",
+	"Message",
+	"MinimumLimaVersion",
+	"Mounts",
+	"MountType",
+	"MountTypesUnsupported",
+	"MountInotify",
+	"NestedVirtualization",
+	"NetworkOpts",
+	"Networks",
+	"OS",
+	"Param",
+	"Plain",
+	"PortForwards",
+	"Probes",
+	"PropagateProxyEnv",
+	"Provision",
+	"SSH",
+	"TimeZone",
+	"TPM",
+	"UpgradePackages",
+	"User",
+	"Video",
+	"VMType",
+	"VMOpts",
+}
+
+// DriverVersion is set by main from the build's version.
+var DriverVersion = "dev"
+
+// The guest agent's vsock port, as ressac-vz and ressac-ch.
+const vsockPort = 2222
+
+type LimaHcsDriver struct {
+	Instance *limatype.Instance
+
+	SSHLocalPort int
+
+	mu             sync.Mutex
+	system         hcsSystem
+	runtimeID      string // the VM id hvsocket addresses
+	serialListener net.Listener
+	sshListener    net.Listener
+	sshAddress     string
+}
+
+var _ driver.Driver = (*LimaHcsDriver)(nil)
+
+func New() *LimaHcsDriver {
+	return &LimaHcsDriver{}
+}
+
+func (l *LimaHcsDriver) Configure(ctx context.Context, inst *limatype.Instance) (*driver.ConfiguredDriver, error) {
+	cfg := inst.Config
+	if cfg.MountType == nil {
+		cfg.MountType = new(string)
+		*cfg.MountType = limatype.NINEP
+	}
+	if err := validateConfig(ctx, cfg); err != nil {
+		return nil, err
+	}
+
+	l.Instance = inst
+	l.SSHLocalPort = inst.SSHLocalPort
+
+	return &driver.ConfiguredDriver{
+		Driver: l,
+	}, nil
+}
+
+func (l *LimaHcsDriver) Validate(ctx context.Context) error {
+	// Configure, which deletion also uses, runs validateConfig, so this start-time check is here.
+	if cfg := l.Instance.Config; cfg != nil && cfg.NetworkOpts.HostLoopback != nil && !*cfg.NetworkOpts.HostLoopback {
+		return fmt.Errorf("field `networkOpts.hostLoopback: false` is not supported for vmType: %s", limatype.HCS)
+	}
+	return validateConfig(ctx, l.Instance.Config)
+}
+
+func validateConfig(_ context.Context, cfg *limatype.LimaYAML) error {
+	if cfg == nil {
+		return errors.New("configuration is nil")
+	}
+	// The shares are HCS Plan 9 shares mounted by the boot script; Lima's own 9p fstab lines (trans=virtio) fail, nofail.
+	if cfg.MountType != nil && *cfg.MountType != limatype.NINEP {
+		return fmt.Errorf("ressac-hcs: mountType %q unsupported, only 9p", *cfg.MountType)
+	}
+	if len(cfg.BlockDevices) > 0 {
+		return fmt.Errorf("field `blockDevices` is not supported for vmType: %s", limatype.HCS)
+	}
+	// TODO: revise this list for HCS
+	if cfg.VMType != nil {
+		if unknown := reflectutil.UnknownNonEmptyFields(cfg, knownYamlProperties...); len(unknown) > 0 {
+			logrus.Warnf("Ignoring: vmType %s: %+v", *cfg.VMType, unknown)
+		}
+	}
+
+	if cfg.OS != nil && *cfg.OS == limatype.WINDOWS {
+		return errors.New("currently Windows guest OS is only supported on QEMU")
+	}
+
+	if !limatype.IsNativeArch(*cfg.Arch) {
+		return fmt.Errorf("unsupported arch: %#q", *cfg.Arch)
+	}
+
+	if cfg.TPM != nil && *cfg.TPM {
+		return errors.New("field `tpm` is not supported on HCS driver")
+	}
+
+	if cfg.VMType != nil {
+		if cfg.Mounts != nil {
+			for i, mount := range cfg.Mounts {
+				if unknown := reflectutil.UnknownNonEmptyFields(mount); len(unknown) > 0 {
+					logrus.Warnf("Ignoring: vmType %s: mounts[%d]: %+v", *cfg.VMType, i, unknown)
+				}
+			}
+		}
+
+		if cfg.Networks != nil {
+			for i, network := range cfg.Networks {
+				if unknown := reflectutil.UnknownNonEmptyFields(network); len(unknown) > 0 {
+					logrus.Warnf("Ignoring: vmType %s: networks[%d]: %+v", *cfg.VMType, i, unknown)
+				}
+			}
+		}
+
+		if cfg.Audio.Device != nil {
+			audioDevice := *cfg.Audio.Device
+			if audioDevice != "" {
+				logrus.Warnf("Ignoring: vmType %s: `audio.device`: %+v", *cfg.VMType, audioDevice)
+			}
+		}
+
+		if cfg.HostResolver.Enabled == nil {
+			cfg.HostResolver.Enabled = new(false)
+		}
+		if *cfg.HostResolver.Enabled {
+			return errors.New("the HCS driver does not support HostResolver.Enabled")
+		}
+	}
+
+	return nil
+}
+
+// BootScripts mounts each share (m0, m1… in the order of Lima's mounts) at its mountPoint, with the image's
+// ressac-9p-mount (vsock to the host's Plan 9 server).
+func (l *LimaHcsDriver) BootScripts(_ context.Context) (map[string][]byte, error) {
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\nset -eu\nfor m in hv_sock 9pnet_fd 9p; do modprobe $m; done\n")
+	for i, m := range l.Instance.Config.Mounts {
+		fmt.Fprintf(&b, "mkdir -p %s\nressac-9p-mount m%d %s", shQuote(*m.MountPoint), i, shQuote(*m.MountPoint))
+		if !*m.Writable {
+			b.WriteString(" ro")
+		}
+		b.WriteString("\n")
+	}
+	return map[string][]byte{"05-ressac-9p.sh": []byte(b.String())}, nil
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// InspectStatus: Lima's client never asks an external driver (its pid files decide).
+func (l *LimaHcsDriver) InspectStatus(_ context.Context, _ *limatype.Instance) string { return "" }
+
+// names gives this instance's compute system, network and endpoint for the current user.
+func (l *LimaHcsDriver) names() (system, network, endpoint, sid string, err error) {
+	sid, err = userSID()
+	if err != nil {
+		return "", "", "", "", err
+	}
+	system, network, endpoint = names(l.Instance.Name, sid)
+	return system, network, endpoint, sid, nil
+}
+
+func (l *LimaHcsDriver) Delete(_ context.Context) error {
+	_, network, endpoint, _, err := l.names()
+	if err != nil {
+		return err
+	}
+	return removeLeft(network, endpoint)
+}
+
+func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
+	inst := l.Instance
+	diskPath := filepath.Join(inst.Dir, filenames.Disk) + ".vhdx"
+	isoPath := filepath.Join(inst.Dir, filenames.CIDataISO)
+	vmID, networkName, endpointName, sid, err := l.names()
+	if err != nil {
+		return nil, err
+	}
+
+	// A killed driver leaves its endpoint and network: the next start would fail on them.
+	if err := removeLeft(networkName, endpointName); err != nil {
+		return nil, fmt.Errorf("failed to remove the left HCN network: %w", err)
+	}
+	network, err := ensureNetwork(networkName)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := ensureEndpoint(network, endpointName, inst.Dir)
+	if err != nil {
+		return nil, err
+	}
+
+	pipeName := `\\.\pipe\` + vmID + `-com1`
+	ln, err := winio.ListenPipe(pipeName, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen on %#q: %w", pipeName, err)
+	}
+	l.serialListener = ln
+	go serveSerial(ln, filepath.Join(inst.Dir, filenames.SerialLog))
+
+	for _, p := range []string{diskPath, isoPath} {
+		if err := hcsGrantVMAccess(vmID, p); err != nil {
+			return nil, fmt.Errorf("failed to grant VM access to %#q: %w", p, err)
+		}
+	}
+
+	memBytes, err := units.RAMInBytes(*inst.Config.Memory)
+	if err != nil {
+		return nil, err
+	}
+	var shares []share
+	for i, m := range inst.Config.Mounts {
+		shares = append(shares, share{Name: "m" + strconv.Itoa(i), Path: m.Location, ReadOnly: !*m.Writable})
+	}
+	config, err := buildVMConfig(vmConfig{
+		DiskPath: diskPath, ISOPath: isoPath, EndpointID: endpoint.Id, MACAddress: endpoint.MacAddress, SerialPipe: pipeName,
+		CPUs: *inst.Config.CPUs, MemoryMiB: memBytes >> 20, Shares: shares, UserSID: sid,
+	})
+	if err != nil {
+		return nil, err
+	}
+	logrus.Debugf("HCS compute system config: %s", config)
+
+	system, err := createComputeSystem(ctx, vmID, config)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	l.system = system
+	l.mu.Unlock()
+	if err := startComputeSystem(ctx, system); err != nil {
+		return nil, err
+	}
+	props, err := getComputeSystemProperties(ctx, vmID)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	l.runtimeID = props.RuntimeID
+	l.mu.Unlock()
+
+	for i := range 50 {
+		endpoint, err = hcn.GetEndpointByName(endpointName)
+		if err != nil {
+			logrus.Warnf("failed in GetEndpointByName: %s", err.Error())
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		if len(endpoint.IpConfigurations) == 0 {
+			if i == 49 {
+				return nil, fmt.Errorf("HNS did not assign an IP address to the endpoint %#q", endpoint.Name)
+			}
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		l.sshAddress = endpoint.IpConfigurations[0].IpAddress
+		logrus.Infof("HCS: the guest is expected to get %s (MAC %s)", l.sshAddress, endpoint.MacAddress)
+		break
+	}
+	if err := l.sshProxy(); err != nil {
+		return nil, err
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		result, waitErr := hcsWaitForComputeSystemExit(ctx, system, hcsTimeoutInfinite)
+		if waitErr != nil {
+			errCh <- fmt.Errorf("HCS compute system exited: %w (result=%s)", waitErr, result)
+			return
+		}
+		errCh <- nil
+	}()
+	return errCh, nil
+}
+
+// sshProxy forwards 127.0.0.1:SSHLocalPort to the guest's sshd on the HCN network. Lima's client never asks an
+// external driver for the guest's address: limactl shell goes to 127.0.0.1, as with ressac-ch.
+func (l *LimaHcsDriver) sshProxy() error {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(l.SSHLocalPort)))
+	if err != nil {
+		return err
+	}
+	l.sshListener = ln
+	target := net.JoinHostPort(l.sshAddress, "22")
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				g, err := net.DialTimeout("tcp", target, 10*time.Second)
+				if err != nil {
+					return
+				}
+				defer g.Close()
+				go func() { _, _ = io.Copy(g, c); _ = g.(*net.TCPConn).CloseWrite() }()
+				_, _ = io.Copy(c, g)
+			}()
+		}
+	}()
+	return nil
+}
+
+func (l *LimaHcsDriver) RunGUI(_ context.Context) error {
+	return errors.New("ressac-hcs: no display")
+}
+
+func (l *LimaHcsDriver) Stop(ctx context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.system == 0 {
+		return nil
+	}
+	if err := terminateComputeSystem(ctx, l.system); err != nil {
+		return err
+	}
+	hcsCloseComputeSystem(l.system)
+	l.system = 0
+	for _, ln := range []net.Listener{l.serialListener, l.sshListener} {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}
+	_, network, endpoint, _, err := l.names()
+	if err != nil {
+		return err
+	}
+	return removeLeft(network, endpoint)
+}
+
+// Idle: no machine running (main exits on SIGTERM then, as ressac-ch).
+func (l *LimaHcsDriver) Idle() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.system == 0
+}
+
+// GuestAgentConn dials the guest agent's vsock port through hvsocket (the compute system lets this user connect).
+func (l *LimaHcsDriver) GuestAgentConn(ctx context.Context) (net.Conn, string, error) {
+	l.mu.Lock()
+	id := l.runtimeID
+	l.mu.Unlock()
+	vmID, err := guid.FromString(id)
+	if err != nil {
+		return nil, "", fmt.Errorf("ressac-hcs: no VM id: %w", err)
+	}
+	conn, err := winio.Dial(ctx, &winio.HvsockAddr{VMID: vmID, ServiceID: winio.VsockServiceID(vsockPort)})
+	if err != nil {
+		return nil, "", err
+	}
+	return conn, "vsock", nil
+}
+
+func (l *LimaHcsDriver) Info(_ context.Context) driver.Info {
+	var info driver.Info
+	info.Name = "ressac-hcs"
+	info.VsockPort = vsockPort
+	if l.Instance != nil {
+		info.InstanceDir = l.Instance.Dir
+	}
+	info.Features = driver.DriverFeatures{
+		// HCS natively uses VHDX only, RAW and QCOW2 are added here to avoid the default conversion to RAW.
+		SupportedImageFormats: []string{string(raw.Type), string(qcow2.Type), string(vhdx.Type)},
+	}
+	return info
+}
+
+func (l *LimaHcsDriver) SSHAddress(_ context.Context) (string, error) { return "127.0.0.1", nil }
+
+func (l *LimaHcsDriver) Create(_ context.Context) error {
+	return nil
+}
+
+func (l *LimaHcsDriver) CreateDisk(ctx context.Context) error {
+	disk := filepath.Join(l.Instance.Dir, filenames.Disk)
+	_, err := os.Stat(disk)
+	diskExisted := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !diskExisted {
+		// driverutil.EnsureDisk would split an ISO image into `iso` plus an empty
+		// disk, but HCS attaches only the VHDX disk and `cidata.iso`.
+		image := filepath.Join(l.Instance.Dir, filenames.Image)
+		isISO, err := iso9660util.IsISO9660(image)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if isISO {
+			return fmt.Errorf("the HCS driver cannot boot from the ISO 9660 image %#q; use a disk image instead", image)
+		}
+	}
+	if err := driverutil.EnsureDisk(ctx, l.Instance.Dir, *l.Instance.Config.Disk, vhdx.Type); err != nil {
+		return err
+	}
+	if !diskExisted {
+		if err := execFsutil(ctx, disk); err != nil {
+			return fmt.Errorf("failed to clear the sparse flag on %#q: %w", disk, err)
+		}
+	}
+	link := disk + ".vhdx"
+	if _, err := os.Stat(link); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Link(disk, link)
+}
+
+func (l *LimaHcsDriver) ChangeDisplayPassword(_ context.Context, _ string) error {
+	return nil
+}
+
+func (l *LimaHcsDriver) DisplayConnection(_ context.Context) (string, error) {
+	return "", nil
+}
+
+func (l *LimaHcsDriver) CreateSnapshot(_ context.Context, _ string) error {
+	return errUnimplemented
+}
+
+func (l *LimaHcsDriver) ApplySnapshot(_ context.Context, _ string) error {
+	return errUnimplemented
+}
+
+func (l *LimaHcsDriver) DeleteSnapshot(_ context.Context, _ string) error {
+	return errUnimplemented
+}
+
+func (l *LimaHcsDriver) ListSnapshots(_ context.Context) ([]driver.Snapshot, error) {
+	return nil, errUnimplemented
+}
+
+func (l *LimaHcsDriver) ForwardGuestAgent(_ context.Context) bool { return false }
+
+func (l *LimaHcsDriver) AdditionalSetupForSSH(_ context.Context) error {
+	return nil
+}
