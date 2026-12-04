@@ -1,0 +1,4 @@
+# Windows x64, built on Linux (SURFER_PLATFORM=win32): clang-cl, MSVC's libraries and the Windows SDK come from
+# ~/.mozbuild, as Mozilla's own Windows builds (the bootstrap's `vs` toolchain), with Rust's x86_64-pc-windows-msvc target.
+ac_add_options --target=x86_64-pc-windows-msvc
+ac_add_options --enable-bootstrap
