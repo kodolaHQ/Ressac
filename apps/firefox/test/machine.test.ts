@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const VM_IMAGE = VM_IMAGES.arm64!;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -1347,6 +1347,16 @@ describe("engineCopy", () => {
       err.mockRestore();
     }
   });
+});
+
+it("needsStorageConf: only over a user storage.conf that names no driver (never overrides a driver they chose)", () => {
+  const xdg = mkdtempSync(join(tmpdir(), "storage-"));
+  dirs.push(xdg);
+  mkdirSync(join(xdg, "containers"));
+  const conf = (text: string) => (writeFileSync(join(xdg, "containers", "storage.conf"), text), needsStorageConf({ XDG_CONFIG_HOME: xdg }));
+  expect(conf('[storage]\ngraphroot = "/x"\n')).toBe(true);
+  expect(conf('[storage]\ndriver = ""\n')).toBe(true);
+  expect(conf('[storage]\n  driver = "btrfs"\n')).toBe(false);
 });
 
 describe("vmToolsCopy", () => {

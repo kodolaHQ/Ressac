@@ -198,6 +198,16 @@ export function engineCopy(shipped: string, dataDir: string): string {
 export const MACHINE_TOOLS = `${MACHINE_HOME}-tools`;
 
 /**
+ * Whether Ressac's Podman client needs scripts/vm/podman-storage.conf: only when the storage.conf Podman would read (the
+ * user's, then the system's) exists and names no driver, which makes every call warn. Otherwise the variable, process-wide,
+ * would also reach a `docker` that is a Podman shim (Docker mode) and override the user's own settings.
+ */
+export function needsStorageConf(env: NodeJS.ProcessEnv = process.env, home = homedir()): boolean {
+  const own = [join(env.XDG_CONFIG_HOME || join(home, ".config"), "containers"), "/etc/containers", "/usr/share/containers"].map((d) => join(d, "storage.conf")).find((f) => existsSync(f));
+  return own !== undefined && !/^\s*driver\s*=\s*"[^"]+"/m.test(readFileSync(own, "utf8"));
+}
+
+/**
  * The machine's tools (ressac-host/vm) copied to `<toolsDir>/vm-<hash>` when the app runs from an AppImage: its files are
  * in a mount that changes at each launch and goes when the app quits, while the quit's stop script (limactl) and the
  * machine's processes (Cloud Hypervisor, virtiofsd, passt) outlive it. Keyed by `content.sha256`, the list of every file's

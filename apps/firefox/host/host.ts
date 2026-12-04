@@ -66,7 +66,7 @@ const { AGENT_ACCOUNTS, createSettingsHandlers, SETTINGS_METHODS } = await impor
 const { createHostWriter, createWriterChoice } = await import("./writer.ts");
 const { createAgentCli, NAMES: AGENT_NAMES, profileCli } = await import("./agent-cli.ts");
 const { createDockerRuntime } = await import("./docker-runtime.ts");
-const { MACHINE_HOME, MACHINE_TOOLS, createMachine, engineCopy, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
+const { MACHINE_HOME, MACHINE_TOOLS, needsStorageConf, createMachine, engineCopy, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
 const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
@@ -273,9 +273,9 @@ const vmTools = (() => {
     driver: driverName && join(cache, driverName, `lima-driver-${driverName}`),
   };
 })();
-// Every podman call of the host and the processes it starts (the kernel's Workshop) reads Ressac's storage.conf, never
-// the host's own (see scripts/vm/podman-storage.conf).
-process.env.CONTAINERS_STORAGE_CONF = vmTools.storageConf;
+// Every podman call of the host and the processes it starts (the kernel's Workshop) reads Ressac's storage.conf where the
+// host's own names no driver (see scripts/vm/podman-storage.conf).
+if (needsStorageConf()) process.env.CONTAINERS_STORAGE_CONF = vmTools.storageConf;
 // Tests never touch a real machine. RESSAC_TEST_MACHINE (e2e): a fake one with a fixed status (or removed), that never
 // takes over from the fake Docker (no hand-over nor Docker start, its own marker).
 const testMachine = process.env.RESSAC_TEST_MACHINE;
