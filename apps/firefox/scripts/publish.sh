@@ -54,6 +54,8 @@ fi
 # Entries are newest first: the first version in the file is the top entry.
 notes=$(grep -m1 -oE 'version: "[^"]+"' shared/release-notes.ts || true)
 [[ $notes == "version: \"$version\"" ]] || fail "the top entry of shared/release-notes.ts is not $version"
+# The GitHub release's notes, English and French: checked before anything is uploaded.
+release_notes=$(node scripts/github-notes.ts) || fail "no GitHub release notes (scripts/github-notes.ts)"
 if [[ -n ${dmg:-} && -z ${RESSAC_PUBLISH_SKIP_APPLE:-} ]]; then
   xcrun stapler validate $dmg || fail "the DMG is not notarized (package with RESSAC_SIGN_IDENTITY and RESSAC_NOTARY_PROFILE)"
   spctl -a -t open --context context:primary-signature $dmg || fail "Gatekeeper rejects the DMG"
@@ -128,12 +130,8 @@ if [[ -n ${RESSAC_PUBLISH_DRY_RUN:-} ]]; then
 elif gh release view "v$version" >/dev/null 2>&1; then
   gh release upload "v$version" $asset --clobber || print -r -- "warning: ${asset:t} not added to the GitHub release v$version"
 else
-  body=$(node -e 'import("./shared/release-notes.ts").then(({ RELEASE_NOTES: [top] }) => console.log(top.items.map((i) => `- ${i}`).join("\n")))') \
-    || print -r -- "warning: no notes for the GitHub release"
-  notes="macOS (beta) : le DMG. Linux (alpha) : l'AppImage de votre architecture."
-  [[ -z ${body:-} ]] || notes=$body$'\n\n'$notes
   # The other system may have created it meanwhile: then its upload adds this file.
-  gh release create "v$version" $asset --verify-tag --title "Ressac $version" --notes "$notes" \
+  gh release create "v$version" $asset --verify-tag --title "Ressac $version" --notes "$release_notes" \
     || gh release upload "v$version" $asset --clobber || print -r -- "warning: ${asset:t} not on a GitHub release v$version"
 fi
 # Older releases only take room: the feed points at the newest MAR alone. A failed prune never fails the release.
