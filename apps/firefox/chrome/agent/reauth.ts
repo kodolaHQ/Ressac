@@ -32,8 +32,8 @@ export interface SessionPasswordDeps {
 }
 
 /**
- * Linux: Firefox has no OS prompt there (OSKeyStore answers success_unsupported_platform, bug 1527745). The session's
- * password, checked by PAM's unix_chkpwd as the Mac checks its own: three tries. No helper, or an account it cannot check
+ * Linux: Firefox has no OS prompt there (OSKeyStore answers success_unsupported_platform, bug 1527745). Without
+ * polkit's dialog (polkitReauth), the session's password, checked by PAM's unix_chkpwd as the Mac checks its own: three tries. No helper, or an account it cannot check
  * (outside local PAM: LDAP, systemd-homed), is a no that says why; `nonull` refuses an empty password, as a Mac with
  * none.
  */
@@ -51,6 +51,75 @@ export async function sessionPasswordReauth(deps: SessionPasswordDeps): Promise<
   return false;
 }
 
+/**
+ * The groups that polkit's default rules make administrators, by distribution (wheel: Arch, Fedora; sudo, admin: Debian,
+ * Ubuntu). Polkit asks an administrator for their own password, anyone else for an administrator's.
+ */
+const POLKIT_ADMIN_GROUPS = ["wheel", "sudo", "admin"];
+/** pkexec's action, present wherever polkit is: auth_admin, run nothing. No action asks the user for their own password everywhere. */
+export const POLKIT_ACTION = "org.freedesktop.policykit.exec";
+/** pkcheck's exit codes: authorized, not authorized, a challenge needed (or no agent to put it), dismissed. */
+const PK_YES = 0;
+const PK_CHALLENGE = 2;
+
+export interface PolkitDeps {
+  /** The user's groups; null when unknown. */
+  groups(): Promise<string[] | null>;
+  /** pkcheck's exit code on POLKIT_ACTION for this process, with or without a prompt; null when there is no pkcheck. */
+  pkcheck(interactive: boolean): Promise<number | null>;
+}
+
+/**
+ * Linux, first choice: polkit's own dialog, drawn by the desktop outside Ressac's windows, so a page cannot imitate it to
+ * catch the password. Only when it proves someone typed a password: `fallback` (the session password prompt) when the
+ * user is no administrator (polkit would ask another account's password), when polkit grants the action without asking
+ * (a rule, a kept authorization: no proof), or when there is no pkcheck or no agent to show the dialog.
+ */
+export async function polkitReauth(deps: PolkitDeps): Promise<boolean | "fallback"> {
+  const groups = await deps.groups();
+  if (!groups?.some((g) => POLKIT_ADMIN_GROUPS.includes(g))) return "fallback";
+  if ((await deps.pkcheck(false)) !== PK_CHALLENGE) return "fallback";
+  const code = await deps.pkcheck(true);
+  if (code === PK_YES) return true;
+  // 1: refused (wrong passwords), 3: dismissed. 2 here: no agent; anything else: pkcheck failed.
+  return code === 1 || code === 3 ? false : "fallback";
+}
+
+/** `/proc/<pid>/stat`'s start time (field 22), after the command name, which may hold spaces and parentheses. */
+export const procStartTime = (stat: string): string | null => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+
+/** The first of these programs that exists: fixed places, as CHKPWD, never a PATH a user's folder could come first in. */
+async function firstOf(paths: string[]): Promise<string | undefined> {
+  for (const p of paths) if (await IOUtils.exists(p)) return p;
+  return undefined;
+}
+
+async function run(paths: string[], args: string[]): Promise<{ code: number; stdout: string } | null> {
+  const command = await firstOf(paths);
+  if (!command) return null;
+  const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
+  const proc = await Subprocess.call({ command, arguments: args, stdout: "pipe", stderr: "pipe" });
+  let stdout = "";
+  for (let chunk; (chunk = await proc.stdout.readString()); ) stdout += chunk;
+  return { code: (await proc.wait()).exitCode, stdout };
+}
+
+const polkitDeps: PolkitDeps = {
+  async groups() {
+    const r = await run(["/usr/bin/id", "/bin/id"], ["-Gn"]);
+    return r?.code === 0 ? r.stdout.trim().split(/\s+/) : null;
+  },
+  async pkcheck(interactive) {
+    // The subject is Ressac's own process, named by pid, start time and uid (a bare pid could be reused).
+    const pid = Services.appinfo.processID;
+    const start = procStartTime(await IOUtils.readUTF8(`/proc/${pid}/stat`));
+    const uid = /^Uid:\s+(\d+)/m.exec(await IOUtils.readUTF8(`/proc/${pid}/status`))?.[1];
+    if (!start || !uid) return null;
+    const r = await run(["/usr/bin/pkcheck", "/bin/pkcheck"], ["--action-id", POLKIT_ACTION, "--process", `${pid},${start},${uid}`, ...(interactive ? ["--allow-user-interaction"] : [])]);
+    return r?.code ?? null;
+  },
+};
+
 let prompting = false;
 
 async function linuxReauth(reason: string, parent: Window | null): Promise<boolean> {
@@ -58,6 +127,8 @@ async function linuxReauth(reason: string, parent: Window | null): Promise<boole
   if (prompting) return false;
   prompting = true;
   try {
+    const polkit = await polkitReauth(polkitDeps).catch((e) => (console.error("[ressac] polkit reauth failed:", (e as Error)?.name), "fallback" as const));
+    if (polkit !== "fallback") return polkit;
     const win = parent ?? Services.wm.getMostRecentWindow("navigator:browser");
     const user = Services.env.get("USER") || Services.env.get("LOGNAME");
     return await sessionPasswordReauth({
@@ -67,8 +138,7 @@ async function linuxReauth(reason: string, parent: Window | null): Promise<boole
         return bag.getProperty("ok") ? String(bag.getProperty("pass")) : null;
       },
       async check(password) {
-        let helper: string | undefined;
-        for (const p of CHKPWD) if (await IOUtils.exists(p)) (helper ??= p);
+        const helper = await firstOf(CHKPWD);
         if (!helper || !user) return null;
         const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
         const proc = await Subprocess.call({ command: helper, arguments: [user, "nonull"], stdin: "pipe", stdout: "pipe", stderr: "pipe" });

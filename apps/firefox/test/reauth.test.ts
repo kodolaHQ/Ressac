@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { reauth, reauthAccepted, onNoLoginPassword, sessionPasswordReauth } from "../chrome/agent/reauth";
+import { reauth, reauthAccepted, onNoLoginPassword, sessionPasswordReauth, polkitReauth, procStartTime } from "../chrome/agent/reauth";
 
 const g = globalThis as { Services?: unknown; ChromeUtils?: unknown; __RESSAC_PACKAGED__?: boolean };
 afterEach(() => {
@@ -117,5 +117,50 @@ describe("Linux: the session password, checked by unix_chkpwd", () => {
       expect(await r.done).toBe(false);
       expect(r.noPassword).toHaveBeenCalledOnce();
     }
+  });
+});
+
+describe("Linux: polkit's dialog first", () => {
+  const run = (groups: string[] | null, codes: (number | null)[]) => {
+    const asked: boolean[] = [];
+    const result = polkitReauth({
+      groups: async () => groups,
+      pkcheck: async (interactive) => (asked.push(interactive), codes.shift() ?? null),
+    });
+    return { result, asked };
+  };
+
+  it("an administrator who types their password in polkit's dialog is a yes; a refusal or a dismissal a no", async () => {
+    for (const [code, expected] of [[0, true], [1, false], [3, false]] as const) {
+      const r = run(["thomas", "wheel"], [2, code]);
+      expect(await r.result).toBe(expected);
+      expect(r.asked).toEqual([false, true]);
+    }
+    expect(await run(["users", "sudo"], [2, 0]).result).toBe(true);
+  });
+
+  it("no administrator group: the session password, polkit never asked (it would want another account's password)", async () => {
+    for (const groups of [["users", "video"], null]) {
+      const r = run(groups, [2, 0]);
+      expect(await r.result).toBe("fallback");
+      expect(r.asked).toEqual([]);
+    }
+  });
+
+  it("granted without a challenge (a rule, a kept authorization) proves nothing: the session password, no dialog", async () => {
+    const r = run(["wheel"], [0, 0]);
+    expect(await r.result).toBe("fallback");
+    expect(r.asked).toEqual([false]);
+    expect(await run(["wheel"], [1]).result).toBe("fallback");
+    expect(await run(["wheel"], [null]).result).toBe("fallback"); // no pkcheck
+  });
+
+  it("no agent to show the dialog, or pkcheck failing: the session password", async () => {
+    for (const code of [2, 127, null]) expect(await run(["wheel"], [2, code]).result).toBe("fallback");
+  });
+
+  it("reads the start time past a command name with spaces and parentheses", () => {
+    const fields = Array.from({ length: 50 }, (_, i) => String(i + 3));
+    expect(procStartTime(`1234 (Web (Content) x) ${fields.join(" ")}`)).toBe("22");
   });
 });
