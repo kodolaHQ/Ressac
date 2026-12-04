@@ -1,17 +1,19 @@
 # The Ressac machine (Lima). Rendered by apps/firefox/host/machine.ts, which fills {{IMAGE}} (the decompressed
 # ressac-vm-*.raw), {{RESSAC_ROOT}} (~/Ressac), {{ENGINE}} (the app's docker/engine folder), {{CPUS}},
-# {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise) and {{VMTYPE}}: ressac-vz (lima-driver-ressac-vz, which
-# pauses the VM) on arm64 macOS 14+ with the driver present, vz otherwise.
+# {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise), {{ARCH}} (the host's: aarch64 or x86_64) and {{VMTYPE}}:
+# on macOS ressac-vz (lima-driver-ressac-vz, which pauses the VM) on arm64 macOS 14+ with the driver present, vz
+# otherwise; on Linux ressac-ch (lima-driver-ressac-ch: Cloud Hypervisor on KVM).
 # {{.Dir}} is left to Lima. Everything is baked into the image: no provisioning, no download at start.
 vmType: {{VMTYPE}}
-# Lima gives the guest the usernet resolver only for vmType vz: set here, ressac-vz gets the same as vz.
+# Lima gives the guest the usernet resolver only for vmType vz: set here, ressac-vz gets the same as vz, and ressac-ch's
+# passt answers DNS at that address too (from the host's resolver).
 hostResolver: {enabled: false}
 dns: [192.168.5.2]
 cpus: {{CPUS}}
 memory: {{MEMORY}}
 images:
 - location: "{{IMAGE}}"
-  arch: aarch64
+  arch: {{ARCH}}
 mountType: virtiofs
 # Only these two folders, at the same paths in the guest: never the home folder.
 mounts:

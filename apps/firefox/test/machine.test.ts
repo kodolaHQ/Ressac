@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
 const dirs: string[] = [];
@@ -35,7 +35,8 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   writeFileSync(join(resources, "lima.yaml"), TEMPLATE);
   const dir = join(home, "ressac");
   const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0, ps: "" };
-  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it.
+  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it. `machine()` runs a Mac's unless told
+// otherwise (platform), whatever system runs the tests.
   const driver = join(root, "lima-driver-ressac-vz");
   writeFileSync(driver, "");
   const pause = o.pausable ? { driver, darwinMajor: 23, arch: "arm64" } : {};
@@ -96,7 +97,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
 }
 
 function machine(w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) {
-  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, ...w.pause, ...o });
+  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, platform: "darwin", ...w.pause, ...o });
   machines.push(m);
   return m;
 }
@@ -1194,6 +1195,85 @@ describe("pause (macOS 14+, driver present)", () => {
     await vi.waitFor(() => expect(stops(w)).toBe(1));
     expect(w.s.saveSeen).toEqual([false]);
     expect(limactl(w)).toContain("shell --workdir / ressac sudo fstrim -a");
+  });
+});
+
+describe("Linux (Cloud Hypervisor)", () => {
+  const linux = (w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) => machine(w, { platform: "linux", driver: w.driver, ...o });
+
+  it("renders vmType ressac-ch and the host's architecture, every limactl call carries the driver, never paused", async () => {
+    for (const [arch, guest] of [["x64", "x86_64"], ["arm64", "aarch64"]]) {
+      const w = world({ instance: { status: "Stopped" } });
+      const m = linux(w, { arch });
+      await m.wake("user");
+      const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+      expect(yaml).toMatch(/^vmType: ressac-ch$/m);
+      expect(yaml).toContain(`  arch: ${guest}\n`);
+      expect(m.pausable()).toBe(false);
+      for (const c of w.s.calls.filter((c) => c.cmd.endsWith("limactl"))) expect(c.env?.LIMA_DRIVERS_PATH).toBe(w.driver);
+    }
+  });
+
+  it("a Mac's template values stay: vz without the pausing driver", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    await machine(w, { arch: "x64" }).wake("user");
+    const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+    expect(yaml).toMatch(/^vmType: vz$/m);
+    expect(yaml).toContain("  arch: x86_64\n");
+  });
+
+  it("without its driver the machine is unsupported, with a message naming it, and nothing runs", async () => {
+    const w = world();
+    const missing = join(w.root, "missing-driver");
+    const m = linux(w, { supported: undefined, driver: missing });
+    await expect(m.install()).rejects.toThrow(missing);
+    expect(m.status().kind).toBe("unsupported");
+    expect(w.s.calls).toEqual([]);
+  });
+
+  it("linuxSupport: the driver, then /dev/kvm absent, closed to the user, or open", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kvm-"));
+    dirs.push(root);
+    const driver = join(root, "lima-driver-ressac-ch");
+    const kvm = join(root, "kvm");
+    expect(await linuxSupport(undefined, kvm)).toBe("driver-absent");
+    expect(await linuxSupport(driver, kvm)).toBe("driver-absent");
+    writeFileSync(driver, "");
+    expect(await linuxSupport(driver, kvm)).toBe("kvm-absent");
+    writeFileSync(kvm, "");
+    chmodSync(kvm, 0o444);
+    // root opens anything: the refusal is only seen as a user.
+    if (process.getuid?.() !== 0) expect(await linuxSupport(driver, kvm)).toBe("kvm-denied");
+    chmodSync(kvm, 0o666);
+    expect(await linuxSupport(driver, kvm)).toBe("ok");
+  });
+
+  it("linuxMachineMemoryMB: the PSS of the processes naming the instance folder, not of a folder that only starts like it", async () => {
+    const proc = mkdtempSync(join(tmpdir(), "proc-"));
+    dirs.push(proc);
+    const dir = "/home/u/.ressac-vm/ressac";
+    const pid = (n: string, args: string[], pssKB?: number) => {
+      mkdirSync(join(proc, n));
+      writeFileSync(join(proc, n, "cmdline"), args.join("\0") + "\0");
+      if (pssKB !== undefined) writeFileSync(join(proc, n, "smaps_rollup"), `Rss:  ${pssKB * 3} kB\nPss:  ${pssKB} kB\nPss_Anon:  1 kB\n`);
+    };
+    pid("10", ["cloud-hypervisor", "--api-socket", `path=${dir}/ch.sock`], 2048 * 1024);
+    pid("11", ["lima-driver-ressac-ch", "--inst-dir", dir], 30 * 1024);
+    pid("12", ["virtiofsd", `--socket-path=${dir}/virtiofs0.sock`]); // gone before its smaps_rollup was read
+    pid("13", ["cloud-hypervisor", `path=${dir}2/ch.sock`], 4096 * 1024);
+    pid("14", ["firefox"], 999 * 1024);
+    mkdirSync(join(proc, "self"));
+    expect(await linuxMachineMemoryMB(dir, proc)).toBe(2078);
+  });
+
+  it("usage on Linux: memory from /proc, disk from du", async () => {
+    const w = world({ instance: { status: "Running" } });
+    const proc = join(w.root, "proc");
+    mkdirSync(join(proc, "7"), { recursive: true });
+    writeFileSync(join(proc, "7", "cmdline"), `cloud-hypervisor\0path=${w.dir}/disk\0`);
+    writeFileSync(join(proc, "7", "smaps_rollup"), "Pss:  1048576 kB\n");
+    const run: Runner = async (cmd, args, opts) => (cmd === "du" ? { code: 0, stdout: `1843200\t${w.dir}\n`, stderr: "" } : w.run(cmd, args, opts));
+    expect(await linux(w, { run, proc }).usage()).toEqual({ memoryMB: 1024, diskMB: 1800 });
   });
 });
 

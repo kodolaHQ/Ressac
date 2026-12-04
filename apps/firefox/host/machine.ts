@@ -190,6 +190,42 @@ export function engineCopy(shipped: string, dataDir: string): string {
 }
 
 /**
+ * Why a Linux host cannot run the machine, "ok" when it can: its driver (lima-driver-ressac-ch) missing, no `/dev/kvm`
+ * (virtualization off in the firmware, or KVM not loaded), or `/dev/kvm` closed to this user.
+ */
+export type LinuxSupport = "ok" | "driver-absent" | "kvm-absent" | "kvm-denied";
+export async function linuxSupport(driver: string | undefined, kvm = "/dev/kvm"): Promise<LinuxSupport> {
+  if (!driver || !existsSync(driver)) return "driver-absent";
+  try {
+    await (await open(kvm, "r+")).close();
+    return "ok";
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "EACCES" || code === "EPERM" ? "kvm-denied" : "kvm-absent";
+  }
+}
+
+/**
+ * The memory of the machine on Linux, in MB: the processes whose command line names the instance folder (Cloud
+ * Hypervisor, virtiofsd, passt, Lima's host agent and driver), summed by PSS, which counts once the guest memory they
+ * share (the RSS would count it in each). `proc` is /proc (tests give a fake one).
+ */
+export async function linuxMachineMemoryMB(dir: string, proc = "/proc"): Promise<number> {
+  let kB = 0;
+  for (const pid of await readdir(proc).catch(() => [] as string[])) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const args = (await readFile(join(proc, pid, "cmdline"), "utf8")).split("\0");
+      if (!args.some((a) => a === dir || a.includes(`${dir}/`))) continue;
+      kB += Number(/^Pss:\s+(\d+) kB/m.exec(await readFile(join(proc, pid, "smaps_rollup"), "utf8"))?.[1] ?? 0);
+    } catch {
+      // Ended meanwhile, or not ours to read.
+    }
+  }
+  return Math.round(kB / 1024);
+}
+
+/**
  * The Lima + Podman machine that runs the workshop. Every limactl call runs with Ressac's own LIMA_HOME, so the user's
  * `~/.lima` (and its `_config/override.yaml`) never applies. Started on demand by `wake`, stopped by a poll: right away
  * when woken only for a harvest, after `idleMs` with nothing busy otherwise. Pausable (arm64, macOS 14+, the driver
@@ -225,8 +261,15 @@ export function createMachine(o: {
   image?: { version: string; url: string; sha256: string; bytes: number };
   /** The Mac's memory in bytes (os.totalmem() by default): it sizes the VM. */
   totalMemory?: number;
-  /** Path of lima-driver-ressac-vz: with it, on arm64 and macOS 14+, the machine pauses instead of stopping. */
+  /**
+   * macOS: path of lima-driver-ressac-vz; with it, on arm64 and macOS 14+, the machine pauses instead of stopping. Linux:
+   * path of lima-driver-ressac-ch (Cloud Hypervisor), the only way the machine runs there.
+   */
   driver?: string;
+  /** process.platform by default. */
+  platform?: NodeJS.Platform;
+  /** Linux: where the machine's processes are read for `usage` (/proc by default). */
+  proc?: string;
   darwinMajor?: number;
   arch?: string;
   /**
@@ -240,9 +283,13 @@ export function createMachine(o: {
   const run = o.run ?? createRunner(hostLocale);
   const image = o.image ?? VM_IMAGE;
   const dir = join(home, NAME);
+  const platform = o.platform ?? process.platform;
+  // Linux: Cloud Hypervisor through lima-driver-ressac-ch (KVM), never paused.
+  const ch = platform === "linux";
   // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer than
   // Podman's: a home too long for it only runs plain vz.
   const pausable =
+    platform === "darwin" &&
     !!o.driver &&
     (o.arch ?? process.arch) === "arm64" &&
     (o.darwinMajor ?? Number(release().split(".")[0])) >= 23 &&
@@ -264,8 +311,9 @@ export function createMachine(o: {
   const absent = (): MachineStatus => (existsSync(removedMark) ? { kind: "absent", removed: true } : { kind: "absent" });
   const removedError = () => new Error(hostSay("host-machine-removed"));
 
-  // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz instance (Broken): every limactl call carries it, detached ones too.
-  const env: Record<string, string> = { LIMA_HOME: home, ...(pausable && { LIMA_DRIVERS_PATH: o.driver! }) };
+  // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz or ressac-ch instance (Broken): every limactl call carries it,
+  // detached ones too.
+  const env: Record<string, string> = { LIMA_HOME: home, ...((pausable || ch) && o.driver && { LIMA_DRIVERS_PATH: o.driver }) };
   const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env });
   const shell = (args: string[], x: { delayMs?: number; input?: string } = {}) => lima(["shell", "--workdir", "/", NAME, ...args], x);
   const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
@@ -292,9 +340,16 @@ export function createMachine(o: {
     return p;
   };
 
-  let hv: Promise<boolean> | undefined;
-  const supported = () => (hv ??= o.supported ? o.supported() : run("sysctl", ["-n", "kern.hv_support"]).then((r) => r.stdout.trim() === "1"));
-  /** Throws why the machine cannot run on this Mac. */
+  /** Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once. */
+  type WhyNot = { id: string; args?: Record<string, string> } | undefined;
+  let hv: Promise<WhyNot> | undefined;
+  const whyNot = (): Promise<WhyNot> =>
+    (hv ??= o.supported
+      ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
+      : ch
+        ? linuxSupport(o.driver).then((r) => (r === "ok" ? undefined : { id: `host-machine-${r}`, args: { path: o.driver ?? "" } }))
+        : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" })));
+  const supported = async () => (await whyNot()) === undefined;
   let closed = false;
   const token = randomUUID();
   /** This launch now owns the machine: an older launch's quit stop leaves it alone. */
@@ -323,8 +378,9 @@ export function createMachine(o: {
         },
       ));
     }
+    const why = (await whyNot())!;
     set({ kind: "unsupported" });
-    throw new Error(hostSay("host-machine-unsupported"));
+    throw new Error(hostSay(why.id, why.args));
   }
 
   // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
@@ -380,9 +436,11 @@ export function createMachine(o: {
       ENGINE: safe(o.engine),
       CPUS: String(Math.max(1, Math.floor(cpus().length / 2))),
       MEMORY: `${memoryGiB}GiB`,
-      VMTYPE: pausable ? "ressac-vz" : "vz",
+      VMTYPE: ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
+      // The machine runs the host's own architecture (the image is built per architecture).
+      ARCH: (o.arch ?? process.arch) === "arm64" ? "aarch64" : "x86_64",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE)\}\}/g, (_, k: string) => values[k]!);
+    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|ARCH)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;
@@ -798,6 +856,7 @@ export function createMachine(o: {
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
       const diskKB = Number((await run("du", ["-sk", dir])).stdout.split(/\s/)[0]) || 0;
+      if (ch) return { memoryMB: await linuxMachineMemoryMB(dir, o.proc), diskMB: Math.round(diskKB / 1024) };
       // The vz process that holds the instance's disk open is the machine (plus Lima's own small host agent).
       const pids = (await run("lsof", ["-t", join(dir, "disk")])).stdout.split("\n").filter((p) => /^\d+$/.test(p));
       // footprint, as Activity Monitor shows it: the RSS counts the VM's guest memory about twice.

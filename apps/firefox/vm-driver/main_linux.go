@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
 
@@ -24,6 +25,17 @@ func main() {
 	go func() {
 		for range term {
 			if driver.Idle() {
+				os.Exit(0)
+			}
+		}
+	}()
+	// Lima 2.3.0 starts a driver server for each limactl that needs one (create, start, the host agent), on the same
+	// socket: the later one takes the socket and the earlier ones are left serving nothing once their limactl exited.
+	// With no machine running, a driver whose parent is gone exits.
+	go func() {
+		parent := os.Getppid()
+		for range time.Tick(2 * time.Second) {
+			if os.Getppid() != parent && driver.Idle() {
 				os.Exit(0)
 			}
 		}

@@ -243,11 +243,14 @@ const docker = fakeDocker
   ? { status: async () => ({ kind: fakeDocker, app: "OrbStack" }) as DockerStatus, start: async () => {} }
   : createDockerRuntime({ running: () => dockerContainers.up(), managed: process.platform === "darwin" && !process.env.RESSAC_TEST_NO_SYSTEM });
 // Packaged: ressac-host/vm (Lima's bin/ and share/, podman, lima.yaml); dev: what scripts/vm-tools.sh caches.
+// Our Lima driver: ressac-vz on macOS, ressac-ch on Linux (Cloud Hypervisor, its tools in ch-tools/ next to it).
+// shortcut: none on Windows yet (Lima's own wsl2 driver when it is ported).
 const vmTools = (() => {
+  const driverName = ({ darwin: "ressac-vz", linux: "ressac-ch" } as Partial<Record<NodeJS.Platform, string>>)[process.platform];
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
     const vm = join(shipped, "..", "vm");
-    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), driver: join(vm, "libexec", "lima", "lima-driver-ressac-vz") };
+    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`) };
   }
   const app = join(import.meta.dirname, "..");
   const pins = readFileSync(join(app, "scripts", "vm-tools.sh"), "utf8");
@@ -257,7 +260,7 @@ const vmTools = (() => {
     limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"),
     podman: join(cache, `podman-${version("podman")}`, "podman"),
     template: join(app, "scripts", "vm", "lima.yaml"),
-    driver: join(cache, "ressac-vz", "lima-driver-ressac-vz"),
+    driver: driverName && join(cache, driverName, `lima-driver-${driverName}`),
   };
 })();
 // Tests never touch a real machine. RESSAC_TEST_MACHINE (e2e): a fake one with a fixed status (or removed), that never
