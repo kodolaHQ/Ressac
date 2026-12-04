@@ -1,8 +1,11 @@
 #!/bin/zsh
 # Builds the Linux AppImage: dist/Ressac-<version>-<arch>.AppImage. Run through scripts/env.sh (`pnpm run package`
 # on Linux: scripts/package.sh hands over here). The steps follow scripts/package.sh (macOS, DMG); what differs: no
-# signature (an AppImage carries none that a desktop checks), no MAR (the AppImage replaces itself: shortcut, its updater
-# is still to write), and the app folder goes into an AppDir that appimagetool packs.
+# signature (an AppImage carries none that a desktop checks), no MAR, and the app folder goes into an AppDir that
+# appimagetool packs. Updates as Zen's AppImage (its build.yml): the update information appimagetool embeds and the
+# .zsync it writes, for AppImageUpdate, Gear Lever or AppImageLauncher. Firefox's own updater never runs in an AppImage:
+# its update mutex lives in the install folder (nsUpdateMutex.cpp), read-only here, so it reports another instance
+# handling updates and Réglages › À propos shows no update row.
 #
 # Built on the architecture it is for (x86_64 or aarch64). What is compiled or taken from a system (node-pty, libgomp)
 # comes from a container of the oldest system the AppImage runs on (scripts/linux-natives.sh), never from this machine:
@@ -83,6 +86,13 @@ else
   [[ $dsn =~ '^(https?)://([^@/[:space:]]+)@([^/[:space:]]+)/([0-9]+)$' ]] || fail "RESSAC_SENTRY_DSN is not a valid Sentry DSN"
   minidump_url="${match[1]}://${match[3]}/api/${match[4]}/minidump/?sentry_key=${match[2]}"
 fi
+# As scripts/package.sh: the feed's secret folder, updates.getressac.app/updates/<key>/ (scripts/publish.sh).
+update_key=${RESSAC_UPDATE_KEY:-}
+[[ -z $update_key || $update_key =~ '^[a-z0-9]{24,64}$' ]] || fail "RESSAC_UPDATE_KEY must be 24 to 64 lowercase letters or digits"
+[[ -n $update_key ]] || print -ru2 -- "warning: RESSAC_UPDATE_KEY is empty, packaging without updates"
+updates=https://updates.getressac.app/updates/$update_key
+# The latest AppImage's name on the server (linux/): its .zsync names it, relative to itself.
+latest=Ressac-$arch.AppImage
 step "Packaging Ressac $version for Linux $arch"
 if [[ -z ${RESSAC_SKIP_FEED_CHECK:-} ]]; then
   step "Feed catalogue"
@@ -301,8 +311,20 @@ download appimagetool-$appimagetool_version-$arch.AppImage https://github.com/Ap
 download appimage-runtime-$runtime_version-$arch https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch $runtime_sha256s[$arch]
 chmod +x $cache/appimagetool-$appimagetool_version-$arch.AppImage
 out=$app_dir/dist/Ressac-$version-$arch.AppImage
-rm -f $out
-ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 $cache/appimagetool-$appimagetool_version-$arch.AppImage --no-appstream --comp zstd \
-  --runtime-file $cache/appimage-runtime-$runtime_version-$arch $appdir $out || fail "appimagetool failed"
-[[ -x $out ]] || fail "no AppImage written"
+# A stale .zsync from an earlier run must not outlive this one (publish would pair them).
+rm -f $out $app_dir/dist/$latest.zsync
+# Built under its name on the server: the .zsync names the file by the name it was built under. appimagetool writes
+# the .zsync in its current folder.
+built=$work/$latest
+rm -f $built $built.zsync
+upinfo=()
+[[ -z $update_key ]] || upinfo=(-u "zsync|$updates/linux/$latest.zsync")
+(cd $work && ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 $cache/appimagetool-$appimagetool_version-$arch.AppImage --no-appstream \
+  --comp zstd $upinfo --runtime-file $cache/appimage-runtime-$runtime_version-$arch $appdir $latest) || fail "appimagetool failed"
+[[ -x $built ]] || fail "no AppImage written"
+mv $built $out
+if [[ -n $update_key ]]; then
+  [[ -f $built.zsync ]] || fail "appimagetool wrote no .zsync"
+  mv $built.zsync $app_dir/dist/$latest.zsync
+fi
 step "Done: $out ($(( $(stat -c %s $out) / 1048576 )) MB)"

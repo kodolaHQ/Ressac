@@ -11,12 +11,15 @@ const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.me
 
 // Stands in for updates.getressac.app: 0.9.9 is up with the fixture's MAR, 0.9.8 with another one.
 const KEY = "k3yk3yk3yk3yk3yk3yk3yk3y";
+const ARCH = os.arch() === "arm64" ? "aarch64" : "x86_64";
 let host = "";
 const published: Record<string, string> = {
   [`/updates/${KEY}/releases/0.9.9/Ressac-0.9.9.mar`]: "mar",
   [`/updates/${KEY}/releases/0.9.8/Ressac-0.9.8.mar`]: "other",
   // The live feed: 0.9.9 and later go on, older stops.
   [`/updates/${KEY}/browser/Darwin_aarch64-gcc3/ressac/update.xml`]: `<updates><update displayVersion="0.9.9" appVersion="160.0"/></updates>`,
+  // Linux: the latest AppImage's version.
+  [`/updates/${KEY}/linux/Ressac-${ARCH}.AppImage.version`]: "0.9.9\n",
 };
 const server = createServer((req, res) => {
   const body = published[new URL(req.url ?? "/", "http://x").pathname];
@@ -50,7 +53,7 @@ function fixture(o: { version?: string; notes?: string; xml?: string; xmlKey?: s
 }
 
 async function publish(root: string, extra: Record<string, string | undefined> = {}) {
-  const env = { ...process.env, RESSAC_PUBLISH_DRY_RUN: "1", RESSAC_PUBLISH_SKIP_APPLE: "1", RESSAC_PUBLISH_HOST: host, RESSAC_UPDATE_KEY: KEY, ...extra };
+  const env = { ...process.env, RESSAC_PUBLISH_DRY_RUN: "1", RESSAC_PUBLISH_SKIP_APPLE: "1", RESSAC_PUBLISH_HOST: host, RESSAC_PUBLISH_PLATFORM: "Darwin", RESSAC_UPDATE_KEY: KEY, ...extra };
   try {
     const { stdout } = await promisify(execFile)("zsh", [path.join(root, "scripts/publish.sh")], { env });
     return { code: 0, stdout, stderr: "" };
@@ -96,6 +99,39 @@ describe("publish.sh", () => {
     expect(puts[2]).toMatch(/--file \S+\/dist\/Ressac-1\.2\.3\.dmg/);
   });
 
+  /** The fixture with what package-appimage.sh leaves on Linux: the AppImage (naming this key's .zsync) and its .zsync. */
+  function linuxFixture(o: { version?: string; key?: string } = {}) {
+    const root = fixture({ version: o.version });
+    const v = o.version ?? "1.2.3";
+    writeFileSync(path.join(root, `dist/Ressac-${v}-${ARCH}.AppImage`), `elf zsync|https://updates.getressac.app/updates/${o.key ?? KEY}/linux/Ressac-${ARCH}.AppImage.zsync`);
+    writeFileSync(path.join(root, `dist/Ressac-${ARCH}.AppImage.zsync`), "zsync");
+    return root;
+  }
+
+  it("on Linux: the AppImage under its release, the latest one, its .zsync, then the live version last", async () => {
+    const { code, stdout } = await publish(linuxFixture(), { RESSAC_PUBLISH_PLATFORM: "Linux" });
+    expect(code).toBe(0);
+    const puts = stdout.split("\n").filter((l) => l.startsWith("wrangler "));
+    expect(puts.map((l) => l.match(/ressac-update\/(\S+)/)?.[1])).toEqual([
+      `updates/${KEY}/releases/1.2.3/Ressac-1.2.3-${ARCH}.AppImage`,
+      `updates/${KEY}/linux/Ressac-${ARCH}.AppImage`,
+      `updates/${KEY}/linux/Ressac-${ARCH}.AppImage.zsync`,
+      `updates/${KEY}/linux/Ressac-${ARCH}.AppImage.version`,
+    ]);
+    expect(puts[1]).toContain("--cache-control public, max-age=300");
+    expect(puts[2]).toContain("--cache-control public, max-age=300");
+    expect(puts[3]).toContain("--cache-control no-cache");
+  });
+
+  it("on Linux: refuses an AppImage packaged with another key, or older than the live one", async () => {
+    const other = await publish(linuxFixture({ key: "another0another0another0" }), { RESSAC_PUBLISH_PLATFORM: "Linux" });
+    expect(other.code).not.toBe(0);
+    expect(other.stderr).toMatch(/another RESSAC_UPDATE_KEY/);
+    const older = await publish(linuxFixture({ version: "0.9.7" }), { RESSAC_PUBLISH_PLATFORM: "Linux" });
+    expect(older.code).not.toBe(0);
+    expect(older.stderr).toMatch(/0\.9\.9 is live, newer than 0\.9\.7/);
+  });
+
   const refusals: [string, Parameters<typeof fixture>[0], RegExp, Record<string, string | undefined>?][] = [
     ["the MAR is missing", { mar: false }, /Ressac-1\.2\.3\.mar is missing/],
     ["update.xml is for another version", { xml: "1.2.2" }, /update\.xml is not for 1\.2\.3/],
@@ -121,7 +157,7 @@ describe("publish.sh", () => {
     expect(stdout.split("\n").filter((l) => l.startsWith("wrangler "))).toHaveLength(4);
   });
 
-  it("ignores the test variables outside a dry run: the Apple checks still run, nothing is uploaded", async () => {
+  it("ignores the test variables outside a dry run: the Apple checks (or the Linux files) still count, nothing is uploaded", async () => {
     // A fake npx first on PATH: should the script ever get past the checks, it records the call and uploads nothing.
     const bin = mkdtempSync(path.join(os.tmpdir(), "ressac-npx-"));
     const record = path.join(bin, "called");
@@ -129,7 +165,8 @@ describe("publish.sh", () => {
     chmodSync(path.join(bin, "npx"), 0o755);
     const { code, stderr } = await publish(fixture(), { RESSAC_PUBLISH_DRY_RUN: undefined, PATH: `${bin}:${process.env.PATH}` });
     expect(code).not.toBe(0);
-    expect(stderr).toMatch(/not notarized/);
+    // The machine's own system, never RESSAC_PUBLISH_PLATFORM: a Mac checks the notarization, Linux wants its AppImage.
+    expect(stderr).toMatch(process.platform === "darwin" ? /not notarized/ : /AppImage is missing/);
     expect(existsSync(record)).toBe(false);
     rmSync(bin, { recursive: true, force: true });
   });
