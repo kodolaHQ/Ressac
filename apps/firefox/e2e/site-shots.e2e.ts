@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -121,6 +121,8 @@ describe.skipIf(!lang)("site shots", () => {
     mkdirSync(OUT, { recursive: true });
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-site-"));
     await seedJournee(dataDir);
+    // The agent's CLI is downloaded on first use, per data folder: take the one the maintainer's Ressac already has.
+    cpSync(path.join(os.homedir(), "Ressac/workspace/.ressac/cli/claude"), path.join(dataDir, "workspace/.ressac/cli/claude"), { recursive: true });
     w = await launchRessac({
       dataDir,
       width: 1440,
