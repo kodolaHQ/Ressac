@@ -1,4 +1,4 @@
-# Sourced (zsh): encrypts the CI release artifacts (signed app, DMG) to the maintainer's certificate
+# Sourced (zsh): encrypts the CI release artifacts (the DMG) to the maintainer's certificate
 # (configs/release/recipient.pem, made by release-key.sh), so a public repo's downloadable artifact leaks nothing.
 # Hybrid, because /usr/bin/openssl (LibreSSL) has no cms: a random password, wrapped with RSA-OAEP by the certificate's
 # public key, keys AES-256-CBC (PBKDF2). <out.enc> is a tar of key.bin (the wrapped password) and data.bin (the

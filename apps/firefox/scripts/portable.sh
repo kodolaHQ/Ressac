@@ -19,11 +19,6 @@ copy_tree() {
   if [[ $(_portable_os) == Darwin ]]; then ditto "$1" "$2"; else mkdir -p "$2" && cp -a "$1"/. "$2"/; fi
 }
 
-# file_size <file>: bytes.
-file_size() {
-  if [[ $(_portable_os) == Darwin ]]; then stat -f %z "$1"; else stat -c %s "$1"; fi
-}
-
 # otool_cmd: prints the otool to run on Mach-O files (the Mac's, or the bootstrap's llvm-otool on the Linux runner).
 otool_cmd() {
   local c

@@ -175,10 +175,10 @@ step "Leak check"
 leak_rc=0
 leaks=$(leak_check $app $leak_paths) || leak_rc=$?
 (( leak_rc != 2 )) || fail "the leak check could not run on $app"
-(( leak_rc == 0 )) || fail "this Mac's paths ($HOME) found in:\n$leaks"
+(( leak_rc == 0 )) || fail "build-machine paths ($leak_paths) found in:\n$leaks"
 rm -f $res/distribution/policies.json
 
-# 11. Native crash symbols (optional).
+# 8. Native crash symbols (optional).
 if [[ -n ${SENTRY_AUTH_TOKEN:-} && -n ${SENTRY_ORG:-} && -n ${SENTRY_PROJECT:-} ]]; then
   step "Uploading symbols"
   (cd $engine && ./mach buildsymbols)

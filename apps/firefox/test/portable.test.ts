@@ -38,12 +38,6 @@ describe.each(unames)("portable helpers (uname %s)", (uname) => {
     expect(run(`sha256_check ${abc} ${f}`, uname).status).toBe(0);
     expect(run(`sha256_check ${"0".repeat(64)} ${f}`, uname).status).toBe(1);
   });
-  it("file_size prints the byte count", () => {
-    const f = path.join(tmp(), "f");
-    writeFileSync(f, "abc");
-    if (uname === "Linux") return; // `stat -c` is GNU only
-    expect(run(`file_size ${f}`, uname).out.trim()).toBe("3");
-  });
 });
 
 describe("portable helpers", () => {

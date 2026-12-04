@@ -117,6 +117,15 @@ describe("release workflow", () => {
     expect(stage?.join("\n")).toContain('RESSAC_SKIP_FEED_CHECK: "1"');
   });
 
+  it("refuses a release tag that is not on main", () => {
+    const build = steps(job("build"));
+    const st = build.find((s) => s.some((l) => l.includes("name: Tag is on main")))!;
+    expect(st.join("\n")).toContain("if: ${{ !contains(inputs.tag, '-ci') }}");
+    expect(runs(st).join("\n")).toContain("git merge-base --is-ancestor HEAD origin/main");
+    expect(runs(st).join("\n")).not.toContain("${{");
+    expect(job("build").join("\n")).toContain("fetch-depth: 0");
+  });
+
   describe("the tag check", () => {
     const build = steps(job("build"));
     const checkout = build.findIndex((s) => s.some((l) => l.includes("uses: actions/checkout@")));

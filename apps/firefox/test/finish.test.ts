@@ -131,7 +131,6 @@ esac`);
   it.each([
     ["another branch", ".github/workflows/release.yml\\twip\\tRelease v1.2.3\\tsuccess", 1],
     ["a -ci run", ".github/workflows/release.yml\\tmain\\tRelease v1.2.3-ci4\\tsuccess", 1],
-    ["the temporary wrapper", ".github/workflows/release-ci-test.yml\\tv1.2.3-ci4\\tsome commit\\tsuccess", 1],
     ["a failed run, even with RESSAC_FINISH_ALLOW_CI", ".github/workflows/release.yml\\tmain\\tRelease v1.2.3\\tfailure", 0],
     ["another version, even with RESSAC_FINISH_ALLOW_CI", ".github/workflows/release.yml\\tmain\\tRelease v1.2.4-ci1\\tsuccess", 0],
   ])("refuses %s before downloading; RESSAC_FINISH_ALLOW_CI=1 lets the allowed ones through", (_, run, allowed) => {

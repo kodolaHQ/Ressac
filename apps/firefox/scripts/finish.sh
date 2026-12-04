@@ -33,7 +33,7 @@ run_id=${1:-}
 [[ -f $key ]] || fail "no private key at $key (scripts/release-key.sh makes it)"
 
 # Only a successful release run of v<version> from main gets a MAR. RESSAC_FINISH_ALLOW_CI=1 also takes a -ci test run,
-# another branch, or the temporary release-ci-test.yml wrapper (its runs are titled after their commit).
+# another branch.
 if [[ -z ${RESSAC_FINISH_FROM:-} ]]; then
   meta=$(gh api repos/$repo/actions/runs/$run_id --jq '[.path, .head_branch, .display_title, .conclusion] | @tsv') \
     || fail "could not read run $run_id"
@@ -43,7 +43,7 @@ if [[ -z ${RESSAC_FINISH_FROM:-} ]]; then
   if [[ $wf != .github/workflows/release.yml || $branch != main || $title != "Release v$version" ]]; then
     [[ -n ${RESSAC_FINISH_ALLOW_CI:-} ]] \
       || fail "run $run_id is not the release run of v$version on main ($wf, $branch, $title); RESSAC_FINISH_ALLOW_CI=1 takes a -ci test run or another branch"
-    [[ $wf == .github/workflows/release.yml && $title == "Release v$version"(|-ci<->) || $wf == .github/workflows/release-ci-test.yml ]] \
+    [[ $wf == .github/workflows/release.yml && $title == "Release v$version"(|-ci<->) ]] \
       || fail "run $run_id is not a release run of v$version ($wf, $title)"
   fi
 fi
