@@ -335,3 +335,19 @@ describe("compare-apps.sh", () => {
     expect(r.stdout).toContain("extra.txt");
   });
 });
+
+describe("runner-job-started.sh", () => {
+  const hook = fileURLToPath(new URL("../scripts/runner-job-started.sh", import.meta.url));
+  const main = "kodolaHQ/Ressac/.github/workflows/release.yml@refs/heads/main";
+  it.each([
+    [main, "workflow_dispatch", 0],
+    [main, "push", 1],
+    ["kodolaHQ/Ressac/.github/workflows/release.yml@refs/heads/wip", "workflow_dispatch", 1],
+    ["kodolaHQ/Ressac/.github/workflows/evil.yml@refs/pull/1/merge", "pull_request", 1],
+    ["", "", 1],
+  ])("%s (%s) → exit %i", (ref, event, code) => {
+    const r = spawnSync("bash", [hook], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", GITHUB_WORKFLOW_REF: ref, GITHUB_EVENT_NAME: event } });
+    expect(r.status).toBe(code);
+    if (code) expect(r.stderr).toContain("runs only");
+  });
+});
