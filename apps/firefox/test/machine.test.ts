@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
+const VM_IMAGE = VM_IMAGES.arm64!;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
 const dirs: string[] = [];
 const machines: { close(): Promise<void> }[] = [];
@@ -35,8 +36,8 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   writeFileSync(join(resources, "lima.yaml"), TEMPLATE);
   const dir = join(home, "ressac");
   const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0, ps: "" };
-  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it. `machine()` runs a Mac's unless told
-// otherwise (platform), whatever system runs the tests.
+  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it. `machine()` runs an arm64 Mac's
+// with its image unless told otherwise (platform, arch, image), whatever system runs the tests.
   const driver = join(root, "lima-driver-ressac-vz");
   writeFileSync(driver, "");
   const pause = o.pausable ? { driver, darwinMajor: 23, arch: "arm64" } : {};
@@ -97,7 +98,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
 }
 
 function machine(w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) {
-  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, platform: "darwin", ...w.pause, ...o });
+  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, platform: "darwin", arch: "arm64", image: VM_IMAGE, ...w.pause, ...o });
   machines.push(m);
   return m;
 }
@@ -1231,6 +1232,15 @@ describe("Linux (Cloud Hypervisor)", () => {
     expect(w.s.calls).toEqual([]);
   });
 
+  it("an architecture without an image: unsupported, saying so, and nothing runs", async () => {
+    const w = world();
+    expect(VM_IMAGES.x64).toBeUndefined(); // shortcut: until x64's is published
+    const m = machine(w, { image: undefined, arch: "x64" });
+    await expect(m.install()).rejects.toThrow("(x64)");
+    expect(m.status().kind).toBe("unsupported");
+    expect(w.s.calls).toEqual([]);
+  });
+
   it("linuxSupport: the driver, then /dev/kvm absent, closed to the user, or open", async () => {
     const root = mkdtempSync(join(tmpdir(), "kvm-"));
     dirs.push(root);
@@ -1339,10 +1349,12 @@ describe("engineCopy", () => {
 describe("vmImage", () => {
   it("the pinned image unless RESSAC_VM_IMAGE_URL and RESSAC_VM_IMAGE_SHA256 are both set", async () => {
     const { vmImage } = await import("../host/machine");
-    expect(vmImage({})).toBe(VM_IMAGE);
-    expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///x.raw.zst" })).toBe(VM_IMAGE);
+    expect(vmImage({}, "arm64")).toBe(VM_IMAGE);
+    expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///x.raw.zst" }, "arm64")).toBe(VM_IMAGE);
     // The packaged app (its host runs with RESSAC_KERNEL_RESOURCES) only ever takes the pinned image.
-    expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toBe(VM_IMAGE);
+    expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" }, "arm64")).toBe(VM_IMAGE);
+    // Each architecture its own pinned image, none where none is published.
+    expect(vmImage({}, "x64")).toBe(VM_IMAGES.x64);
     expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toEqual({
       version: "3.24.4-5.8.10-abc",
       url: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst",

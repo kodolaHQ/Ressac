@@ -11,26 +11,38 @@ import { createZstdDecompress } from "node:zlib";
 import { HashMismatchError, VOLUME_HOME, createRunner, downloadVerified, sha256File, type ContainerEngine, type RunResult, type Runner, type WakeReason } from "../../../packages/kernel/src/index.ts";
 import { hostLocale, hostSay } from "./locale.ts";
 import { isSmallMac, type MachineStatus } from "../shared/settings.ts";
-import { VM_IMAGE_BYTES } from "../shared/downloads.ts";
+import { VM_IMAGE_BYTES, guestArch, type GuestArch } from "../shared/downloads.ts";
 
-/** The machine image, built by scripts/vm/build-image.sh and published by scripts/vm/publish-image.sh. */
-export const VM_IMAGE = {
-  version: "3.24.4-5.8.11-080782491c00",
-  url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
-  sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
-  bytes: VM_IMAGE_BYTES, // in shared/downloads.ts: the welcome shows it
+export interface VmImage {
+  version: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+}
+/**
+ * The machine image of each architecture (the machine runs the host's own), built by scripts/vm/build-image.sh and
+ * published by scripts/vm/publish-image.sh. An architecture with none: the machine is unsupported there.
+ */
+// shortcut: no x64 image published yet.
+export const VM_IMAGES: Partial<Record<GuestArch, VmImage>> = {
+  arm64: {
+    version: "3.24.4-5.8.11-080782491c00",
+    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
+    sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
+    bytes: VM_IMAGE_BYTES.arm64!, // in shared/downloads.ts: the welcome shows it
+  },
 };
 
 /**
- * VM_IMAGE, or another image (a local build, a trial) named by RESSAC_VM_IMAGE_URL (file:// allowed) and
- * RESSAC_VM_IMAGE_SHA256. Its version comes from RESSAC_VM_IMAGE_VERSION, else its `ressac-vm-<version>.raw.zst` name;
- * RESSAC_VM_IMAGE_BYTES caps the download (4 GiB by default). Dev only: the packaged host (RESSAC_KERNEL_RESOURCES set)
- * always takes VM_IMAGE.
+ * The image of `arch` (process.arch) in VM_IMAGES, or another image (a local build, a trial) named by
+ * RESSAC_VM_IMAGE_URL (file:// allowed) and RESSAC_VM_IMAGE_SHA256. Its version comes from RESSAC_VM_IMAGE_VERSION, else
+ * its `ressac-vm-<version>.raw.zst` name; RESSAC_VM_IMAGE_BYTES caps the download (4 GiB by default). Dev only: the
+ * packaged host (RESSAC_KERNEL_RESOURCES set) always takes VM_IMAGES.
  */
-export function vmImage(env: NodeJS.ProcessEnv = process.env): typeof VM_IMAGE {
+export function vmImage(env: NodeJS.ProcessEnv = process.env, arch: string = process.arch): VmImage | undefined {
   const url = env.RESSAC_VM_IMAGE_URL;
   const sha256 = env.RESSAC_VM_IMAGE_SHA256;
-  if (!url || !sha256 || env.RESSAC_KERNEL_RESOURCES) return VM_IMAGE;
+  if (!url || !sha256 || env.RESSAC_KERNEL_RESOURCES) return VM_IMAGES[guestArch(arch)];
   const version = env.RESSAC_VM_IMAGE_VERSION || /ressac-vm-([^/]+)\.raw\.zst$/.exec(url)?.[1] || sha256.slice(0, 16);
   return { version, url, sha256, bytes: Number(env.RESSAC_VM_IMAGE_BYTES) || 4 * 2 ** 30 };
 }
@@ -258,7 +270,8 @@ export function createMachine(o: {
   detach?: (args: string[], env: Record<string, string>) => void;
   /** Seconds the quit stop leaves the sessions and apps in the machine to stop cleanly. */
   quitGraceS?: number;
-  image?: { version: string; url: string; sha256: string; bytes: number };
+  /** VM_IMAGES' for `arch` by default. */
+  image?: VmImage;
   /** The Mac's memory in bytes (os.totalmem() by default): it sizes the VM. */
   totalMemory?: number;
   /**
@@ -281,7 +294,7 @@ export function createMachine(o: {
 }) {
   const home = o.home ?? MACHINE_HOME;
   const run = o.run ?? createRunner(hostLocale);
-  const image = o.image ?? VM_IMAGE;
+  const image = o.image ?? VM_IMAGES[guestArch(o.arch ?? process.arch)];
   const dir = join(home, NAME);
   const platform = o.platform ?? process.platform;
   // Linux: Cloud Hypervisor through lima-driver-ressac-ch (KVM), never paused.
@@ -303,7 +316,12 @@ export function createMachine(o: {
   const socket = join(dir, "sock", "podman.sock");
   const { limactl, podman } = o;
   const tar = join(home, `${VOLUME_HOME}.tar`);
-  const raw = join(home, `ressac-vm-${image.version}.raw`);
+  const raw = join(home, `ressac-vm-${image?.version ?? "none"}.raw`);
+  /** The image, past `usable()` (which refuses an architecture without one). */
+  const need = (): VmImage => {
+    if (!image) throw new Error(hostSay("host-machine-no-image", { arch: o.arch ?? process.arch }));
+    return image;
+  };
   const longSocket = Buffer.byteLength(socket) > SOCKET_MAX ? socket : undefined;
   const tooLong = longSocket !== undefined;
   /** Written by a removal, deleted by the user's « Installer »: until then nothing installs the machine on its own. */
@@ -344,7 +362,9 @@ export function createMachine(o: {
   type WhyNot = { id: string; args?: Record<string, string> } | undefined;
   let hv: Promise<WhyNot> | undefined;
   const whyNot = (): Promise<WhyNot> =>
-    (hv ??= o.supported
+    (hv ??= !image
+      ? Promise.resolve({ id: "host-machine-no-image", args: { arch: o.arch ?? process.arch } })
+      : o.supported
       ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
       : ch
         ? linuxSupport(o.driver).then((r) => (r === "ok" ? undefined : { id: `host-machine-${r}`, args: { path: o.driver ?? "" } }))
@@ -446,6 +466,7 @@ export function createMachine(o: {
   let downloads: AbortController | undefined;
   /** The decompressed image at `raw`: downloaded (or read from a file:// URL) and checked against its SHA-256. */
   async function fetchImage(): Promise<void> {
+    const image = need();
     if (existsSync(raw)) return;
     await ownHome();
     // An older version's download or image (cut short, or left by a failed create) is never read again.
@@ -520,7 +541,7 @@ export function createMachine(o: {
     // A restored guest's clock is late by the pause; Lima's own time sync comes only later. A failure is ignored.
     const clock = running ? undefined : shell(["sudo", "hwclock", "-s", "-u"], { delayMs: 10_000 }).catch(() => {});
     const guestVersion = async () => parts((await shell(["cat", "/etc/ressac-vm-version"])).stdout.trim());
-    const want = parts(image.version);
+    const want = parts(need().version);
     const owed = (g: ReturnType<typeof parts>) => g.branch === want.branch && g.setup === want.setup && (older(g.alpine, want.alpine) || older(g.podman, want.podman));
     for (let i = 0, healed = false; ; i++) {
       const r = await pod(["info"], 10_000);
@@ -540,7 +561,7 @@ export function createMachine(o: {
     const guest = await guestVersion();
     // apk stays on the guest's Alpine branch and never runs guest-setup.sh: only a new machine brings those.
     if (guest.branch !== want.branch || guest.setup !== want.setup) {
-      console.warn(`[ressac] the machine (${guest.alpine}, setup ${guest.setup}) differs from its image ${image.version}: removing it in Réglages brings the new one`);
+      console.warn(`[ressac] the machine (${guest.alpine}, setup ${guest.setup}) differs from its image ${need().version}: removing it in Réglages brings the new one`);
     } else if (owed(guest)) {
       // A stop waits for it (stopInner, QUIT_STOP); one cut anyway (crash, past 5 min) is healed at the next boot.
       await shell(["sudo", "sh"], { input: UPGRADE });
