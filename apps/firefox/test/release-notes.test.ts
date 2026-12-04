@@ -3,6 +3,7 @@ import { apply } from "../core/state/actions";
 import { initialState } from "../core/state/initial-state";
 import { URL_RELEASE_NOTES, type BrowserState } from "../shared/model";
 import { RELEASE_NOTES } from "../shared/release-notes";
+import { githubNotes } from "../scripts/github-notes";
 
 let n = 0;
 const genId = () => `id-${++n}`;
@@ -40,5 +41,15 @@ describe("release notes at startup", () => {
   it("each version is listed once, with items", () => {
     expect(new Set(RELEASE_NOTES.map((r) => r.version)).size).toBe(RELEASE_NOTES.length);
     for (const r of RELEASE_NOTES) expect(r.items.length).toBeGreaterThan(0);
+  });
+
+  it("the GitHub release notes: the newest version in English then French, each item once", () => {
+    const top = RELEASE_NOTES[0]!;
+    const notes = githubNotes(top);
+    expect(notes).toContain(`Ressac-${top.version}.dmg`);
+    for (const i of [...top.en!, ...top.items]) expect(notes.split(i).length).toBe(2);
+    expect(notes.indexOf(top.en![0]!)).toBeLessThan(notes.indexOf(top.items[0]!));
+    expect(() => githubNotes({ ...top, en: undefined })).toThrow(/English/);
+    expect(() => githubNotes({ ...top, en: top.en!.slice(1) })).toThrow(/English/);
   });
 });

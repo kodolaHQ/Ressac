@@ -34,14 +34,15 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
 /** A copy of apps/firefox's layout in a temp dir: publish.sh, package.json, release notes, dist/ and a fake signmar. */
-function fixture(o: { version?: string; notes?: string; xml?: string; xmlKey?: string; mar?: boolean; signmarOk?: boolean } = {}) {
+function fixture(o: { version?: string; notes?: string; en?: boolean; xml?: string; xmlKey?: string; mar?: boolean; signmarOk?: boolean } = {}) {
   const v = o.version ?? "1.2.3";
   const root = mkdtempSync(path.join(os.tmpdir(), "ressac-publish-"));
   mkdirSync(path.join(root, "scripts"));
   copyFileSync(new URL("../scripts/publish.sh", import.meta.url), path.join(root, "scripts/publish.sh"));
+  copyFileSync(new URL("../scripts/github-notes.ts", import.meta.url), path.join(root, "scripts/github-notes.ts"));
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: v }));
   mkdirSync(path.join(root, "shared"));
-  writeFileSync(path.join(root, "shared/release-notes.ts"), `export const RELEASE_NOTES = [\n  {\n    version: "${o.notes ?? v}",\n    items: [],\n  },\n  {\n    version: "0.0.1",\n  },\n];\n`);
+  writeFileSync(path.join(root, "shared/release-notes.ts"), `export const RELEASE_NOTES = [\n  {\n    version: "${o.notes ?? v}",\n    items: [],${o.en === false ? "" : "\n    en: [],"}\n  },\n  {\n    version: "0.0.1",\n  },\n];\n`);
   mkdirSync(path.join(root, "dist"));
   writeFileSync(path.join(root, `dist/Ressac-${v}.dmg`), "dmg");
   if (o.mar !== false) writeFileSync(path.join(root, `dist/Ressac-${v}.mar`), "mar");
@@ -148,6 +149,7 @@ describe("publish.sh", () => {
     ["the MAR is missing", { mar: false }, /Ressac-1\.2\.3\.mar is missing/],
     ["update.xml is for another version", { xml: "1.2.2" }, /update\.xml is not for 1\.2\.3/],
     ["the newest release notes are for another version", { notes: "1.2.2" }, /release-notes\.ts is not 1\.2\.3/],
+    ["the newest release notes have no English", { en: false }, /needs one English item/],
     ["the MAR's signature does not verify", { signmarOk: false }, /not signed by our key/],
     ["the version is already published with another MAR", { version: "0.9.8" }, /already published with another MAR/],
     ["update.xml was packaged with another key", { xmlKey: "another0another0another0" }, /another RESSAC_UPDATE_KEY/],

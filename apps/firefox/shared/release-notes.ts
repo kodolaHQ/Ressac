@@ -4,14 +4,21 @@
  */
 export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 
-/** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
-export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
+/**
+ * What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after
+ * the update. `en`: the same items in English, one per French item, for the GitHub release (scripts/github-notes.ts).
+ */
+export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
     version: "0.1.36",
     date: "décembre 2026",
     items: [
       "La bêta de Ressac est ouverte à tous : chaque version se télécharge maintenant sur GitHub (github.com/kodolaHQ/Ressac, onglet Releases), pour macOS en bêta et pour Linux en alpha.",
       "Ressac arrive sous Linux, en alpha : une AppImage pour x86_64 et aarch64 (Ubuntu 22.04 ou plus récent), avec la machine de l'agent (KVM nécessaire). Les raccourcis y utilisent Ctrl, et les textes parlent de votre système.",
+    ],
+    en: [
+      "Ressac's beta is open to everyone: every version can now be downloaded from GitHub (github.com/kodolaHQ/Ressac, Releases tab), as a beta on macOS and an alpha on Linux.",
+      "Ressac comes to Linux as an alpha: an AppImage for x86_64 and aarch64 (Ubuntu 22.04 or later), with the agent's machine (KVM needed). Shortcuts use Ctrl there, and the texts name your system.",
     ],
   },
   {
