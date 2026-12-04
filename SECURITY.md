@@ -14,7 +14,7 @@ A way around one of the protections is a vulnerability, even when it needs a cra
 
 ## Supported versions
 
-Only the latest released version gets fixes. Ressac updates itself.
+Only the latest released version gets fixes. On macOS Ressac updates itself; the Linux AppImage (alpha) updates only through an external tool, such as AppImageUpdate or Gear Lever.
 
 ## What Ressac protects
 
@@ -22,12 +22,12 @@ Ressac has three usage levels, each switched on by you: **Navigateur** (no AI), 
 
 The design assumes **web pages are hostile**, including the ones the agent reads: a page can try to give the agent instructions (prompt injection). In short:
 
-- **The agent runs in a container inside a small Linux VM**, not on your Mac. It sees only the Ressac folder, reaches only an allowlist of domains, and never holds your API keys.
+- **The agent runs in a container inside a small Linux VM**, not on your computer. It sees only the Ressac folder, reaches only an allowlist of domains, and never holds your API keys.
 - **It reaches your browser only through Ressac**, and reading a tab needs your consent. It opens freely only addresses it read; any other address asks you first. It never presses a button or submits a form itself (outside the Labo's `run_js`). A fill always asks a card, but the page sees the fill's input events, so a page that submits on them does so after your yes.
 - **What leaves is checked.** Searches and addresses the agent writes are checked for secrets and for data it read.
 - **Your identifiers are masked.** The agent gets a label (`⟨iban-…⟩`) instead of your IBAN, phone or name, and Ressac puts the real value back when it fills a field, with your consent.
 - **Your extensions are kept off sensitive sites**, such as your mail and your bank.
-- **Updates are signed**, and telemetry sends nothing until you say yes.
+- **macOS updates are signed** (the Linux AppImage's are not yet, [see its limits](docs/security/limits.md#linux-alpha)), and telemetry sends nothing until you say yes.
 
 Every protection has known limits. They are published.
 
@@ -43,12 +43,12 @@ The full documentation is in [docs/security/](docs/security/README.md):
 - [Pages and apps the agent builds](docs/security/built-pages.md).
 - [Extension quarantine](docs/security/extensions.md).
 - [Updates and telemetry](docs/security/updates-telemetry.md).
-- [Known limits](docs/security/limits.md), by tier: [Navigateur](docs/security/limits.md#tier-1-navigateur), [IA](docs/security/limits.md#tier-2-ia), [Labo](docs/security/limits.md#tier-3-labo-experimental).
+- [Known limits](docs/security/limits.md), by tier: [Navigateur](docs/security/limits.md#tier-1-navigateur), [IA](docs/security/limits.md#tier-2-ia), [Labo](docs/security/limits.md#tier-3-labo-experimental), and [what differs on Linux](docs/security/limits.md#linux-alpha).
 
 How these protections were tested, and what is not tested yet: [docs/security-testing.md](docs/security-testing.md).
 
 ## Out of scope
 
 - What the agent does with permissions you granted it.
-- Attacks that need full control of the user's Mac, of Ressac's VM or of a Docker setup.
+- Attacks that need full control of the user's computer, of Ressac's VM or of a Docker setup.
 - Rate limiting and denial of service against your own machine.

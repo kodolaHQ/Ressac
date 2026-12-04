@@ -47,6 +47,7 @@ describe("release notes at startup", () => {
     const top = RELEASE_NOTES[0]!;
     const notes = githubNotes(top);
     expect(notes).toContain(`Ressac-${top.version}.dmg`);
+    expect(notes).toContain(`Ressac-${top.version}-x86_64.AppImage`);
     for (const i of [...top.en!, ...top.items]) expect(notes.split(i).length).toBe(2);
     expect(notes.indexOf(top.en![0]!)).toBeLessThan(notes.indexOf(top.items[0]!));
     expect(() => githubNotes({ ...top, en: undefined })).toThrow(/English/);

@@ -8,7 +8,7 @@ Some known limits are marked with `shortcut:` comments in the code (for example 
 - [Tier 2: IA](#tier-2-ia): what AI adds (the agent in Navigateur, masking, the passport, « Cacher pour l'agent », widgets without agent code).
 - [Tier 3: Labo](#tier-3-labo-experimental): what the lab adds.
 
-The limits of a lower tier apply in the tiers above it.
+The limits of a lower tier apply in the tiers above it. Everything here is written for macOS; [Linux (alpha)](#linux-alpha) lists what differs there.
 
 A way around one of the protections is a vulnerability, even when it needs a crafted page.
 
@@ -19,6 +19,7 @@ A way around one of the protections is a vulnerability, even when it needs a cra
 - Tier 1: [Mots de passe](#mots-de-passe) · [Extension quarantine](#extension-quarantine) · [Updates and telemetry](#updates-and-telemetry)
 - Tier 2: [The agent's tools and files](#the-agents-tools-and-files) · [Outflow rules](#outflow-rules) · [Links](#links-the-agent-chooses-to-follow) · [Series of searches](#series-of-searches) · [The writer](#the-writer-sorting-and-summaries) · [Masking](#masking) · [Masking: guesses, reveal and fills](#masking-guesses-reveal-and-fills) · [The passport](#the-passport) · [Cacher pour l'agent and the marks](#cacher-pour-lagent-and-the-marks) · [The chat](#the-chat)
 - [Tier 3: Labo](#tier-3-labo-experimental)
+- [Linux (alpha)](#linux-alpha)
 
 ## Tier 1: Navigateur
 
@@ -413,6 +414,16 @@ In Atelier (a Navigateur session keeps no notebook and has no `note_lesson`), a 
 
 - **The design-mode server** lets the last client that declares a folder take it, with its pending remarks and its port. It accepts folders outside your home, and any port from 1024 outside the agent's range.
 - **Remarks on a site app** cannot be applied in Navigateur, since `sites/` is read-only there. Switch to Atelier to apply it.
+
+## Linux (alpha)
+
+The x86_64 AppImage keeps every protection above, except these. Where a limit above names Touch ID, read the polkit dialog or the session password below.
+
+- **Updates are not signed** (not yet fixed). The AppImage carries no signature, and Firefox's updater never runs in it ([why](updates-telemetry.md#the-linux-appimage-is-not-signed)). AppImageUpdate, Gear Lever or AppImageLauncher fetch the new version over TLS from Ressac's update server, and check it only against the `.zsync` file next to it, on the same server: whoever controls that server can ship any AppImage, including an older one. Without one of those tools, Ressac stays on its version. You can: compare the file's SHA-256 with the one GitHub shows next to it on the release page.
+- **A locked screen is not seen.** Réglages › Passeport and « Mots de passe » lock again when you leave them, hide or close the page, or after their delay, but not when you lock your session. A copied password stays on the clipboard for its full 60 s.
+- **No Touch ID.** A reveal, a password shown or copied, and the other steps that ask Touch ID on a Mac ask polkit's dialog instead, drawn by your desktop. It shows polkit's standard text for running a program as another user (the action pkexec uses, the one every polkit has), not Ressac's name or reason. Ressac runs nothing with it: it only checks that you typed your password. When you are not an administrator (polkit would ask for another account's), or polkit has no dialog to show, Ressac asks your session password in its own window, checked by the system's `unix_chkpwd`, three tries. An account `unix_chkpwd` cannot check (LDAP, systemd-homed) is refused, and a notice says why.
+- **Keys without a secret service** (not measured). API keys and the passport are sealed with a key Gecko keeps in the desktop's secret service (GNOME Keyring, KWallet, through libsecret). Without one, Gecko keeps that key in the profile's NSS database, next to what it seals: anyone who can read your profile folder can open them.
+- **virtiofsd may run without its sandbox.** The program that shares the Ressac folder with the agent's machine runs in its own namespaces, so a guest that took it over would see only that folder and no network. Where unprivileged user namespaces are closed (Ubuntu 24.04 and later, by an AppArmor rule), it runs without them, with your user's rights; Ressac logs a warning. Breaking out of the VM is still needed first.
 
 [t-agent]: ../security-testing.md#limits-the-agents-tools-and-files
 [t-lab]: ../security-testing.md#limits-the-lab
