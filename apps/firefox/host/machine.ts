@@ -1,9 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join, posix, win32 } from "node:path";
+import { hyperVState, powershell, type HyperVState } from "./windows-hyperv.ts";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -114,10 +115,16 @@ export function createWakeGrace(graceMs: number, now = () => Date.now()): { tick
   };
   return { tick, ok: () => (tick(), now() - wokeAt >= graceMs) };
 }
-/** macOS's sun_path is 104 bytes with its final NUL. */
+/** macOS's sun_path is 104 bytes with its final NUL (Linux's 108, Windows' AF_UNIX 108). */
 const SOCKET_MAX = 103;
+const SOCKET_MAX_WINDOWS = 107;
 /** Lima's vz network: the Mac seen from the guest. */
 const HOST_ADDRESS = "192.168.5.2";
+/** ressac-hcs's HCN network (vm-driver/hcs, 192.168.10.0/24): its gateway is the host seen from the guest. */
+const HOST_ADDRESS_WINDOWS = "192.168.10.1";
+/** Where the two shares are mounted in a Windows host's guest (a Windows path is no guest path). */
+const GUEST_DATA = "/ressac/data";
+const GUEST_ENGINE = "/ressac/engine";
 const BLOCK = 4096;
 /**
  * $1 limactl, $2 instance, $3 grace (s), $4 1 when a start may be in flight: waits up to 5 min for it to run, $5 the
@@ -138,8 +145,36 @@ export const QUIT_STOP = [
   `mine`,
   `"$L" stop "$N" || "$L" stop --force "$N"`,
 ].join("\n");
+/** QUIT_STOP for Windows (no /bin/sh): the same steps in Windows PowerShell, the same arguments ($args[0] is the tag). */
+export const QUIT_STOP_PS = [
+  "$L, $N, $G, $F, $T, $P = $args[1..6]",
+  "if ($P) { $h = Get-Process -Id $P -ErrorAction SilentlyContinue; if ($h) { $h.WaitForExit() } }",
+  "Start-Sleep -Seconds $G",
+  "function mine { if ((Get-Content -Raw (Join-Path $env:LIMA_HOME 'launch') -ErrorAction SilentlyContinue) -ne $T) { exit 0 } }",
+  "function st { (& $L list --format '{{.Status}}' $N 2>$null | Out-String).Trim() }",
+  "if ($F -eq '1') { $i = 0; while ($i -lt 300 -and (st) -ne 'Running') { mine; Start-Sleep 1; $i++ } }",
+  "mine",
+  "if ((st) -ne 'Running') { exit 0 }",
+  "$i = 0; while ($i -lt 150) { & $L shell --workdir / $N pgrep -x apk *> $null; if ($LASTEXITCODE -ne 0) { break }; Start-Sleep 2; $i++ }",
+  "mine",
+  "& $L stop $N; if ($LASTEXITCODE -ne 0) { & $L stop --force $N }",
+].join("\n");
 const detached = (args: string[], env: Record<string, string>) =>
   spawn("/bin/sh", ["-c", ...args], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref();
+/**
+ * Windows: the script goes to a file in LIMA_HOME and runs with -File, so its arguments (the tag, the host's pid) stay
+ * in its command line, where otherLaunchAlive reads them.
+ */
+const detachedWindows = (args: string[], env: Record<string, string>) => {
+  const file = join(env.LIMA_HOME!, "quit-stop.ps1");
+  writeFileSync(file, args[0]!);
+  spawn(powershell(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", file, ...args.slice(1)], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    env: { ...process.env, ...env },
+  }).unref();
+};
 const ZERO = Buffer.alloc(BLOCK);
 /** Rewrites the guest's mark from what it really runs (apk may deliver less than the image), keeping its setup hash. */
 const MARK = `h=$(sed 's/.*-//' /etc/ressac-vm-version); echo "$(cat /etc/alpine-release)-$(podman version -f '{{.Client.Version}}')-$h" >/etc/ressac-vm-version\n`;
@@ -209,6 +244,17 @@ export function shippedVmTools(vm: string, platform: NodeJS.Platform = process.p
     storageConf: p.join(vm, "podman-storage.conf"),
     driver: driver && p.join(vm, "libexec", "lima", `lima-driver-${driver}${exe}`),
   };
+}
+
+/** A Windows path under one of `roots` as the guest sees it ([host root, guest root]); throws outside them. */
+export function windowsGuestPath(host: string, roots: [string, string][]): string {
+  const path = win32.normalize(host);
+  for (const [root, guest] of roots) {
+    const r = win32.normalize(root).replace(/\\+$/, "");
+    if (path.toLowerCase() === r.toLowerCase()) return guest;
+    if (path.toLowerCase().startsWith(r.toLowerCase() + "\\")) return guest + "/" + path.slice(r.length + 1).split("\\").join("/");
+  }
+  throw new Error(`not in the machine's shared folders: ${host}`);
 }
 
 /** Where vmToolsCopy puts the machine's tools: next to the machine's own folder, out of the user's data (exports, resets). */
@@ -409,6 +455,8 @@ export function createMachine(o: {
   driver?: string;
   /** process.platform by default. */
   platform?: NodeJS.Platform;
+  /** Windows: whether Hyper-V can run the machine for this user (windows-hyperv.ts hyperVState by default). */
+  hyperV?: () => Promise<HyperVState>;
   /** Linux: where the machine's processes are read for `usage` (/proc by default). */
   proc?: string;
   darwinMajor?: number;
@@ -425,8 +473,9 @@ export function createMachine(o: {
   const image = o.image ?? VM_IMAGES[guestArch(o.arch ?? process.arch)];
   const dir = join(home, NAME);
   const platform = o.platform ?? process.platform;
-  // Linux: Cloud Hypervisor through lima-driver-ressac-ch (KVM), never paused.
+  // Linux: Cloud Hypervisor through lima-driver-ressac-ch (KVM), never paused. Windows: Hyper-V through ressac-hcs.
   const ch = platform === "linux";
+  const win = platform === "win32";
   // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer than
   // Podman's: a home too long for it only runs plain vz.
   const pausable =
@@ -445,7 +494,7 @@ export function createMachine(o: {
   const { limactl, podman } = o;
   const tar = join(home, `${VOLUME_HOME}.tar`);
   const raw = join(home, `ressac-vm-${image.version}.raw`);
-  const longSocket = Buffer.byteLength(socket) > SOCKET_MAX ? socket : undefined;
+  const longSocket = Buffer.byteLength(socket) > (win ? SOCKET_MAX_WINDOWS : SOCKET_MAX) ? socket : undefined;
   const tooLong = longSocket !== undefined;
   /** Written by a removal, deleted by the user's « Installer »: until then nothing installs the machine on its own. */
   const removedMark = join(home, "removed");
@@ -454,7 +503,7 @@ export function createMachine(o: {
 
   // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz or ressac-ch instance (Broken): every limactl call carries it,
   // detached ones too.
-  const env: Record<string, string> = { LIMA_HOME: home, ...((pausable || ch) && o.driver && { LIMA_DRIVERS_PATH: o.driver }) };
+  const env: Record<string, string> = { LIMA_HOME: home, ...((pausable || ch || win) && o.driver && { LIMA_DRIVERS_PATH: o.driver }) };
   const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env });
   const shell = (args: string[], x: { delayMs?: number; input?: string } = {}) => lima(["shell", "--workdir", "/", NAME, ...args], x);
   const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
@@ -481,8 +530,13 @@ export function createMachine(o: {
     return p;
   };
 
-  /** Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once. */
-  type WhyNot = { id: string; args?: Record<string, string> } | undefined;
+  /**
+   * Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once. `fixable`: the
+   * user can change it (Windows: set up Hyper-V, restart, sign in again): an error the status shows, not "unsupported".
+   */
+  type WhyNot = { id: string; args?: Record<string, string>; fixable?: true } | undefined;
+  const windowsWhy = (s: HyperVState): WhyNot =>
+    s === "ok" ? undefined : s === "home" || s === "old-build" ? { id: "host-machine-unsupported" } : { id: `host-machine-windows-${s === "setup-needed" ? "setup" : s}`, fixable: true };
   let hv: Promise<WhyNot> | undefined;
   const whyNot = (): Promise<WhyNot> =>
     (hv ??= o.unusable
@@ -491,7 +545,9 @@ export function createMachine(o: {
       ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
       : ch
         ? linuxSupport(o.driver).then((r) => (r === "ok" ? undefined : { id: `host-machine-${r}`, args: { path: o.driver ?? "" } }))
-        : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" })));
+        : win
+          ? (o.hyperV ?? (() => hyperVState(run)))().then(windowsWhy)
+          : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" })));
   const supported = async () => (await whyNot()) === undefined;
   let closed = false;
   const token = randomUUID();
@@ -505,7 +561,8 @@ export function createMachine(o: {
     await ownHome();
     await writeFile(join(home, "launch"), t);
   };
-  const detach = o.detach ?? detached;
+  const detach = o.detach ?? (win ? detachedWindows : detached);
+  const quitStop = win ? QUIT_STOP_PS : QUIT_STOP;
   let claimed: Promise<void> | undefined;
   async function usable(): Promise<void> {
     if (closed) throw new Error(hostSay("host-machine-cancelled"));
@@ -514,7 +571,7 @@ export function createMachine(o: {
       if (claimed) return claimed.then(() => claim()); // again at each use: another Ressac's quit may have taken it
       return (claimed = claim().then(
         // Should the host die without its quit (crash, kill -9), this stops the machine; a quit or a newer launch takes the token from it.
-        () => detach([QUIT_STOP, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], env),
+        () => detach([quitStop, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], env),
         (e) => {
           claimed = undefined; // tried again at the next change
           throw e;
@@ -522,8 +579,9 @@ export function createMachine(o: {
       ));
     }
     const why = (await whyNot())!;
-    set({ kind: "unsupported" });
-    throw new Error(hostSay(why.id, why.args));
+    const message = hostSay(why.id, why.args);
+    set(why.fixable ? { kind: "error", message } : { kind: "unsupported" });
+    throw new Error(message);
   }
 
   // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
@@ -567,10 +625,13 @@ export function createMachine(o: {
     return true;
   }
 
-  /** Paths go inside double-quoted YAML (and Lima templates some fields): refuse any that could escape them. */
+  /**
+   * Paths go inside double-quoted YAML (and Lima templates some fields): refuse any that could escape them. Windows'
+   * separators are escaped (\\), any other backslash refused.
+   */
   function safe(path: string): string {
-    if (/["\\\p{Cc}]|\{\{/u.test(path)) throw new Error(hostSay("host-machine-path-invalid", { path }));
-    return path;
+    if (/["\\\p{Cc}]|\{\{/u.test(win ? path.replaceAll("\\", "/") : path)) throw new Error(hostSay("host-machine-path-invalid", { path }));
+    return win ? path.replaceAll("\\", "\\\\") : path;
   }
   async function render(): Promise<string> {
     const values: Record<string, string> = {
@@ -579,13 +640,16 @@ export function createMachine(o: {
       ENGINE: safe(o.engine),
       CPUS: String(Math.max(1, Math.floor(cpus().length / 2))),
       MEMORY: `${memoryGiB}GiB`,
-      VMTYPE: ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
+      VMTYPE: win ? "ressac-hcs" : ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
       // ressac-ch: Lima's host resolver, which follows the host's network (scripts/vm/lima.yaml).
-      DNS: ch ? "hostResolver: {enabled: true}" : "hostResolver: {enabled: false}\ndns: [192.168.5.2]",
+      DNS: ch ? "hostResolver: {enabled: true}" : `hostResolver: {enabled: false}\ndns: [${win ? HOST_ADDRESS_WINDOWS : "192.168.5.2"}]`,
+      MOUNT_TYPE: win ? "9p" : "virtiofs",
+      DATA_POINT: win ? `\n  mountPoint: ${GUEST_DATA}` : "",
+      ENGINE_POINT: win ? `\n  mountPoint: ${GUEST_ENGINE}` : "",
       // The machine runs the host's own architecture (the image is built per architecture).
       ARCH: (o.arch ?? process.arch) === "arm64" ? "aarch64" : "x86_64",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH)\}\}/g, (_, k: string) => values[k]!);
+    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH|MOUNT_TYPE|DATA_POINT|ENGINE_POINT)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;
@@ -807,7 +871,9 @@ export function createMachine(o: {
    * shipped) waits on its pid, the last argument. A failing ps is a doubt: true.
    */
   async function otherLaunchAlive(): Promise<boolean> {
-    const ps = await run("ps", ["-axww", "-o", "args="]);
+    const ps = win
+      ? await run(powershell(), ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object CommandLine"])
+      : await run("ps", ["-axww", "-o", "args="]);
     if (ps.code !== 0) return true;
     return ps.stdout.split("\n").some((l) => {
       const pid = Number(/ ressac-vm-watch .* (\d+)\s*$/.exec(l)?.[1]);
@@ -879,7 +945,8 @@ export function createMachine(o: {
   const known = tooLong
     ? Promise.resolve()
     : serial(async () => {
-      if (!(await supported())) return set({ kind: "unsupported" });
+      const why = await whyNot();
+      if (why) return set(why.fixable ? { kind: "error", message: hostSay(why.id, why.args) } : { kind: "unsupported" });
       const was = await instance();
       if (was === "Running") watch("user");
       set(was === "damaged" ? { kind: "error", message: damaged().message, forceRemovable: true } : was === "Running" ? { kind: "running" } : was === "Stopped" ? { kind: "stopped" } : absent());
@@ -892,7 +959,12 @@ export function createMachine(o: {
     kind: "machine" as const,
     binary: () => podman,
     args: () => ["--url", `unix://${socket}`],
-    hostAddress: () => HOST_ADDRESS,
+    hostAddress: () => (win ? HOST_ADDRESS_WINDOWS : HOST_ADDRESS),
+    /**
+     * The guest's path of a host path in the shared folders: the same path on macOS and Linux; on Windows the data root
+     * and the engine become /ressac/data and /ressac/engine (case-insensitive, as NTFS). Anything else throws.
+     */
+    guestPath: (host: string) => (win ? windowsGuestPath(host, [[o.ressacRoot, GUEST_DATA], [o.engine, GUEST_ENGINE]]) : host),
     async up() {
       if (tooLong || !(await supported())) return false;
       return (await instance().catch(() => "absent")) === "Running" && (await pod(["info"], 10_000)).code === 0;
@@ -996,10 +1068,17 @@ export function createMachine(o: {
       // The stop duty is this quit's: a script of an older launch, and this launch's crash watcher, stand down.
       const quit = `${token}-quit`;
       await claim(quit).catch(() => {});
-      detach([QUIT_STOP, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
+      detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
     },
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
+      // Windows has no du nor lsof: the instance folder's file sizes (the VHDX grows with use), and the VM's own size
+      // (HCS gives it its whole memory; vmmem's working set needs an elevated query).
+      if (win) {
+        const files = await readdir(dir, { recursive: true, withFileTypes: true });
+        const bytes = (await Promise.all(files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name)).then((s) => s.size, () => 0)))).reduce((a, b) => a + b, 0);
+        return { memoryMB: memoryGiB * 1024, diskMB: Math.round(bytes / 2 ** 20) };
+      }
       const diskKB = Number((await run("du", ["-sk", dir])).stdout.split(/\s/)[0]) || 0;
       if (ch) return { memoryMB: await linuxMachineMemoryMB(dir, o.proc), diskMB: Math.round(diskKB / 1024) };
       // The vz process that holds the instance's disk open is the machine (plus Lima's own small host agent).
@@ -1076,6 +1155,7 @@ export function fakeMachine(
     binary: () => "/nonexistent/ressac-fake-podman",
     args: () => [],
     hostAddress: () => HOST_ADDRESS,
+    guestPath: (host: string) => host,
     up: async () => false,
     wake: async (reason: WakeReason) => {
       wakes++;

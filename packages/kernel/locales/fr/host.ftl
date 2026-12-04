@@ -44,10 +44,17 @@ host-engine-url-invalid = Adresse invalide (https://…)
 host-review-unknown-project = projet inconnu
 host-review-file-absent = fichier absent de la relecture
 host-ask-shown-pages = Ressac a déjà proposé ces pages de l'historique, ce n'était aucune d'elles :
-host-machine-unsupported = Ce { -computer } ne peut pas faire tourner la machine de l'atelier (virtualisation indisponible).
+host-machine-unsupported = { PLATFORM() ->
+    [windows] L'Atelier a besoin de Windows 11 Pro, Entreprise ou Éducation.
+   *[other] Ce { -computer } ne peut pas faire tourner la machine de l'atelier (virtualisation indisponible).
+}
 host-machine-kvm-absent = La virtualisation est désactivée sur ce { -computer } : activez-la dans les réglages du firmware (BIOS ou UEFI, « SVM » chez AMD, « VT-x » chez Intel) pour faire tourner la machine de l'atelier.
 host-machine-kvm-denied = Ressac n'a pas accès à /dev/kvm : ajoutez votre compte au groupe kvm (sudo usermod -aG kvm $USER), puis rouvrez votre session.
 host-machine-driver-absent = Le pilote de la machine de l'atelier est introuvable : { $path }
+host-machine-windows-setup = L'Atelier a besoin d'Hyper-V. Activez-le pour l'utiliser (Windows vous demandera l'autorisation, puis un redémarrage).
+host-machine-windows-restart-pending = Pour finir d'activer l'Atelier, redémarrez Windows.
+host-machine-windows-group-pending = Pour finir d'activer l'Atelier, déconnectez-vous de Windows puis reconnectez-vous.
+host-machine-windows-in-use = L'Atelier est déjà utilisé par un autre compte Windows sur ce PC.
 host-machine-tools-copy = Les outils de la machine de l'atelier n'ont pas pu être copiés dans { $path } (disque plein ?).
 host-machine-socket-too-long = Le dossier de la machine de l'atelier a un chemin trop long : { $path }
 host-machine-path-invalid = Ce chemin ne peut pas être monté dans la machine de l'atelier : { $path }
