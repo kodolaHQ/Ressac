@@ -36,8 +36,8 @@ var DriverVersion = "dev"
 const (
 	// The guest agent's vsock port, as Lima's vz driver.
 	vsockPort = 2222
-	// The guest's address, gateway and DNS, as Lima's user-mode network (usernet) gives them on macOS: lima.yaml says
-	// `dns: [192.168.5.2]`. passt maps the gateway to the host's loopback, as usernet does.
+	// The guest's address and gateway, as Lima's user-mode network (usernet) gives them on macOS. passt maps the gateway
+	// to the host's loopback, as usernet does: Lima's host resolver is reached there (its boot sends 192.168.5.3:53 to it).
 	guestIP   = "192.168.5.15"
 	gatewayIP = "192.168.5.2"
 	prefixLen = "24"
@@ -319,14 +319,14 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		fsArgs = append(fsArgs, "--fs", fmt.Sprintf("tag=%s,socket=%s", limayaml.MountTag(m.Location, *m.MountPoint), sock))
 	}
 
-	// passt in vhost-user mode: the guest's DHCP, DNS (to the host's resolver through the gateway) and its SSH port on
-	// the host's 127.0.0.1 only. No other inbound port: the guest's servers stay inside, as on macOS. IPv4 only, as
+	// passt in vhost-user mode: the guest's DHCP and its SSH port on the host's 127.0.0.1 only. No DNS of its own: passt
+	// reads the host's resolver once, at start, and Lima's host resolver (lima.yaml) follows a network change. No other inbound port: the guest's servers stay inside, as on macOS. IPv4 only, as
 	// Lima's usernet on macOS: no IPv6 in the guest, so nothing of the host's that listens on ::1 only is reachable.
 	netSock := l.path(netSocket)
 	mkPasst := func() *exec.Cmd {
 		_ = os.Remove(netSock)
 		return exec.Command(tools.Passt, "--foreground", "--vhost-user", "--ipv4-only", "--socket", netSock,
-			"--address", guestIP, "--netmask", prefixLen, "--gateway", gatewayIP, "--dns-forward", gatewayIP,
+			"--address", guestIP, "--netmask", prefixLen, "--gateway", gatewayIP, "--no-dhcp-dns", "--no-dhcp-search",
 			"--tcp-ports", fmt.Sprintf("127.0.0.1/%d:22", l.SSHLocalPort), "--udp-ports", "none")
 	}
 	passtDone, err := l.startHelper("passt", mkPasst, true)

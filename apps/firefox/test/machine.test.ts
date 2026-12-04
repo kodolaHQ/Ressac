@@ -1210,6 +1210,9 @@ describe("Linux (Cloud Hypervisor)", () => {
       const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
       expect(yaml).toMatch(/^vmType: ressac-ch$/m);
       expect(yaml).toContain(`  arch: ${guest}\n`);
+      // Lima's host resolver, which follows the host's network; no fixed DNS (Lima would then skip its resolver).
+      expect(yaml).toMatch(/^hostResolver: \{enabled: true\}$/m);
+      expect(yaml).not.toMatch(/^dns:/m);
       expect(m.pausable()).toBe(false);
       for (const c of w.s.calls.filter((c) => c.cmd.endsWith("limactl"))) expect(c.env?.LIMA_DRIVERS_PATH).toBe(w.driver);
     }
@@ -1221,6 +1224,7 @@ describe("Linux (Cloud Hypervisor)", () => {
     const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
     expect(yaml).toMatch(/^vmType: vz$/m);
     expect(yaml).toContain("  arch: x86_64\n");
+    expect(yaml).toMatch(/^hostResolver: \{enabled: false\}\ndns: \[192\.168\.5\.2\]$/m);
   });
 
   it("without its driver the machine is unsupported, with a message naming it, and nothing runs", async () => {

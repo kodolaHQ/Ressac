@@ -3,12 +3,15 @@
 # {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise), {{ARCH}} (the host's: aarch64 or x86_64) and {{VMTYPE}}:
 # on macOS ressac-vz (lima-driver-ressac-vz, which pauses the VM) on arm64 macOS 14+ with the driver present, vz
 # otherwise; on Linux ressac-ch (lima-driver-ressac-ch: Cloud Hypervisor on KVM).
+# {{DNS}} is the guest's resolver, by vmType:
+#   vz, ressac-vz: `hostResolver: {enabled: false}` and `dns: [192.168.5.2]`. Lima gives the guest the usernet resolver
+#   only for vmType vz: set here, ressac-vz gets the same as vz.
+#   ressac-ch: `hostResolver: {enabled: true}`. Lima's host agent answers on the host's 127.0.0.1 (a free port, asking
+#   the host's resolver per query, so it follows a network change), and the guest's boot sends 192.168.5.3:53 there
+#   through passt's gateway.
 # {{.Dir}} is left to Lima. Everything is baked into the image: no provisioning, no download at start.
 vmType: {{VMTYPE}}
-# Lima gives the guest the usernet resolver only for vmType vz: set here, ressac-vz gets the same as vz, and ressac-ch's
-# passt answers DNS at that address too (from the host's resolver).
-hostResolver: {enabled: false}
-dns: [192.168.5.2]
+{{DNS}}
 cpus: {{CPUS}}
 memory: {{MEMORY}}
 images:

@@ -524,10 +524,12 @@ export function createMachine(o: {
       CPUS: String(Math.max(1, Math.floor(cpus().length / 2))),
       MEMORY: `${memoryGiB}GiB`,
       VMTYPE: ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
+      // ressac-ch: Lima's host resolver, which follows the host's network (scripts/vm/lima.yaml).
+      DNS: ch ? "hostResolver: {enabled: true}" : "hostResolver: {enabled: false}\ndns: [192.168.5.2]",
       // The machine runs the host's own architecture (the image is built per architecture).
       ARCH: (o.arch ?? process.arch) === "arm64" ? "aarch64" : "x86_64",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|ARCH)\}\}/g, (_, k: string) => values[k]!);
+    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;

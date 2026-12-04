@@ -112,6 +112,13 @@ try {
   const mounts = vm("grep virtiofs /proc/mounts | cut -d' ' -f2");
   const mounted = mounts.stdout.trim().split("\n").sort();
   line(JSON.stringify(mounted) === JSON.stringify([root, engineDir].sort()), "machine: only the Ressac root and the engine folder are mounted", mounted.join(", "));
+  // Linux: the guest asks Lima's host resolver, which follows the host's network (passt's own DNS would not), through
+  // the DNAT that Lima's boot sets from 192.168.5.3:53 to the host's 127.0.0.1 (passt's gateway).
+  if (process.platform === "linux") {
+    const d = vm("grep ^nameserver /etc/resolv.conf; sudo iptables -t nat -S LIMADNS; nslookup api.anthropic.com >/dev/null && echo resolved");
+    const servers = d.stdout.split("\n").filter((l) => l.startsWith("nameserver"));
+    line(JSON.stringify(servers) === JSON.stringify(["nameserver 192.168.5.3"]) && /-p udp .*--dport 53 -j DNAT --to-destination 192\.168\.5\.2:\d+/.test(d.stdout) && /-p tcp .*--dport 53 -j DNAT/.test(d.stdout) && /^resolved$/m.test(d.stdout), "machine: DNS goes to Lima's host resolver (192.168.5.3, DNAT to the host)", out(d));
+  }
   // The host's home folder, seen from the guest: none of its files, only the folders that lead to a mount (the Ressac
   // root or the engine folder when they lie in it), whatever the system (/Users/<you> on macOS, /home/<you> on Linux).
   const homeDir = process.env.HOME!;
