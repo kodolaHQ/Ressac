@@ -200,18 +200,19 @@ describe("video resume", () => {
     const v = 'document.getElementById("v")';
     await expect.poll(() => view(`${v}.duration`), { timeout: 15_000 }).toBe(90);
     await resumed();
-    // The seek to 40 fires a trusted timeupdate, noted as a drag of the bar would be: waited for, then kept as is.
+    // The seek to 40 fires a trusted timeupdate: on Linux it is noted (as a drag of the bar would be), on macOS it falls
+    // within the 10 s step. Either way, what is noted once it settles is kept. The window starts after the seek.
     await view(`(${v}.currentTime = 40, 1)`);
-    await expect.poll(() => positions()?.["/manuel"]?.t ?? null, { timeout: 10_000 }).toBeCloseTo(40, 0);
-    const noted = positions()!["/manuel"];
+    await sleep(1800);
+    const noted = positions()?.["/manuel"] ?? null;
     // The page fakes the events that would note a position (pause and ended bypass the 10 s step, ended marks the end):
     // nothing changes, not even the time of the note. The window starts after the last faked event.
     await view(`(["play", "timeupdate", "pause", "ended"].forEach((t) => ${v}.dispatchEvent(new Event(t, { bubbles: true }))), 1)`);
     await sleep(1800);
-    expect(positions()?.["/manuel"]).toEqual(noted);
-    // A real pause notes it again: the faked ones were not holding it back.
+    expect(positions()?.["/manuel"] ?? null).toEqual(noted);
+    // A real pause notes it (again): the faked ones were not holding it back.
     await view(`(${v}.play().catch(() => {}), ${v}.pause(), 1)`);
-    await expect.poll(() => positions()?.["/manuel"]?.when, { timeout: 10_000 }).not.toBe(noted!.when);
+    await expect.poll(() => positions()?.["/manuel"]?.when ?? null, { timeout: 10_000 }).not.toBe(noted?.when ?? null);
     expect(positions()?.["/manuel"]?.t).toBeCloseTo(40, 0);
   });
 
