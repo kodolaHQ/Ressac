@@ -1,22 +1,26 @@
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, it } from "vitest";
 import { dispatch, state, waitReady } from "./firefox";
+import { HOME_NOW, setOnHome, writeFixture, writeLayout } from "./journee";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { click, inUi, keyDown, keyUp, pressKeys, typeText, waitUi } from "./ui";
 
 /**
  * The website's pictures, in one language per run, on a throwaway profile with the machine's real agent tools (its own
- * container and ports). Run by hand only: RESSAC_SITE_SHOTS=en|fr, RESSAC_SITE_STEP=shots|film|all.
- * Output: dist/site-shots/<lang>/. Only Wikipedia pages and a weather widget fed with sample data: no third-party news or logos.
+ * container and ports). Run by hand only: RESSAC_SITE_SHOTS=en|fr, RESSAC_SITE_STEP=shots|film|all, RESSAC_SITE_AURA=aube|lagon|verger|glacier|braise
+ * (the first space's aura, so the window's; default aube). Output: dist/site-shots/<lang>/, each file named with its aura.
+ * Only Wikipedia pages and « Your day » fed with made-up sources: no third-party news or logos.
  */
 const lang = process.env.RESSAC_SITE_SHOTS as "en" | "fr" | undefined;
 const step = process.env.RESSAC_SITE_STEP ?? "all";
+const AURAS = ["aube", "lagon", "verger", "glacier", "braise"] as const;
+const aura = (process.env.RESSAC_SITE_AURA ?? "aube") as (typeof AURAS)[number];
+if (!AURAS.includes(aura)) throw new Error(`RESSAC_SITE_AURA: one of ${AURAS.join(", ")}`);
 const OUT = path.resolve(import.meta.dirname, "../dist/site-shots", lang ?? "none");
-const TEMPLATES = path.resolve(import.meta.dirname, "../../../packages/kernel/templates");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const T = {
   en: {
@@ -31,14 +35,73 @@ const T = {
   },
 }[lang ?? "fr"];
 
-/** The starter weather widget of the run's language, without its harvest: the home shows its sample data. */
-function seedWeather(dataDir: string): void {
-  const dir = path.join(dataDir, "workspace/home/widgets/meteo");
-  cpSync(path.join(TEMPLATES, lang ?? "fr", "widgets/meteo"), dir, { recursive: true });
-  const { harvest: _, ...widget } = JSON.parse(readFileSync(path.join(dir, "widget.json"), "utf8"));
-  // The largest size shows the hours and the days, not only the current weather.
-  widget.sizes.default = widget.sizes.max;
-  writeFileSync(path.join(dir, "widget.json"), JSON.stringify(widget, null, 2));
+/** A day of late 2026 around HOME_NOW (2026-11-28 07:40): 31 is 1 December. */
+const day = (d: number, h = 0) => `2026-${d < 31 ? "11" : "12"}-${String(d < 31 ? d : d - 30).padStart(2, "0")}T${String(h).padStart(2, "0")}:00:00`;
+const surfDay = (good: boolean, d: number, spot: string) =>
+  good ? { date: day(d).slice(0, 10), ok: "1", spot, debut: day(d, 8), fin: day(d, 10), metres: 1.4 } : { date: day(d).slice(0, 10), ok: "0", spot, metres: 0.6 };
+const JOURNEE = {
+  en: {
+    tile: "Your day",
+    meteo: { name: "Weather", now: "now" },
+    surf: { name: "Surf", yes: "Good waves at {spot}, between {debut} and {fin}.", no: "Flat at {spot}: a day for the city.", spot: "Lacanau", unit: "waves" },
+    lecture: { name: "Reading", articles: [["A browser that tidies its own tabs", "The Code Journal"], ["Local models now fit on a laptop", "Bytes"], ["The web without third-party cookies, a year on", "The Code Journal"]] },
+    sorties: { name: "Going out", later: "Concert at {lieu}", place: "Quai des Sons" },
+  },
+  fr: {
+    tile: "Votre journée",
+    meteo: { name: "Météo", now: "maintenant" },
+    surf: { name: "Surf", yes: "Belles vagues à {spot}, entre {debut} et {fin}.", no: "Plat à {spot} : journée en ville.", spot: "Lacanau", unit: "vagues" },
+    lecture: { name: "À lire", articles: [["Un navigateur qui range ses onglets tout seul", "Le Journal du Code"], ["Les modèles locaux tiennent sur un portable", "Octets"], ["Le web sans cookies tiers, un an après", "Le Journal du Code"]] },
+    sorties: { name: "Sorties", later: "Concert au {lieu}", place: "Quai des Sons" },
+  },
+}[lang ?? "fr"];
+
+/** « Your day » across the home, fed by four made-up sources hidden under it (their default): weather, surf, reading, going out. */
+async function seedJournee(dataDir: string): Promise<void> {
+  const tile = path.join(dataDir, "workspace/home/widgets/journee");
+  mkdirSync(tile, { recursive: true });
+  const sizes = { min: { w: 4, h: 4 }, max: { w: 12, h: 10 }, default: { w: 8, h: 9 } };
+  writeFileSync(path.join(tile, "widget.json"), JSON.stringify({ name: JOURNEE.tile, builtin: "journee", sizes, sources: { account: [], public: [], web: false } }));
+  const { meteo, surf, lecture, sorties } = JOURNEE;
+  const temps = [4, 6, 10, 11, 8, 6, 5];
+  await writeFixture(dataDir, "meteo", {
+    name: meteo.name,
+    example: {
+      actuel: { temperature: 6 },
+      jours: [28, 29, 30, 31, 32].map((d, i) => ({ date: day(d).slice(0, 10), min: [4, 5, 7, 6, 3][i], max: [11, 12, 13, 10, 9][i] })),
+      heures: [6, 9, 12, 15, 18, 21, 23].map((h, i) => ({ heure: day(28, h), temperature: temps[i]! })),
+    },
+    resume: {
+      chiffres: [
+        { valeur: "actuel.temperature", unite: "°C", libelle: meteo.now },
+        { elements: "jours", date: "date", valeur: "max", unite: "°", libelle: "max" },
+        { elements: "jours", date: "date", valeur: "min", unite: "°", libelle: "min" },
+      ],
+      courbe: { points: "heures", quand: "heure", valeur: "temperature", unite: "°" },
+    },
+  });
+  const tone = { champ: "ok", table: { "1": "bon", "0": "mauvais" } };
+  await writeFixture(dataDir, "surf", {
+    name: surf.name,
+    example: { jours: [true, false, true, false, true].map((good, i) => surfDay(good, 28 + i, surf.spot)) },
+    resume: {
+      verdict: { elements: "jours", date: "date", phrase: surf.yes, trous: { spot: "spot", debut: "debut", fin: "fin" }, si: { champ: "ok", egal: "1" }, sinon: surf.no, ton: tone },
+      chiffres: [{ elements: "jours", date: "date", valeur: "metres", unite: " m", libelle: surf.unit }],
+      moments: { elements: "jours", debut: "debut", fin: "fin", titre: "spot", ton: tone },
+    },
+  });
+  await writeFixture(dataDir, "lecture", {
+    name: lecture.name,
+    example: { articles: lecture.articles.map(([title, source], i) => ({ title, source, url: `https://lecture.exemple.invalid/${i}` })) },
+    resume: { a_lire: { elements: "articles", titre: "title", source: "source", lien: "url", max: 3 } },
+  });
+  await writeFixture(dataDir, "sorties", {
+    name: sorties.name,
+    example: { sorties: [{ date: day(28, 20), fin: day(28, 23), lieu: sorties.place }, { date: day(33, 20), lieu: sorties.place }] },
+    resume: { moments: { elements: "sorties", debut: "date", fin: "fin", titre: "lieu" }, plus_tard: { elements: "sorties", date: "date", texte: sorties.later } },
+  });
+  for (const id of ["meteo", "surf", "lecture", "sorties"]) await setOnHome(dataDir, id, undefined);
+  await writeLayout(dataDir, [], { w: 1000, h: 640 });
 }
 
 let w: LaunchedRessac | undefined;
@@ -54,14 +117,14 @@ describe.skipIf(!lang)("site shots", () => {
   it("captures and films", { timeout: 45 * 60_000 }, async () => {
     mkdirSync(OUT, { recursive: true });
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-site-"));
-    seedWeather(dataDir);
+    await seedJournee(dataDir);
     w = await launchRessac({
       dataDir,
       width: 1440,
       height: 900,
       realTools: true,
       prefs: { "ui.systemUsesDarkTheme": 1, "ui.prefersReducedMotion": 0 },
-      env: { RESSAC_CONTAINER: "ressac-workshop-readme", RESSAC_CONTAINER_PORTS: "5340-5359", RESSAC_TEST_MAC_LANGUAGES: lang === "en" ? "en-US" : "fr-FR" },
+      env: { RESSAC_CONTAINER: "ressac-workshop-readme", RESSAC_CONTAINER_PORTS: "5340-5359", RESSAC_TEST_MAC_LANGUAGES: lang === "en" ? "en-US" : "fr-FR", RESSAC_TEST_HOME_NOW: HOME_NOW },
     });
     const m = w.marionette;
     await m.setContext("chrome");
@@ -73,7 +136,7 @@ describe.skipIf(!lang)("site shots", () => {
     const windowId = s0.windows[0]!.id;
     const home = s0.spaces[0]!;
     const [first, ...others] = T.spaces;
-    await dispatch(m, { type: "updateSpace", id: home.id, name: first![0]!, icon: first![1]!, private: false, profile: home.profile, aura: "aube" });
+    await dispatch(m, { type: "updateSpace", id: home.id, name: first![0]!, icon: first![1]!, private: false, profile: home.profile, aura });
     for (const [name, icon, aura] of others) await dispatch(m, { type: "createSpace", name: name!, icon: icon!, aura: aura as "lagon" | "glacier", private: false, profile: "default", windowId });
     await dispatch(m, { type: "activateSpace", windowId, id: home.id });
     const open = async (url: string) => {
@@ -83,10 +146,10 @@ describe.skipIf(!lang)("site shots", () => {
     };
 
     if (step !== "film") {
-      // Your way: the space's home (shown only while it has no tab) and its spaces at the foot of the sidebar.
-      await waitUi(m, "return !!doc.querySelector('[data-testid=\"widget-meteo\"]')", [], 30_000);
+      // Your way: the space's home (shown only while it has no tab) with « Your day », and its spaces at the foot of the sidebar.
+      await waitUi(m, "return !!doc.querySelector('[data-testid=\"journee-timeline\"]')", [], 30_000);
       await sleep(3000);
-      await shoot(m, `your-way-${lang}`);
+      await shoot(m, `your-way-${lang}-${aura}`);
 
       // Day one: a calm page, a few tabs, ⌘T with a search.
       const wiki = (p: string) => `https://${T.wiki}.wikipedia.org/wiki/${p}?vectornightmode=1`;
@@ -102,12 +165,12 @@ describe.skipIf(!lang)("site shots", () => {
       }
       await dispatch(m, { type: "activateTab", id: bordeaux });
       await sleep(2000);
-      await shoot(m, `day-one-plain-${lang}`);
+      await shoot(m, `day-one-plain-${lang}-${aura}`);
       await pressKeys(m, "Meta+t");
       await waitUi(m, "return doc.activeElement?.dataset.testid === 'command-input'");
       await typeText(m, T.search);
       await sleep(1500);
-      await shoot(m, `day-one-${lang}`);
+      await shoot(m, `day-one-${lang}-${aura}`);
       await pressKeys(m, "Escape");
 
       // Bonus: the ⌃Tab switcher, held open.
@@ -115,7 +178,7 @@ describe.skipIf(!lang)("site shots", () => {
       await pressKeys(m, "Tab");
       await sleep(600);
       await pressKeys(m, "Tab");
-      await shoot(m, `your-way-ctrltab-${lang}`);
+      await shoot(m, `your-way-ctrltab-${lang}-${aura}`);
       await pressKeys(m, "Escape");
       await keyUp(m, "Control");
       for (const id of Object.keys((await state(m)).tabs)) await dispatch(m, { type: "closeTab", id });
@@ -133,7 +196,7 @@ describe.skipIf(!lang)("site shots", () => {
     await click(m, ".xterm-screen", { frame: "agent" });
     // Accents are not keys the test keyboard knows: the request goes down the panel's own terminal channel.
     await inUi(m, "ui.ressac.agent.write(arguments[0]); return true;", [T.prompt], "agent");
-    const frames = path.join(OUT, "frames");
+    const frames = path.join(OUT, `frames-${aura}`);
     mkdirSync(frames, { recursive: true });
     let n = 0, onRecap = false, last = "", turnsBefore = -1, still = 0;
     const frame = async () => {
@@ -159,6 +222,6 @@ describe.skipIf(!lang)("site shots", () => {
       [last, turnsBefore] = [t, turns];
       if (onRecap && still > 20) break;
     }
-    writeFileSync(path.join(OUT, "agent-end.txt"), last);
+    writeFileSync(path.join(OUT, `agent-end-${aura}.txt`), last);
   });
 });
