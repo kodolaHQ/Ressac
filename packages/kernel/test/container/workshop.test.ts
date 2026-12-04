@@ -1267,3 +1267,39 @@ describe("busy", () => {
     expect(await new Workshop({ paths, run }).busy(engine(true))).toBe(true);
   });
 });
+
+describe("a machine whose paths differ from the host's (Windows: guestPath)", () => {
+  const win = String.raw`C:\Users\Jérôme Dupont\Ressac`;
+  // The space root and a Windows-like data root both map to /ressac/data, the app's engine to /ressac/engine.
+  const guestPath = (p: string) => {
+    for (const [h, g] of [[ROOT, "/ressac/data"], [win, "/ressac/data"], [String.raw`C:\app\engine`, "/ressac/engine"]] as const) {
+      if (p === h) return g;
+      if (p.startsWith(h + "/") || p.startsWith(h + "\\")) return g + "/" + p.slice(h.length + 1).replaceAll("\\", "/");
+    }
+    throw new Error(`not shared: ${p}`);
+  };
+  const machine = (): ContainerEngine => ({ kind: "machine", binary: () => "docker", args: () => [], hostAddress: () => "192.168.10.1", up: async () => true, wake: async () => {}, guestPath });
+
+  test("run mounts the machine's paths", async () => {
+    const { run: runCall, calls } = fakeRunner([[/ image inspect /, { code: 0 }], [/ inspect -f/, { code: 1, stderr: "No such object" }]]);
+    await new Workshop({ paths, run: runCall, engine: machine }).ensureStarted();
+    const run = calls.find((a) => a.args[0] === "run")!.args;
+    const sources = run.flatMap((a, i) => (run[i - 1] === "-v" ? [a.split(":")[0]] : []));
+    expect(sources).toEqual(expect.arrayContaining(["/ressac/data", "/ressac/data/.ressac", "/ressac/data/.ressac/logs", "/ressac/data/actions"]));
+    expect(sources.filter((s) => s!.startsWith(ROOT))).toEqual([]);
+  });
+
+  test("a container made from the machine's root is kept", async () => {
+    const e = dockerfileHash();
+    const { run: runCall, calls } = fakeDocker({ source: "/ressac/data", containerHash: e, imageHash: e });
+    expect(await new Workshop({ paths, run: runCall, engine: machine }).ensureStarted()).toBe("started");
+    expect(calls.some((a) => a.args[0] === "rm")).toBe(false);
+  });
+
+  test("harvestCommand mounts Windows paths as the machine's, the drive's « : » no longer refused", () => {
+    const c = new Workshop({ paths, engine: machine }).harvestCommand("meteo", String.raw`${win}\.ressac\harvest\mon widget`, String.raw`C:\app\engine`);
+    expect(c).toContain("/ressac/data/.ressac/harvest/mon widget:/widget:ro");
+    expect(c).toContain("/ressac/engine:/opt/ressac/engine:ro");
+    expect(() => new Workshop({ paths, engine: machine }).harvestCommand("meteo", String.raw`D:\elsewhere`, String.raw`C:\app\engine`)).toThrow();
+  });
+});

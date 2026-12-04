@@ -308,6 +308,11 @@ export class Workshop {
     this.engine = o.engine ?? (() => docker);
   }
 
+  /** A host path as the engine mounts it. */
+  private guest(host: string): string {
+    return this.engine().guestPath?.(host) ?? host;
+  }
+
   private memory(): number {
     return this.engine().memory?.() ?? WORKSHOP_MEMORY;
   }
@@ -399,7 +404,7 @@ export class Workshop {
     // Under the lock the shape waits for the lift: the reveal stamp lives in the container (the kernel refuses the sessions meanwhile).
     const shapeOk = shape === this.shape() || this.network?.().locked === true;
     // A cap that no longer fits (the machine resized) recreates only the container: the image and the volumes stay.
-    return normalize(source) === normalize(this.paths.root) && label === hash && Number(memory) === this.memory() && shapeOk;
+    return normalize(source) === normalize(this.guest(this.paths.root)) && label === hash && Number(memory) === this.memory() && shapeOk;
   }
 
   /** The existing container was made for the other mode (false when there is none). */
@@ -762,15 +767,15 @@ export class Workshop {
       "run", "-d",
       "--name", containerName(),
       "--add-host", `host.docker.internal:${this.engine().hostAddress()}`,
-      "-v", `${this.paths.root}:${CONTAINER_PATH}`,
+      "-v", `${this.guest(this.paths.root)}:${CONTAINER_PATH}`,
       // .ressac holds what restricts the agent (launch profiles, MCP configs): read-only, and a mount point cannot be renamed
       // away. Only the logs, which the apps write from the container, are writable (both folders are made just above).
       // The instruction files stay writable on purpose: the CLIs load many override files the agent could write anyway.
-      "-v", `${this.paths.internal}:${CONTAINER_PATH}/.ressac:ro`,
-      "-v", `${this.paths.logs}:${CONTAINER_PATH}/.ressac/logs`,
+      "-v", `${this.guest(this.paths.internal)}:${CONTAINER_PATH}/.ressac:ro`,
+      "-v", `${this.guest(this.paths.logs)}:${CONTAINER_PATH}/.ressac/logs`,
       "-v", `${VOLUME_HOME}:/home/node`,
       // Navigateur: the agent cannot write tier-3 code (actions, site apps, components); a mount point cannot be renamed away.
-      ...(browser ? TIER3_FOLDERS.flatMap((f) => ["-v", `${this.paths[f]}:${CONTAINER_PATH}/${f}:ro`]) : []),
+      ...(browser ? TIER3_FOLDERS.flatMap((f) => ["-v", `${this.guest(this.paths[f])}:${CONTAINER_PATH}/${f}:ro`]) : []),
       "--label", `${SHAPE_LABEL}=${shape}`,
       "-p", `127.0.0.1:${ports}:${ports}`,
       // AGENTS.md tells the agent to keep its hand-run servers in this range.
@@ -800,6 +805,8 @@ export class Workshop {
   harvestCommand(owner: string | Owner, filesFolder: string, engine: string, delayS: number = HARVEST_DELAY_S): string[] {
     const e = this.engine();
     if (!e.binary()) throw new Error(say(this.locale(), "kernel-workshop-no-engine"));
+    filesFolder = this.guest(filesFolder);
+    engine = this.guest(engine);
     // « : » would change the meaning of -v (target, options): such a path cannot be mounted safely.
     for (const c of [filesFolder, engine]) if (c.includes(":")) throw new Error(say(this.locale(), "kernel-workshop-path-unmountable", { path: c }));
     return [
