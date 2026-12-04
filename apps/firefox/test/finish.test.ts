@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 const scripts = (f: string) => new URL(`../scripts/${f}`, import.meta.url).pathname;
 const KEY = "k3yk3yk3yk3yk3yk3yk3yk3y";
 const dirs: string[] = [];
+// The run gh describes unless FAKE_RUN says otherwise: the release run of v1.2.3 on main (path, branch, title, conclusion).
+const GOOD_RUN = ".github/workflows/release.yml\\tmain\\tRelease v1.2.3\\tsuccess";
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /**
@@ -93,7 +95,7 @@ describe("finish.sh", () => {
     const put = (n: string, body: string) => { writeFileSync(`${root}/bin/${n}`, `#!/bin/sh\n${body}\n`); chmodSync(`${root}/bin/${n}`, 0o755); };
     put("gh", `echo "gh $@" >> ${root}/calls.log
 case "$1" in
-  api) case "$*" in *DELETE*) ;; *) echo 42 ;; esac ;;
+  api) case "$*" in *DELETE*) ;; */artifacts*) echo 42 ;; *) printf '%b\\n' "\${FAKE_RUN:-${GOOD_RUN}}" ;; esac ;;
   run) while [ $# -gt 0 ]; do [ "$1" = -D ] && cp -R ${root}/from "$2"; shift; done ;;
 esac`);
     for (const n of ["codesign", "xcrun", "spctl"]) put(n, `echo "${n} $@" >> ${root}/calls.log\n[ "$FAKE_FAIL" = ${n} ] && exit 1\nexit 0`);
@@ -126,6 +128,23 @@ esac`);
     expect(existsSync(`${root}/dist/update.xml`)).toBe(false);
   });
 
+  it.each([
+    ["another branch", ".github/workflows/release.yml\\twip\\tRelease v1.2.3\\tsuccess", 1],
+    ["a -ci run", ".github/workflows/release.yml\\tmain\\tRelease v1.2.3-ci4\\tsuccess", 1],
+    ["the temporary wrapper", ".github/workflows/release-ci-test.yml\\tv1.2.3-ci4\\tsome commit\\tsuccess", 1],
+    ["a failed run, even with RESSAC_FINISH_ALLOW_CI", ".github/workflows/release.yml\\tmain\\tRelease v1.2.3\\tfailure", 0],
+    ["another version, even with RESSAC_FINISH_ALLOW_CI", ".github/workflows/release.yml\\tmain\\tRelease v1.2.4-ci1\\tsuccess", 0],
+  ])("refuses %s before downloading; RESSAC_FINISH_ALLOW_CI=1 lets the allowed ones through", (_, run, allowed) => {
+    const root = fixture();
+    const r = finish(root, { PATH: fakes(root), RESSAC_SIGN_IDENTITY: ID, FAKE_RUN: run }, ["123"]);
+    expect(r.status).not.toBe(0);
+    expect(calls(root).join("\n")).not.toContain("gh run download");
+    if (allowed) expect(r.stderr).toContain("RESSAC_FINISH_ALLOW_CI=1");
+    rmSync(`${root}/calls.log`);
+    const ci = finish(root, { PATH: `${root}/bin:${process.env.PATH}`, RESSAC_SIGN_IDENTITY: ID, FAKE_RUN: run, RESSAC_FINISH_ALLOW_CI: "1" }, ["123"]);
+    expect(ci.status === 0, ci.stderr).toBe(!!allowed);
+  });
+
   it("refuses without a Developer ID identity to take the Team ID from", () => {
     const root = fixture();
     const r = finish(root, { PATH: fakes(root), RESSAC_SIGN_IDENTITY: "-" }, ["123"]);
@@ -140,7 +159,7 @@ esac`);
     writeFileSync(`${root}/bin/gh`, `#!/bin/sh
 echo "gh $@" >> ${root}/calls.log
 case "$1" in
-  api) case "$*" in *DELETE*) ;; *) echo 42 ;; esac ;;
+  api) case "$*" in *DELETE*) ;; */artifacts*) echo 42 ;; *) printf '%b\\n' "\${FAKE_RUN:-${GOOD_RUN}}" ;; esac ;;
   run) while [ $# -gt 0 ]; do [ "$1" = -D ] && cp -R ${root}/from "$2"; shift; done ;;
 esac
 `);

@@ -12,8 +12,9 @@
 # The encryption has no authenticity (anyone with the public certificate can encrypt): the codesign, stapler and spctl
 # checks below are the real guard (the DMG is notarized, its app is signed by our Team ID, taken from
 # RESSAC_SIGN_IDENTITY) and are never skippable outside a test. Test hooks (dry runs only, like publish.sh):
-# RESSAC_FINISH_FROM=<dir> takes an already downloaded artifact dir and never calls gh; RESSAC_FINISH_SKIP_APPLE=1 skips
-# the Apple checks and counts only with RESSAC_FINISH_FROM. RESSAC_RELEASE_KEY replaces the private key's path.
+# RESSAC_FINISH_FROM=<dir> takes an already downloaded artifact dir and never calls gh (nor checks the run);
+# RESSAC_FINISH_SKIP_APPLE=1 skips the Apple checks and counts only with RESSAC_FINISH_FROM. RESSAC_RELEASE_KEY replaces
+# the private key's path.
 set -euo pipefail
 [[ -n ${RESSAC_FINISH_FROM:-} ]] || unset RESSAC_FINISH_SKIP_APPLE
 cd "$(dirname "$0")/.."
@@ -30,6 +31,22 @@ read_update_key
 run_id=${1:-}
 [[ -n ${RESSAC_FINISH_FROM:-} || -n $run_id ]] || { print -u2 -- "usage: finish.sh <run-id>"; exit 2 }
 [[ -f $key ]] || fail "no private key at $key (scripts/release-key.sh makes it)"
+
+# Only a successful release run of v<version> from main gets a MAR. RESSAC_FINISH_ALLOW_CI=1 also takes a -ci test run,
+# another branch, or the temporary release-ci-test.yml wrapper (its runs are titled after their commit).
+if [[ -z ${RESSAC_FINISH_FROM:-} ]]; then
+  meta=$(gh api repos/$repo/actions/runs/$run_id --jq '[.path, .head_branch, .display_title, .conclusion] | @tsv') \
+    || fail "could not read run $run_id"
+  IFS=$'\t' read -r wf branch title conclusion <<< $meta
+  [[ $conclusion == success ]] || fail "run $run_id did not succeed ($conclusion)"
+  wf=${wf%%@*}
+  if [[ $wf != .github/workflows/release.yml || $branch != main || $title != "Release v$version" ]]; then
+    [[ -n ${RESSAC_FINISH_ALLOW_CI:-} ]] \
+      || fail "run $run_id is not the release run of v$version on main ($wf, $branch, $title); RESSAC_FINISH_ALLOW_CI=1 takes a -ci test run or another branch"
+    [[ $wf == .github/workflows/release.yml && $title == "Release v$version"(|-ci<->) || $wf == .github/workflows/release-ci-test.yml ]] \
+      || fail "run $run_id is not a release run of v$version ($wf, $title)"
+  fi
+fi
 
 # The catalogue ships in the app and CI skips this check (datacenter IPs are blocked by some feeds): it runs here.
 # RESSAC_SKIP_FEED_CHECK=1 skips it, as in stage.sh.
