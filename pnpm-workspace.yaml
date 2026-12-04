@@ -13,6 +13,11 @@ overrides:
   sharp: 0.35.5
   # cross-spawn < 7.1.0: command injection when spawning .bat/.cmd on Windows (GHSA-ghv9-86vm-4v8m).
   cross-spawn: ^7.1.0
+# The app is macOS arm64 but its release build runs on Linux: install the darwin-arm64 optional packages there too, so
+# the shipped third-party license list names them (a Mac installs exactly these already).
+supportedArchitectures:
+  os: [current, darwin]
+  cpu: [current, arm64]
 ignoredOptionalDependencies:
   # The Agent SDK's bundled Claude Code binaries (~160 MB each): Ressac always spawns the workshop's pinned claude.
   - "@anthropic-ai/claude-agent-sdk-*"
