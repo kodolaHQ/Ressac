@@ -1232,15 +1232,6 @@ describe("Linux (Cloud Hypervisor)", () => {
     expect(w.s.calls).toEqual([]);
   });
 
-  it("an architecture without an image: unsupported, saying so, and nothing runs", async () => {
-    const w = world();
-    expect(VM_IMAGES.x64).toBeUndefined(); // shortcut: until x64's is published
-    const m = machine(w, { image: undefined, arch: "x64" });
-    await expect(m.install()).rejects.toThrow("(x64)");
-    expect(m.status().kind).toBe("unsupported");
-    expect(w.s.calls).toEqual([]);
-  });
-
   it("linuxSupport: the driver, then /dev/kvm absent, closed to the user, or open", async () => {
     const root = mkdtempSync(join(tmpdir(), "kvm-"));
     dirs.push(root);
@@ -1353,8 +1344,9 @@ describe("vmImage", () => {
     expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///x.raw.zst" }, "arm64")).toBe(VM_IMAGE);
     // The packaged app (its host runs with RESSAC_KERNEL_RESOURCES) only ever takes the pinned image.
     expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" }, "arm64")).toBe(VM_IMAGE);
-    // Each architecture its own pinned image, none where none is published.
+    // Each architecture its own pinned image.
     expect(vmImage({}, "x64")).toBe(VM_IMAGES.x64);
+    expect(VM_IMAGES.x64!.url).toMatch(/-x86_64\.raw\.zst$/);
     expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toEqual({
       version: "3.24.4-5.8.10-abc",
       url: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst",

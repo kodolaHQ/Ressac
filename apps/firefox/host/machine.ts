@@ -23,13 +23,18 @@ export interface VmImage {
  * The machine image of each architecture (the machine runs the host's own), built by scripts/vm/build-image.sh and
  * published by scripts/vm/publish-image.sh. An architecture with none: the machine is unsupported there.
  */
-// shortcut: no x64 image published yet.
 export const VM_IMAGES: Partial<Record<GuestArch, VmImage>> = {
   arm64: {
     version: "3.24.4-5.8.11-080782491c00",
     url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
     sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
     bytes: VM_IMAGE_BYTES.arm64!, // in shared/downloads.ts: the welcome shows it
+  },
+  x64: {
+    version: "3.24.4-5.8.11-080782491c00",
+    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00-x86_64.raw.zst",
+    sha256: "73daf4e2fc1b9414d706add2ad687dcabdd35d5a7f01bf80673e715d654766bb",
+    bytes: VM_IMAGE_BYTES.x64!,
   },
 };
 

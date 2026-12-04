@@ -170,8 +170,9 @@ done <<< $go_mods
 # Podman's release zip carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
 { print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
 # The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
-vm_image=$(sed -nE 's|^  url: "(https://[^"]+)\.raw\.zst",$|\1|p' $app_dir/host/machine.ts)
-[[ $vm_image == https://* ]] || fail "no VM_IMAGE url in host/machine.ts"
+# The Mac's (arm64) image: every VM_IMAGES url but x64's, which ends in -x86_64.
+vm_image=$(sed -nE 's|^    url: "(https://[^"]+)\.raw\.zst",$|\1|p' $app_dir/host/machine.ts | grep -v -- '-x86_64$')
+[[ $vm_image == https://* && $vm_image != *$'\n'* ]] || fail "no single arm64 VM_IMAGES url in host/machine.ts"
 cat > $host/LICENSES/machine-image-NOTICE.txt <<NOTICE
 Ressac downloads its Linux machine image ($vm_image.raw.zst) at first use: Alpine Linux with Podman
 and the workshop image. Each package in it keeps its own license. The list (name, version, origin, aports commit,
