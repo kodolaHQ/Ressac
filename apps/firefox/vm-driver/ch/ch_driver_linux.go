@@ -1,6 +1,6 @@
 // Package ch is Ressac's Lima driver for Linux hosts: the machine runs in Cloud Hypervisor (KVM), its folders shared
 // by virtiofsd, its network given by passt (user mode: no root, no bridge), as macOS runs it in Virtualization.framework.
-// All three are separate programs shipped next to this driver (Ressac's ressac-host/vm/libexec/lima/).
+// All three are separate programs shipped in ch-tools/ next to this driver (Ressac's ressac-host/vm/libexec/lima/).
 package ch
 
 import (
@@ -48,7 +48,8 @@ const (
 	netSocket   = "passt.sock"
 )
 
-// Tools are the programs the driver runs, found next to its own executable unless RESSAC_CH_TOOLS names their folder.
+// Tools are the programs the driver runs, found in ch-tools/ next to its own executable unless RESSAC_CH_TOOLS names
+// their folder (scripts/vm-tools.sh fetch_ch_tools fills it).
 type Tools struct {
 	CloudHypervisor, Virtiofsd, Passt, Firmware string
 }
@@ -60,7 +61,7 @@ func findTools() (Tools, error) {
 		if err != nil {
 			return Tools{}, err
 		}
-		dir = filepath.Dir(exe)
+		dir = filepath.Join(filepath.Dir(exe), "ch-tools")
 	}
 	t := Tools{
 		CloudHypervisor: filepath.Join(dir, "cloud-hypervisor"),
