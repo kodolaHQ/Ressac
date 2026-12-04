@@ -821,3 +821,5 @@ export { remoteFrames };
 export { actionImagesContainer } from "./action-media";
 // For the e2e: test mode writes notifications to a file, so no alert is ever shown to click.
 export { alertObserver } from "./notifications";
+/** The one reauth of the app (its locale, its notice and its single prompt): the UI bundles call this one, never a copy of theirs. */
+export { reauth } from "../agent/reauth";
