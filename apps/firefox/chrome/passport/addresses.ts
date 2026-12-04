@@ -1,4 +1,4 @@
-import { chromiumProfiles, firefoxProfiles, type SourceDef } from "../store/import/sources";
+import { chromiumProfiles, filePath, firefoxProfiles, type SourceDef } from "../store/import/sources";
 
 export type FoundAddress = { given: string; family: string; full: string; street: string; postcode: string; city: string; country: string; tel: string; email: string; usedAt: number; useCount: number };
 
@@ -44,19 +44,19 @@ export function fromFirefoxJson(json: unknown): FoundAddress[] {
 export async function readAddresses(def: SourceDef, root: string, scratch: string): Promise<FoundAddress[]> {
   try {
     if (def.kind === "firefox") {
-      const profiles = firefoxProfiles(await IOUtils.readUTF8(`${root}/profiles.ini`).catch(() => ""), root);
-      const lists = await Promise.all(profiles.map((p) => IOUtils.readJSON(`${p.id}/autofill-profiles.json`).then(fromFirefoxJson, () => [])));
+      const profiles = firefoxProfiles(await IOUtils.readUTF8(filePath(`${root}/profiles.ini`)).catch(() => ""), root);
+      const lists = await Promise.all(profiles.map((p) => IOUtils.readJSON(filePath(`${p.id}/autofill-profiles.json`)).then(fromFirefoxJson, () => [])));
       return lists.flat();
     }
     if (def.kind !== "chromium") return [];
-    const profiles = chromiumProfiles(await IOUtils.readUTF8(`${root}/Local State`).then(JSON.parse, () => null)) ?? [{ id: "Default", name: "Default" }];
+    const profiles = chromiumProfiles(await IOUtils.readUTF8(filePath(`${root}/Local State`)).then(JSON.parse, () => null)) ?? [{ id: "Default", name: "Default" }];
     const { Sqlite } = ChromeUtils.importESModule("resource://gre/modules/Sqlite.sys.mjs");
     await IOUtils.makeDirectory(scratch, { createAncestors: true, ignoreExisting: true });
     await IOUtils.setPermissions(scratch, 0o700);
     const out: FoundAddress[] = [];
     for (const p of profiles) {
-      const source = `${root}/${p.id}/Web Data`;
-      const copy = `${scratch}/Web Data`;
+      const source = filePath(`${root}/${p.id}/Web Data`);
+      const copy = filePath(`${scratch}/Web Data`);
       // One locked or corrupt profile is read as nothing: the others still count.
       try {
         if (!(await IOUtils.exists(source))) continue;

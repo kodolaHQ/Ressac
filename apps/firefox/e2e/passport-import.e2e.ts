@@ -39,7 +39,8 @@ type Saved = { guid: string; useCount: number; values: Partial<Record<keyof type
 async function fakeHome(addresses?: Saved[]): Promise<string> {
   const home = await mkdtemp(join(os.tmpdir(), "ressac-import-home-"));
   dirs.push(home);
-  const profile = join(home, "Library/Application Support/Google/Chrome/Default");
+  // Chrome's folder on the system under test, as browser-import.e2e.ts.
+  const profile = join(home, process.platform === "darwin" ? "Library/Application Support/Google/Chrome/Default" : ".config/google-chrome/Default");
   mkdirSync(profile, { recursive: true });
   writeFileSync(join(profile, "..", "Local State"), JSON.stringify({ profile: { last_used: "Default", info_cache: { Default: { name: "Personne 1" } } } }));
   writeFileSync(join(profile, "Bookmarks"), JSON.stringify({ version: 1, roots: { bookmark_bar: { type: "folder", name: "Barre", children: [{ type: "url", name: "Exemple A", url: "https://a.example/" }] }, other: { type: "folder", name: "Autres", children: [] }, synced: { type: "folder", name: "Mobile", children: [] } } }));
@@ -96,7 +97,8 @@ async function importChromeFromWelcome(): Promise<void> {
   await click(m, tid("welcome-next"));
   await shows("welcome-2", "Vous venez d'un autre navigateur ?");
   await click(m, tid("import-source-chrome"));
-  for (const t of ["history", "passwords"]) {
+  // On Linux Chrome's passwords come by CSV: no box for them.
+  for (const t of process.platform === "darwin" ? ["history", "passwords"] : ["history"]) {
     await click(m, tid(`import-type-${t}`));
     await waitUi(m, "return doc.querySelector(arguments[0])?.checked === false", [tid(`import-type-${t}`)]);
   }

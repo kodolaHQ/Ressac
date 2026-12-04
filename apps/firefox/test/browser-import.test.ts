@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isAccessDenied, pruneBookmarks, summary, visitBatches } from "../chrome/store/import/importer";
-import { chromiumProfiles, detectSources, firefoxProfiles, sourceRoot, sourcesFor } from "../chrome/store/import/sources";
+import { chromiumProfiles, detectSources, filePath, firefoxProfiles, sourceRoot, sourcesFor } from "../chrome/store/import/sources";
 
 let home = "";
 afterEach(() => home && rmSync(home, { recursive: true, force: true }));
@@ -119,6 +119,13 @@ describe("sources per system", () => {
     // A Firefox installed fresh keeps its profiles under XDG_CONFIG_HOME when ~/.mozilla does not exist.
     const xdg = await detectSources("/home/a", exists(["/home/a/.config/mozilla/firefox"]), "linux");
     expect(xdg.map((d) => [d.id, sourceRoot("/home/a", d)])).toEqual([["firefox", "/home/a/.config/mozilla/firefox"]]);
+  });
+
+  it("Windows: AppData folders in the system's form, the engine refuses `/` there", async () => {
+    const found = await detectSources("C:\\Users\\a", exists(["C:\\Users\\a\\AppData\\Local\\Microsoft\\Edge\\User Data", "C:\\Users\\a\\AppData\\Roaming\\Mozilla\\Firefox"]), "windows");
+    expect(found.map((d) => d.id)).toEqual(["edge", "firefox"]);
+    expect(filePath("C:\\Users\\a/AppData/Roaming/Mozilla/Firefox/Profiles/x.default", "windows")).toBe("C:\\Users\\a\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\x.default");
+    expect(filePath("/home/a/.zen", "linux")).toBe("/home/a/.zen");
   });
 
   it("macOS keeps its folders and Chromium's passwords", async () => {

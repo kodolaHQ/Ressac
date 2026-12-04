@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Renders the Halo logo (configs/logo-halo.html, outside the branding folder: surfer copies every entry there as a file)
-# into every branding PNG and firefox.icns.
+# into every branding PNG, firefox.icns and Windows' firefox.ico.
 set -euo pipefail
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "render-logo: Google Chrome not found at $CHROME" >&2; exit 1; }
@@ -36,6 +36,18 @@ for n in 16 32 128 256 512; do
   resize "$T/$src.png" $n "$S/icon_${n}x${n}.png"
   resize "$T/$( [ $((n*2)) -le 32 ] && echo mac-small || echo mac).png" $((n*2)) "$S/icon_${n}x${n}@2x.png"
 done
+# Windows' icon: an .ico of the PNGs above (PNG entries, read since Vista), firefox64.ico the same.
+python3 - "$B" <<'PY'
+import struct, sys
+b = sys.argv[1]
+pngs = [(n, open(f"{b}/logo{n}.png", "rb").read()) for n in (16, 24, 32, 48, 64, 256)]
+head, data, at = struct.pack("<HHH", 0, 1, len(pngs)), b"", 6 + 16 * len(pngs)
+for n, png in pngs:
+    head += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(png), at + len(data))
+    data += png
+for name in ("firefox.ico", "firefox64.ico"):
+    open(f"{b}/{name}", "wb").write(head + data)
+PY
 iconutil -c icns "$S" -o "$B/firefox.icns"
 # macOS 26+ takes the app icon from Assets.car (Info.plist CFBundleIconName = AppIcon) before firefox.icns: without ours,
 # surfer keeps Firefox's from the unofficial branding template. Same images, compiled by actool.
