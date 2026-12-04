@@ -10,7 +10,7 @@
   <a href="README.md">Read in English</a>
 </p>
 
-<p align="center"><sub>Bêta fermée · macOS 13.3+ · Apple Silicon · Open source</sub><br><a href="https://getressac.app/fr/#invite"><b>Rejoindre la bêta</b></a></p>
+<p align="center"><sub>Bêta publique sur macOS 13.3+ (puce Apple) · Alpha sur Linux · Open source</sub><br><a href="https://github.com/kodolaHQ/Ressac/releases/latest"><b>Télécharger</b></a></p>
 
 <p align="center"><img src="docs/images/overview-fr.jpg" alt="Ressac : une page calme, la barre latérale avec ses onglets et ses espaces"></p>
 
@@ -86,9 +86,10 @@ Pendant la bêta, Ressac envoie à son développeur les plantages et les erreurs
 
 ## Obtenir Ressac
 
-Ressac est en bêta fermée, avec un petit groupe de testeurs. Ils reçoivent un DMG signé et notarisé par Apple, puis Ressac se met à jour tout seul. **Pour en faire partie, demandez une invitation sur [getressac.app](https://getressac.app/fr/#invite).**
+Téléchargez-le depuis la **[dernière release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Ressac se met ensuite à jour tout seul.
 
-- **Pour naviguer** : macOS 13.3 ou plus récent, puce Apple.
+- **macOS (bêta)** : le DMG, signé et notarisé par Apple. macOS 13.3 ou plus récent, puce Apple.
+- **Linux (alpha)** : l'AppImage, pour x86_64 ou aarch64, sur Ubuntu 22.04 ou un système plus récent. Attendez-vous à des imperfections. Elle se met à jour avec AppImageUpdate, Gear Lever ou AppImageLauncher. La machine de l'agent demande KVM (`/dev/kvm` ouvert à votre utilisateur).
 - **Pour l'agent** : un compte Claude ou ChatGPT (ou une clé d'API, ou, si tu veux, ton propre [Ollama](https://ollama.com) pour des modèles locaux). Rien d'autre à installer : Ressac télécharge la machine de l'agent au premier usage.
 - **Pour l'IA locale** : rien à installer. Quand tu actives l'IA, Ressac télécharge une fois son petit modèle de recherche, EmbeddingGemma (334 Mo), vérifié par son SHA-256. Le tri et les résumés des widgets et les pages d'actions sont écrits par ton agent (ton compte Claude Code ou Codex, une clé d'API ou ton Ollama), il faut donc que l'un d'eux soit prêt.
 
