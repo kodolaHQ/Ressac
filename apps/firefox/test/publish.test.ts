@@ -100,6 +100,8 @@ describe("publish.sh", () => {
     // Cloudflare caches .dmg by default: the stable link must not serve an old version for long.
     expect(puts[2]).toContain("--cache-control public, max-age=300");
     expect(puts[2]).toMatch(/--file \S+\/dist\/Ressac-1\.2\.3\.dmg/);
+    // The public download: the DMG goes to the GitHub release v1.2.3 too.
+    expect(stdout).toContain("gh release v1.2.3 Ressac-1.2.3.dmg");
   });
 
   /** The fixture with what package-appimage.sh leaves on Linux: the AppImage (naming this key's .zsync) and its .zsync. */
@@ -126,6 +128,7 @@ describe("publish.sh", () => {
     expect(puts[1]).toContain("--cache-control public, max-age=300");
     expect(puts[2]).toContain("--cache-control public, max-age=300");
     expect(puts[3]).toContain("--cache-control no-cache");
+    expect(stdout).toContain(`gh release v1.2.3 Ressac-1.2.3-${ARCH}.AppImage`);
   });
 
   it("on Linux: refuses an AppImage packaged with another key, or older than the live one", async () => {

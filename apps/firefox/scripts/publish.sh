@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Uploads the release `package` built to R2 (updates.getressac.app), for testers only. Run through scripts/env.sh (`pnpm run release:publish`).
+# Uploads the release `package` built to R2 (updates.getressac.app), then to the GitHub release v<version> (the public download). Run through scripts/env.sh (`pnpm run release:publish`).
 # Everything goes under updates/<RESSAC_UPDATE_KEY>/, the secret folder package wrote into the app: nothing has a public
 # path. Testers get an expiring link (scripts/invite-link.mjs). Needs a one-time `npx wrangler login`. Test hooks: RESSAC_PUBLISH_DRY_RUN=1 prints the uploads instead of running them,
 # RESSAC_PUBLISH_SKIP_APPLE=1 skips the notarization checks, RESSAC_PUBLISH_HOST replaces the public host for the "already published" check,
@@ -119,6 +119,21 @@ if [[ -z ${RESSAC_PUBLISH_DRY_RUN:-} ]]; then
   if [[ -z $release ]]; then print -r -- "warning: no commit sets version $version, not tagged"
   else git rev-parse -q --verify "refs/tags/v$version" >/dev/null || git tag "v$version" $release
     git push -q origin "v$version" || print -r -- "warning: tag v$version not pushed"; fi
+fi
+# The public download (README's link): the GitHub release v<version>, with this system's file. The first system to
+# publish creates it with the version's notes, the other adds its file. A failure leaves R2 published: rerun or upload by hand.
+asset=${dmg:-$patch}
+if [[ -n ${RESSAC_PUBLISH_DRY_RUN:-} ]]; then
+  print -r -- "gh release v$version ${asset:t}"
+elif gh release view "v$version" >/dev/null 2>&1; then
+  gh release upload "v$version" $asset --clobber || print -r -- "warning: ${asset:t} not added to the GitHub release v$version"
+else
+  body=$(node -e 'import("./shared/release-notes.ts").then(({ RELEASE_NOTES: [top] }) => console.log(top.items.map((i) => `- ${i}`).join("\n")))') \
+    || print -r -- "warning: no notes for the GitHub release"
+  notes="macOS (beta) : le DMG. Linux (alpha) : l'AppImage de votre architecture."
+  [[ -z ${body:-} ]] || notes=$body$'\n\n'$notes
+  gh release create "v$version" $asset --verify-tag --title "Ressac $version" --notes "$notes" \
+    || print -r -- "warning: GitHub release v$version not created"
 fi
 # Older releases only take room: the feed points at the newest MAR alone. A failed prune never fails the release.
 scripts/prune-releases.sh || print -r -- "warning: old releases not pruned (scripts/prune-releases.sh)"
