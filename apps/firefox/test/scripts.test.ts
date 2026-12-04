@@ -161,10 +161,10 @@ describe("stage.sh", () => {
     expect(sh).toContain('fail "the leak check could not run on $app"');
     const env = (ci: boolean) =>
       execFileSync("zsh", ["-c", 'source scripts/package-env.sh >/dev/null 2>&1; print -rl -- $leak_paths'], {
-        env: { ...process.env, GITHUB_ACTIONS: ci ? "true" : "", RUNNER_TOOL_CACHE: "/runner/toolcache" },
+        env: { ...process.env, GITHUB_ACTIONS: ci ? "true" : "" },
       }).toString().trim().split("\n");
     expect(env(false)).toEqual([process.env.HOME, path.resolve(__dirname, "../../..")]);
-    expect(env(true)).toEqual([path.resolve(__dirname, "../../.."), "/runner/toolcache"]);
+    expect(env(true)).toEqual([path.resolve(__dirname, "../../..")]);
   });
 
   it("leaves the app unsigned and without policies.json", () => {

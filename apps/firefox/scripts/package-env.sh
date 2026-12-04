@@ -9,11 +9,11 @@ app=$work/Ressac.app
 res=$app/Contents/Resources
 host=$res/ressac-host
 
-# What no shipped file may name: this machine's home and checkout. On a CI runner, the checkout and the tool cache
-# (setup-node, Rust, Go: /opt/hostedtoolcache on GitHub's runners): its home is not personal, about:buildconfig names the
-# bootstrapped SDK under ~/.mozbuild, and upstream's prebuilt Podman names its own runner's /home/runner/work/podman.
+# What no shipped file may name: this machine's home and checkout. On a CI runner, the checkout only: its home is not
+# personal, about:buildconfig names the bootstrapped SDK under ~/.mozbuild, and upstream's prebuilt Podman names its own
+# runner's /home/runner/work/podman and Go under /opt/hostedtoolcache, the same tool cache path as GitHub's runners.
 if [[ -n ${GITHUB_ACTIONS:-} ]]; then
-  leak_paths=("$repo_root" "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}")
+  leak_paths=("$repo_root")
 else
   leak_paths=("$HOME" "$repo_root")
 fi
