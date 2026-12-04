@@ -55,7 +55,7 @@ fi
 notes=$(grep -m1 -oE 'version: "[^"]+"' shared/release-notes.ts || true)
 [[ $notes == "version: \"$version\"" ]] || fail "the top entry of shared/release-notes.ts is not $version"
 # The GitHub release's notes, English and French: checked before anything is uploaded.
-release_notes=$(node scripts/github-notes.ts) || fail "no GitHub release notes (scripts/github-notes.ts)"
+release_notes=$(node scripts/github-notes.ts) && [[ -n $release_notes ]] || fail "no GitHub release notes (scripts/github-notes.ts)"
 if [[ -n ${dmg:-} && -z ${RESSAC_PUBLISH_SKIP_APPLE:-} ]]; then
   xcrun stapler validate $dmg || fail "the DMG is not notarized (package with RESSAC_SIGN_IDENTITY and RESSAC_NOTARY_PROFILE)"
   spctl -a -t open --context context:primary-signature $dmg || fail "Gatekeeper rejects the DMG"

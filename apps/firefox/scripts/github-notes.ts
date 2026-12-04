@@ -1,5 +1,7 @@
 // The GitHub release's notes for the newest entry of shared/release-notes.ts: English, then French.
 // publish.sh prints them with `node scripts/github-notes.ts`.
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { RELEASE_NOTES } from "../shared/release-notes.ts";
 
 type Entry = (typeof RELEASE_NOTES)[number];
@@ -37,4 +39,4 @@ Un bug ? [Ouvrez une issue](https://github.com/kodolaHQ/Ressac/issues).
 `;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) console.log(githubNotes(RELEASE_NOTES[0]!));
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1]!)).href) console.log(githubNotes(RELEASE_NOTES[0]!));
