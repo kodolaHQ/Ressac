@@ -634,6 +634,8 @@ describe("one agent session per window", () => {
     await openPanel();
     await terminalShows("fake agent ready>");
     const pid = Number(read(pidFile()));
+    // On a PC, Ctrl+W in the terminal deletes a word (chrome/window/keys.ts): Ressac's is pressed outside it.
+    if (!MAC) await m.execute(`document.activeElement?.blur()`);
     await pressClosing(m, "Meta+w");
     await waitWindowCount(m, 0);
     await stopped(pid);

@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { OverlayApi, OverlayContext } from "../shared/api";
   import { format } from "../shared/i18n";
-  import { fixedKeyLabel, keyPlatform } from "../shared/shortcuts";
+  import { fixedKeyLabel } from "../shared/shortcuts";
+  import { platform } from "../shared/platform";
   import DesignBasket from "./components/DesignBasket.svelte";
 
   const api = window.ressac as unknown as OverlayApi;
@@ -59,7 +60,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       <button class="cancel" onclick={() => api.cancel()}>{t("agent-cancel")}</button>
-      <button class="add-button" onclick={() => void add()}>{t("agent-bubble-add")} <kbd>{fixedKeyLabel("send", keyPlatform(), context?.locale)}</kbd></button>
+      <button class="add-button" onclick={() => void add()}>{t("agent-bubble-add")} <kbd>{fixedKeyLabel("send", platform(), context?.locale)}</kbd></button>
     </div>
   </div>
 {:else if context?.mode === "message"}

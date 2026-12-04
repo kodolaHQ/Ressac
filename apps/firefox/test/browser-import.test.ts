@@ -116,6 +116,9 @@ describe("sources per system", () => {
     ]);
     expect(found[0]).toMatchObject({ types: ["bookmarks", "history"], passwordsByCsv: true });
     expect(sourcesFor("linux").some((d) => d.id === "arc" || d.id === "safari")).toBe(false);
+    // A Firefox installed fresh keeps its profiles under XDG_CONFIG_HOME when ~/.mozilla does not exist.
+    const xdg = await detectSources("/home/a", exists(["/home/a/.config/mozilla/firefox"]), "linux");
+    expect(xdg.map((d) => [d.id, sourceRoot("/home/a", d)])).toEqual([["firefox", "/home/a/.config/mozilla/firefox"]]);
   });
 
   it("macOS keeps its folders and Chromium's passwords", async () => {

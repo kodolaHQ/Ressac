@@ -48,6 +48,8 @@ if [[ -n ${xml:-} ]]; then
 else
   # The .zsync's own update information is inside the AppImage: it must be this key's folder.
   grep -qaF "zsync|https://updates.getressac.app/$prefix/linux/$latest.zsync" $patch || fail "the AppImage was packaged with another RESSAC_UPDATE_KEY"
+  # The .zsync has no version in its name: it must describe this AppImage (its SHA-1), not a later package run's.
+  grep -qaxF "SHA-1: $(sha1sum < $patch | cut -c1-40)" $zsync || fail "dist/${zsync:t} is not this AppImage's, run package again"
 fi
 # Entries are newest first: the first version in the file is the top entry.
 notes=$(grep -m1 -oE 'version: "[^"]+"' shared/release-notes.ts || true)
@@ -66,7 +68,8 @@ certs=$app_dir/src/toolkit/mozapps/update/updater
 remote=$(mktemp)
 trap 'rm -f $remote' EXIT
 url=$public/$prefix/releases/$version/${patch:t}
-code=$(curl --max-time 30 -s -o $remote -w '%{http_code}' "$url?t=$(date +%s)" || true)
+# Whole file read (the AppImage is hundreds of MB): a dead network or a stalled transfer still stops it, a slow one finishes.
+code=$(curl --connect-timeout 30 -y 30 -Y 1000 -s -o $remote -w '%{http_code}' "$url?t=$(date +%s)" || true)
 if [[ $code == 200 ]]; then
   cmp -s $remote $patch || fail "$version is already published with another ${patch:e:u} ($url): bump the version"
   print -r -- "$version is already up with this same ${patch:e:u}: resuming the upload"

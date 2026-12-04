@@ -28,6 +28,8 @@ llama_deps() {
 # links them by), on Linux the CPU backends ggml loads at run time (libggml-cpu-*.so, one per processor family), and
 # LICENSE. Downloads and checks the archive once; a no-op when already there for this asset.
 fetch_llama() {
+  # Called as `fetch_llama … || fail`, where zsh turns set -e off: a failed step still ends the function.
+  setopt localoptions errreturn
   local cache=$1 arch=${2:-$(uname -m)}
   local machine=$(uname -m)
   [[ $machine == arm64 ]] && machine=aarch64
@@ -53,7 +55,7 @@ fetch_llama() {
   print -r -- "$llama_sha256s[$asset]  $cache/$tgz" | $check >/dev/null || { print -u2 -- "$tgz does not match its SHA-256, delete it from $cache and retry"; return 1 }
   local x
   x=$(mktemp -d)
-  tar -xzf $cache/$tgz -C $x
+  tar -xzf $cache/$tgz -C $x || { print -u2 -- "could not extract $tgz"; return 1 }
   local src=$x/llama-$llama_version
   local -a todo seen
   local f d

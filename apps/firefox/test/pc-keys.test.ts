@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, keyPlatform, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
+import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
 import { shortcutFor } from "../chrome/window/keys";
-import { accelOnly, terminalCopy } from "../shared/platform";
+import { accelOnly, platform, terminalCopy } from "../shared/platform";
 import { CALL_SITES, callKey, callKeyInit } from "../shared/call-sites";
 
 const asPlatform = (platform: string) => Object.defineProperty(globalThis.navigator, "platform", { value: platform, configurable: true });
@@ -22,13 +22,13 @@ const ctrl = (key: string, m: Partial<Binding> = {}): Binding => ({ key, shift: 
 
 describe("the platform", () => {
   it("follows navigator.platform", () => {
-    expect(keyPlatform()).toBe("mac");
+    expect(platform()).toBe("mac");
     asPlatform("Linux x86_64");
-    expect(keyPlatform()).toBe("linux");
+    expect(platform()).toBe("linux");
     asPlatform("Linux aarch64");
-    expect(keyPlatform()).toBe("linux");
+    expect(platform()).toBe("linux");
     asPlatform("Win32");
-    expect(keyPlatform()).toBe("windows");
+    expect(platform()).toBe("windows");
   });
 });
 
@@ -67,6 +67,21 @@ describe("shortcutFor on Linux", () => {
     const b = effectiveBindings({ agent: ctrl("k", { alt: true }) });
     expect(shortcutFor(press("k", "KeyK", { ctrl: true, alt: true }), b, "linux")).toEqual({ type: "agent" });
     expect(shortcutFor(press("j", "KeyJ", { ctrl: true }), b, "linux")).toBeNull();
+  });
+});
+
+describe("the agent's terminal on Linux", () => {
+  const inTerminal = { closest: (sel: string) => (sel === ".xterm" ? {} : null) } as unknown as EventTarget;
+  const term = (key: string, code: string, mods: Parameters<typeof press>[2] = {}) => shortcutFor({ ...press(key, code, mods), target: inTerminal }, eff, "linux");
+  it("keeps plain Ctrl+letter (Ctrl+W deletes a word, Ctrl+R searches): only leaving it, Shift, Alt or the fixed keys reach Ressac", () => {
+    for (const [k, c] of [["w", "KeyW"], ["r", "KeyR"], ["t", "KeyT"], ["e", "KeyE"], ["l", "KeyL"], ["y", "KeyY"]] as const) expect(term(k, c, { ctrl: true })).toBeNull();
+    expect(linux("w", "KeyW", { ctrl: true })).not.toBeNull(); // the same key outside the terminal
+    expect(term("j", "KeyJ", { ctrl: true })).toEqual({ type: "agent" });
+    expect(term("n", "KeyN", { ctrl: true })).toEqual({ type: "window" });
+    expect(term("W", "KeyW", { ctrl: true, shift: true })).toEqual({ type: "closeWindow" });
+    expect(term("Tab", "Tab", { ctrl: true })).toEqual({ type: "cycle", delta: 1 });
+    expect(term("1", "Digit1", { ctrl: true })).toEqual({ type: "nth", n: 1 });
+    expect(term("1", "Digit1", { alt: true })).toEqual({ type: "space", n: 1 });
   });
 });
 

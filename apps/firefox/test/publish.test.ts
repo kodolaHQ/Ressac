@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -68,6 +69,8 @@ async function publish(root: string, extra: Record<string, string | undefined> =
 describe("publish.sh", () => {
   it("never waits forever on the already-published check", () => {
     expect(readFileSync(new URL("../scripts/publish.sh", import.meta.url), "utf8")).toMatch(/curl --max-time 30 /);
+    // The already-published check reads the whole file: a stall stops it, not a slow line.
+    expect(readFileSync(new URL("../scripts/publish.sh", import.meta.url), "utf8")).toMatch(/curl --connect-timeout 30 -y 30 -Y 1000 /);
   });
 
   it("refuses a version older than the live feed's; the same or a newer one goes on", async () => {
@@ -100,11 +103,13 @@ describe("publish.sh", () => {
   });
 
   /** The fixture with what package-appimage.sh leaves on Linux: the AppImage (naming this key's .zsync) and its .zsync. */
-  function linuxFixture(o: { version?: string; key?: string } = {}) {
+  function linuxFixture(o: { version?: string; key?: string; zsyncOf?: string } = {}) {
     const root = fixture({ version: o.version });
     const v = o.version ?? "1.2.3";
-    writeFileSync(path.join(root, `dist/Ressac-${v}-${ARCH}.AppImage`), `elf zsync|https://updates.getressac.app/updates/${o.key ?? KEY}/linux/Ressac-${ARCH}.AppImage.zsync`);
-    writeFileSync(path.join(root, `dist/Ressac-${ARCH}.AppImage.zsync`), "zsync");
+    const appimage = `elf zsync|https://updates.getressac.app/updates/${o.key ?? KEY}/linux/Ressac-${ARCH}.AppImage.zsync`;
+    writeFileSync(path.join(root, `dist/Ressac-${v}-${ARCH}.AppImage`), appimage);
+    const sha1 = createHash("sha1").update(o.zsyncOf ?? appimage).digest("hex");
+    writeFileSync(path.join(root, `dist/Ressac-${ARCH}.AppImage.zsync`), `zsync: 0.6.2\nURL: Ressac-${ARCH}.AppImage\nSHA-1: ${sha1}\n\nblocks`);
     return root;
   }
 
@@ -130,6 +135,10 @@ describe("publish.sh", () => {
     const older = await publish(linuxFixture({ version: "0.9.7" }), { RESSAC_PUBLISH_PLATFORM: "Linux" });
     expect(older.code).not.toBe(0);
     expect(older.stderr).toMatch(/0\.9\.9 is live, newer than 0\.9\.7/);
+    // A .zsync left by a later package run describes another file.
+    const stale = await publish(linuxFixture({ zsyncOf: "another build" }), { RESSAC_PUBLISH_PLATFORM: "Linux" });
+    expect(stale.code).not.toBe(0);
+    expect(stale.stderr).toMatch(/is not this AppImage's/);
   });
 
   const refusals: [string, Parameters<typeof fixture>[0], RegExp, Record<string, string | undefined>?][] = [
@@ -199,6 +208,13 @@ describe("prune-releases.sh", () => {
     expect(stdout).toMatch(/keeping 0\.1\.25 0\.1\.24 0\.1\.10, deleting 0\.1\.9$/m);
     for (const c of calls) expect(c.split(" | ")[0]).not.toContain("secret-value");
     expect(calls[0]).toContain('user = "id:secret-value"');
+  });
+
+  it("keeps the three newest of each system: a Linux release older than the Mac's three stays", async () => {
+    const { stdout, calls } = await prune([...KEYS, "0.1.8/Ressac-0.1.8-x86_64.AppImage"]);
+    const deletes = calls.filter((c) => c.includes("-X DELETE")).map((c) => c.split(" | ")[0]!.match(/releases\/(\S+)/)![1]);
+    expect(deletes.sort()).toEqual(["0.1.9/Ressac-0.1.9.dmg", "0.1.9/Ressac-0.1.9.mar"]);
+    expect(stdout).toMatch(/keeping 0\.1\.25 0\.1\.24 0\.1\.10 0\.1\.8, deleting 0\.1\.9$/m);
   });
 
   it("a dry run deletes nothing; three versions or fewer, nothing to delete", async () => {

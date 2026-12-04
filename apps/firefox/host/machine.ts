@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -23,18 +23,18 @@ export interface VmImage {
  * The machine image of each architecture (the machine runs the host's own), built by scripts/vm/build-image.sh and
  * published by scripts/vm/publish-image.sh. An architecture with none: the machine is unsupported there.
  */
-export const VM_IMAGES: Partial<Record<GuestArch, VmImage>> = {
+export const VM_IMAGES: Record<GuestArch, VmImage> = {
   arm64: {
     version: "3.24.4-5.8.11-080782491c00",
     url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
     sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
-    bytes: VM_IMAGE_BYTES.arm64!, // in shared/downloads.ts: the welcome shows it
+    bytes: VM_IMAGE_BYTES.arm64, // in shared/downloads.ts: the welcome shows it
   },
   x64: {
     version: "3.24.4-5.8.11-080782491c00",
     url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00-x86_64.raw.zst",
     sha256: "73daf4e2fc1b9414d706add2ad687dcabdd35d5a7f01bf80673e715d654766bb",
-    bytes: VM_IMAGE_BYTES.x64!,
+    bytes: VM_IMAGE_BYTES.x64,
   },
 };
 
@@ -44,7 +44,7 @@ export const VM_IMAGES: Partial<Record<GuestArch, VmImage>> = {
  * its `ressac-vm-<version>.raw.zst` name; RESSAC_VM_IMAGE_BYTES caps the download (4 GiB by default). Dev only: the
  * packaged host (RESSAC_KERNEL_RESOURCES set) always takes VM_IMAGES.
  */
-export function vmImage(env: NodeJS.ProcessEnv = process.env, arch: string = process.arch): VmImage | undefined {
+export function vmImage(env: NodeJS.ProcessEnv = process.env, arch: string = process.arch): VmImage {
   const url = env.RESSAC_VM_IMAGE_URL;
   const sha256 = env.RESSAC_VM_IMAGE_SHA256;
   if (!url || !sha256 || env.RESSAC_KERNEL_RESOURCES) return VM_IMAGES[guestArch(arch)];
@@ -199,21 +199,47 @@ export const MACHINE_TOOLS = `${MACHINE_HOME}-tools`;
 
 /**
  * Whether Ressac's Podman client needs scripts/vm/podman-storage.conf: only when the storage.conf Podman would read (the
- * user's, then the system's) exists and names no driver, which makes every call warn. Otherwise the variable, process-wide,
- * would also reach a `docker` that is a Podman shim (Docker mode) and override the user's own settings.
+ * user's, then the system's) exists and names no driver, which makes every call warn. An unreadable one counts as one
+ * with a driver: Podman's own problem, not this warning.
  */
 export function needsStorageConf(env: NodeJS.ProcessEnv = process.env, home = homedir()): boolean {
   const own = [join(env.XDG_CONFIG_HOME || join(home, ".config"), "containers"), "/etc/containers", "/usr/share/containers"].map((d) => join(d, "storage.conf")).find((f) => existsSync(f));
-  return own !== undefined && !/^\s*driver\s*=\s*"[^"]+"/m.test(readFileSync(own, "utf8"));
+  try {
+    return own !== undefined && !/^\s*driver\s*=\s*"[^"]+"/m.test(readFileSync(own, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `podman` behind a script in `dir` that gives it `conf` (CONTAINERS_STORAGE_CONF) and nothing else: set process-wide,
+ * the variable would reach every child, a `docker` that is a Podman shim (Docker mode) among them, and override the
+ * user's own storage. One script per Podman path, written atomically: two launches (a dev build, the app) never share
+ * one. `podman` itself when the script cannot be written (the warning comes back, nothing breaks).
+ */
+export function podmanWithStorageConf(podman: string, conf: string, dir: string): string {
+  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+  const script = join(dir, `podman-${createHash("sha256").update(podman).digest("hex").slice(0, 12)}`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const part = `${script}.part-${process.pid}`;
+    writeFileSync(part, `#!/bin/sh\nCONTAINERS_STORAGE_CONF=${q(conf)} exec ${q(podman)} "$@"\n`, { mode: 0o755 });
+    renameSync(part, script);
+    return script;
+  } catch (e) {
+    console.error(`[ressac] ${script} could not be written:`, e);
+    return podman;
+  }
 }
 
 /**
  * The machine's tools (ressac-host/vm) copied to `<toolsDir>/vm-<hash>` when the app runs from an AppImage: its files are
  * in a mount that changes at each launch and goes when the app quits, while the quit's stop script (limactl) and the
  * machine's processes (Cloud Hypervisor, virtiofsd, passt) outlive it. Keyed by `content.sha256`, the list of every file's
- * SHA-256 written at packaging, so a launch reads one small file instead of hashing the tools. The copies of older
- * builds go once no process runs from them (`<proc>/<pid>/exe`, compared as real paths), and so do the temporary folders
- * of copies cut short. Null when the copy fails: the machine must not run from the mount.
+ * SHA-256 written at packaging, so a launch reads one small file instead of hashing the tools. Each launch marks the copy
+ * it uses (`.pid-<pid>`): a host whose machine is stopped runs nothing from it but still needs it. The copies of other
+ * builds go once no live launch marks them and no process runs from them (`<proc>/<pid>/exe`, compared as real paths),
+ * and so do the temporary folders of copies cut short. Null when the copy fails: the machine must not run from the mount.
  */
 export function vmToolsCopy(shipped: string, toolsDir: string, proc = "/proc"): string | null {
   try {
@@ -224,6 +250,11 @@ export function vmToolsCopy(shipped: string, toolsDir: string, proc = "/proc"): 
   }
   const target = stableCopy(shipped, toolsDir, "vm", () => createHash("sha256").update(readFileSync(join(shipped, "content.sha256"))).digest("hex"));
   if (!target) return null;
+  try {
+    writeFileSync(join(target, `.pid-${process.pid}`), "");
+  } catch (e) {
+    console.error(`[ressac] ${target} could not be marked as in use:`, e);
+  }
   try {
     const running = new Set<string>();
     const live = new Set<string>();
@@ -244,7 +275,11 @@ export function vmToolsCopy(shipped: string, toolsDir: string, proc = "/proc"): 
         if (!live.has(part[1]!)) rmSync(dir, { recursive: true, force: true });
         continue;
       }
-      if (!/^vm-[0-9a-f]{12}$/.test(old) || dir === target) continue;
+      if (!/^vm-[0-9a-f]{12}$/.test(old)) continue;
+      const marks = readdirSync(dir).flatMap((f) => /^\.pid-(\d+)$/.exec(f)?.[1] ?? []);
+      // This launch's copy keeps its own mark; a dead launch's mark goes.
+      for (const pid of marks) if (!live.has(pid)) rmSync(join(dir, `.pid-${pid}`), { force: true });
+      if (dir === target || marks.some((pid) => live.has(pid))) continue;
       if (![...running].some((exe) => exe.startsWith(join(real, old) + "/"))) rmSync(dir, { recursive: true, force: true });
     }
   } catch (e) {
@@ -293,7 +328,8 @@ export async function linuxSupport(driver: string | undefined, kvm = "/dev/kvm")
 /**
  * The memory of the machine on Linux, in MB: the processes whose command line names the instance folder (Cloud
  * Hypervisor, virtiofsd, passt, Lima's host agent and driver), summed by PSS, which counts once the guest memory they
- * share (the RSS would count it in each). `proc` is /proc (tests give a fake one).
+ * share (the RSS would count it in each). Not Podman's clients: they name only `<dir>/sock/` (podman.sock, forwarded
+ * by Lima). `proc` is /proc (tests give a fake one).
  */
 export async function linuxMachineMemoryMB(dir: string, proc = "/proc"): Promise<number> {
   let kB = 0;
@@ -301,7 +337,7 @@ export async function linuxMachineMemoryMB(dir: string, proc = "/proc"): Promise
     if (!/^\d+$/.test(pid)) continue;
     try {
       const args = (await readFile(join(proc, pid, "cmdline"), "utf8")).split("\0");
-      if (!args.some((a) => a === dir || a.includes(`${dir}/`))) continue;
+      if (!args.some((a) => a === dir || (a.includes(`${dir}/`) && !a.includes(`${dir}/sock/`)))) continue;
       kB += Number(/^Pss:\s+(\d+) kB/m.exec(await readFile(join(proc, pid, "smaps_rollup"), "utf8"))?.[1] ?? 0);
     } catch {
       // Ended meanwhile, or not ours to read.
@@ -391,12 +427,7 @@ export function createMachine(o: {
   const socket = join(dir, "sock", "podman.sock");
   const { limactl, podman } = o;
   const tar = join(home, `${VOLUME_HOME}.tar`);
-  const raw = join(home, `ressac-vm-${image?.version ?? "none"}.raw`);
-  /** The image, past `usable()` (which refuses an architecture without one). */
-  const need = (): VmImage => {
-    if (!image) throw new Error(hostSay("host-machine-no-image", { arch: o.arch ?? process.arch }));
-    return image;
-  };
+  const raw = join(home, `ressac-vm-${image.version}.raw`);
   const longSocket = Buffer.byteLength(socket) > SOCKET_MAX ? socket : undefined;
   const tooLong = longSocket !== undefined;
   /** Written by a removal, deleted by the user's « Installer »: until then nothing installs the machine on its own. */
@@ -437,9 +468,7 @@ export function createMachine(o: {
   type WhyNot = { id: string; args?: Record<string, string> } | undefined;
   let hv: Promise<WhyNot> | undefined;
   const whyNot = (): Promise<WhyNot> =>
-    (hv ??= !image
-      ? Promise.resolve({ id: "host-machine-no-image", args: { arch: o.arch ?? process.arch } })
-      : o.unusable
+    (hv ??= o.unusable
       ? Promise.resolve(o.unusable)
       : o.supported
       ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
@@ -545,7 +574,6 @@ export function createMachine(o: {
   let downloads: AbortController | undefined;
   /** The decompressed image at `raw`: downloaded (or read from a file:// URL) and checked against its SHA-256. */
   async function fetchImage(): Promise<void> {
-    const image = need();
     if (existsSync(raw)) return;
     await ownHome();
     // An older version's download or image (cut short, or left by a failed create) is never read again.
@@ -620,7 +648,7 @@ export function createMachine(o: {
     // A restored guest's clock is late by the pause; Lima's own time sync comes only later. A failure is ignored.
     const clock = running ? undefined : shell(["sudo", "hwclock", "-s", "-u"], { delayMs: 10_000 }).catch(() => {});
     const guestVersion = async () => parts((await shell(["cat", "/etc/ressac-vm-version"])).stdout.trim());
-    const want = parts(need().version);
+    const want = parts(image.version);
     const owed = (g: ReturnType<typeof parts>) => g.branch === want.branch && g.setup === want.setup && (older(g.alpine, want.alpine) || older(g.podman, want.podman));
     for (let i = 0, healed = false; ; i++) {
       const r = await pod(["info"], 10_000);
@@ -640,7 +668,7 @@ export function createMachine(o: {
     const guest = await guestVersion();
     // apk stays on the guest's Alpine branch and never runs guest-setup.sh: only a new machine brings those.
     if (guest.branch !== want.branch || guest.setup !== want.setup) {
-      console.warn(`[ressac] the machine (${guest.alpine}, setup ${guest.setup}) differs from its image ${need().version}: removing it in Réglages brings the new one`);
+      console.warn(`[ressac] the machine (${guest.alpine}, setup ${guest.setup}) differs from its image ${image.version}: removing it in Réglages brings the new one`);
     } else if (owed(guest)) {
       // A stop waits for it (stopInner, QUIT_STOP); one cut anyway (crash, past 5 min) is healed at the next boot.
       await shell(["sudo", "sh"], { input: UPGRADE });

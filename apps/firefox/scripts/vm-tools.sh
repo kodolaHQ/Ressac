@@ -74,19 +74,21 @@ vm_tools_app=${${(%):-%x}:A:h:h}
 
 # vm_tools_download <cache> <file> <url> <sha256>: downloads <file> into <cache> once, then checks it.
 vm_tools_download() {
+  setopt localoptions errreturn # called as `vm_tools_download … || fail`, where zsh turns set -e off
   local cache=$1 file=$2 url=$3 sum=$4
+  [[ -n $vm_host ]] || { print -u2 -- "no VM tools for $(uname -s)-$(uname -m)"; return 1 }
   mkdir -p $cache
   if [[ ! -f $cache/$file ]]; then
     curl -fL --retry 3 -o $cache/$file.part $url || { print -u2 -- "could not download $file"; return 1 }
     mv $cache/$file.part $cache/$file
   fi
-  [[ -n $vm_host ]] || { print -u2 -- "no VM tools for $(uname -s)-$(uname -m)"; return 1 }
   vm_tools_sha256_ok $sum $cache/$file || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
 }
 
 # fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the host architecture's guest agent)
 # and <cache>/podman-<version>/podman the remote client. A no-op when already there.
 fetch_vm_tools() {
+  setopt localoptions errreturn # called as `fetch_vm_tools … || fail`, where zsh turns set -e off
   local cache=$1
   local lima=$cache/lima-$lima_version podman=$cache/podman-$podman_version
   if [[ ! -x $lima/bin/limactl ]]; then
@@ -117,6 +119,7 @@ fetch_vm_tools() {
 
 # fetch_go <cache>: makes <cache>/go-<version>/bin/go the pinned Go toolchain. A no-op when already there.
 fetch_go() {
+  setopt localoptions errreturn # called as `fetch_go … || fail`, where zsh turns set -e off
   local cache=$1
   local go=$cache/go-$go_version
   [[ -x $go/bin/go ]] && return 0
@@ -142,6 +145,7 @@ vm_container_engine() {
 # sources that go out with them in <dir>/sources (see scripts/vm/build-ch-tools.sh). Downloads go to the vm-tools cache,
 # <dir>/../.. A no-op when <dir>/stamp names these versions and that script.
 fetch_ch_tools() {
+  setopt localoptions errreturn # called as `fetch_ch_tools … || fail`, where zsh turns set -e off
   local dir=${1:A} cache=${1:A:h:h}
   local recipe=$vm_tools_app/scripts/vm/build-ch-tools.sh
   # Every pin (hashes, commits, the build image) and the recipe: changing any of them rebuilds.
@@ -187,6 +191,7 @@ vm_image_url() {
 # macOS: ressac-vz, ad hoc signed for Virtualization.framework. Linux: ressac-ch, with Cloud Hypervisor's tools next to
 # it in ch-tools/, where the driver looks for them.
 build_vm_driver() {
+  setopt localoptions errreturn # called as `build_vm_driver … || fail`, where zsh turns set -e off
   local cache=${1:A}
   local name
   case $vm_host in

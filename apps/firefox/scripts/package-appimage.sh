@@ -49,6 +49,9 @@ source $app_dir/scripts/vm-tools.sh
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
 [[ $arch == $machine ]] || fail "build the $arch AppImage on an $arch machine (node-pty is compiled for it in a container)"
+# readelf lists llama-server's libraries, objdump the glibc each program needs: without them both checks pass on nothing.
+(( $+commands[objdump] && $+commands[readelf] )) || fail "binutils is missing (objdump, readelf)"
+(( $+commands[unzip] )) || fail "unzip is missing (the leak check reads the omni.ja)"
 [[ -n $node_sha256s[$arch] ]] || fail "no AppImage for $arch"
 
 # download <file> <url> <sha256>: into $cache once, then checked.
@@ -265,6 +268,12 @@ done < <(find $app/ressac-host -type f -print0)
 # 7. No path of this machine may ship.
 step "Leak check"
 leaks=$(grep -rl --binary-files=text -e "$HOME" -e "$repo_root" $app || true)
+# The omni.ja are compressed: grep sees their insides only unzipped.
+for omni in $app/omni.ja $app/browser/omni.ja; do
+  [[ -f $omni ]] || fail "$omni is missing"
+  # No grep -q: it would stop unzip midway, and pipefail would then read the pipe as no match.
+  unzip -p $omni | grep -aF -e "$HOME" -e "$repo_root" >/dev/null && leaks+=$'\n'"inside $omni"
+done
 [[ -z $leaks ]] || fail "this machine's paths ($HOME) found in:\n$leaks"
 rm -f $app/distribution/policies.json
 if grep -rq DisableAppUpdate $app/distribution 2>/dev/null; then fail "the staged app still disables updates (distribution/)"; fi

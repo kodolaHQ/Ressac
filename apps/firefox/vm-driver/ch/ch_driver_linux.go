@@ -241,6 +241,9 @@ func (l *LimaChDriver) startHelper(name string, mk func() *exec.Cmd, restart boo
 // restartMin: see startHelper.
 const restartMin = 2 * time.Second
 
+// errExited: the helper exited before its socket appeared (waitSocket).
+var errExited = errors.New("exited before its socket appeared")
+
 // waitSocket waits for a helper's socket to exist (it creates it once it listens), or for the helper to exit.
 func waitSocket(ctx context.Context, path string, exited <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -253,7 +256,7 @@ func waitSocket(ctx context.Context, path string, exited <-chan struct{}) error 
 		case <-ctx.Done():
 			return fmt.Errorf("ressac-ch: %s never appeared", path)
 		case <-exited:
-			return fmt.Errorf("ressac-ch: exited before %s appeared (see its log in the instance folder)", path)
+			return fmt.Errorf("ressac-ch: %w: %s (see its log in the instance folder)", errExited, path)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -307,7 +310,8 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 			return waitSocket(ctx, sock, done)
 		}
 		if err := start(sandbox); err != nil {
-			if len(sandbox) == 1 {
+			// Only a sandboxed virtiofsd that exited falls back: a slow one still runs, and might yet serve its socket.
+			if len(sandbox) == 1 || !errors.Is(err, errExited) {
 				return nil, err
 			}
 			logrus.WithError(err).Warnf("ressac-ch: %s cannot run in its namespace sandbox (unprivileged user namespaces closed?): started without", name)

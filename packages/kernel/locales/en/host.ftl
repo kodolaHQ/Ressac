@@ -49,7 +49,6 @@ host-machine-kvm-absent = Virtualization is turned off on this { -computer }: tu
 host-machine-kvm-denied = Ressac has no access to /dev/kvm: add your account to the kvm group (sudo usermod -aG kvm $USER), then log in again.
 host-machine-driver-absent = The workshop machine's driver is missing: { $path }
 host-machine-tools-copy = The workshop machine's tools could not be copied to { $path } (disk full?).
-host-machine-no-image = The workshop machine has no image for this processor yet ({ $arch }).
 host-machine-socket-too-long = The workshop machine's folder has too long a path: { $path }
 host-machine-path-invalid = This path cannot be mounted in the workshop machine: { $path }
 host-machine-download-failed = The workshop machine's download failed: { $detail }

@@ -1,13 +1,8 @@
 import { platform, type Platform } from "./platform";
 import type { Shortcut } from "../chrome/window/keys";
 
-/**
- * The keyboard's conventions: macOS (⌘ is the main modifier, ⌃ a second one), or a PC, Linux and Windows alike (Ctrl is
- * the main one; Super, the Windows key, belongs to the desktop and is never bound). Read at each call, so a test can set
- * `navigator.platform`.
- */
-export type KeyPlatform = Platform;
-export const keyPlatform = platform;
+// The keyboard's conventions follow platform(): macOS (⌘ is the main modifier, ⌃ a second one), or a PC, Linux and
+// Windows alike (Ctrl is the main one; Super, the Windows key, belongs to the desktop and is never bound).
 
 export type KeyEvent = { key: string; code: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean };
 
@@ -15,7 +10,7 @@ export type KeyEvent = { key: string; code: string; shiftKey: boolean; altKey: b
  * A key event in the bindings' terms: `metaKey` is the main modifier (⌘, or Ctrl on a PC), `ctrlKey` the second one
  * (⌃ on macOS; on a PC the Super / Windows key, which every binding refuses).
  */
-export const logicalKeys = (e: KeyEvent, p: KeyPlatform = keyPlatform()): KeyEvent =>
+export const logicalKeys = (e: KeyEvent, p: Platform = platform()): KeyEvent =>
   p === "mac"
     ? { key: e.key, code: e.code, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey }
     : { key: e.key, code: e.code, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.metaKey, metaKey: e.ctrlKey };
@@ -83,7 +78,7 @@ const RESERVED_CTRL_EDIT = [..."aebfnpdhk"];
 const ZOOM_CODES: Record<string, string> = { Digit0: "0", Minus: "-", Equal: "=" };
 
 /** The binding a keydown makes: a digit is read on the physical key (AZERTY types « & » for the 1 key), so are the zoom keys. */
-export const bindingFromKey = (event: KeyEvent, p: KeyPlatform = keyPlatform()): Binding => {
+export const bindingFromKey = (event: KeyEvent, p: Platform = platform()): Binding => {
   const e = logicalKeys(event, p);
   return {
     key: /^Digit[1-9]$/.test(e.code) ? e.code : (ZOOM_CODES[e.code] ?? e.key.toLowerCase()),
@@ -98,7 +93,7 @@ export const bindingFromKey = (event: KeyEvent, p: KeyPlatform = keyPlatform()):
 export type BindingProblem = { problem: "modifier" | "reserved" } | { problem: "taken"; by: ShortcutId };
 
 /** Why a binding cannot be given to `id`: reserved by the system or text editing, no ⌘ or ⌃ (Ctrl on a PC), or another action's. Null when it can. */
-export function bindingProblem(id: ShortcutId, binding: Binding, effective: Bindings, p: KeyPlatform = keyPlatform()): BindingProblem | null {
+export function bindingProblem(id: ShortcutId, binding: Binding, effective: Bindings, p: Platform = platform()): BindingProblem | null {
   const reserved = p === "mac" ? reservedOnMac(binding) : reservedOnPc(binding);
   if (reserved) return reserved;
   const other = SHORTCUT_IDS.find((o) => o !== id && sameBinding(effective[o], binding));
@@ -176,7 +171,7 @@ const PC_KEY_NAMES: Record<"fr" | "en", Record<string, string>> = {
  * `⇧⌘D` on macOS (its order ⌃⌥⇧⌘), `Ctrl+Maj+D` on a PC (`Ctrl+Shift+D` in English). `language`: the UI's, French
  * when unknown (macOS labels have no words but « Espace »).
  */
-export function bindingLabel(x: Binding, p: KeyPlatform = keyPlatform(), language?: string | null): string {
+export function bindingLabel(x: Binding, p: Platform = platform(), language?: string | null): string {
   const digit = /^Digit\d$/.test(x.key) ? x.key.slice(5) : null;
   if (p === "mac") return `${x.ctrl ? "⌃" : ""}${x.alt ? "⌥" : ""}${x.shift ? "⇧" : ""}${x.meta ? "⌘" : ""}${digit ?? KEY_NAMES[x.key] ?? x.key.toUpperCase()}`;
   const lang = language === "en" ? "en" : "fr";
@@ -186,7 +181,7 @@ export function bindingLabel(x: Binding, p: KeyPlatform = keyPlatform(), languag
 
 /** The label of an action's current binding, for tooltips and hints. `state.locale`: the language shown (a PC's key words). */
 export const shortcutLabel = (id: ShortcutId, state: { settings: { shortcuts: Partial<Record<ShortcutId, Binding>> }; locale?: string } | undefined): string =>
-  bindingLabel(state?.settings.shortcuts[id] ?? SHORTCUTS[id].default, keyPlatform(), state?.locale?.split("-")[0]);
+  bindingLabel(state?.settings.shortcuts[id] ?? SHORTCUTS[id].default, platform(), state?.locale?.split("-")[0]);
 
 /** The keys no setting changes: each label per system and language. */
 export type FixedKey = "nthTab" | "nthSpace" | "recentTabs" | "recentTab" | "send";
@@ -199,7 +194,7 @@ const FIXED_KEYS: Record<FixedKey, { mac: string; pc: (shift: string, enter: str
 };
 
 /** A fixed key's label: `⌃Tab` on macOS, `Ctrl+Tab` on a PC (words in the UI's `language`, French when unknown). */
-export function fixedKeyLabel(id: FixedKey, p: KeyPlatform = keyPlatform(), language?: string | null): string {
+export function fixedKeyLabel(id: FixedKey, p: Platform = platform(), language?: string | null): string {
   if (p === "mac") return FIXED_KEYS[id].mac;
   const en = language?.split("-")[0] === "en";
   return FIXED_KEYS[id].pc(en ? "Shift" : "Maj", en ? "Enter" : "Entrée");

@@ -1,14 +1,15 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import { VIM_KEYS } from "../../shared/vim-keys";
-  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, keyPlatform, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
+  import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, sameBinding, SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
+  import { platform } from "../../shared/platform";
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import SettingsRow from "./SettingsRow.svelte";
 
   const win = window.parent.ressacWindow!;
   const FIXED = $derived(
-    ([["agent-shortcuts-fixed-tab", "nthTab"], ["agent-shortcuts-fixed-space", "nthSpace"], ["agent-shortcuts-fixed-recent", "recentTabs"]] as const).map(([name, id]) => [name, fixedKeyLabel(id, keyPlatform(), appState.value?.locale)]),
+    ([["agent-shortcuts-fixed-tab", "nthTab"], ["agent-shortcuts-fixed-space", "nthSpace"], ["agent-shortcuts-fixed-recent", "recentTabs"]] as const).map(([name, id]) => [name, fixedKeyLabel(id, platform(), appState.value?.locale)]),
   );
   /** The vim table's Escape key is written in French there. */
   const vimKey = (k: string) => k.replace(/\u00c9chap$/, t("agent-vim-key-escape"));
@@ -101,7 +102,7 @@
         {#if capturing === id}
           <span class="muted" data-testid="shortcut-{id}-prompt">{t("agent-shortcuts-prompt")}</span>
         {:else}
-          <kbd data-testid="shortcut-{id}-key">{bindingLabel(effective[id], keyPlatform(), appState.value?.locale?.split("-")[0])}</kbd>
+          <kbd data-testid="shortcut-{id}-key">{bindingLabel(effective[id], platform(), appState.value?.locale?.split("-")[0])}</kbd>
           {#if !sameBinding(effective[id], SHORTCUTS[id].default)}
             <button data-testid="shortcut-{id}-reset" onclick={() => api.dispatch({ type: "resetShortcut", id })}>{t("agent-shortcuts-reset")}</button>
           {/if}

@@ -130,7 +130,9 @@ async function linuxReauth(reason: string, parent: Window | null): Promise<boole
     const polkit = await polkitReauth(polkitDeps).catch((e) => (console.error("[ressac] polkit reauth failed:", (e as Error)?.name), "fallback" as const));
     if (polkit !== "fallback") return polkit;
     const win = parent ?? Services.wm.getMostRecentWindow("navigator:browser");
-    const user = Services.env.get("USER") || Services.env.get("LOGNAME");
+    // The account of Ressac's uid, not USER (stale after a `su` without `-`): unix_chkpwd checks only the caller's own.
+    const id = await run(["/usr/bin/id", "/bin/id"], ["-un"]);
+    const user = id?.code === 0 ? id.stdout.trim() : null;
     return await sessionPasswordReauth({
       async prompt(wrong) {
         const text = format(locale() ?? "fr", wrong ? "chrome-reauth-password-wrong" : "chrome-reauth-password", { reason });

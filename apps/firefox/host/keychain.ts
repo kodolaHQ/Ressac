@@ -140,7 +140,10 @@ export function sealedKeychain(o: { dir: string; sealer: Sealer; service: string
       if (!i) return null;
       return o.sealer.open(i.sealed).catch(() => null);
     },
-    has: async () => (await item()) !== null,
+    // A key the OS store can no longer open (a reset login keyring) is absent: Réglages then asks for it again.
+    async has() {
+      return (await this.read()) !== null;
+    },
     async write(key, origin) {
       if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       let sealed: string;

@@ -311,7 +311,7 @@ settings-passport-dropped = { $n } donnée(s) n'ont pas pu être lues.
 settings-passport-stale = Ce passeport a changé dans une autre fenêtre : rouvrez-le.
 settings-passport-discarded = Verrouillé : vos modifications non enregistrées ont été abandonnées.
 settings-passport-newer = Ce passeport a été enregistré par une version plus récente de Ressac. Mettez Ressac à jour pour le modifier.
-settings-passport-unreadable = Ce passeport ne peut plus être déchiffré : sa clé n'est plus dans le trousseau de ce Mac, ou elle a changé. Si vous restaurez le trousseau d'origine, il redeviendra lisible au prochain lancement.
+settings-passport-unreadable = Ce passeport ne peut plus être déchiffré : sa clé n'est plus dans { -key-store }, ou elle a changé. Si vous restaurez le trousseau d'origine, il redeviendra lisible au prochain lancement.
 settings-passport-kept = Ce passeport n'appartient plus à aucun espace. Il masque toujours ses données.
 settings-passport-move = Déplacer vers…
 settings-passport-remove = Supprimer ce passeport
@@ -320,7 +320,7 @@ settings-passport-remove-confirm =
         [1] Supprimer ce passeport et sa donnée ? L'agent pourra de nouveau la lire là où elle s'affiche.
        *[other] Supprimer ce passeport et ses { $n } données ? L'agent pourra de nouveau les lire là où elles s'affichent.
     }
-settings-passport-remove-confirm-unread = Supprimer ce passeport illisible ? Il sera effacé de ce Mac : restaurer le trousseau ne le rendra plus lisible.
+settings-passport-remove-confirm-unread = Supprimer ce passeport illisible ? Il sera effacé de ce { -computer } : restaurer le trousseau ne le rendra plus lisible.
 settings-passport-touchid-delete = supprimer votre passeport
 settings-passport-touchid-move = déplacer votre passeport
 settings-passport-touchid-restart = recréer votre passeport
@@ -328,7 +328,7 @@ settings-passport-restart = Recommencer un passeport vide
 settings-passport-restart-confirm = L'ancien fichier sera gardé à côté, mais Ressac ne pourra plus le lire. Recommencer ?
 settings-passport-restart-failed = Le passeport n'a pas pu être recréé : l'ancien fichier est toujours là. Réessayez.
 settings-passport-removed = Passeport supprimé.
-settings-passport-remove-failed = La suppression a échoué : le passeport est toujours sur ce Mac. Réessayez.
+settings-passport-remove-failed = La suppression a échoué : le passeport est toujours sur ce { -computer }. Réessayez.
 settings-passport-moved = Passeport déplacé.
 settings-passport-move-failed = Le déplacement a échoué : rien n'a changé. Réessayez.
 settings-passport-move-full = Le passeport de destination serait plein : 200 données au plus.

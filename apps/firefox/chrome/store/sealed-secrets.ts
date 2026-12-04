@@ -14,11 +14,17 @@ const dev = () => typeof __RESSAC_PACKAGED__ !== "undefined" && __RESSAC_PACKAGE
 export function sealedSecretsHandlers(): Record<string, (params: [string]) => Promise<string>> {
   const label = dev() ? SECRETS_KEY_LABEL_DEV : SECRETS_KEY_LABEL;
   const keystore = () => Cc["@mozilla.org/security/oskeystore;1"].getService(Ci.nsIOSKeyStore);
+  // One check-then-create at a time: two first seals at once would each make a key, the second orphaning the first's text.
+  let creating: Promise<unknown> = Promise.resolve();
+  const ensureKey = (ks: ReturnType<typeof keystore>) =>
+    (creating = creating.catch(() => {}).then(async () => {
+      if (!(await ks.asyncSecretAvailable(label))) await ks.asyncGenerateSecret(label);
+    }));
   return {
     "secrets.seal": async ([plain]) => {
       if (typeof plain !== "string") throw new Error("invalid secret");
       const ks = keystore();
-      if (!(await ks.asyncSecretAvailable(label))) await ks.asyncGenerateSecret(label);
+      await ensureKey(ks);
       return ks.asyncEncryptBytes(label, Array.from(new TextEncoder().encode(plain)));
     },
     "secrets.open": async ([sealed]) => {

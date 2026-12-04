@@ -132,7 +132,7 @@ describe("Linux: polkit's dialog first", () => {
 
   it("an administrator who types their password in polkit's dialog is a yes; a refusal or a dismissal a no", async () => {
     for (const [code, expected] of [[0, true], [1, false], [3, false]] as const) {
-      const r = run(["thomas", "wheel"], [2, code]);
+      const r = run(["user", "wheel"], [2, code]);
       expect(await r.result).toBe(expected);
       expect(r.asked).toEqual([false, true]);
     }

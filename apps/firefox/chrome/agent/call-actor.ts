@@ -63,15 +63,17 @@ export class RessacCallChild extends JSWindowActorChild {
    */
   private press(which: "mic" | "camera"): void {
     const win = this.contentWindow as any;
+    const p = platform();
     const site = this.site();
-    if (!site) {
+    // A site from the ressac.call.sites pref may name no key for this button: Firefox's own mute then.
+    const k = site && callKey(site, which, p);
+    if (!k) {
       const on = this.capture()[which];
       const topic = `getUserMedia:${on ? "mute" : "unmute"}${which === "mic" ? "Audio" : "Video"}`;
       return Services.obs.notifyObservers(null, topic, String(win.windowGlobalChild.innerWindowId));
     }
     const target = this.document.activeElement ?? this.document.body ?? this.document.documentElement;
-    const p = platform();
-    const init = callKeyInit(callKey(site, which, p), p);
+    const init = callKeyInit(k, p);
     for (const type of ["keydown", "keyup"]) target.dispatchEvent(new win.KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true, view: win }));
   }
 

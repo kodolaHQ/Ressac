@@ -8,9 +8,9 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
-const VM_IMAGE = VM_IMAGES.arm64!;
+const VM_IMAGE = VM_IMAGES.arm64;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
 const dirs: string[] = [];
 const machines: { close(): Promise<void> }[] = [];
@@ -1275,6 +1275,7 @@ describe("Linux (Cloud Hypervisor)", () => {
     pid("12", ["virtiofsd", `--socket-path=${dir}/virtiofs0.sock`]); // gone before its smaps_rollup was read
     pid("13", ["cloud-hypervisor", `path=${dir}2/ch.sock`], 4096 * 1024);
     pid("14", ["firefox"], 999 * 1024);
+    pid("15", ["podman", "--url", `unix://${dir}/sock/podman.sock`, "ps"], 50 * 1024); // a client, not the machine
     mkdirSync(join(proc, "self"));
     expect(await linuxMachineMemoryMB(dir, proc)).toBe(2078);
   });
@@ -1359,6 +1360,20 @@ it("needsStorageConf: only over a user storage.conf that names no driver (never 
   expect(conf('[storage]\n  driver = "btrfs"\n')).toBe(false);
 });
 
+it("podmanWithStorageConf: only Ressac's Podman gets the storage.conf, paths with quotes and spaces intact", () => {
+  const d = mkdtempSync(join(tmpdir(), "p o'd-"));
+  dirs.push(d);
+  const podman = join(d, "pod'man");
+  writeFileSync(podman, '#!/bin/sh\nprintf "%s|" "$CONTAINERS_STORAGE_CONF" "$@"\n', { mode: 0o755 });
+  const conf = join(d, "it's.conf");
+  const script = podmanWithStorageConf(podman, conf, join(d, "tools"));
+  expect(script).not.toBe(podman);
+  expect(execFileSync(script, ["--url", "a b"], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })).toBe(`${conf}|--url|a b|`);
+  expect(process.env.CONTAINERS_STORAGE_CONF).toBeUndefined();
+  // Another Podman (another build): its own script.
+  expect(podmanWithStorageConf(`${podman}2`, conf, join(d, "tools"))).not.toBe(script);
+});
+
 describe("vmToolsCopy", () => {
   it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from and cut-short copies, null when it fails", () => {
     const d = mkdtempSync(join(tmpdir(), "v-"));
@@ -1388,11 +1403,18 @@ describe("vmToolsCopy", () => {
     expect(existsSync(join(tools, ".vm-part-1"))).toBe(true);
     expect(existsSync(join(tools, ".vm-part-999999"))).toBe(false);
     rmSync(join(proc, "1", "exe"));
+    // Another launch, alive, uses the second copy with its machine stopped: nothing runs from it, its mark keeps it.
+    writeFileSync(join(second, ".pid-1"), "");
     writeFileSync(join(shipped, "content.sha256"), "cc  bin/limactl\n");
     const third = vmToolsCopy(shipped, tools, proc)!;
     expect(existsSync(first)).toBe(false);
-    expect(existsSync(second)).toBe(false);
+    expect(existsSync(second)).toBe(true);
     expect(existsSync(third)).toBe(true);
+    // That launch gone: its copy goes at the next launch.
+    rmSync(join(proc, "1"), { recursive: true });
+    mkdirSync(join(proc, "2"));
+    expect(vmToolsCopy(shipped, tools, proc)).toBe(third);
+    expect(existsSync(second)).toBe(false);
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       rmSync(join(shipped, "content.sha256")); // no list: never a copy keyed on nothing, and never the mount instead
@@ -1414,7 +1436,7 @@ describe("vmImage", () => {
     expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" }, "arm64")).toBe(VM_IMAGE);
     // Each architecture its own pinned image.
     expect(vmImage({}, "x64")).toBe(VM_IMAGES.x64);
-    expect(VM_IMAGES.x64!.url).toMatch(/-x86_64\.raw\.zst$/);
+    expect(VM_IMAGES.x64.url).toMatch(/-x86_64\.raw\.zst$/);
     expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toEqual({
       version: "3.24.4-5.8.10-abc",
       url: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst",

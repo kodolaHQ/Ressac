@@ -48,7 +48,7 @@
   step.tier ??= untrack(() => (appState.value?.welcomeReplay ? (aiOn() ? "ai" : "browser") : undefined));
   const mb = (bytes: number) => t("agent-size-mb", { n: aboutMb(bytes) });
   // A custom profile shows Claude Code's size: both CLIs weigh about the same.
-  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES[guestArch(hostArch())] ?? 0), agent: mb(AGENT_CLI_PINS[guestArch(hostArch())][profile === "codex" ? "codex" : "claude"].bytes) });
+  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES[guestArch(hostArch())]), agent: mb(AGENT_CLI_PINS[guestArch(hostArch())][profile === "codex" ? "codex" : "claude"].bytes) });
   let name = $state(untrack(() => space?.name ?? ""));
   let aura = $state<AuraId>(untrack(() => space?.aura ?? "aube"));
 

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import { nextTip } from "../../shared/hints";
-  import { fixedKeyLabel, keyPlatform, shortcutLabel } from "../../shared/shortcuts";
+  import { fixedKeyLabel, shortcutLabel } from "../../shared/shortcuts";
+  import { platform } from "../../shared/platform";
   import { appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import { openCommand } from "./command.svelte";
@@ -12,7 +13,7 @@
   // And not beside the agent note, which shows in the open panel: one hint at a time.
   const tip = $derived(hints?.enabled && appState.value?.settings.onboarded !== false && !agentNoteShowing() ? nextTip(hints.seen) : null);
 
-  const key = $derived(tip?.shortcut ? shortcutLabel(tip.shortcut, appState.value) : tip?.keys && fixedKeyLabel(tip.keys, keyPlatform(), appState.value?.locale));
+  const key = $derived(tip?.shortcut ? shortcutLabel(tip.shortcut, appState.value) : tip?.keys && fixedKeyLabel(tip.keys, platform(), appState.value?.locale));
 
   function tryIt() {
     if (!tip) return;

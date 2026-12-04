@@ -49,7 +49,6 @@ host-machine-kvm-absent = La virtualisation est désactivée sur ce { -computer 
 host-machine-kvm-denied = Ressac n'a pas accès à /dev/kvm : ajoutez votre compte au groupe kvm (sudo usermod -aG kvm $USER), puis rouvrez votre session.
 host-machine-driver-absent = Le pilote de la machine de l'atelier est introuvable : { $path }
 host-machine-tools-copy = Les outils de la machine de l'atelier n'ont pas pu être copiés dans { $path } (disque plein ?).
-host-machine-no-image = La machine de l'atelier n'a pas encore d'image pour ce processeur ({ $arch }).
 host-machine-socket-too-long = Le dossier de la machine de l'atelier a un chemin trop long : { $path }
 host-machine-path-invalid = Ce chemin ne peut pas être monté dans la machine de l'atelier : { $path }
 host-machine-download-failed = Le téléchargement de la machine de l'atelier a échoué : { $detail }

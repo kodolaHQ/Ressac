@@ -311,7 +311,7 @@ settings-passport-dropped = { $n } item(s) could not be read.
 settings-passport-stale = This passport changed in another window: open it again.
 settings-passport-discarded = Locked: your unsaved changes were discarded.
 settings-passport-newer = This passport was saved by a newer version of Ressac. Update Ressac to edit it.
-settings-passport-unreadable = This passport can no longer be decrypted: its key is no longer in this Mac's keychain, or it changed. If you restore the original keychain, it will be readable again at the next launch.
+settings-passport-unreadable = This passport can no longer be decrypted: its key is no longer in { -key-store }, or it changed. If you restore the original keychain, it will be readable again at the next launch.
 settings-passport-kept = This passport no longer belongs to any space. It still masks its data.
 settings-passport-move = Move to…
 settings-passport-remove = Delete this passport
@@ -320,7 +320,7 @@ settings-passport-remove-confirm =
         [1] Delete this passport and its item? The agent will be able to read it again where it appears.
        *[other] Delete this passport and its { $n } items? The agent will be able to read them again where they appear.
     }
-settings-passport-remove-confirm-unread = Delete this unreadable passport? It will be erased from this Mac: restoring the keychain will no longer make it readable.
+settings-passport-remove-confirm-unread = Delete this unreadable passport? It will be erased from this { -computer }: restoring the keychain will no longer make it readable.
 settings-passport-touchid-delete = delete your passport
 settings-passport-touchid-move = move your passport
 settings-passport-touchid-restart = recreate your passport
@@ -328,7 +328,7 @@ settings-passport-restart = Start over with an empty passport
 settings-passport-restart-confirm = The old file will be kept next to it, but Ressac will no longer be able to read it. Start over?
 settings-passport-restart-failed = The passport could not be recreated: the old file is still there. Try again.
 settings-passport-removed = Passport deleted.
-settings-passport-remove-failed = Deleting failed: the passport is still on this Mac. Try again.
+settings-passport-remove-failed = Deleting failed: the passport is still on this { -computer }. Try again.
 settings-passport-moved = Passport moved.
 settings-passport-move-failed = Moving failed: nothing changed. Try again.
 settings-passport-move-full = The destination passport would be full: 200 items at most.

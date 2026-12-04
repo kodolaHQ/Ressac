@@ -47,7 +47,7 @@ const ROWS: SourceRow[] = [
     app: "Firefox",
     name: "Firefox",
     kind: "firefox",
-    dirs: { mac: [[...SUPPORT, "Firefox"]], linux: [[".mozilla", "firefox"], [".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"], ["snap", "firefox", "common", ".mozilla", "firefox"]], windows: [[...ROAMING, "Mozilla", "Firefox"]] },
+    dirs: { mac: [[...SUPPORT, "Firefox"]], linux: [[".mozilla", "firefox"], [".config", "mozilla", "firefox"], [".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"], ["snap", "firefox", "common", ".mozilla", "firefox"]], windows: [[...ROAMING, "Mozilla", "Firefox"]] },
     types: NO_PASSWORDS,
     passwordsByCsv: true,
   },

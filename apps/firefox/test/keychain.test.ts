@@ -191,10 +191,10 @@ describe("sealed keychain (Linux, Windows)", () => {
     const kc = keychain({ platform: "linux", sealed: s });
     await expect(kc.write("sk-abc")).rejects.toThrow("Écriture au trousseau impossible");
     expect(await kc.has()).toBe(false);
-    // An item sealed earlier, while the key store is now locked or gone: read as absent.
+    // An item sealed earlier, while the key store is now locked or gone: absent, so Réglages asks for the key again.
     await mkdir(path.join(dir, "secrets"), { recursive: true });
     await writeFile(path.join(dir, "secrets", "ressac-codex-api.default.json"), JSON.stringify({ sealed: "x" }));
-    expect(await kc.has()).toBe(true);
+    expect(await kc.has()).toBe(false);
     expect(await kc.read()).toBeNull();
   });
 
