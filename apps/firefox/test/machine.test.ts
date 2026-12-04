@@ -1225,6 +1225,9 @@ describe("Linux (Cloud Hypervisor)", () => {
     expect(yaml).toMatch(/^vmType: vz$/m);
     expect(yaml).toContain("  arch: x86_64\n");
     expect(yaml).toMatch(/^hostResolver: \{enabled: false\}\ndns: \[192\.168\.5\.2\]$/m);
+    // The template's comments name the placeholders: filled there, a two-line value broke out of its comment (0.1.36).
+    expect(yaml.split("\n").filter((l) => l.startsWith("#"))).toEqual([]);
+    expect(yaml).not.toContain("is the guest's resolver");
   });
 
   it("without its driver the machine is unsupported, with a message naming it, and nothing runs", async () => {
