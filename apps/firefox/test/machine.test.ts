@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1376,7 +1376,8 @@ it("podmanWithStorageConf: only Ressac's Podman gets the storage.conf, paths wit
 
 describe("vmToolsCopy", () => {
   it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from and cut-short copies, null when it fails", () => {
-    const d = mkdtempSync(join(tmpdir(), "v-"));
+    // Real path: macOS's tmpdir is behind a symlink, and /proc shows real paths.
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "v-")));
     dirs.push(d);
     const shipped = join(d, "shipped");
     mkdirSync(join(shipped, "bin"), { recursive: true });
