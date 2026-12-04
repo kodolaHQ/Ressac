@@ -17,6 +17,8 @@ virtiofsd_sha256=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecac
 passt_version=2026_10_02.cba3570
 passt_commit=cba357068dc586e7540971eb40bb56c5e62c4de1
 ch_build_alpine=3.24.4
+# Its multi-architecture index, so a retagged image is never built from.
+ch_build_alpine_digest=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Per host (`uname -s`-`uname -m`): the release assets and their SHA-256 (SHA256SUMS on github.com/lima-vm/lima, the
 # asset digests on github.com/containers/podman, go.dev/dl). The machine runs the host's own architecture.
 # shortcut: Windows' (lima Windows-x86_64.zip with its wsl2/hcs drivers, podman windows_amd64.zip) when it is ported.
@@ -142,7 +144,9 @@ vm_container_engine() {
 fetch_ch_tools() {
   local dir=${1:A} cache=${1:A:h:h}
   local recipe=$vm_tools_app/scripts/vm/build-ch-tools.sh
-  local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine $(vm_tools_sha256 <$recipe | cut -c1-12)"
+  # Every pin (hashes, commits, the build image) and the recipe: changing any of them rebuilds.
+  local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine $(print -r -- $ch_sha256 $ch_source_sha256 \
+    $ch_firmware_sha256 $ch_edk2_commit $virtiofsd_sha256 $passt_commit $ch_build_alpine_digest | vm_tools_sha256 | cut -c1-12) $(vm_tools_sha256 <$recipe | cut -c1-12)"
   [[ $(cat $dir/stamp 2>/dev/null) == $stamp ]] && return 0
   [[ $vm_host == linux-* ]] || { print -u2 -- "Cloud Hypervisor runs on Linux hosts only"; return 1 }
   local engine
@@ -158,9 +162,10 @@ fetch_ch_tools() {
   rm -rf $dir.part
   mkdir -p $dir.part/sources
   cp $cache/ch-sources/virtiofsd-$virtiofsd_version.crate $cache/ch-$ch_version/cloud-hypervisor-v$ch_version.tar.xz $dir.part/sources/
-  $engine run --rm -v $dir.part:/out -v $recipe:/build-ch-tools.sh:ro -e passt_commit=$passt_commit \
+  # :Z / :z: SELinux hosts (Fedora) let the container read and write these folders.
+  $engine run --rm -v $dir.part:/out:Z -v $recipe:/build-ch-tools.sh:ro,z -e passt_commit=$passt_commit \
     -e passt_version=$passt_version -e virtiofsd_version=$virtiofsd_version -e ch_version=$ch_version \
-    -e edk2_commit=$ch_edk2_commit docker.io/library/alpine:$ch_build_alpine sh /build-ch-tools.sh \
+    -e edk2_commit=$ch_edk2_commit docker.io/library/alpine:$ch_build_alpine@$ch_build_alpine_digest sh /build-ch-tools.sh \
     || { print -u2 -- "could not build virtiofsd and passt"; rm -rf $dir.part; return 1 }
   # CH's sources served their licenses: they do not ship (its binary is upstream's own release).
   rm $dir.part/sources/cloud-hypervisor-v$ch_version.tar.xz
@@ -170,6 +175,11 @@ fetch_ch_tools() {
   print -r -- $stamp > $dir.part/stamp
   rm -rf $dir
   mv $dir.part $dir
+}
+
+# vm_image_url <machine.ts> <key>: the url of VM_IMAGES' <key> entry (arm64, x64), without .raw.zst.
+vm_image_url() {
+  awk -v key="  $2: {" '$0 == key { f = 1; next } f && /^  [a-z0-9]+: \{/ { exit } f && /^    url: "/ { u = $0; sub(/^    url: "/, "", u); sub(/\.raw\.zst",$/, "", u); print u; exit }' $1
 }
 
 # build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-<name>/lima-driver-ressac-<name>, with

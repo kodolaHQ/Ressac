@@ -109,7 +109,7 @@ print -r -- $packages >$out/packages.txt
 # GPL sources: each GPL package's aports folder at the commit it was built from, and the upstream files it names
 # (fetched by abuild, from Alpine's distfiles mirror first). In a throwaway Alpine container, as the APKBUILDs are scripts.
 mkdir -p $tmp/sources
-awk '{l = $0; sub(/^([^ ]+ ){4}/, "", l)} l ~ /GPL/ {print $3, $4}' $out/packages.txt | sort -u | $engine run --rm -i -v $tmp/sources:/out $alpine_ref sh -euc '
+awk '{l = $0; sub(/^([^ ]+ ){4}/, "", l)} l ~ /GPL/ {print $3, $4}' $out/packages.txt | sort -u | $engine run --rm -i -v $tmp/sources:/out:Z $alpine_ref sh -euc '
   apk add --no-cache -q abuild git </dev/null
   export SRCDEST=/out/distfiles DISTFILES_MIRROR=https://distfiles.alpinelinux.org/distfiles/v'${alpine_version%.*}'
   # From the official aports mirror on GitHub (the Alpine GitLab went down on 2026-11-24): same commits, checked by hash.

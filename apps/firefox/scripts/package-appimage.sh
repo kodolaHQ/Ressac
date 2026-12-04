@@ -4,7 +4,9 @@
 # signature (an AppImage carries none that a desktop checks), no MAR (the AppImage replaces itself: shortcut, its updater
 # is still to write), and the app folder goes into an AppDir that appimagetool packs.
 #
-# Built on the architecture it is for (x86_64 or aarch64): node-pty is compiled here and libgomp comes from this system.
+# Built on the architecture it is for (x86_64 or aarch64). What is compiled or taken from a system (node-pty, libgomp)
+# comes from a container of the oldest system the AppImage runs on (scripts/linux-natives.sh), never from this machine:
+# every shipped program is checked against that glibc floor.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app_dir=$PWD
@@ -33,6 +35,9 @@ node_tar=$node_dir.tar.xz
 # appimagetool and the type 2 runtime it prepends, both tagged releases (SHA-256 from GitHub's asset digests).
 appimagetool_version=1.9.1
 typeset -A appimagetool_sha256s=(x86_64 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 aarch64 f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158)
+# The oldest system the AppImage runs on: Ubuntu 22.04's glibc. node-pty and libgomp come from that image (by digest).
+glibc_floor=2.35
+natives_image=docker.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 runtime_version=20251108
 typeset -A runtime_sha256s=(x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d aarch64 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444)
 source $app_dir/scripts/llama-server.sh
@@ -40,7 +45,7 @@ source $app_dir/scripts/vm-tools.sh
 
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
-[[ $arch == $machine ]] || fail "build the $arch AppImage on an $arch machine (node-pty is compiled here, libgomp comes from this system)"
+[[ $arch == $machine ]] || fail "build the $arch AppImage on an $arch machine (node-pty is compiled for it in a container)"
 [[ -n $node_sha256s[$arch] ]] || fail "no AppImage for $arch"
 
 # download <file> <url> <sha256>: into $cache once, then checked.
@@ -111,7 +116,8 @@ restore_dev_ui
 step "Node $node_version"
 download $node_tar https://nodejs.org/dist/$node_version/$node_tar $node_sha256s[$arch]
 scratch=$(mktemp -d)
-tar -xJf $cache/$node_tar -C $scratch $node_dir/bin/node $node_dir/LICENSE
+# Its headers and npm's node-gyp too: node-pty is built against this very Node.
+tar -xJf $cache/$node_tar -C $scratch $node_dir/bin/node $node_dir/LICENSE $node_dir/include $node_dir/lib/node_modules/npm
 step "Lima, Podman, lima-driver-ressac-ch"
 fetch_vm_tools $cache/vm-tools || fail "could not fetch Lima or Podman"
 lima_src=$cache/vm-tools/lima-$lima_version
@@ -124,21 +130,29 @@ llama_src=$cache/llama-$llama_version
 # 5. The bundled host: the layout chrome/agent/command.ts expects (see test/host-bundle.test.ts).
 step "ressac-host"
 pty=$(realpath $kernel/node_modules/node-pty)
-[[ -f $pty/build/Release/pty.node ]] || fail "node-pty is not built ($pty/build/Release/pty.node): run pnpm install"
+step "node-pty and libgomp (Ubuntu 22.04)"
+natives=$scratch/natives
+mkdir -p $natives/out $natives/src
+# node-pty and its build dependency (node-addon-api, a pnpm symlink next to it), links resolved, without a build of here.
+(cd ${pty:h} && tar -chf - --exclude=node-pty/build node-pty node-addon-api) | tar -xf - -C $natives/src
+engine_bin=$(vm_container_engine) || fail "no container engine (podman or docker) to build node-pty"
+$engine_bin run --rm -v $natives/src:/src:ro,Z -v $scratch/$node_dir:/node:ro,Z -v $natives/out:/out:Z \
+  -v $app_dir/scripts/linux-natives.sh:/linux-natives.sh:ro,z $natives_image sh /linux-natives.sh \
+  || fail "could not build node-pty in $natives_image"
 mkdir -p $host/node_modules/node-pty/build/Release $host/kernel $host/LICENSES $host/llama
 cp $scratch/$node_dir/bin/node $host/node
 cp $scratch/$node_dir/LICENSE $host/LICENSES/node-LICENSE
 # llama-server, its libraries and ggml's CPU backends side by side (its runpath is $ORIGIN); libgomp, which ggml links
-# and a desktop may lack, from this system (GPL-3.0 with the GCC Runtime Library Exception).
+# and a desktop may lack, from Ubuntu 22.04 (GPL-3.0 with the GCC Runtime Library Exception): a baseline CPU's.
 cp $llama_src/llama-server $llama_src/*.so* $host/llama/
 cp $llama_src/LICENSE $host/LICENSES/llama.cpp-LICENSE
-# ldconfig's lines: « libgomp.so.1 (libc6,x86-64) => /usr/lib/libgomp.so.1 » (AArch64 on aarch64).
-typeset -A ld_tags=(x86_64 x86-64 aarch64 AArch64)
-# awk reads to the end: an early exit would SIGPIPE ldconfig, which pipefail turns into a failure.
-gomp=$(ldconfig -p | awk -v tag="$ld_tags[$arch]" '!found && $1 == "libgomp.so.1" && index($0, tag) { print $NF; found = 1 }')
-[[ -f $gomp ]] || fail "libgomp.so.1 not found on this system (install GCC's runtime: libgomp1, libgomp)"
-cp -L $gomp $host/llama/libgomp.so.1
-print -r -- "libgomp.so.1 (GCC's OpenMP runtime), GPL-3.0-or-later WITH GCC-exception-3.1, https://gcc.gnu.org" > $host/LICENSES/libgomp-NOTICE.txt
+cp $natives/out/libgomp.so.1 $host/llama/libgomp.so.1
+{
+  print -r -- "llama/libgomp.so.1: GCC's OpenMP runtime, from Ubuntu 22.04 ($(grep libgomp1 $natives/out/versions.txt)),"
+  print -r -- "GPL-3.0-or-later WITH GCC-exception-3.1, https://gcc.gnu.org. Its copyright file (with the exception's text), then"
+  print -r -- "the GPL-3.0."
+  print; cat $natives/out/libgomp-copyright; print; cat $natives/out/GPL-3
+} > $host/LICENSES/libgomp-NOTICE.txt
 # The machine (host/host.ts vmTools), as scripts/package.sh ships it on macOS: Lima's own layout, so limactl finds its
 # guest agent (this architecture's only) and templates in share/lima; Podman's remote client; our driver and, in
 # ch-tools/ next to it, Cloud Hypervisor, its firmware, virtiofsd and passt (see scripts/vm/build-ch-tools.sh).
@@ -179,8 +193,9 @@ done <<< $go_mods
 # Podman's release carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
 { print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
 # The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
-vm_image=$(sed -nE 's|^    url: "(https://[^"]+-'$arch')\.raw\.zst",$|\1|p' $app_dir/host/machine.ts)
-[[ $vm_image == https://* && $vm_image != *$'\n'* ]] || fail "no single $arch url in host/machine.ts VM_IMAGES"
+typeset -A image_keys=(x86_64 x64 aarch64 arm64)
+vm_image=$(vm_image_url $app_dir/host/machine.ts $image_keys[$arch])
+[[ $vm_image == https://* ]] || fail "no $image_keys[$arch] url in host/machine.ts VM_IMAGES"
 cat > $host/LICENSES/machine-image-NOTICE.txt <<NOTICE
 Ressac downloads its Linux machine image ($vm_image.raw.zst) at first use: Alpine Linux with Podman
 and the workshop image. Each package in it keeps its own license. The list (name, version, origin, aports commit,
@@ -190,7 +205,7 @@ license) and the sources of every GPL-licensed package are published next to the
 NOTICE
 cp $app_dir/dist-host/host.mjs $host/host.mjs
 cp -R $pty/package.json $pty/lib $pty/LICENSE $host/node_modules/node-pty/
-cp $pty/build/Release/pty.node $host/node_modules/node-pty/build/Release/
+cp $natives/out/pty.node $host/node_modules/node-pty/build/Release/
 (cd $kernel && git ls-files -z -- templates docker | tar --null -T - -cf -) | tar -xf - -C $host/kernel
 [[ -f $host/kernel/docker/workshop.Dockerfile ]] || fail "kernel resources not copied"
 (cd $kernel && corepack pnpm licenses list --prod --json) > $scratch/kernel.json
@@ -221,6 +236,21 @@ x=$(mktemp -d)
 sed -i "s|$HOME/|~/|g" $x/$buildconfig
 (cd $x && zip -q $app/omni.ja $buildconfig) || fail "could not update $buildconfig in omni.ja"
 rm -rf $x
+
+# No program may need a glibc above the floor, nor (x86_64) more than the baseline instruction set but those picked by
+# CPU at run time: ggml's backends (llama-server) and passt.avx2 (passt).
+step "glibc floor ($glibc_floor)"
+too_new=
+while IFS= read -r -d '' f; do
+  [[ $(head -c 4 $f) == $'\x7fELF' ]] || continue
+  # || true: a static program has no GLIBC_ symbol, and grep finding none fails the pipe.
+  need=$( { objdump -T $f 2>/dev/null | grep -o 'GLIBC_[0-9.]*' || true } | sed 's/GLIBC_//' | sort -uV | tail -1)
+  [[ -z $need || $(print -l $need $glibc_floor | sort -V | tail -1) == $glibc_floor ]] || too_new+="$f needs GLIBC_$need"$'\n'
+  if [[ $arch == x86_64 && ${f:t} != libggml-cpu-* && ${f:t} != *.avx2 ]] && readelf -n $f 2>/dev/null | grep -q 'x86 ISA used:.*x86-64-v[2-4]'; then
+    too_new+="$f is built for x86-64-v2 or above"$'\n'
+  fi
+done < <(find $app/ressac-host -type f -print0)
+[[ -z $too_new ]] || fail "programs beyond the AppImage's floor (glibc $glibc_floor, baseline CPU):\n$too_new"
 
 # 7. No path of this machine may ship.
 step "Leak check"

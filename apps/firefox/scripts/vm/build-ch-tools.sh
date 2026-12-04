@@ -120,3 +120,14 @@ rm -rf /tmp/lgpl/main/*/src
 mkdir -p /tmp/lgpl/distfiles
 for f in /tmp/distfiles/*; do case ${f##*/} in musl-*) ;; *) cp "$f" /tmp/lgpl/distfiles/ ;; esac; done
 tar -cf /out/sources/alpine-lgpl.tar -C /tmp/lgpl .
+# The LGPL's own text, from libseccomp's and libcap-ng's sources (and libcap-ng's notice).
+for d in libseccomp libcap-ng; do
+  t=$(ls /tmp/lgpl/distfiles/$d-*.tar.gz)
+  for f in $(tar -tzf "$t" | grep -E '^[^/]+/(LICENSE|COPYING|COPYING\.LIB)$'); do
+    printf '\n######## %s: %s\n\n' "$d" "${f#*/}" >>/out/licenses/ch-tools-LICENSES.txt
+    tar -xzOf "$t" "$f" >>/out/licenses/ch-tools-LICENSES.txt
+  done
+done
+grep -q 'GNU LESSER GENERAL PUBLIC LICENSE' /out/licenses/ch-tools-LICENSES.txt
+# What the static programs were built with (compiler, Rust, the static libraries), for the record.
+apk list -I 2>/dev/null | sort >/out/sources/build-packages.txt

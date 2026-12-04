@@ -46,7 +46,11 @@ fetch_llama() {
     curl -fL --retry 3 -o $cache/$tgz.part https://github.com/ggml-org/llama.cpp/releases/download/$llama_version/$tgz || { print -u2 -- "could not download $tgz"; return 1 }
     mv $cache/$tgz.part $cache/$tgz
   fi
-  print -r -- "$llama_sha256s[$asset]  $cache/$tgz" | shasum -a 256 -c - >/dev/null || { print -u2 -- "$tgz does not match its SHA-256, delete it from $cache and retry"; return 1 }
+  # sha256sum (coreutils) on Linux, where Perl's shasum may be missing; shasum on macOS.
+  local check=(sha256sum -c -)
+  (( $+commands[sha256sum] )) || check=(shasum -a 256 -c -)
+  (( $+commands[$check[1]] )) || { print -u2 -- "neither sha256sum nor shasum is installed"; return 1 }
+  print -r -- "$llama_sha256s[$asset]  $cache/$tgz" | $check >/dev/null || { print -u2 -- "$tgz does not match its SHA-256, delete it from $cache and retry"; return 1 }
   local x
   x=$(mktemp -d)
   tar -xzf $cache/$tgz -C $x
