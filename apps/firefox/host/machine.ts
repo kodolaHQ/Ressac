@@ -661,7 +661,8 @@ export function createMachine(o: {
       // The machine runs the host's own architecture (the image is built per architecture).
       ARCH: (o.arch ?? process.arch) === "arm64" ? "aarch64" : "x86_64",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH|MOUNT_TYPE|DATA_POINT|ENGINE_POINT)\}\}/g, (_, k: string) => values[k]!);
+    // Comments go first: they name the placeholders, and a value filled there could break out of its line.
+    return (await readFile(o.template, "utf8")).replace(/^#.*\n/gm, "").replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH|MOUNT_TYPE|DATA_POINT|ENGINE_POINT)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;
