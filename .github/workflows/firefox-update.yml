@@ -1,8 +1,8 @@
 name: Firefox update
 # Each day: when Mozilla ships a newer Firefox than surfer.json's, pushes a branch firefox-<version> with the bump,
-# opens an issue, then runs the unit tests and applies our patches on that branch and reports in the issue.
-# No engine build: the free macOS runner (3 cores, 7 GB) does not finish one within the 6 h job limit.
-# The build, the DMG, the VM trial and the release stay on the maintainer's Mac.
+# opens an issue, then runs the unit tests and applies our patches on that branch, then cross-compiles the macOS app on a
+# free Linux runner (same steps as release.yml's build, about 2 h), and reports each result in the issue.
+# The e2e suite, the DMG, the VM trial and the release stay on the maintainer's Mac.
 on:
   schedule:
     - cron: "23 6 * * *"
@@ -98,8 +98,80 @@ jobs:
           PSL: ${{ steps.psl.outcome }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ $RESULT == success ]]; then text="✅ Tests unitaires OK et nos patchs s'appliquent. Reste, sur le Mac : compilation, suite e2e, DMG, essai VM, publication."
+          if [[ $RESULT == success ]]; then text="✅ Tests unitaires OK et nos patchs s'appliquent. La compilation pour macOS tourne (environ 2 h) : son résultat arrive ici."
           elif [[ $IMPORT == failure ]]; then text="❌ Un de nos patchs ne s'applique plus sur cette version."
           else text="❌ Échec (tests unitaires ou téléchargement de Firefox)."; fi
           if [[ $PSL == failure ]]; then text="$text ⚠️ La liste des suffixes publics a changé : lancer \`node packages/kernel/scripts/public-suffixes.mjs\` et committer \`public-suffixes.ts\`."; fi
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$text Détails : $RUN"
+
+  # Cross-compiles the macOS app on a free Linux runner, as release.yml's build does on GitHub (keep the two in step).
+  # Only to know the new Firefox builds with our patches: no secret, no artifact, nothing signed.
+  build:
+    needs: [check, patches]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      issues: write
+    env:
+      SURFER_PLATFORM: darwin
+      RESSAC_CROSS: "1"
+    steps:
+      - uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
+        with:
+          tool-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # 15 GB of RAM for 4 C++ jobs runs out of memory in dom/: swap from the free disk, one job fewer.
+      - name: Swap
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh python3 python3-pip zstd yasm nasm build-essential m4 uuid libasound2-dev libcurl4-openssl-dev libdbus-1-dev libdrm-dev libdbus-glib-1-dev libgtk-3-dev libpulse-dev libx11-xcb-dev libxt-dev
+          corepack enable
+      # surfer download commits the Firefox sources: without an identity the engine repo has no commit and mach fails.
+      - name: Git identity
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Download Firefox
+        working-directory: apps/firefox
+        run: zsh scripts/env.sh ./node_modules/.bin/surfer download
+      - name: Import patches
+        working-directory: apps/firefox
+        run: echo N | corepack pnpm run engine:import
+      - name: macOS cross tools
+        working-directory: apps/firefox
+        run: bash scripts/cross-tools.sh
+      - name: Bootstrap
+        working-directory: apps/firefox
+        run: corepack pnpm run engine:bootstrap
+      # Builds, packs and leak-checks the unsigned app, as a release does (no telemetry, no VM driver, no feed check).
+      - name: Stage
+        working-directory: apps/firefox
+        env:
+          MOZ_PARALLEL_BUILD: "3"
+          RESSAC_SKIP_DRIVER: "1"
+          RESSAC_SKIP_FEED_CHECK: "1"
+        run: echo N | zsh scripts/env.sh zsh scripts/stage.sh
+      - name: Report
+        if: always() && needs.check.outputs.issue != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.check.outputs.issue }}
+          RESULT: ${{ job.status }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ $RESULT == success ]]; then text="✅ L'app macOS compile avec cette version (compilée sur Linux, non signée). Reste, sur le Mac : suite e2e, puis la release."
+          else text="❌ La compilation pour macOS a échoué."; fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$text Détails : $RUN"
