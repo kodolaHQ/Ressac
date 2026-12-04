@@ -66,7 +66,7 @@ const { AGENT_ACCOUNTS, createSettingsHandlers, SETTINGS_METHODS } = await impor
 const { createHostWriter, createWriterChoice } = await import("./writer.ts");
 const { createAgentCli, NAMES: AGENT_NAMES, profileCli } = await import("./agent-cli.ts");
 const { createDockerRuntime } = await import("./docker-runtime.ts");
-const { MACHINE_HOME, createMachine, engineCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
+const { MACHINE_HOME, createMachine, engineCopy, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
 const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
@@ -249,7 +249,8 @@ const vmTools = (() => {
   const driverName = ({ darwin: "ressac-vz", linux: "ressac-ch" } as Partial<Record<NodeJS.Platform, string>>)[process.platform];
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
-    const vm = join(shipped, "..", "vm");
+    // From an AppImage, a copy that stays (vmToolsCopy).
+    const vm = process.env.APPIMAGE ? vmToolsCopy(join(shipped, "..", "vm"), dataDir) : join(shipped, "..", "vm");
     return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), storageConf: join(vm, "podman-storage.conf"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`) };
   }
   const app = join(import.meta.dirname, "..");

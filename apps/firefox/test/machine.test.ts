@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const VM_IMAGE = VM_IMAGES.arm64!;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -1330,6 +1330,45 @@ describe("engineCopy", () => {
     try {
       writeFileSync(join(d, "file"), "");
       expect(engineCopy(shipped, join(d, "file"))).toBe(shipped);
+      expect(err).toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
+  });
+});
+
+describe("vmToolsCopy", () => {
+  it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from, falls back to the shipped folder", () => {
+    const d = mkdtempSync(join(tmpdir(), "v-"));
+    dirs.push(d);
+    const shipped = join(d, "shipped");
+    mkdirSync(join(shipped, "bin"), { recursive: true });
+    writeFileSync(join(shipped, "bin", "limactl"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(shipped, "content.sha256"), "aa  bin/limactl\n");
+    const data = join(d, "data");
+    mkdirSync(data);
+    const proc = join(d, "proc");
+    mkdirSync(join(proc, "1"), { recursive: true });
+    const first = vmToolsCopy(shipped, data, proc);
+    expect(first).toMatch(/\/vm-[0-9a-f]{12}$/);
+    expect(statSync(join(first, "bin", "limactl")).mode & 0o111).not.toBe(0); // still executable
+    expect(vmToolsCopy(shipped, data, proc)).toBe(first);
+    // A new build: its own copy; the older one stays while a process runs from it (a machine that outlived the app).
+    writeFileSync(join(shipped, "content.sha256"), "bb  bin/limactl\n");
+    symlinkSync(join(first, "bin", "limactl"), join(proc, "1", "exe"));
+    const second = vmToolsCopy(shipped, data, proc);
+    expect(second).not.toBe(first);
+    expect(existsSync(first)).toBe(true);
+    rmSync(join(proc, "1", "exe"));
+    writeFileSync(join(shipped, "content.sha256"), "cc  bin/limactl\n");
+    const third = vmToolsCopy(shipped, data, proc);
+    expect(existsSync(first)).toBe(false);
+    expect(existsSync(second)).toBe(false);
+    expect(existsSync(third)).toBe(true);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      rmSync(join(shipped, "content.sha256")); // no list: never a copy keyed on nothing
+      expect(vmToolsCopy(shipped, data, proc)).toBe(shipped);
       expect(err).toHaveBeenCalled();
     } finally {
       err.mockRestore();

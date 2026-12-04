@@ -6,9 +6,12 @@ go_version=1.26.11
 # Linux hosts: the machine runs in Cloud Hypervisor (vm-driver/ch), with virtiofsd for the shared folders and passt for
 # the network. CH and its edk2 firmware are release binaries (asset digests on github.com/cloud-hypervisor); virtiofsd
 # (crates.io, sources only) and passt (passt.top, no pinned build) are built static in an Alpine container, from the
-# crate's SHA-256 and passt's commit.
+# crate's SHA-256 and passt's commit (scripts/vm/build-ch-tools.sh). CH's source tarball (vendored crates included) gives
+# its licenses; the firmware's come from edk2 at the commit its tag names.
 ch_version=55.0
+ch_source_sha256=20cdf2d0cc5ff73d35ee978dab352563ccac78f83d14c686e204c07497771208
 ch_firmware_tag=ch-97eeb7b09
+ch_edk2_commit=97eeb7b0901da9f7b5d98a2e6a5e8694978298e9
 virtiofsd_version=1.15.0
 virtiofsd_sha256=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecace
 passt_version=2026_10_02.cba3570
@@ -133,45 +136,34 @@ vm_container_engine() {
 }
 
 # fetch_ch_tools <dir>: puts Cloud Hypervisor's machine tools in <dir> (cloud-hypervisor, CLOUDHV.fd, virtiofsd, passt
-# and, on x86_64, passt.avx2, which passt runs instead when the CPU has AVX2) and the sources of the two built ones in
-# <dir>/sources (passt is GPL: its exact sources go out with it). Downloads go to the vm-tools cache, <dir>/../..
-# A no-op when <dir>/stamp names these versions.
+# and, on x86_64, passt.avx2, which passt runs instead when the CPU has AVX2), their licenses in <dir>/licenses and the
+# sources that go out with them in <dir>/sources (see scripts/vm/build-ch-tools.sh). Downloads go to the vm-tools cache,
+# <dir>/../.. A no-op when <dir>/stamp names these versions and that script.
 fetch_ch_tools() {
   local dir=${1:A} cache=${1:A:h:h}
-  local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine"
+  local recipe=$vm_tools_app/scripts/vm/build-ch-tools.sh
+  local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine $(vm_tools_sha256 <$recipe | cut -c1-12)"
   [[ $(cat $dir/stamp 2>/dev/null) == $stamp ]] && return 0
   [[ $vm_host == linux-* ]] || { print -u2 -- "Cloud Hypervisor runs on Linux hosts only"; return 1 }
   local engine
   engine=$(vm_container_engine) || return 1
   vm_tools_download $cache/ch-$ch_version $ch_asset \
     https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$ch_version/$ch_asset $ch_sha256 || return 1
+  vm_tools_download $cache/ch-$ch_version cloud-hypervisor-v$ch_version.tar.xz \
+    https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$ch_version/cloud-hypervisor-v$ch_version.tar.xz $ch_source_sha256 || return 1
   vm_tools_download $cache/ch-$ch_firmware_tag $ch_firmware \
     https://github.com/cloud-hypervisor/edk2/releases/download/$ch_firmware_tag/$ch_firmware $ch_firmware_sha256 || return 1
   vm_tools_download $cache/ch-sources virtiofsd-$virtiofsd_version.crate \
     https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate $virtiofsd_sha256 || return 1
   rm -rf $dir.part
   mkdir -p $dir.part/sources
-  cp $cache/ch-sources/virtiofsd-$virtiofsd_version.crate $dir.part/sources/
-  # Static (musl), so that they run on any distribution: virtiofsd links libseccomp and libcap-ng in. RUSTFLAGS'
-  # crt-static only reaches the target named by --target, not the build's proc-macros (which cannot be static).
-  $engine run --rm -v $dir.part:/out -e passt_commit=$passt_commit -e passt_version=$passt_version \
-    -e virtiofsd_version=$virtiofsd_version docker.io/library/alpine:$ch_build_alpine sh -euc '
-    apk add -q --no-cache build-base coreutils git linux-headers cargo rust libseccomp-dev libseccomp-static \
-      libcap-ng-dev libcap-ng-static >/dev/null
-    cd /tmp
-    git clone -q https://passt.top/passt passt
-    git -C passt -c advice.detachedHead=false checkout -q $passt_commit
-    [ "$(git -C passt rev-parse HEAD)" = $passt_commit ]
-    git -C passt archive --prefix=passt-$passt_version/ -o /out/sources/passt-$passt_version.tar.gz HEAD
-    make -C passt -s static >/dev/null
-    cp passt/passt /out/
-    [ ! -f passt/passt.avx2 ] || cp passt/passt.avx2 /out/
-    tar -xzf /out/sources/virtiofsd-$virtiofsd_version.crate
-    cd virtiofsd-$virtiofsd_version
-    target=$(rustc -vV | sed -n "s/^host: //p")
-    LIBSECCOMP_LINK_TYPE=static LIBSECCOMP_LIB_PATH=/usr/lib LIBCAPNG_LINK_TYPE=static LIBCAPNG_LIB_PATH=/usr/lib \
-      RUSTFLAGS="-C target-feature=+crt-static" cargo build -q --release --locked --target $target
-    cp target/$target/release/virtiofsd /out/' || { print -u2 -- "could not build virtiofsd and passt"; rm -rf $dir.part; return 1 }
+  cp $cache/ch-sources/virtiofsd-$virtiofsd_version.crate $cache/ch-$ch_version/cloud-hypervisor-v$ch_version.tar.xz $dir.part/sources/
+  $engine run --rm -v $dir.part:/out -v $recipe:/build-ch-tools.sh:ro -e passt_commit=$passt_commit \
+    -e passt_version=$passt_version -e virtiofsd_version=$virtiofsd_version -e ch_version=$ch_version \
+    -e edk2_commit=$ch_edk2_commit docker.io/library/alpine:$ch_build_alpine sh /build-ch-tools.sh \
+    || { print -u2 -- "could not build virtiofsd and passt"; rm -rf $dir.part; return 1 }
+  # CH's sources served their licenses: they do not ship (its binary is upstream's own release).
+  rm $dir.part/sources/cloud-hypervisor-v$ch_version.tar.xz
   cp $cache/ch-$ch_version/$ch_asset $dir.part/cloud-hypervisor
   cp $cache/ch-$ch_firmware_tag/$ch_firmware $dir.part/CLOUDHV.fd
   chmod +x $dir.part/cloud-hypervisor

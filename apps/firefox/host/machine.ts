@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -182,15 +182,53 @@ const SAVED_STATE = "ressac-vz.state.json";
  * copy falls back to the shipped folder.
  */
 export function engineCopy(shipped: string, dataDir: string): string {
-  try {
+  return stableCopy(shipped, dataDir, "engine", () => {
     const hash = createHash("sha256");
     for (const f of (readdirSync(shipped, { recursive: true }) as string[]).sort()) {
       const p = join(shipped, f);
       if (statSync(p).isFile()) hash.update(`${f}\0`).update(readFileSync(p));
     }
-    const target = join(dataDir, `engine-${hash.digest("hex").slice(0, 12)}`);
+    return hash.digest("hex");
+  });
+}
+
+/**
+ * The machine's tools (ressac-host/vm) copied to `<dataDir>/vm-<hash>` when the app runs from an AppImage: its files are
+ * in a mount that changes at each launch and goes when the app quits, while the quit's stop script (limactl) and the
+ * machine's processes (Cloud Hypervisor, virtiofsd, passt) outlive it. Keyed by `content.sha256`, the list of every file's
+ * SHA-256 written at packaging, so a launch reads one small file instead of hashing the tools. The copies of older
+ * builds go once no process runs from them (`<proc>/<pid>/exe`). A failed copy falls back to the shipped folder.
+ */
+export function vmToolsCopy(shipped: string, dataDir: string, proc = "/proc"): string {
+  const target = stableCopy(shipped, dataDir, "vm", () => createHash("sha256").update(readFileSync(join(shipped, "content.sha256"))).digest("hex"));
+  if (target === shipped) return target;
+  try {
+    const running = new Set<string>();
+    for (const pid of readdirSync(proc)) {
+      if (!/^\d+$/.test(pid)) continue;
+      try {
+        running.add(readlinkSync(join(proc, pid, "exe")));
+      } catch {
+        // gone, or another user's
+      }
+    }
+    for (const old of readdirSync(dataDir)) {
+      const dir = join(dataDir, old);
+      if (!/^vm-[0-9a-f]{12}$/.test(old) || dir === target) continue;
+      if (![...running].some((exe) => exe.startsWith(dir + "/"))) rmSync(dir, { recursive: true, force: true });
+    }
+  } catch (e) {
+    console.error("[ressac] older machine tools could not be removed:", e);
+  }
+  return target;
+}
+
+/** `shipped` copied once to `<dataDir>/<prefix>-<first 12 of key()>`, through a temporary folder; `shipped` if it fails. */
+function stableCopy(shipped: string, dataDir: string, prefix: string, key: () => string): string {
+  try {
+    const target = join(dataDir, `${prefix}-${key().slice(0, 12)}`);
     if (existsSync(target)) return target;
-    const part = join(dataDir, `.engine-part-${process.pid}`);
+    const part = join(dataDir, `.${prefix}-part-${process.pid}`);
     rmSync(part, { recursive: true, force: true });
     cpSync(shipped, part, { recursive: true });
     try {
@@ -201,7 +239,7 @@ export function engineCopy(shipped: string, dataDir: string): string {
     }
     return target;
   } catch (e) {
-    console.error("[ressac] the engine folder could not be copied, the shipped one is used:", e);
+    console.error(`[ressac] ${shipped} could not be copied, the shipped one is used:`, e);
     return shipped;
   }
 }

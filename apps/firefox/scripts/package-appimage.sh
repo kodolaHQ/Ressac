@@ -36,6 +36,7 @@ typeset -A appimagetool_sha256s=(x86_64 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce81
 runtime_version=20251108
 typeset -A runtime_sha256s=(x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d aarch64 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444)
 source $app_dir/scripts/llama-server.sh
+source $app_dir/scripts/vm-tools.sh
 
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
@@ -111,6 +112,11 @@ step "Node $node_version"
 download $node_tar https://nodejs.org/dist/$node_version/$node_tar $node_sha256s[$arch]
 scratch=$(mktemp -d)
 tar -xJf $cache/$node_tar -C $scratch $node_dir/bin/node $node_dir/LICENSE
+step "Lima, Podman, lima-driver-ressac-ch"
+fetch_vm_tools $cache/vm-tools || fail "could not fetch Lima or Podman"
+lima_src=$cache/vm-tools/lima-$lima_version
+build_vm_driver $cache/vm-tools || fail "could not build the VM driver or its tools"
+ch_out=$cache/vm-tools/ressac-ch
 step "llama-server $llama_version"
 fetch_llama $cache || fail "could not fetch llama-server"
 llama_src=$cache/llama-$llama_version
@@ -133,8 +139,55 @@ gomp=$(ldconfig -p | awk -v tag="$ld_tags[$arch]" '!found && $1 == "libgomp.so.1
 [[ -f $gomp ]] || fail "libgomp.so.1 not found on this system (install GCC's runtime: libgomp1, libgomp)"
 cp -L $gomp $host/llama/libgomp.so.1
 print -r -- "libgomp.so.1 (GCC's OpenMP runtime), GPL-3.0-or-later WITH GCC-exception-3.1, https://gcc.gnu.org" > $host/LICENSES/libgomp-NOTICE.txt
-# shortcut: the agent machine (Cloud Hypervisor driver, VM tools) is not shipped yet: the AppImage's agents run in
-# Docker until it is.
+# The machine (host/host.ts vmTools), as scripts/package.sh ships it on macOS: Lima's own layout, so limactl finds its
+# guest agent (this architecture's only) and templates in share/lima; Podman's remote client; our driver and, in
+# ch-tools/ next to it, Cloud Hypervisor, its firmware, virtiofsd and passt (see scripts/vm/build-ch-tools.sh).
+# shortcut: this part repeats scripts/package.sh's for the files both ship; one shared function once Windows comes.
+mkdir -p $host/vm/bin $host/vm/share/lima $host/vm/libexec/lima
+cp $lima_src/bin/limactl $host/vm/bin/
+cp $lima_src/share/lima/lima-guestagent.Linux-$arch.gz $host/vm/share/lima/
+cp -R $lima_src/share/lima/templates $host/vm/share/lima/
+cp $cache/vm-tools/podman-$podman_version/podman $host/vm/podman
+cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
+cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
+cp $ch_out/lima-driver-ressac-ch $host/vm/libexec/lima/
+mkdir -p $host/vm/libexec/lima/ch-tools
+for f in cloud-hypervisor CLOUDHV.fd virtiofsd passt; do cp $ch_out/ch-tools/$f $host/vm/libexec/lima/ch-tools/; done
+[[ ! -f $ch_out/ch-tools/passt.avx2 ]] || cp $ch_out/ch-tools/passt.avx2 $host/vm/libexec/lima/ch-tools/
+# Their sources that must go with them: passt's (GPL), virtiofsd's and the LGPL libraries it links.
+cp -R $ch_out/ch-tools/sources $host/vm/libexec/lima/ch-tools/sources
+cp $ch_out/ch-tools/licenses/ch-tools-LICENSES.txt $host/LICENSES/
+# Every vm/ file's SHA-256: host/machine.ts vmToolsCopy keys its copy out of the AppImage mount on this list.
+(cd $host/vm && find . -type f ! -name content.sha256 -print0 | sort -z | xargs -0 sha256sum) > $host/vm/content.sha256
+cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
+# Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
+cp $cache/vm-tools/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $host/LICENSES/lima-NOTICE
+# The driver is Ressac's own code (vm-driver/ch); the LICENSE/NOTICE of every module it links, from its module cache.
+go_mods=$(cd $app_dir/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$cache/vm-tools/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
+  $cache/vm-tools/go-$go_version/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \
+  || fail "go list could not read the VM driver's modules"
+[[ -n $go_mods ]] || fail "no Go module listed for the VM driver"
+third=$host/LICENSES/lima-driver-ressac-ch-THIRD-PARTY.txt
+: > $third
+while read -r mod_path mod_version mod_dir; do
+  () { setopt localoptions extendedglob; mod_files=($mod_dir/(#i)(licence|license|notice|copying)*(N.)) }
+  (( ${#mod_files} )) || fail "no licence file for the Go module $mod_path $mod_version in $mod_dir"
+  { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $third
+done <<< $go_mods
+[[ -f $cache/vm-tools/go-$go_version/LICENSE ]] || fail "no LICENSE in Go $go_version"
+{ print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $cache/vm-tools/go-$go_version/LICENSE; print } >> $third
+# Podman's release carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
+{ print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
+# The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
+vm_image=$(sed -nE 's|^    url: "(https://[^"]+-'$arch')\.raw\.zst",$|\1|p' $app_dir/host/machine.ts)
+[[ $vm_image == https://* && $vm_image != *$'\n'* ]] || fail "no single $arch url in host/machine.ts VM_IMAGES"
+cat > $host/LICENSES/machine-image-NOTICE.txt <<NOTICE
+Ressac downloads its Linux machine image ($vm_image.raw.zst) at first use: Alpine Linux with Podman
+and the workshop image. Each package in it keeps its own license. The list (name, version, origin, aports commit,
+license) and the sources of every GPL-licensed package are published next to the image:
+  $vm_image.packages.txt
+  $vm_image.sources.tar
+NOTICE
 cp $app_dir/dist-host/host.mjs $host/host.mjs
 cp -R $pty/package.json $pty/lib $pty/LICENSE $host/node_modules/node-pty/
 cp $pty/build/Release/pty.node $host/node_modules/node-pty/build/Release/
