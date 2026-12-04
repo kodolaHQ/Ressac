@@ -132,8 +132,9 @@ else
     || print -r -- "warning: no notes for the GitHub release"
   notes="macOS (beta) : le DMG. Linux (alpha) : l'AppImage de votre architecture."
   [[ -z ${body:-} ]] || notes=$body$'\n\n'$notes
+  # The other system may have created it meanwhile: then its upload adds this file.
   gh release create "v$version" $asset --verify-tag --title "Ressac $version" --notes "$notes" \
-    || print -r -- "warning: GitHub release v$version not created"
+    || gh release upload "v$version" $asset --clobber || print -r -- "warning: ${asset:t} not on a GitHub release v$version"
 fi
 # Older releases only take room: the feed points at the newest MAR alone. A failed prune never fails the release.
 scripts/prune-releases.sh || print -r -- "warning: old releases not pruned (scripts/prune-releases.sh)"
