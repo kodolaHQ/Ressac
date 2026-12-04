@@ -115,7 +115,7 @@ Published figures such as an attack success rate around 1% for a frontier model 
 - **The update path end to end.** The real updater with tampered, foreign or older archives, and a moved feed.
 - **The Docker fallback**, used instead of Ressac's own VM on some setups.
 - **The Navigateur barriers added with the usage levels**, on a real machine: the read-only `actions/`, `sites/` and `components/` on Ressac's own VM (checked on OrbStack only), Claude's deny list against a `Grep` over `~/.claude`, and Codex run without its sandbox helper. Unit tests and fakes cover them; see the [tier 2](security/limits.md#tier-2-ia) and [tier 3](security/limits.md#tier-3-labo-experimental) limits.
-- **An outside review.** No independent security review has seen these results yet. It is wanted before any public security claim.
+- **An outside review.** No independent security review has seen these results yet.
 
 ## Behind the known limits
 
