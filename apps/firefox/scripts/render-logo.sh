@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Renders the Halo logo (configs/logo-halo.html, outside the branding folder: surfer copies every entry there as a file)
-# into every branding PNG, firefox.icns and Windows' firefox.ico.
+# into every branding PNG, firefox.icns, Windows' firefox.ico and its installer's pictures.
 set -euo pipefail
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "render-logo: Google Chrome not found at $CHROME" >&2; exit 1; }
@@ -47,6 +47,21 @@ for n, png in pngs:
     data += png
 for name in ("firefox.ico", "firefox64.ico"):
     open(f"{b}/{name}", "wb").write(head + data)
+PY
+# The Windows installer's pictures (24-bit BMPs, as NSIS wants them): the welcome panel, the logo on the about dialog's
+# night colour, and the header, the logo on white (mirrored for right-to-left languages). Pillow: pip3 install pillow.
+python3 - "$B" <<'PY'
+import sys
+from PIL import Image, ImageOps
+b = sys.argv[1]
+def put(size, bg, logo, at, name):
+    im = Image.new("RGB", size, bg)
+    l = Image.open(f"{b}/logo{logo}.png").convert("RGBA")
+    im.paste(l, at, l)
+    im.save(f"{b}/{name}.bmp")
+    return im
+put((164, 314), (0x13, 0x08, 0x29), 128, (18, 93), "wizWatermark")
+ImageOps.mirror(put((150, 57), (255, 255, 255), 48, (96, 4), "wizHeader")).save(f"{b}/wizHeaderRTL.bmp")
 PY
 iconutil -c icns "$S" -o "$B/firefox.icns"
 # macOS 26+ takes the app icon from Assets.car (Info.plist CFBundleIconName = AppIcon) before firefox.icns: without ours,

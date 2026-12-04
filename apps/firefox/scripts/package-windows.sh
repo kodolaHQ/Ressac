@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Builds the Windows x64 app on Linux: dist/Ressac-<version>-win64.zip, the app folder that the installer (NSIS, next)
-# will ship. Run through scripts/env.sh with SURFER_PLATFORM=win32 (`SURFER_PLATFORM=win32 pnpm run package`:
+# Builds the Windows x64 app on Linux: dist/Ressac-<version>-win64.zip, the app folder, and
+# dist/Ressac-<version>-win64-setup.exe, Firefox's NSIS installer around it. Run through scripts/env.sh with SURFER_PLATFORM=win32 (`SURFER_PLATFORM=win32 pnpm run package`:
 # scripts/package.sh hands over here). The steps follow scripts/package-appimage.sh; what differs: Windows' Node and
 # llama-server, node-pty's prebuilt Windows binaries, and no VM tools.
-# shortcut: no agent VM yet (WSL2 or Hyper-V is still to choose), no MAR and no signature; they come with the installer.
+# shortcut: no agent VM yet (WSL2 or Hyper-V is still to choose), no MAR and no signature: SmartScreen warns testers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app_dir=$PWD
@@ -173,3 +173,31 @@ out=$app_dir/dist/Ressac-$version-win64.zip
 rm -f $out
 (cd $work && zip -qry $out Ressac) || fail "could not write $out"
 step "Done: $out ($(( $(stat -c %s $out) / 1048576 )) MB)"
+
+# 9. The installer, as Mozilla's own (`mach repackage installer`): Firefox's NSIS setup.exe, the zip's Ressac folder as
+# its `core` in a 7-Zip archive, behind 7-Zip's self-extractor. In French, from the l10n folder scripts/locales.sh
+# fills. What Firefox's would show is Ressac's: surfer writes Zen's addresses into branding.nsi (Windows' installed
+# apps), the version is the engine's (surfer.json displayVersion, which never moves for a Ressac release), the wizard
+# and the file carry Firefox's setup icon.
+step "Installer"
+python3 -c 'import pefile, PIL' 2>/dev/null || fail "python3 needs pefile and pillow (scripts/installer-icon.py)"
+nsi=$engine/browser/branding/ressac/branding.nsi
+sed -i -E 's#https://(www\.)?zen-browser\.app[^"]*#https://getressac.app#; s#https://github\.com/zen-browser/[^"]*#https://getressac.app#' $nsi
+if grep -qi zen $nsi; then fail "Zen's addresses left in $nsi"; fi
+nsis=$RESSAC_OBJ/browser/installer/windows
+l10n=$(sed -n 's/^L10NBASEDIR = //p' $RESSAC_OBJ/config/autoconf.mk)
+[[ -f $l10n/fr/browser/installer/nsisstrings.properties ]] || fail "no French installer strings in $l10n (scripts/locales.sh fetch)"
+make -C $nsis stage_installer AB_CD=fr PPL_LOCALE_ARGS=$l10n/fr/browser/installer || fail "could not stage the installer"
+sed -i "s/^!define AppVersion .*/!define AppVersion \"$version\"/" $nsis/instgen/defines.nsi
+grep -qx "!define AppVersion \"$version\"" $nsis/instgen/defines.nsi || fail "could not set the installer's version"
+cp $app_dir/configs/branding/ressac/firefox.ico $nsis/instgen/setup.ico
+# MAKE=true: the rule would stage again first, and undo the three changes above.
+make -C $nsis instgen/setup.exe MAKE=true || fail "could not build setup.exe"
+python3 $app_dir/scripts/installer-icon.py $engine/other-licenses/7zstub/firefox/7zSD.Win32.sfx $app_dir/configs/branding/ressac \
+  $work/7zSD.Win32.sfx || fail "could not put the logo on the self-extractor"
+installer=$app_dir/dist/Ressac-$version-win64-setup.exe
+rm -f $installer
+(cd $engine && ./mach repackage installer --tag browser/installer/windows/app.tag \
+  --setupexe $app_dir/$nsis/instgen/setup.exe --package $out --package-name Ressac \
+  --sfx-stub $work/7zSD.Win32.sfx --use-upx --output $installer) || fail "could not build the installer"
+step "Done: $installer ($(( $(stat -c %s $installer) / 1048576 )) MB)"

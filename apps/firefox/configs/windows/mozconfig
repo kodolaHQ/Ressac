@@ -4,3 +4,7 @@ ac_add_options --target=x86_64-pc-windows-msvc
 ac_add_options --enable-bootstrap
 # Ship MSVC's runtime (vcruntime140, msvcp140) next to ressac.exe: Mozilla's builds do on their own build machines only.
 ac_add_options --with-redist
+# Neither Mozilla's maintenance service (it updates silently only from signed updaters, Ressac's are not) nor its
+# default browser agent (a scheduled task that reports to Mozilla).
+ac_add_options --disable-maintenance-service
+ac_add_options --disable-default-browser-agent
