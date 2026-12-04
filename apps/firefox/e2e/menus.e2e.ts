@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { MAC } from "./platform";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -58,6 +59,9 @@ const REVIEWED: Record<string, string> = {
   menu_pageStylePersistentOnly: "page style",
   "repair-text-encoding": "page encoding",
   enterFullScreenItem: "window full screen",
+  // Linux and Windows have these two in their menu bar too.
+  fullScreenItem: "window full screen (Linux, Windows)",
+  menu_sendLink: "mailto: link to the page, for the system's mail client (Linux, Windows)",
   "history-menu": "Historique (the pages visited, built when it opens)",
   "tools-menu": "Outils",
   menu_openDownloads: "off (FIREFOX_COMMANDS), ⇧⌘J is Ressac's",
@@ -94,6 +98,7 @@ const NOT_FIRED: Record<string, string> = {
   menu_closeWindow: "closes the window under test",
   menu_close: "closes the tab (a popup's: the popup)",
   menu_openFile: "native file picker",
+  menu_sendLink: "opens the system's mail client",
   menu_savePage: "native file picker",
   menu_print: "print dialog",
   goOfflineMenuitem: "the whole app offline",
@@ -120,11 +125,16 @@ const WINDOWS = {
   main: `[...Services.wm.getEnumerator("navigator:browser")].find((w) => w.document.documentElement.hasAttribute("ressac-main"))`,
   popup: `[...Services.wm.getEnumerator("navigator:browser")].find((w) => !w.toolbar.visible && !w.document.documentElement.hasAttribute("ressac-site"))`,
   site: siteWindowExpr("menus"),
-  hidden: "Services.appShell.hiddenDOMWindow",
-  // Firefox's Page Info window (still reachable from code paths Ressac does not use): it has its own menu bar.
-  pageInfo: `Services.wm.getMostRecentWindow("Browser:page-info")`,
-};
-type Kind = keyof typeof WINDOWS;
+  // macOS only: the hidden window (its menu bar shows with no window open), and Page Info's own menu bar (still reachable
+  // from code paths Ressac does not use). Linux has neither; there Alt shows the browser windows' menu bar.
+  ...(MAC
+    ? {
+        hidden: "Services.appShell.hiddenDOMWindow",
+        pageInfo: `Services.wm.getMostRecentWindow("Browser:page-info")`,
+      }
+    : {}),
+} as Record<string, string>;
+type Kind = string;
 
 /** The items a person can reach in window `kind`'s menu bar: shown, and enabled (the app menu's: not collapsed). */
 const reachable = (m: Marionette, kind: Kind) =>
@@ -197,8 +207,10 @@ beforeAll(async () => {
   );
   await waitFor(m, `return ${WINDOWS.site}?.gBrowser.selectedBrowser.currentURI.spec ?? null`, (u: string | null) => !!u?.startsWith("http"), 15_000);
   // Page Info, as the image context menu's « Infos sur l'image » opened it before Ressac hid it.
-  await m.execute(`${WINDOWS.main}.BrowserCommands.pageInfo();`);
-  await waitFor(m, `return ${WINDOWS.pageInfo}?.document.readyState ?? null`, (v: string | null) => v === "complete", 15_000);
+  if (WINDOWS.pageInfo) {
+    await m.execute(`${WINDOWS.main}.BrowserCommands.pageInfo();`);
+    await waitFor(m, `return ${WINDOWS.pageInfo}?.document.readyState ?? null`, (v: string | null) => v === "complete", 15_000);
+  }
 }, 90_000);
 afterAll(async () => {
   await w?.close();
@@ -239,7 +251,7 @@ async function fire(kind: Kind, key: string): Promise<{ wins: string[]; tabs: Sn
   await m.execute(
     `const keep = new Set(arguments[0]);
      const main = ${WINDOWS.main};
-     const kept = new Set([main, ${WINDOWS.popup}, ${WINDOWS.site}, ${WINDOWS.hidden}, ${WINDOWS.pageInfo}]);
+     const kept = new Set([${Object.values(WINDOWS).join(", ")}]);
      for (const x of [...Services.wm.getEnumerator(null)]) if (!kept.has(x)) x.close();
      for (const x of Services.wm.getEnumerator("navigator:browser"))
        for (const t of [...x.gBrowser.tabs]) if (!t.getAttribute("ressac-tab-id") && !keep.has(t.linkedBrowser.currentURI.spec) && x.gBrowser.tabs.length > 1) x.gBrowser.removeTab(t);`,
@@ -279,8 +291,8 @@ describe("the menu bar", () => {
       expect(problems).toEqual([]);
     });
 
-  // Last: it closes the main window.
-  it("with no main window open, Réglages opens one", async () => {
+  // Last: it closes the main window. macOS only: elsewhere the app quits with its last window.
+  it.runIf(MAC)("with no main window open, Réglages opens one", async () => {
     for (const h of await windowHandles(m)) {
       await m.command("WebDriver:SwitchToWindow", { handle: h, focus: false });
       if (await m.execute<boolean>(`return document.documentElement.hasAttribute("ressac-site");`)) break;

@@ -11,7 +11,11 @@ import { Marionette } from "./marionette";
 
 // Fake docker (a wrapper of fake-docker.cjs that knows the Firefox container name): no test ever touches a real container.
 export const FAKE_TOOLS = path.resolve(import.meta.dirname, "../test/tools");
-const DIST = path.resolve(import.meta.dirname, "../engine/obj-aarch64-apple-darwin/dist");
+// The engine's object folder and the app inside it, per platform (the same as scripts/platform.sh).
+const LINUX_OBJ = (process.env.RESSAC_ARCH ?? os.arch()) === "arm64" || process.env.RESSAC_ARCH === "aarch64" ? "obj-aarch64-unknown-linux-gnu" : "obj-x86_64-pc-linux-gnu";
+const DIST = path.resolve(import.meta.dirname, "../engine", process.platform === "darwin" ? "obj-aarch64-apple-darwin" : LINUX_OBJ, "dist");
+/** The app's binary and its resources folder (browser/, distribution/…): the bundle on macOS, dist/bin on Linux. */
+const APP = process.platform === "darwin" ? { exe: "Ressac.app/Contents/MacOS/ressac", resources: "Ressac.app/Contents/Resources" } : { exe: "bin/ressac", resources: "bin" };
 // The product's starter widgets, the ones the space setup copies into a new space.
 const STARTER_WIDGETS = path.resolve(import.meta.dirname, "../../../packages/kernel/templates/fr/widgets");
 
@@ -59,14 +63,15 @@ export interface LaunchedRessac {
 
 function binary(): string {
   // The same app a person launches: an unbranded build (Nightly.app) is a misconfigured checkout, not a fallback.
-  const file = path.join(DIST, "Ressac.app/Contents/MacOS/ressac");
+  const file = path.join(DIST, APP.exe);
   if (!existsSync(file)) throw new Error("build missing: pnpm --filter firefox-ressac build");
   return file;
 }
 
 /** Run once per e2e run (vitest globalSetup): the built app must carry package.json's version, or version tests fail far from the cause. */
 export function checkBuildCurrent(): void {
-  const store = path.join(path.dirname(binary()), "../Resources/browser/chrome/browser/content/browser/ressac/store.sys.mjs");
+  binary();
+  const store = path.join(DIST, APP.resources, "browser/chrome/browser/content/browser/ressac/store.sys.mjs");
   const built = /version: \(\) => "([^"]+)"/.exec(readFileSync(store, "utf8"))?.[1];
   const source = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8")).version;
   if (built !== source) throw new Error(`build:ui is stale: the built app is ${built ?? "of unknown version"}, package.json is ${source}. Run: echo N | corepack pnpm run build:ui`);

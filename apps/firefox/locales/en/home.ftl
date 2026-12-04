@@ -26,7 +26,10 @@ home-welcome-tier-browser-detail = A calm browser, without AI. Nothing runs in t
 home-welcome-tier-ai = AI
 home-welcome-tier-ai-detail = An agent browses and searches for you, under your rules: passport, masking, widgets, search by meaning. It needs a Claude or ChatGPT account.
 home-welcome-tier-ai-needs-machine = Ressac downloads its workshop (about { $machine }), your agent (about { $agent }) and a small search model (334 MB).
-home-welcome-tier-ai-needs = It needs OrbStack (or Docker Desktop). Ressac downloads your agent (about { $agent }) and a small search model (334 MB).
+home-welcome-tier-ai-needs = It needs { PLATFORM() ->
+        [macos] OrbStack (or Docker Desktop)
+       *[other] { -docker-app }
+    }. Ressac downloads your agent (about { $agent }) and a small search model (334 MB).
 home-welcome-tier-later = You can change your mind in Settings › Agent. The experimental features, the lab, are turned on there too.
 home-welcome-checking = Checking…
 home-welcome-recheck = Check again
@@ -42,21 +45,24 @@ home-welcome-engine-later = You can change it in Settings › General.
 home-welcome-appearance-title = Light or dark?
 home-welcome-appearance-later = You can change it in Settings › General.
 home-welcome-agent-title = Connect an agent
-home-welcome-agent-intro = Claude Code and Codex work in a separate container on your Mac. They need OrbStack (or Docker Desktop).
+home-welcome-agent-intro = Claude Code and Codex work in a separate container on your { -computer }. They need { PLATFORM() ->
+        [macos] OrbStack (or Docker Desktop)
+       *[other] { -docker-app }
+    }.
 home-welcome-docker-stopped = { $app } is installed but not running.
 home-welcome-docker-start = Start { $app }
-home-welcome-docker-absent = OrbStack is not running or not installed.
-home-welcome-docker-install = Install OrbStack
+home-welcome-docker-absent = { -docker-app } is not running or not installed.
+home-welcome-docker-install = Install { -docker-app }
 home-welcome-docker-unreachable = Can't check right now.
 home-welcome-docker-ready = Docker is ready.
-home-welcome-agent-intro-machine = Claude Code and Codex work in a separate workshop, a small machine Ressac downloads to your Mac (about { $machine }).
+home-welcome-agent-intro-machine = Claude Code and Codex work in a separate workshop, a small machine Ressac downloads to your { -computer } (about { $machine }).
 home-welcome-machine-downloading = Preparing the workshop… { $percent } %
 home-welcome-machine-preparing = Preparing the workshop…
 home-welcome-machine-ready = The workshop is ready: Ressac starts it when the agent needs it.
 home-welcome-agent-group = Agent
 home-welcome-agent-login = You will sign in the first time you open the agent ({ $key }).
 home-welcome-ai-title = Search by meaning
-home-welcome-ai-intro = With ⌘T, you find a page by what it is about. A small model, EmbeddingGemma (334 MB), runs on your Mac for this: nothing it reads leaves your machine.
+home-welcome-ai-intro = With { -key-command }, you find a page by what it is about. A small model, EmbeddingGemma (334 MB), runs on your { -computer } for this: nothing it reads leaves your machine.
 home-welcome-ai-triage = Your widgets are sorted by your agent's small model, one call per update.
 home-welcome-models-started = Download in progress. Progress is in Settings › Local AI.
 home-welcome-models-missing = The search model and your agent are not downloaded yet.
@@ -88,10 +94,12 @@ home-import-safari-1 = Open the Passwords app.
 home-import-safari-2 = File › Export All Passwords…
 home-import-other-1 = In { $name }, open about:logins
 home-import-other-2 = ⋯ › Export logins
+home-import-chromium-1 = In { $name }, open Settings › Passwords (the password manager)
+home-import-chromium-2 = Export passwords › Download file
 home-import-guide-choose = Choose the file below.
 home-import-guide-delete = Then delete the exported file: it is not encrypted.
 home-import-checking = Checking…
-home-import-none = No other browser found on this Mac.
+home-import-none = No other browser found on this { -computer }.
 home-import-browser = Browser
 home-import-profile = Profile
 home-import-passwords = Passwords
@@ -352,7 +360,7 @@ home-request-mask-fill = Fill { $name } into « { $field } » on { $where }?
 home-request-mask-devtools = Unlock the developer tools on { $site } (tab « { $tab } ») for this conversation?
 home-request-mask-reveal-allow = Show
 home-request-mask-fill-allow = Fill
-home-request-mask-fill-remember-hint = On this site, the value will stay masked for the agent and fill without Touch ID.
+home-request-mask-fill-remember-hint = On this site, the value will stay masked for the agent and fill without { -reauth }.
 home-request-mask-alert-allow = Send the label
 home-request-mask-devtools-allow = Unlock for this conversation
 home-request-mask-see = Show me

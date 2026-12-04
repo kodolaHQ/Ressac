@@ -66,7 +66,7 @@ const { AGENT_ACCOUNTS, createSettingsHandlers, SETTINGS_METHODS } = await impor
 const { createHostWriter, createWriterChoice } = await import("./writer.ts");
 const { createAgentCli, NAMES: AGENT_NAMES, profileCli } = await import("./agent-cli.ts");
 const { createDockerRuntime } = await import("./docker-runtime.ts");
-const { MACHINE_HOME, createMachine, engineCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
+const { MACHINE_HOME, MACHINE_TOOLS, needsStorageConf, podmanWithStorageConf, createMachine, engineCopy, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
 const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
@@ -219,7 +219,7 @@ setInterval(wakeGrace.tick, 5_000).unref();
 const calm = async () => wakeGrace.ok() && memoryAllows(saveMemory);
 // Critical pressure while saving memory: the chrome unloads tabs now, and again every 10 s while it lasts (warn is left
 // to Firefox's own unloading). On entering it the models unload and an unused machine stops too, at once; later in the
-// episode only the tab unloads relieve again (chrome/window/tabs.ts, at most every 60 s). The sysctl, not Firefox's
+// episode only the tab unloads relieve again (chrome/window/tabs.ts, at most every 60 s). memoryLevel (sysctl, /proc), not Firefox's
 // topic: Firefox does not tell warn from critical.
 let critical = false;
 setInterval(() => {
@@ -243,11 +243,23 @@ const docker = fakeDocker
   ? { status: async () => ({ kind: fakeDocker, app: "OrbStack" }) as DockerStatus, start: async () => {} }
   : createDockerRuntime({ running: () => dockerContainers.up(), managed: process.platform === "darwin" && !process.env.RESSAC_TEST_NO_SYSTEM });
 // Packaged: ressac-host/vm (Lima's bin/ and share/, podman, lima.yaml); dev: what scripts/vm-tools.sh caches.
+// Our Lima driver: ressac-vz on macOS, ressac-ch on Linux (Cloud Hypervisor, its tools in ch-tools/ next to it).
+// shortcut: none on Windows yet (Lima's own wsl2 driver when it is ported).
 const vmTools = (() => {
+  const driverName = ({ darwin: "ressac-vz", linux: "ressac-ch" } as Partial<Record<NodeJS.Platform, string>>)[process.platform];
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
-    const vm = join(shipped, "..", "vm");
-    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), driver: join(vm, "libexec", "lima", "lima-driver-ressac-vz") };
+    let vm = join(shipped, "..", "vm");
+    let unusable: { id: string; args?: Record<string, string> } | undefined;
+    // From an AppImage (this one: its mount holds this host, not one an AppImage terminal passed on), a copy that stays
+    // (vmToolsCopy); none, and the machine does not run.
+    const appDir = process.env.APPDIR;
+    if (process.env.APPIMAGE && appDir && vm.startsWith(appDir + "/")) {
+      const copy = vmToolsCopy(vm, MACHINE_TOOLS);
+      if (copy) vm = copy;
+      else unusable = { id: "host-machine-tools-copy", args: { path: MACHINE_TOOLS } };
+    }
+    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), storageConf: join(vm, "podman-storage.conf"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`), unusable };
   }
   const app = join(import.meta.dirname, "..");
   const pins = readFileSync(join(app, "scripts", "vm-tools.sh"), "utf8");
@@ -257,9 +269,13 @@ const vmTools = (() => {
     limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"),
     podman: join(cache, `podman-${version("podman")}`, "podman"),
     template: join(app, "scripts", "vm", "lima.yaml"),
-    driver: join(cache, "ressac-vz", "lima-driver-ressac-vz"),
+    storageConf: join(app, "scripts", "vm", "podman-storage.conf"),
+    driver: driverName && join(cache, driverName, `lima-driver-${driverName}`),
   };
 })();
+// Ressac's Podman reads Ressac's storage.conf where the host's own names no driver (scripts/vm/podman-storage.conf), and
+// only Ressac's: through a script, never process-wide.
+if (needsStorageConf()) vmTools.podman = podmanWithStorageConf(vmTools.podman, vmTools.storageConf, MACHINE_TOOLS);
 // Tests never touch a real machine. RESSAC_TEST_MACHINE (e2e): a fake one with a fixed status (or removed), that never
 // takes over from the fake Docker (no hand-over nor Docker start, its own marker).
 const testMachine = process.env.RESSAC_TEST_MACHINE;
@@ -355,7 +371,9 @@ let claudeEngine = DEFAULT_CLAUDE_ENGINE;
 let ownSetting: OwnEngine = DEFAULT_OWN_ENGINE;
 /** The model new Claude and Codex discussions take on their subscription (the state's `chatModels`): the last one picked in the chat. */
 let chatModels = { claude: "", codex: "" };
-const keys = { codex: keychain(), claude: keychain(CLAUDE_KEY), own: keychain(OWN_KEY) };
+// Outside macOS the keys are sealed by the OS key store, which the chrome holds (chrome/store/sealed-secrets.ts).
+const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) => rpc.request("secrets.seal", [plain]) as Promise<string>, open: (s: string) => rpc.request("secrets.open", [s]) as Promise<string> } };
+const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */
 let keysChanged = 0;

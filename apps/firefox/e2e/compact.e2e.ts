@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MAC } from "./platform";
 import { dispatch, state, waitFor } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
@@ -83,7 +84,8 @@ describe("compact mode", () => {
     expect(await layout()).toMatchObject({ page: 8, frame: 0 });
   });
 
-  it("the macOS window buttons go with the sidebar", async () => {
+  // macOS only: Linux and Windows draw no window buttons in the page.
+  it.runIf(MAC)("the macOS window buttons go with the sidebar", async () => {
     const buttons = () => m.execute<boolean>(`return document.getElementById("ressac-window-buttons").checkVisibility();`);
     await openPage();
     expect(await m.execute(`return document.documentElement.hasAttribute("customtitlebar");`)).toBe(true);

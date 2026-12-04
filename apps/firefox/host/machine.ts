@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -11,26 +11,43 @@ import { createZstdDecompress } from "node:zlib";
 import { HashMismatchError, VOLUME_HOME, createRunner, downloadVerified, sha256File, type ContainerEngine, type RunResult, type Runner, type WakeReason } from "../../../packages/kernel/src/index.ts";
 import { hostLocale, hostSay } from "./locale.ts";
 import { isSmallMac, type MachineStatus } from "../shared/settings.ts";
-import { VM_IMAGE_BYTES } from "../shared/downloads.ts";
+import { VM_IMAGE_BYTES, guestArch, type GuestArch } from "../shared/downloads.ts";
 
-/** The machine image, built by scripts/vm/build-image.sh and published by scripts/vm/publish-image.sh. */
-export const VM_IMAGE = {
-  version: "3.24.4-5.8.11-080782491c00",
-  url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
-  sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
-  bytes: VM_IMAGE_BYTES, // in shared/downloads.ts: the welcome shows it
+export interface VmImage {
+  version: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+}
+/**
+ * The machine image of each architecture (the machine runs the host's own), built by scripts/vm/build-image.sh and
+ * published by scripts/vm/publish-image.sh. An architecture with none: the machine is unsupported there.
+ */
+export const VM_IMAGES: Record<GuestArch, VmImage> = {
+  arm64: {
+    version: "3.24.4-5.8.11-080782491c00",
+    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
+    sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
+    bytes: VM_IMAGE_BYTES.arm64, // in shared/downloads.ts: the welcome shows it
+  },
+  x64: {
+    version: "3.24.4-5.8.11-080782491c00",
+    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00-x86_64.raw.zst",
+    sha256: "73daf4e2fc1b9414d706add2ad687dcabdd35d5a7f01bf80673e715d654766bb",
+    bytes: VM_IMAGE_BYTES.x64,
+  },
 };
 
 /**
- * VM_IMAGE, or another image (a local build, a trial) named by RESSAC_VM_IMAGE_URL (file:// allowed) and
- * RESSAC_VM_IMAGE_SHA256. Its version comes from RESSAC_VM_IMAGE_VERSION, else its `ressac-vm-<version>.raw.zst` name;
- * RESSAC_VM_IMAGE_BYTES caps the download (4 GiB by default). Dev only: the packaged host (RESSAC_KERNEL_RESOURCES set)
- * always takes VM_IMAGE.
+ * The image of `arch` (process.arch) in VM_IMAGES, or another image (a local build, a trial) named by
+ * RESSAC_VM_IMAGE_URL (file:// allowed) and RESSAC_VM_IMAGE_SHA256. Its version comes from RESSAC_VM_IMAGE_VERSION, else
+ * its `ressac-vm-<version>.raw.zst` name; RESSAC_VM_IMAGE_BYTES caps the download (4 GiB by default). Dev only: the
+ * packaged host (RESSAC_KERNEL_RESOURCES set) always takes VM_IMAGES.
  */
-export function vmImage(env: NodeJS.ProcessEnv = process.env): typeof VM_IMAGE {
+export function vmImage(env: NodeJS.ProcessEnv = process.env, arch: string = process.arch): VmImage {
   const url = env.RESSAC_VM_IMAGE_URL;
   const sha256 = env.RESSAC_VM_IMAGE_SHA256;
-  if (!url || !sha256 || env.RESSAC_KERNEL_RESOURCES) return VM_IMAGE;
+  if (!url || !sha256 || env.RESSAC_KERNEL_RESOURCES) return VM_IMAGES[guestArch(arch)];
   const version = env.RESSAC_VM_IMAGE_VERSION || /ressac-vm-([^/]+)\.raw\.zst$/.exec(url)?.[1] || sha256.slice(0, 16);
   return { version, url, sha256, bytes: Number(env.RESSAC_VM_IMAGE_BYTES) || 4 * 2 ** 30 };
 }
@@ -48,15 +65,37 @@ export const MACHINE_HOME = process.env.RESSAC_VM_HOME || join(homedir(), ".ress
 /** A Mac of 8 GiB or less (shared/settings.ts isSmallMac): the VM boots smaller and the local models unload sooner. */
 export const smallMac = (total = totalmem()) => isSmallMac(total, process.env.RESSAC_TEST_SMALL_MAC);
 /**
- * macOS memory pressure level: kern.memorystatus_vm_pressure_level, 1 normal, 2 warn, 4 critical. RESSAC_TEST_PRESSURE_FILE
- * (tests): a file holding the level instead. Unreadable: calm.
+ * The memory pressure level, on macOS's scale: 1 normal, 2 warn, 4 critical. macOS: kern.memorystatus_vm_pressure_level.
+ * Linux: `linuxMemoryLevel` from /proc. Windows: calm (shortcut: not read yet). RESSAC_TEST_PRESSURE_FILE (tests): a file
+ * holding the level instead. Unreadable: calm.
  */
-export async function memoryLevel(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function memoryLevel(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<number> {
   const file = env.RESSAC_TEST_PRESSURE_FILE;
-  const level = file
-    ? await readFile(file, "utf8").catch(() => "1")
-    : await promisify(execFile)("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).then((r) => r.stdout, () => "1");
-  return Number(level.trim()) || 1;
+  if (file) return Number((await readFile(file, "utf8").catch(() => "1")).trim()) || 1;
+  if (platform === "darwin") {
+    const level = await promisify(execFile)("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).then((r) => r.stdout, () => "1");
+    return Number(level.trim()) || 1;
+  }
+  if (platform === "linux") {
+    const [meminfo, psi] = await Promise.all([readFile("/proc/meminfo", "utf8").catch(() => ""), readFile("/proc/pressure/memory", "utf8").catch(() => "")]);
+    return linuxMemoryLevel(meminfo, psi);
+  }
+  return 1;
+}
+
+/**
+ * Linux's level from /proc/meminfo and /proc/pressure/memory (PSI, absent on older kernels). Critical: under 5 % of memory
+ * available (Firefox's own low-memory threshold on Linux, browser.low_commit_space_threshold_percent) or every task
+ * stalled on memory 10 % of the last 10 s; warn: under 10 % available or some task stalled 20 %. Unreadable: calm.
+ */
+export function linuxMemoryLevel(meminfo: string, psi: string): number {
+  const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(meminfo)?.[1] ?? NaN);
+  const avg10 = (kind: "some" | "full") => Number(new RegExp(`^${kind} avg10=([\\d.]+)`, "m").exec(psi)?.[1] ?? 0);
+  const total = kb("MemTotal"), available = kb("MemAvailable");
+  const share = total > 0 && Number.isFinite(available) ? available / total : 1;
+  if (share < 0.05 || avg10("full") >= 10) return 4;
+  if (share < 0.1 || avg10("some") >= 20) return 2;
+  return 1;
 }
 export const memoryCalm = async (env: NodeJS.ProcessEnv = process.env) => (await memoryLevel(env)) <= 1;
 /** Scheduled harvests and page indexing may start: always, unless saving memory under macOS pressure. */
@@ -143,15 +182,118 @@ const SAVED_STATE = "ressac-vz.state.json";
  * copy falls back to the shipped folder.
  */
 export function engineCopy(shipped: string, dataDir: string): string {
+  return (
+    stableCopy(shipped, dataDir, "engine", () => {
+      const hash = createHash("sha256");
+      for (const f of (readdirSync(shipped, { recursive: true }) as string[]).sort()) {
+        const p = join(shipped, f);
+        if (statSync(p).isFile()) hash.update(`${f}\0`).update(readFileSync(p));
+      }
+      return hash.digest("hex");
+    }) ?? shipped
+  );
+}
+
+/** Where vmToolsCopy puts the machine's tools: next to the machine's own folder, out of the user's data (exports, resets). */
+export const MACHINE_TOOLS = `${MACHINE_HOME}-tools`;
+
+/**
+ * Whether Ressac's Podman client needs scripts/vm/podman-storage.conf: only when the storage.conf Podman would read (the
+ * user's, then the system's) exists and names no driver, which makes every call warn. An unreadable one counts as one
+ * with a driver: Podman's own problem, not this warning.
+ */
+export function needsStorageConf(env: NodeJS.ProcessEnv = process.env, home = homedir()): boolean {
+  const own = [join(env.XDG_CONFIG_HOME || join(home, ".config"), "containers"), "/etc/containers", "/usr/share/containers"].map((d) => join(d, "storage.conf")).find((f) => existsSync(f));
   try {
-    const hash = createHash("sha256");
-    for (const f of (readdirSync(shipped, { recursive: true }) as string[]).sort()) {
-      const p = join(shipped, f);
-      if (statSync(p).isFile()) hash.update(`${f}\0`).update(readFileSync(p));
+    return own !== undefined && !/^\s*driver\s*=\s*"[^"]+"/m.test(readFileSync(own, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `podman` behind a script in `dir` that gives it `conf` (CONTAINERS_STORAGE_CONF) and nothing else: set process-wide,
+ * the variable would reach every child, a `docker` that is a Podman shim (Docker mode) among them, and override the
+ * user's own storage. One script per Podman path, written atomically: two launches (a dev build, the app) never share
+ * one. `podman` itself when the script cannot be written (the warning comes back, nothing breaks).
+ */
+export function podmanWithStorageConf(podman: string, conf: string, dir: string): string {
+  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+  const script = join(dir, `podman-${createHash("sha256").update(podman).digest("hex").slice(0, 12)}`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const part = `${script}.part-${process.pid}`;
+    writeFileSync(part, `#!/bin/sh\nCONTAINERS_STORAGE_CONF=${q(conf)} exec ${q(podman)} "$@"\n`, { mode: 0o755 });
+    renameSync(part, script);
+    return script;
+  } catch (e) {
+    console.error(`[ressac] ${script} could not be written:`, e);
+    return podman;
+  }
+}
+
+/**
+ * The machine's tools (ressac-host/vm) copied to `<toolsDir>/vm-<hash>` when the app runs from an AppImage: its files are
+ * in a mount that changes at each launch and goes when the app quits, while the quit's stop script (limactl) and the
+ * machine's processes (Cloud Hypervisor, virtiofsd, passt) outlive it. Keyed by `content.sha256`, the list of every file's
+ * SHA-256 written at packaging, so a launch reads one small file instead of hashing the tools. Each launch marks the copy
+ * it uses (`.pid-<pid>`): a host whose machine is stopped runs nothing from it but still needs it. The copies of other
+ * builds go once no live launch marks them and no process runs from them (`<proc>/<pid>/exe`, compared as real paths),
+ * and so do the temporary folders of copies cut short. Null when the copy fails: the machine must not run from the mount.
+ */
+export function vmToolsCopy(shipped: string, toolsDir: string, proc = "/proc"): string | null {
+  try {
+    mkdirSync(toolsDir, { recursive: true, mode: 0o700 });
+  } catch (e) {
+    console.error(`[ressac] ${toolsDir} could not be made:`, e);
+    return null;
+  }
+  const target = stableCopy(shipped, toolsDir, "vm", () => createHash("sha256").update(readFileSync(join(shipped, "content.sha256"))).digest("hex"));
+  if (!target) return null;
+  try {
+    writeFileSync(join(target, `.pid-${process.pid}`), "");
+  } catch (e) {
+    console.error(`[ressac] ${target} could not be marked as in use:`, e);
+  }
+  try {
+    const running = new Set<string>();
+    const live = new Set<string>();
+    for (const pid of readdirSync(proc)) {
+      if (!/^\d+$/.test(pid)) continue;
+      live.add(pid);
+      try {
+        running.add(readlinkSync(join(proc, pid, "exe")).replace(/ \(deleted\)$/, ""));
+      } catch {
+        // gone, or another user's
+      }
     }
-    const target = join(dataDir, `engine-${hash.digest("hex").slice(0, 12)}`);
+    const real = realpathSync(toolsDir);
+    for (const old of readdirSync(toolsDir)) {
+      const dir = join(toolsDir, old);
+      const part = /^\.vm-part-(\d+)$/.exec(old);
+      if (part) {
+        if (!live.has(part[1]!)) rmSync(dir, { recursive: true, force: true });
+        continue;
+      }
+      if (!/^vm-[0-9a-f]{12}$/.test(old)) continue;
+      const marks = readdirSync(dir).flatMap((f) => /^\.pid-(\d+)$/.exec(f)?.[1] ?? []);
+      // This launch's copy keeps its own mark; a dead launch's mark goes.
+      for (const pid of marks) if (!live.has(pid)) rmSync(join(dir, `.pid-${pid}`), { force: true });
+      if (dir === target || marks.some((pid) => live.has(pid))) continue;
+      if (![...running].some((exe) => exe.startsWith(join(real, old) + "/"))) rmSync(dir, { recursive: true, force: true });
+    }
+  } catch (e) {
+    console.error("[ressac] older machine tools could not be removed:", e);
+  }
+  return target;
+}
+
+/** `shipped` copied once to `<dir>/<prefix>-<first 12 of key()>`, through a temporary folder; null if it fails. */
+function stableCopy(shipped: string, dir: string, prefix: string, key: () => string): string | null {
+  try {
+    const target = join(dir, `${prefix}-${key().slice(0, 12)}`);
     if (existsSync(target)) return target;
-    const part = join(dataDir, `.engine-part-${process.pid}`);
+    const part = join(dir, `.${prefix}-part-${process.pid}`);
     rmSync(part, { recursive: true, force: true });
     cpSync(shipped, part, { recursive: true });
     try {
@@ -162,9 +304,46 @@ export function engineCopy(shipped: string, dataDir: string): string {
     }
     return target;
   } catch (e) {
-    console.error("[ressac] the engine folder could not be copied, the shipped one is used:", e);
-    return shipped;
+    console.error(`[ressac] ${shipped} could not be copied:`, e);
+    return null;
   }
+}
+
+/**
+ * Why a Linux host cannot run the machine, "ok" when it can: its driver (lima-driver-ressac-ch) missing, no `/dev/kvm`
+ * (virtualization off in the firmware, or KVM not loaded), or `/dev/kvm` closed to this user.
+ */
+export type LinuxSupport = "ok" | "driver-absent" | "kvm-absent" | "kvm-denied";
+export async function linuxSupport(driver: string | undefined, kvm = "/dev/kvm"): Promise<LinuxSupport> {
+  if (!driver || !existsSync(driver)) return "driver-absent";
+  try {
+    await (await open(kvm, "r+")).close();
+    return "ok";
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "EACCES" || code === "EPERM" ? "kvm-denied" : "kvm-absent";
+  }
+}
+
+/**
+ * The memory of the machine on Linux, in MB: the processes whose command line names the instance folder (Cloud
+ * Hypervisor, virtiofsd, passt, Lima's host agent and driver), summed by PSS, which counts once the guest memory they
+ * share (the RSS would count it in each). Not Podman's clients: they name only `<dir>/sock/` (podman.sock, forwarded
+ * by Lima). `proc` is /proc (tests give a fake one).
+ */
+export async function linuxMachineMemoryMB(dir: string, proc = "/proc"): Promise<number> {
+  let kB = 0;
+  for (const pid of await readdir(proc).catch(() => [] as string[])) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const args = (await readFile(join(proc, pid, "cmdline"), "utf8")).split("\0");
+      if (!args.some((a) => a === dir || (a.includes(`${dir}/`) && !a.includes(`${dir}/sock/`)))) continue;
+      kB += Number(/^Pss:\s+(\d+) kB/m.exec(await readFile(join(proc, pid, "smaps_rollup"), "utf8"))?.[1] ?? 0);
+    } catch {
+      // Ended meanwhile, or not ours to read.
+    }
+  }
+  return Math.round(kB / 1024);
 }
 
 /**
@@ -196,15 +375,25 @@ export function createMachine(o: {
   /** How long a "Broken" listing is waited out before it counts as damaged (tests shorten it). */
   brokenWaitMs?: number;
   supported?: () => Promise<boolean>;
+  /** Why the host already knows the machine cannot run (its tools could not be put in place): shown as is. */
+  unusable?: { id: string; args?: Record<string, string> };
   /** Runs the quit stop script (`sh -c <script> <args>`) so that it outlives the host; tests replace it. */
   detach?: (args: string[], env: Record<string, string>) => void;
   /** Seconds the quit stop leaves the sessions and apps in the machine to stop cleanly. */
   quitGraceS?: number;
-  image?: { version: string; url: string; sha256: string; bytes: number };
+  /** VM_IMAGES' for `arch` by default. */
+  image?: VmImage;
   /** The Mac's memory in bytes (os.totalmem() by default): it sizes the VM. */
   totalMemory?: number;
-  /** Path of lima-driver-ressac-vz: with it, on arm64 and macOS 14+, the machine pauses instead of stopping. */
+  /**
+   * macOS: path of lima-driver-ressac-vz; with it, on arm64 and macOS 14+, the machine pauses instead of stopping. Linux:
+   * path of lima-driver-ressac-ch (Cloud Hypervisor), the only way the machine runs there.
+   */
   driver?: string;
+  /** process.platform by default. */
+  platform?: NodeJS.Platform;
+  /** Linux: where the machine's processes are read for `usage` (/proc by default). */
+  proc?: string;
   darwinMajor?: number;
   arch?: string;
   /**
@@ -216,11 +405,15 @@ export function createMachine(o: {
 }) {
   const home = o.home ?? MACHINE_HOME;
   const run = o.run ?? createRunner(hostLocale);
-  const image = o.image ?? VM_IMAGE;
+  const image = o.image ?? VM_IMAGES[guestArch(o.arch ?? process.arch)];
   const dir = join(home, NAME);
+  const platform = o.platform ?? process.platform;
+  // Linux: Cloud Hypervisor through lima-driver-ressac-ch (KVM), never paused.
+  const ch = platform === "linux";
   // The driver's socket (Lima 2.3.0 server.driverSocketPath: `<instance>/<driver>.drv.sock`) is 2 bytes longer than
   // Podman's: a home too long for it only runs plain vz.
   const pausable =
+    platform === "darwin" &&
     !!o.driver &&
     (o.arch ?? process.arch) === "arm64" &&
     (o.darwinMajor ?? Number(release().split(".")[0])) >= 23 &&
@@ -242,8 +435,9 @@ export function createMachine(o: {
   const absent = (): MachineStatus => (existsSync(removedMark) ? { kind: "absent", removed: true } : { kind: "absent" });
   const removedError = () => new Error(hostSay("host-machine-removed"));
 
-  // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz instance (Broken): every limactl call carries it, detached ones too.
-  const env: Record<string, string> = { LIMA_HOME: home, ...(pausable && { LIMA_DRIVERS_PATH: o.driver! }) };
+  // Without LIMA_DRIVERS_PATH Lima knows no ressac-vz or ressac-ch instance (Broken): every limactl call carries it,
+  // detached ones too.
+  const env: Record<string, string> = { LIMA_HOME: home, ...((pausable || ch) && o.driver && { LIMA_DRIVERS_PATH: o.driver }) };
   const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env });
   const shell = (args: string[], x: { delayMs?: number; input?: string } = {}) => lima(["shell", "--workdir", "/", NAME, ...args], x);
   const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
@@ -270,9 +464,18 @@ export function createMachine(o: {
     return p;
   };
 
-  let hv: Promise<boolean> | undefined;
-  const supported = () => (hv ??= o.supported ? o.supported() : run("sysctl", ["-n", "kern.hv_support"]).then((r) => r.stdout.trim() === "1"));
-  /** Throws why the machine cannot run on this Mac. */
+  /** Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once. */
+  type WhyNot = { id: string; args?: Record<string, string> } | undefined;
+  let hv: Promise<WhyNot> | undefined;
+  const whyNot = (): Promise<WhyNot> =>
+    (hv ??= o.unusable
+      ? Promise.resolve(o.unusable)
+      : o.supported
+      ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
+      : ch
+        ? linuxSupport(o.driver).then((r) => (r === "ok" ? undefined : { id: `host-machine-${r}`, args: { path: o.driver ?? "" } }))
+        : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" })));
+  const supported = async () => (await whyNot()) === undefined;
   let closed = false;
   const token = randomUUID();
   /** This launch now owns the machine: an older launch's quit stop leaves it alone. */
@@ -301,8 +504,9 @@ export function createMachine(o: {
         },
       ));
     }
+    const why = (await whyNot())!;
     set({ kind: "unsupported" });
-    throw new Error(hostSay("host-machine-unsupported"));
+    throw new Error(hostSay(why.id, why.args));
   }
 
   // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
@@ -358,9 +562,13 @@ export function createMachine(o: {
       ENGINE: safe(o.engine),
       CPUS: String(Math.max(1, Math.floor(cpus().length / 2))),
       MEMORY: `${memoryGiB}GiB`,
-      VMTYPE: pausable ? "ressac-vz" : "vz",
+      VMTYPE: ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
+      // ressac-ch: Lima's host resolver, which follows the host's network (scripts/vm/lima.yaml).
+      DNS: ch ? "hostResolver: {enabled: true}" : "hostResolver: {enabled: false}\ndns: [192.168.5.2]",
+      // The machine runs the host's own architecture (the image is built per architecture).
+      ARCH: (o.arch ?? process.arch) === "arm64" ? "aarch64" : "x86_64",
     };
-    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE)\}\}/g, (_, k: string) => values[k]!);
+    return (await readFile(o.template, "utf8")).replace(/\{\{(IMAGE|RESSAC_ROOT|ENGINE|CPUS|MEMORY|VMTYPE|DNS|ARCH)\}\}/g, (_, k: string) => values[k]!);
   }
 
   let downloads: AbortController | undefined;
@@ -776,6 +984,7 @@ export function createMachine(o: {
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
       const diskKB = Number((await run("du", ["-sk", dir])).stdout.split(/\s/)[0]) || 0;
+      if (ch) return { memoryMB: await linuxMachineMemoryMB(dir, o.proc), diskMB: Math.round(diskKB / 1024) };
       // The vz process that holds the instance's disk open is the machine (plus Lima's own small host agent).
       const pids = (await run("lsof", ["-t", join(dir, "disk")])).stdout.split("\n").filter((p) => /^\d+$/.test(p));
       // footprint, as Activity Monitor shows it: the RSS counts the VM's guest memory about twice.

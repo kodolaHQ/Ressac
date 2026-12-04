@@ -1,23 +1,76 @@
-# Sourced (zsh) by scripts/vm/build-image.sh and scripts/stage.sh: the tools that run the machine on the Mac.
-# Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the rootful Podman inside it.
+# Sourced (zsh) by scripts/vm/build-image.sh, scripts/stage.sh and scripts/package-appimage.sh: the tools that run the
+# machine (macOS, Linux). Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the
+# rootful Podman inside it.
 source ${${(%):-%x}:A:h}/portable.sh
 lima_version=2.3.0
-lima_tar=lima-$lima_version-Darwin-arm64.tar.gz
-# SHA-256 of the release assets (SHA256SUMS on github.com/lima-vm/lima, shasums on github.com/containers/podman).
-lima_sha256=b7af444bd8f91d3c307477e562f2cf3bd7595d62b9429185e4fa841563578cfc
 podman_version=5.8.10
-podman_zip=podman-remote-release-darwin_arm64.zip
-podman_sha256=3f8aa144b49c9e8eaa8c8a0321e09d786660e0fdc3d42ea2913b548ba64b205e
-# Go builds vm-driver/ (lima-driver-ressac-vz); SHA-256 from go.dev/dl.
 go_version=1.26.11
-go_tar=go$go_version.darwin-arm64.tar.gz
-go_sha256=e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57
+# Linux hosts: the machine runs in Cloud Hypervisor (vm-driver/ch), with virtiofsd for the shared folders and passt for
+# the network. CH and its edk2 firmware are release binaries (asset digests on github.com/cloud-hypervisor); virtiofsd
+# (crates.io, sources only) and passt (passt.top, no pinned build) are built static in an Alpine container, from the
+# crate's SHA-256 and passt's commit (scripts/vm/build-ch-tools.sh). CH's source tarball (vendored crates included) gives
+# its licenses; the firmware's come from edk2 at the commit its tag names.
+ch_version=55.0
+ch_source_sha256=20cdf2d0cc5ff73d35ee978dab352563ccac78f83d14c686e204c07497771208
+ch_firmware_tag=ch-97eeb7b09
+ch_edk2_commit=97eeb7b0901da9f7b5d98a2e6a5e8694978298e9
+virtiofsd_version=1.15.0
+virtiofsd_sha256=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecace
+passt_version=2026_10_02.cba3570
+passt_commit=cba357068dc586e7540971eb40bb56c5e62c4de1
+ch_build_alpine=3.24.4
+# Its multi-architecture index, so a retagged image is never built from.
+ch_build_alpine_digest=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# Per host (`uname -s`-`uname -m`): the release assets and their SHA-256 (SHA256SUMS on github.com/lima-vm/lima, the
+# asset digests on github.com/containers/podman, go.dev/dl). The machine runs the host's own architecture. vm_target,
+# set before sourcing, names another host: the Mac app's tools (darwin-arm64) staged on the release's Linux runner.
+# shortcut: Windows' (lima Windows-x86_64.zip with its wsl2/hcs drivers, podman windows_amd64.zip) when it is ported.
+typeset -A vm_host_keys=(Darwin-arm64 darwin-arm64 Linux-x86_64 linux-x86_64 Linux-aarch64 linux-aarch64)
+vm_host=${vm_target:-${vm_host_keys[$(uname -s)-$(uname -m)]:-}}
+case $vm_host in
+  darwin-arm64)
+    lima_tar=lima-$lima_version-Darwin-arm64.tar.gz
+    lima_sha256=b7af444bd8f91d3c307477e562f2cf3bd7595d62b9429185e4fa841563578cfc
+    podman_zip=podman-remote-release-darwin_arm64.zip
+    podman_sha256=3f8aa144b49c9e8eaa8c8a0321e09d786660e0fdc3d42ea2913b548ba64b205e
+    go_tar=go$go_version.darwin-arm64.tar.gz
+    go_sha256=e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57
+    ;;
+  linux-x86_64)
+    lima_tar=lima-$lima_version-Linux-x86_64.tar.gz
+    lima_sha256=cc8ba97f1c801b899f7c9eda9919dfc4ce4fa2c140c53e5add15aa2d0a1936f9
+    podman_zip=podman-remote-static-linux_amd64.tar.gz
+    podman_sha256=6a216fef5b33ae974d524757b37b4d6032ec1c882c9430f1179633b2a5576643
+    go_tar=go$go_version.linux-amd64.tar.gz
+    go_sha256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
+    ch_asset=cloud-hypervisor-static
+    ch_sha256=ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59
+    ch_firmware=CLOUDHV.fd
+    ch_firmware_sha256=dc2fc8f0e43b96712d9fccc52a3a590769606412b3e1bc911d217addd3bef624
+    ;;
+  linux-aarch64)
+    lima_tar=lima-$lima_version-Linux-aarch64.tar.gz
+    lima_sha256=7e295d243d9b9439fa05628500daff4371a6861cc7e995ac4af4a0781f736cc6
+    podman_zip=podman-remote-static-linux_arm64.tar.gz
+    podman_sha256=d6a5c61e43eb212070a10889e5a7b4586290da0c3fb7b0dc38e1c28f5fe7bb1d
+    go_tar=go$go_version.linux-arm64.tar.gz
+    go_sha256=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e
+    ch_asset=cloud-hypervisor-static-aarch64
+    ch_sha256=446de7552dacc83bc86d1137e7ffa7c2d204cdda4850eac4f2d2666d63c0f697
+    # The aarch64 build of the firmware (ArmVirtPkg), saved under x86_64's name: the driver looks for CLOUDHV.fd.
+    ch_firmware=CLOUDHV_EFI.fd
+    ch_firmware_sha256=13cf4eddc44f3fac4e223b54bcf958de99539297fee8b61cca2605ab5b5009fb
+    ;;
+esac
+
 # apps/firefox, wherever this file is sourced from.
 vm_tools_app=${${(%):-%x}:A:h:h}
 
 # vm_tools_download <cache> <file> <url> <sha256>: downloads <file> into <cache> once, then checks it.
 vm_tools_download() {
+  setopt localoptions errreturn # called as `vm_tools_download … || fail`, where zsh turns set -e off
   local cache=$1 file=$2 url=$3 sum=$4
+  [[ -n $vm_host ]] || { print -u2 -- "no VM tools for $(uname -s)-$(uname -m)"; return 1 }
   mkdir -p $cache
   if [[ ! -f $cache/$file ]]; then
     curl -fL --retry 3 -o $cache/$file.part $url || { print -u2 -- "could not download $file"; return 1 }
@@ -26,9 +79,10 @@ vm_tools_download() {
   sha256_check $sum $cache/$file || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
 }
 
-# fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the aarch64 guest agent)
+# fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the host architecture's guest agent)
 # and <cache>/podman-<version>/podman the remote client. A no-op when already there.
 fetch_vm_tools() {
+  setopt localoptions errreturn # called as `fetch_vm_tools … || fail`, where zsh turns set -e off
   local cache=$1
   local lima=$cache/lima-$lima_version podman=$cache/podman-$podman_version
   if [[ ! -x $lima/bin/limactl ]]; then
@@ -42,10 +96,16 @@ fetch_vm_tools() {
     vm_tools_download $cache $podman_zip https://github.com/containers/podman/releases/download/v$podman_version/$podman_zip $podman_sha256 || return 1
     local x
     x=$(mktemp -d)
-    unzip -q $cache/$podman_zip -d $x
     rm -rf $podman.part
     mkdir -p $podman.part
-    cp $x/podman-$podman_version/usr/bin/podman $podman.part/podman
+    if [[ $podman_zip == *.zip ]]; then
+      unzip -q $cache/$podman_zip -d $x
+      cp $x/podman-$podman_version/usr/bin/podman $podman.part/podman
+    else
+      # Linux: one static binary, bin/podman-remote-static-linux_<arch>.
+      tar -xzf $cache/$podman_zip -C $x
+      cp $x/bin/podman-remote-static-* $podman.part/podman
+    fi
     rm -rf $x
     mv $podman.part $podman
   fi
@@ -53,6 +113,7 @@ fetch_vm_tools() {
 
 # fetch_go <cache>: makes <cache>/go-<version>/bin/go the pinned Go toolchain. A no-op when already there.
 fetch_go() {
+  setopt localoptions errreturn # called as `fetch_go … || fail`, where zsh turns set -e off
   local cache=$1
   local go=$cache/go-$go_version
   [[ -x $go/bin/go ]] && return 0
@@ -63,13 +124,78 @@ fetch_go() {
   mv $go.part/go $go && rm -rf $go.part
 }
 
-# build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-vz/lima-driver-ressac-vz, ad hoc signed for
-# Virtualization.framework, with <cache>/ressac-vz/stamp holding the hash of the sources it was built from.
-# A no-op when the sources did not change.
+# vm_container_engine: the container engine that answers, podman first (the Linux build machines), else docker (the Mac's).
+vm_container_engine() {
+  local e
+  for e in podman docker; do
+    command -v $e >/dev/null && $e info >/dev/null 2>&1 && { print -r -- $e; return 0 }
+  done
+  print -u2 -- "no container engine answers (install podman)"
+  return 1
+}
+
+# fetch_ch_tools <dir>: puts Cloud Hypervisor's machine tools in <dir> (cloud-hypervisor, CLOUDHV.fd, virtiofsd, passt
+# and, on x86_64, passt.avx2, which passt runs instead when the CPU has AVX2), their licenses in <dir>/licenses and the
+# sources that go out with them in <dir>/sources (see scripts/vm/build-ch-tools.sh). Downloads go to the vm-tools cache,
+# <dir>/../.. A no-op when <dir>/stamp names these versions and that script.
+fetch_ch_tools() {
+  setopt localoptions errreturn # called as `fetch_ch_tools … || fail`, where zsh turns set -e off
+  local dir=${1:A} cache=${1:A:h:h}
+  local recipe=$vm_tools_app/scripts/vm/build-ch-tools.sh
+  # Every pin (hashes, commits, the build image) and the recipe: changing any of them rebuilds.
+  local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine $(print -r -- $ch_sha256 $ch_source_sha256 \
+    $ch_firmware_sha256 $ch_edk2_commit $virtiofsd_sha256 $passt_commit $ch_build_alpine_digest | sha256_of /dev/stdin | cut -c1-12) $(sha256_of $recipe | cut -c1-12)"
+  [[ $(cat $dir/stamp 2>/dev/null) == $stamp ]] && return 0
+  [[ $vm_host == linux-* ]] || { print -u2 -- "Cloud Hypervisor runs on Linux hosts only"; return 1 }
+  local engine
+  engine=$(vm_container_engine) || return 1
+  vm_tools_download $cache/ch-$ch_version $ch_asset \
+    https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$ch_version/$ch_asset $ch_sha256 || return 1
+  vm_tools_download $cache/ch-$ch_version cloud-hypervisor-v$ch_version.tar.xz \
+    https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$ch_version/cloud-hypervisor-v$ch_version.tar.xz $ch_source_sha256 || return 1
+  vm_tools_download $cache/ch-$ch_firmware_tag $ch_firmware \
+    https://github.com/cloud-hypervisor/edk2/releases/download/$ch_firmware_tag/$ch_firmware $ch_firmware_sha256 || return 1
+  vm_tools_download $cache/ch-sources virtiofsd-$virtiofsd_version.crate \
+    https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate $virtiofsd_sha256 || return 1
+  rm -rf $dir.part
+  mkdir -p $dir.part/sources
+  cp $cache/ch-sources/virtiofsd-$virtiofsd_version.crate $cache/ch-$ch_version/cloud-hypervisor-v$ch_version.tar.xz $dir.part/sources/
+  # :Z / :z: SELinux hosts (Fedora) let the container read and write these folders.
+  $engine run --rm -v $dir.part:/out:Z -v $recipe:/build-ch-tools.sh:ro,z -e passt_commit=$passt_commit \
+    -e passt_version=$passt_version -e virtiofsd_version=$virtiofsd_version -e ch_version=$ch_version \
+    -e edk2_commit=$ch_edk2_commit docker.io/library/alpine:$ch_build_alpine@$ch_build_alpine_digest sh /build-ch-tools.sh \
+    || { print -u2 -- "could not build virtiofsd and passt"; rm -rf $dir.part; return 1 }
+  # CH's sources served their licenses: they do not ship (its binary is upstream's own release).
+  rm $dir.part/sources/cloud-hypervisor-v$ch_version.tar.xz
+  cp $cache/ch-$ch_version/$ch_asset $dir.part/cloud-hypervisor
+  cp $cache/ch-$ch_firmware_tag/$ch_firmware $dir.part/CLOUDHV.fd
+  chmod +x $dir.part/cloud-hypervisor
+  print -r -- $stamp > $dir.part/stamp
+  rm -rf $dir
+  mv $dir.part $dir
+}
+
+# vm_image_url <machine.ts> <key>: the url of VM_IMAGES' <key> entry (arm64, x64), without .raw.zst.
+vm_image_url() {
+  awk -v key="  $2: {" '$0 == key { f = 1; next } f && /^  [a-z0-9]+: \{/ { exit } f && /^    url: "/ { u = $0; sub(/^    url: "/, "", u); sub(/\.raw\.zst",$/, "", u); print u; exit }' $1
+}
+
+# build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-<name>/lima-driver-ressac-<name>, with
+# <cache>/ressac-<name>/stamp holding the hash of the sources it was built from (a no-op when they did not change).
+# macOS: ressac-vz, ad hoc signed for Virtualization.framework. Linux: ressac-ch, with Cloud Hypervisor's tools next to
+# it in ch-tools/, where the driver looks for them.
 build_vm_driver() {
+  setopt localoptions errreturn # called as `build_vm_driver … || fail`, where zsh turns set -e off
   local cache=${1:A}
-  local out=$cache/ressac-vz src=$vm_tools_app/vm-driver
-  local bin=$out/lima-driver-ressac-vz sum
+  local name
+  case $vm_host in
+    darwin-*) name=vz ;;
+    linux-*) name=ch ;;
+    *) print -u2 -- "no VM driver for $(uname -s)-$(uname -m)"; return 1 ;;
+  esac
+  local out=$cache/ressac-$name src=$vm_tools_app/vm-driver
+  local bin=$out/lima-driver-ressac-$name sum
+  if [[ $name == ch ]]; then fetch_ch_tools $out/ch-tools || return 1; fi
   # Names and contents of every source file, so a rename or a new file also rebuilds.
   sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | sha256_of /dev/stdin | cut -c1-12)
   [[ -x $bin && $(cat $out/stamp 2>/dev/null) == $sum ]] && return 0
@@ -78,8 +204,10 @@ build_vm_driver() {
   rm -f $bin.part
   # GOTOOLCHAIN=local: never fetch another Go; -mod=readonly: go.mod and go.sum are the whole truth.
   (cd $src && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 $cache/go-$go_version/bin/go build -mod=readonly -modcacherw -trimpath \
-    -ldflags "-s -w -X main.version=2.3.0-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
-  codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $out/lima-driver-ressac-vz.part || return 1
+    -ldflags "-s -w -X main.version=$lima_version-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
+  if [[ $name == vz ]]; then
+    codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $bin.part || return 1
+  fi
   # The .part keeps a cut build from ever leaving a half binary under the real name.
   mv $bin.part $bin
   print -r -- $sum > $out/stamp

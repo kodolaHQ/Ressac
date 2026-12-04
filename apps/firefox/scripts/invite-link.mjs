@@ -1,5 +1,6 @@
-// Prints a tester's download link for the latest DMG: an R2 presigned URL (S3 signature v4) that expires.
-// node scripts/invite-link.mjs [days, 1 to 7, default 7]. Needs RESSAC_UPDATE_KEY and an R2 API token with read access
+// Prints a tester's download link for the latest DMG, or the latest AppImage of an architecture (scripts/publish.sh):
+// an R2 presigned URL (S3 signature v4) that expires.
+// node scripts/invite-link.mjs [days, 1 to 7, default 7] [x86_64 | aarch64: the Linux AppImage]. Needs RESSAC_UPDATE_KEY and an R2 API token with read access
 // (Cloudflare › R2 › Manage API tokens): RESSAC_R2_ACCOUNT_ID, RESSAC_R2_ACCESS_KEY_ID, RESSAC_R2_SECRET_ACCESS_KEY.
 import { createHash, createHmac } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -38,11 +39,13 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   };
   const days = Number(process.argv[2] ?? 7);
   if (!Number.isInteger(days) || days < 1 || days > 7) throw new Error("days: 1 to 7 (the longest S3 allows)");
+  const arch = process.argv[3];
+  if (arch !== undefined && arch !== "x86_64" && arch !== "aarch64") throw new Error("architecture: x86_64 or aarch64 (none: the DMG)");
   const updateKey = env("RESSAC_UPDATE_KEY");
   if (!/^[a-z0-9]{24,64}$/.test(updateKey)) throw new Error("RESSAC_UPDATE_KEY must be 24 to 64 lowercase letters or digits");
   const url = presign({
     host: `${env("RESSAC_R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
-    path: `/${process.env.RESSAC_R2_BUCKET || "ressac-update"}/updates/${updateKey}/Ressac.dmg`,
+    path: `/${process.env.RESSAC_R2_BUCKET || "ressac-update"}/updates/${updateKey}/${arch ? `linux/Ressac-${arch}.AppImage` : "Ressac.dmg"}`,
     region: "auto",
     accessKeyId: env("RESSAC_R2_ACCESS_KEY_ID"),
     secretAccessKey: env("RESSAC_R2_SECRET_ACCESS_KEY"),

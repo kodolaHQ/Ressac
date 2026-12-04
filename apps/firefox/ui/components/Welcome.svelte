@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { DOCKER_INSTALL_URL } from "../../shared/settings";
+  import { platform } from "../../shared/platform";
   import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { AURA_IDS, AURAS, auraVariables, type AuraId } from "../../shared/aura";
   import type { ImportSource, SettingsApi } from "../../shared/api";
   import { SEARCH_MODEL, type DockerStatus, type MachineStatus } from "../../shared/settings";
-  import { AGENT_CLIS, VM_IMAGE_BYTES, aboutMb } from "../../shared/downloads";
+  import { AGENT_CLI_PINS, VM_IMAGE_BYTES, aboutMb, guestArch } from "../../shared/downloads";
+  import { hostArch } from "../../shared/platform";
   import { SEARCH_ENGINES, type SearchEngine } from "../../shared/search";
   import { APPEARANCES } from "../../shared/model";
   import { shortcutLabel } from "../../shared/shortcuts";
@@ -39,13 +42,13 @@
   const at = $derived(pages.indexOf(page));
   const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]] as const;
   const space = $derived(appState.value?.spaces.find((s) => s.id === win.activeSpace));
-  const label = (id: "command" | "agent") => shortcutLabel(id, appState.value?.settings);
+  const label = (id: "command" | "agent") => shortcutLabel(id, appState.value);
   const profile = $derived(appState.value?.settings.agentProfile);
   // A replay starts on the tier in use; a first launch on none, so that « Continuer » waits for a choice.
   step.tier ??= untrack(() => (appState.value?.welcomeReplay ? (aiOn() ? "ai" : "browser") : undefined));
   const mb = (bytes: number) => t("agent-size-mb", { n: aboutMb(bytes) });
   // A custom profile shows Claude Code's size: both CLIs weigh about the same.
-  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES), agent: mb(AGENT_CLIS[profile === "codex" ? "codex" : "claude"].bytes) });
+  const sizes = $derived({ machine: mb(VM_IMAGE_BYTES[guestArch(hostArch())]), agent: mb(AGENT_CLI_PINS[guestArch(hostArch())][profile === "codex" ? "codex" : "claude"].bytes) });
   let name = $state(untrack(() => space?.name ?? ""));
   let aura = $state<AuraId>(untrack(() => space?.aura ?? "aube"));
 
@@ -245,7 +248,7 @@
               <button type="button" data-testid="welcome-start-docker" onclick={() => void startDocker()}>{t("home-welcome-docker-start", { app: dockerApp.app })}</button>
             {:else if docker === "docker-absent"}
               {@render status("welcome-docker", "warn", t("home-welcome-docker-absent"))}
-              <button type="button" data-testid="welcome-install-docker" onclick={() => install("https://orbstack.dev/download")}>{t("home-welcome-docker-install")}</button>
+              <button type="button" data-testid="welcome-install-docker" onclick={() => install(DOCKER_INSTALL_URL[platform()])}>{t("home-welcome-docker-install")}</button>
               <button type="button" data-testid="welcome-recheck" onclick={() => void checkDocker()}>{t("home-welcome-recheck")}</button>
             {:else if docker === null}
               {@render status("welcome-docker", "off", t("home-welcome-docker-unreachable"))}

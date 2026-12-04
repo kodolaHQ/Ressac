@@ -20,7 +20,7 @@
   import { toNextSpace } from "../../core/shortcuts";
   import { cubicOut } from "svelte/easing";
 
-  const key = (id: ShortcutId) => shortcutLabel(id, appState.value?.settings);
+  const key = (id: ShortcutId) => shortcutLabel(id, appState.value);
   /**
    * A tool that comes and goes with the lab: it fades while its room (and the 2 px gap after it) opens or closes along
    * the row, or the ⋯ column, so the other tools slide instead of jumping. Reduced motion: the fade alone.

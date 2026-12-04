@@ -1,0 +1,8 @@
+# Linux: x86_64 by default, aarch64 with RESSAC_ARCH=aarch64 (cross build; the object folder follows, scripts/platform.sh).
+if [ "${RESSAC_ARCH:-$(uname -m)}" = aarch64 ] || [ "${RESSAC_ARCH:-}" = arm64 ]; then
+  ac_add_options --target=aarch64-unknown-linux-gnu
+else
+  ac_add_options --target=x86_64-pc-linux-gnu
+fi
+# Toolchains (clang, sysroot, cbindgen, nasm, node…) from ~/.mozbuild, as Mozilla's CI builds: no distribution packages.
+ac_add_options --enable-bootstrap

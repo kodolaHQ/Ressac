@@ -9,8 +9,11 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import net from "node:net";
 import { homedir, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
-import { VM_IMAGE, createMachine, vmImage } from "../../../../apps/firefox/host/machine.ts";
+import { VM_IMAGES, createMachine, vmImage } from "../../../../apps/firefox/host/machine.ts";
+import { guestArch } from "../../../../apps/firefox/shared/downloads.ts";
 import { DEFAULT_DOCKER_FOLDER, IMAGE, Workshop, containerName, dockerfileHash, spacePaths } from "../../../../packages/kernel/src/index.ts";
+// The pinned image of this host's architecture.
+const VM_IMAGE = VM_IMAGES[guestArch(process.arch)]!;
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`${k} missing`); })();
 const home = env("LIMA_HOME");

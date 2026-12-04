@@ -236,9 +236,12 @@ function escalate(targets: string): string[] {
   ];
 }
 
-/** Processes that carry the mark `motif` (grep expression on a whole environment variable). */
+/**
+ * Processes that carry the mark `motif` (grep expression on a whole environment variable). One grep for every process:
+ * `targets` runs at each check of the escalation, and a grep per process took seconds on a desktop's few hundred.
+ */
 const marks = (pattern: string) =>
-  `for d in /proc/[0-9]*; do grep -qzx '${pattern}' "$d/environ" 2>/dev/null && echo "\${d#/proc/}"; done`;
+  `grep -lzx '${pattern}' /proc/[0-9]*/environ 2>/dev/null | sed -n 's|^/proc/\\([0-9]*\\)/environ$|\\1|p'`;
 
 /** A text read as is by grep (basic expression): « my.app » does not target « myxapp ». */
 const literal = (text: string) => text.replace(/[\\.*[\]^$]/g, "\\$&");

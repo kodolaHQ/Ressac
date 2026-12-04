@@ -4,6 +4,8 @@
 # and stage the app), sign.sh (sign, DMG, notarization), mar.sh (update archive).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Linux builds an AppImage instead (the release's Linux runner runs stage.sh, sign.sh and mar.sh itself).
+[[ $(uname -s) == Linux ]] && exec zsh scripts/package-appimage.sh "$@"
 source scripts/package-env.sh
 # Checked before the build, not after it: a bad key must not cost a 40-minute build.
 read_update_key

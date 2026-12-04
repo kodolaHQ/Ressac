@@ -15,7 +15,9 @@ navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => {
   // ours): before that, leaving the tab floats nothing.
   video.addEventListener("playing", () => new IntersectionObserver((e, o) => e.some((x) => x.isIntersecting) && (o.disconnect(), requestIdleCallback(() => (document.title = "Appel en cours")))).observe(video), { once: true });
   addEventListener("keydown", (e) => {
-    const t = e.metaKey && e.key === "d" ? s.getAudioTracks()[0] : e.metaKey && e.key === "e" ? s.getVideoTracks()[0] : null;
+    // The system's main modifier: ⌘ on macOS, Ctrl on a PC (shared/call-sites.ts callKeyInit).
+    const accel = navigator.platform.startsWith("Mac") ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    const t = accel && e.key === "d" ? s.getAudioTracks()[0] : accel && e.key === "e" ? s.getVideoTracks()[0] : null;
     if (!t) return;
     t.enabled = !t.enabled;
     // As a real site: no camera, no video element.

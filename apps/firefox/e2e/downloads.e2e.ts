@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { FILE_MANAGER } from "./platform";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -77,7 +78,7 @@ describe("downloads", () => {
     const first = await inUi<{ state: string; text: string; show: boolean }>(
       m,
       `const e = doc.querySelector('[data-testid="download"]');
-       return { state: e.dataset.state, text: e.textContent, show: [...e.querySelectorAll("button")].some((b) => b.textContent.includes("Afficher dans le Finder")) };`,
+       return { state: e.dataset.state, text: e.textContent, show: [...e.querySelectorAll("button")].some((b) => b.textContent.includes(${JSON.stringify(`Afficher dans ${FILE_MANAGER}`)})) };`,
     );
     expect(first.state).toBe("done");
     expect(first.text).toContain("fichier(1).txt");

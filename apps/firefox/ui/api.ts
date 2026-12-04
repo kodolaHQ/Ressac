@@ -9,7 +9,6 @@ import type { Execution, ResumeExecution } from "../../../packages/kernel/src/wo
 import { format } from "../shared/i18n";
 import { SHORTCUTS } from "../shared/shortcuts";
 import { HOST_EXITED } from "../chrome/agent/host";
-import { reauth } from "../chrome/agent/reauth";
 import { validFolder } from "../chrome/store/app-folder";
 import type { WindowController } from "../chrome/window/controller";
 
@@ -190,6 +189,8 @@ export function createApi(win: WindowController, o: { settingsPage?: boolean } =
         file: (path) => ask<DiffFile | null>("masking.file", { path: String(path) }, null),
         async lift(choice, remove) {
           // In the chrome, before anything leaves for the host: a page cannot skip it.
+          // The store's reauth: the one with the app's locale, its « cannot verify » notice and its single prompt.
+          const { reauth } = ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs") as typeof import("../chrome/store");
           if (!(await reauth(say("chrome-mask-reauth-lift")))) return { ok: false, error: null };
           return host.request("masking.lift", { choice, remove: remove ? [...remove] : [] }).then(() => ({ ok: true as const }), (e) => ({ ok: false as const, error: errorText(e) }));
         },

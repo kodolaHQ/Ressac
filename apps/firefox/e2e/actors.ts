@@ -7,8 +7,8 @@ const BUILT = path.resolve(import.meta.dirname, "../src/browser/base/content/res
 
 /**
  * The site, design, vim and other actors as `pnpm ui` built them, without their preprocessor line, in a folder of the profile:
- * the store loads them by a resource:// substitution, which the content sandbox reads with the testing_read_path1 pref
- * (spike S5). So these tests need no rebuild of the app.
+ * the store loads them by a resource:// substitution, which the content sandbox reads with the testing_read_path1 pref (macOS,
+ * spike S5) or read_path_whitelist (Linux). So these tests need no rebuild of the app.
  */
 export function testActor(profile: string): { env: Record<string, string>; prefs: Record<string, string> } {
   // RESSAC_E2E_PACKAGED_ACTOR=1: use the actors packaged by build:ui instead (checked once after each build:ui).
@@ -18,7 +18,9 @@ export function testActor(profile: string): { env: Record<string, string>; prefs
   // Every actor module chrome/store/index.ts loads through actorModule: one missing fails to load in this setup only.
   for (const name of ["site-actor", "design-actor", "vim-actor", "frame-actor", "fill-actor", "hide-actor", "call-actor"])
     writeFileSync(path.join(dir, `${name}.sys.mjs`), readFileSync(path.join(BUILT, `${name}.sys.mjs`), "utf8").replace(/^#define .*\n/, ""));
-  return { env: { RESSAC_TEST_EXTENSION_ACTOR: dir }, prefs: { "security.sandbox.content.mac.testing_read_path1": dir } };
+  // macOS's sandbox reads testing_read_path1; Linux's, read_path_whitelist (a trailing / takes the whole folder).
+  const prefs = { "security.sandbox.content.mac.testing_read_path1": dir, "security.sandbox.content.read_path_whitelist": `${dir}/` };
+  return { env: { RESSAC_TEST_EXTENSION_ACTOR: dir }, prefs };
 }
 
 const NAVIGABLES = "chrome://remote/content/shared/NavigableManager.sys.mjs";

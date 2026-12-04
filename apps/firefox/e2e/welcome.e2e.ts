@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import type { BrowserState } from "../shared/model";
+import { DOCKER_INSTALL_URL } from "../shared/settings";
+import { COMPUTER, PLATFORM, perSystem } from "./platform";
 import { afterEach, describe, expect, it } from "vitest";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
@@ -81,7 +83,7 @@ describe("welcome", () => {
     await press("welcome-next");
     // No other browser in the test home: no « Plus tard », only « Continuer ».
     await shows("welcome-2", "Vous venez d'un autre navigateur ?");
-    await shows("import-none", "Aucun autre navigateur trouvé sur ce Mac.");
+    await shows("import-none", `Aucun autre navigateur trouvé sur ce ${COMPUTER}.`);
     expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [`${LAYER} [data-testid="welcome-later"]`])).toBe(false);
     await press("welcome-next");
     await shows("welcome-3", "Vos onglets vivent à gauche");
@@ -99,16 +101,16 @@ describe("welcome", () => {
   it("no docker, models missing, still through", async () => {
     await launch({ env: { FAKE_DOCKER_ABSENT: "1" } });
     await forward(1, 5);
-    await shows("welcome-docker", "OrbStack n'est pas lancé ou pas installé.");
+    await shows("welcome-docker", `${perSystem("OrbStack", "Docker")} n'est pas lancé ou pas installé.`);
     // An install link opens its page and the welcome steps aside; the pill brings it back on the same step.
     await press("welcome-install-docker");
     await waitFor<BrowserState>(m, `return (async () => (await ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs").ready).state)();`, (s) =>
-      Object.values(s.tabs).some((t) => t.url === "https://orbstack.dev/download"),
+      Object.values(s.tabs).some((t) => t.url === DOCKER_INSTALL_URL[PLATFORM]),
     );
     await layerGone();
     expect(await inUi(m, `return !!doc.querySelector('[data-testid="sidebar"]').closest('[inert]')`)).toBe(false);
     await click(m, '[data-testid="welcome-resume"]');
-    await shows("welcome-docker", "OrbStack n'est pas lancé ou pas installé.");
+    await shows("welcome-docker", `${perSystem("OrbStack", "Docker")} n'est pas lancé ou pas installé.`);
     // The pill leaves with a fade.
     await waitUi(m, `return !doc.querySelector('[data-testid="welcome-resume"]')`);
 

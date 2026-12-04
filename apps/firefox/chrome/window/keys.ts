@@ -1,5 +1,6 @@
 import type { Panel, ShortcutAction } from "../../shared/api";
-import { effectiveBindings, SHORTCUT_IDS, SHORTCUTS, type Bindings } from "../../shared/shortcuts";
+import { effectiveBindings, logicalKeys, SHORTCUT_IDS, SHORTCUTS, type Bindings } from "../../shared/shortcuts";
+import { platform, type Platform } from "../../shared/platform";
 
 export type Shortcut =
   | { type: "shortcut"; r: Extract<ShortcutAction, "command" | "address" | "closeTab" | "jumpTab" | `settings:${string}`> }
@@ -29,10 +30,44 @@ export type Shortcut =
   /** Firefox's next/previous tab keys walk every XUL tab, other spaces' too: consumed, nothing done. */
   | { type: "ignore" };
 
-type Keys = { key: string; code: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean };
+type Keys = { key: string; code: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; target?: EventTarget | null };
 
-/** Ressac's menu accelerators (macOS: ⌘ is Meta), the fixed ones and `bindings`. Digits are read on the physical key: ⌘1 types “&” in AZERTY. */
-export function shortcutFor(e: Keys, bindings: Bindings): Shortcut | null {
+/**
+ * Ressac's menu accelerators, the fixed ones and `bindings`. Digits are read on the physical key: ⌘1 types “&” in AZERTY.
+ * macOS: ⌘ is Meta. A PC (Linux, Windows): Ctrl is the main modifier (Ctrl+T, Ctrl+1–9, Ctrl+Tab), Alt+1–9 picks a space.
+ */
+export function shortcutFor(e: Keys, bindings: Bindings, p: Platform = platform()): Shortcut | null {
+  return p === "mac" ? macShortcut(e, bindings) : pcShortcut(e, bindings, p);
+}
+
+function bound(e: Keys, bindings: Bindings): Shortcut | null {
+  const key = e.key.toLowerCase();
+  const id = SHORTCUT_IDS.find((i) => {
+    const b = bindings[i];
+    return (b.key.startsWith("Digit") ? b.key === e.code : b.key === key) && b.shift === e.shiftKey && b.alt === e.altKey && b.ctrl === e.ctrlKey && b.meta === e.metaKey;
+  });
+  return id ? SHORTCUTS[id].run : null;
+}
+
+/** A PC: the physical keys. Super (the Windows key) is the desktop's: never ours. */
+function pcShortcut(e: Keys, bindings: Bindings, p: Platform): Shortcut | null {
+  if (e.metaKey) return null;
+  // Firefox's next/previous tab (Ctrl+PageUp/PageDown) and tab moves (Ctrl+Shift+PageUp/PageDown) walk every XUL tab.
+  if (e.ctrlKey && !e.altKey && (e.key === "PageUp" || e.key === "PageDown")) return { type: "ignore" };
+  const digit = !e.shiftKey && /^Digit([1-9])$/.exec(e.code)?.[1];
+  if (e.ctrlKey && !e.altKey && e.key === "Tab") return { type: "cycle", delta: e.shiftKey ? -1 : 1 };
+  if (digit && e.altKey && !e.ctrlKey) return { type: "space", n: Number(digit) };
+  if (digit && e.ctrlKey && !e.altKey) return { type: "nth", n: Number(digit) };
+  if (!e.ctrlKey) return null;
+  const s = bound(logicalKeys(e, p), bindings);
+  // A terminal's own keys (Ctrl+W deletes a word, Ctrl+R searches the history): plain Ctrl+letter stays with it, as in
+  // Linux terminals, which take the app's with Shift. Only leaving it stays Ressac's, as in VS Code: the agent panel
+  // and a new window (Ctrl+J and Ctrl+N only repeat Enter and ↓ there). ⌘ never reaches a terminal on macOS.
+  if (s && s.type !== "agent" && s.type !== "window" && !e.shiftKey && !e.altKey && /^[a-z]$/i.test(e.key) && (e.target as Element | null)?.closest?.(".xterm")) return null;
+  return s;
+}
+
+function macShortcut(e: Keys, bindings: Bindings): Shortcut | null {
   // ShortcutUtils' PREVIOUS_TAB/NEXT_TAB (and ⌃⇧PageUp/PageDown, which move the tab) on macOS.
   if (
     (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "PageUp" || e.key === "PageDown")) ||
@@ -46,12 +81,7 @@ export function shortcutFor(e: Keys, bindings: Bindings): Shortcut | null {
   if (digit && e.ctrlKey) return { type: "space", n: Number(digit) };
   if (digit && e.metaKey) return { type: "nth", n: Number(digit) };
   if (!e.metaKey && !e.ctrlKey) return null;
-  const key = e.key.toLowerCase();
-  const id = SHORTCUT_IDS.find((i) => {
-    const b = bindings[i];
-    return (b.key.startsWith("Digit") ? b.key === e.code : b.key === key) && b.shift === e.shiftKey && b.alt === e.altKey && b.ctrl === e.ctrlKey && b.meta === e.metaKey;
-  });
-  return id ? SHORTCUTS[id].run : null;
+  return bound(e, bindings);
 }
 
 /** For windows that have no store at hand: the bindings from the store's state at each keydown, the defaults until it is ready. */

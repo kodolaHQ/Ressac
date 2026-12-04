@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { accelOnly } from "../../shared/platform";
   import { untrack } from "svelte";
   import { t } from "../i18n.svelte";
   import { api } from "../state.svelte";
@@ -26,9 +27,9 @@
     }),
   );
 
-  /** ⌘S: saves the code (no menu: the page has no « Enregistrer » of its own), except when typed in the agent's terminal. */
+  /** ⌘S (Ctrl+S on a PC): saves the code (no menu: the page has no « Enregistrer » of its own), except when typed in the agent's terminal. */
   function key(e: KeyboardEvent): void {
-    if (!e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+    if (!accelOnly(e) || e.shiftKey || e.key.toLowerCase() !== "s") return;
     if (e.target instanceof Element && e.target.closest(".xterm")) return;
     e.preventDefault();
     void file.save();

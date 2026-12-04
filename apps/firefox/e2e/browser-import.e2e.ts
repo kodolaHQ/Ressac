@@ -9,6 +9,7 @@ import type { Visit } from "../shared/model";
 import { dispatch, state } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
+import { MAC } from "./platform";
 import { click, inUi, missingApi, pressKeys, typeText, waitUi } from "./ui";
 
 // Plan 55 Task 2: a fake home with a Chrome-format profile, imported through the engine's Chrome migrator.
@@ -24,7 +25,10 @@ let dataDir = "";
 /** Chrome's time: microseconds since 1601. */
 const chromeTime = (d: Date) => (d.getTime() + 11_644_473_600_000) * 1000;
 
-const chromeProfile = () => join(home, "Library/Application Support/Google/Chrome/Default");
+// Where each fake browser lives, as chrome/store/import/sources.ts looks for it on this system. Arc and Safari are macOS's.
+const CHROME_DIR = MAC ? "Library/Application Support/Google/Chrome" : ".config/google-chrome";
+const ZEN_DIR = MAC ? "Library/Application Support/zen" : ".zen";
+const chromeProfile = () => join(home, CHROME_DIR, "Default");
 
 /** Chrome's Bookmarks file, with more bookmarks in its « Travail » folder. */
 function chromeBookmarks(work: { name: string; url: string }[]): void {
@@ -56,7 +60,8 @@ function fakeChrome(): void {
   add.run("https://h2.example/lu", "Page lue deux", chromeTime(new Date(Date.now() - 3 * day)));
   db.exec("INSERT INTO visits (url, visit_time) SELECT id, last_visit_time FROM urls");
   db.close();
-  // Not a database: the passwords fail, the rest comes in. The keychain is never asked (it fails before).
+  // Not a database: the passwords fail on macOS, the rest comes in. The keychain is never asked (it fails before). Linux
+  // never reads it: Chromium's passwords come by a CSV there.
   writeFileSync(join(profile, "Login Data"), "pas une base de données");
 }
 
@@ -72,13 +77,16 @@ function mozLz4(data: Buffer): Buffer {
 }
 
 function fakeArcAndZen(root: string): void {
-  const support = join(root, "Library/Application Support");
-  mkdirSync(join(support, "Arc/User Data/Default"), { recursive: true });
-  writeFileSync(join(support, "Arc/User Data/Local State"), JSON.stringify({ profile: { last_used: "Default", info_cache: { Default: { name: "Arc 1" } } } }));
-  writeFileSync(join(support, "Arc/StorableSidebar.json"), fixture("arc-StorableSidebar.json"));
-  mkdirSync(join(support, "zen/Profiles/abc.Default"), { recursive: true });
-  writeFileSync(join(support, "zen/profiles.ini"), "[Profile0]\nName=Default\nIsRelative=1\nPath=Profiles/abc.Default\nDefault=1\n");
-  writeFileSync(join(support, "zen/Profiles/abc.Default/zen-sessions.jsonlz4"), mozLz4(fixture("zen-sessions.json")));
+  if (MAC) {
+    const support = join(root, "Library/Application Support");
+    mkdirSync(join(support, "Arc/User Data/Default"), { recursive: true });
+    writeFileSync(join(support, "Arc/User Data/Local State"), JSON.stringify({ profile: { last_used: "Default", info_cache: { Default: { name: "Arc 1" } } } }));
+    writeFileSync(join(support, "Arc/StorableSidebar.json"), fixture("arc-StorableSidebar.json"));
+  }
+  const zen = join(root, ZEN_DIR);
+  mkdirSync(join(zen, "Profiles/abc.Default"), { recursive: true });
+  writeFileSync(join(zen, "profiles.ini"), "[Profile0]\nName=Default\nIsRelative=1\nPath=Profiles/abc.Default\nDefault=1\n");
+  writeFileSync(join(zen, "Profiles/abc.Default/zen-sessions.jsonlz4"), mozLz4(fixture("zen-sessions.json")));
 }
 
 beforeAll(async () => {
@@ -86,7 +94,7 @@ beforeAll(async () => {
   fakeChrome();
   fakeArcAndZen(home);
   // An empty Safari folder: offered, but its engine migrator never runs under a test home (every type fails as without Full Disk Access).
-  mkdirSync(join(home, "Library/Safari"), { recursive: true });
+  if (MAC) mkdirSync(join(home, "Library/Safari"), { recursive: true });
   csv = join(home, "passwords.csv");
   writeFileSync(csv, "url,username,password\nhttps://site1.example,alice,secret-1\nhttps://site2.example,bob,secret-2\n");
   // A copy left by a quit mid-import: removed at startup.
@@ -137,19 +145,30 @@ const notifications = () =>
 describe("import from another browser", () => {
   it("lists the fake browsers; a source's profiles only when asked", async () => {
     const sources = await api<ImportSource[]>("sources()");
-    expect(sources.map((s) => [s.id, s.types])).toEqual([
-      ["arc", ["bookmarks", "history", "passwords", "spaces", "tabs"]],
-      ["chrome", ["bookmarks", "history", "passwords"]],
-      ["safari", ["bookmarks", "history"]],
-      ["zen", ["bookmarks", "history", "spaces", "tabs"]],
-    ]);
-    expect(sources[1]).toMatchObject({ id: "chrome", name: "Google Chrome", types: ["bookmarks", "history", "passwords"], passwordsByCsv: false });
+    expect(sources.map((s) => [s.id, s.types])).toEqual(
+      MAC
+        ? [
+            ["arc", ["bookmarks", "history", "passwords", "spaces", "tabs"]],
+            ["chrome", ["bookmarks", "history", "passwords"]],
+            ["safari", ["bookmarks", "history"]],
+            ["zen", ["bookmarks", "history", "spaces", "tabs"]],
+          ]
+        : [
+            ["chrome", ["bookmarks", "history"]],
+            ["zen", ["bookmarks", "history", "spaces", "tabs"]],
+          ],
+    );
+    expect(sources.find((s) => s.id === "chrome")).toMatchObject(
+      MAC
+        ? { name: "Google Chrome", types: ["bookmarks", "history", "passwords"], passwordsByCsv: false }
+        : { name: "Google Chrome", types: ["bookmarks", "history"], passwordsByCsv: true },
+    );
     expect(await api("profiles(arguments[0])", ["chrome"])).toEqual([{ id: "Default", name: "Personne 1" }]);
     await expect.poll(() => existsSync(join(dataDir, "import-tmp"))).toBe(false);
   });
 
   it("brings bookmarks and history, says why passwords failed, leaves no copy, and a re-import doubles nothing", async () => {
-    const start = { source: "chrome", profile: "Default", types: ["bookmarks", "history", "passwords"] };
+    const start = { source: "chrome", profile: "Default", types: MAC ? ["bookmarks", "history", "passwords"] : ["bookmarks", "history"] };
     const [first, second] = await inUi<unknown[]>(
       m,
       "const a = ui.ressac.browserImport.start(arguments[0]); const b = ui.ressac.browserImport.start(arguments[0]); return JSON.parse(JSON.stringify(await Promise.all([a, b])));",
@@ -160,7 +179,8 @@ describe("import from another browser", () => {
     const p = await finished();
     expect(p.counts).toEqual({ bookmarks: 2, history: 2 });
     // The garbage Login Data is found unreadable (and the copy retried) before the test guard on the keychain.
-    expect(p.failed.passwords).toMatch(/fichier illisible : fermez Google Chrome/);
+    if (MAC) expect(p.failed.passwords).toMatch(/fichier illisible : fermez Google Chrome/);
+    else expect(p.failed).toEqual({});
     // The engine's history caps are lifted for the run only.
     expect(
       await m.execute(`return ["browser.migrate.chrome.history.limit", "browser.migrate.history.maxAgeInDays"].map((n) => Services.prefs.prefHasUserValue(n));`),
@@ -170,8 +190,8 @@ describe("import from another browser", () => {
     const urls = (await history()).map((v) => v.url).sort();
     expect(urls).toEqual(["https://h1.example/lu", "https://h2.example/lu"]);
     expect(existsSync(join(w.dataDir, "import-tmp"))).toBe(false);
-    expect(notifications().at(-1)).toMatchObject({ title: "Import terminé en partie" });
-    expect(notifications().at(-1)!.text).toMatch(/2 favoris, 2 pages d'historique\. Non importé : mots de passe/);
+    expect(notifications().at(-1)).toMatchObject({ title: MAC ? "Import terminé en partie" : "Import terminé" });
+    expect(notifications().at(-1)!.text).toMatch(MAC ? /2 favoris, 2 pages d'historique\. Non importé : mots de passe/ : /2 favoris, 2 pages d'historique/);
 
     // Since then, one more bookmark in « Travail »: it joins the folder already there, never a second « Travail ».
     chromeBookmarks([{ name: "Exemple B", url: "https://b.example/page" }, { name: "Exemple C", url: "https://c.example/" }]);
@@ -207,19 +227,23 @@ describe("import from another browser", () => {
   });
 
   it("brings Arc's then Zen's spaces, favorites, pinned and open tabs, once", async () => {
-    expect(await api("start(arguments[0])", [{ source: "arc", profile: "Default", types: ["spaces", "tabs"] }])).toEqual({ ok: true });
-    expect(await finished()).toMatchObject({ counts: { spaces: 7, tabs: 1 }, failed: {} });
+    const zenProfile = join(home, ZEN_DIR, "Profiles/abc.Default");
+    // Arc is macOS's: elsewhere Zen brings the same spaces first.
+    const first = MAC ? { source: "arc", profile: "Default" } : { source: "zen", profile: zenProfile };
+    expect(await api("start(arguments[0])", [{ ...first, types: ["spaces", "tabs"] }])).toEqual({ ok: true });
+    // The fixtures differ: Arc's sidebar (7 spaces and favorites) has more than Zen's session (5).
+    expect(await finished()).toMatchObject({ counts: { spaces: MAC ? 7 : 5, tabs: 1 }, failed: {} });
     const s = await state(m);
     // The open tab waits in its space, not loaded.
     const travail = s.spaces.find((e) => e.name === "Travail")!.id;
     expect(Object.values(s.tabs).filter((t) => t.spaceId === travail).map((t) => [t.url, t.title, t.loading])).toEqual([["https://ephemere.example.com/", "Onglet du jour", false]]);
     expect(s.spaces.slice(1).map((e) => ({ name: e.name, private: e.private, pinned: e.pinned.map((f) => f.url) }))).toEqual([
-      { name: "Travail", private: false, pinned: ["https://docs.example.com/projet", "https://tickets.example.com/"] },
+      // Zen's session (the fixture) has no « Tickets » nor « Agenda »: Arc's sidebar has both.
+      { name: "Travail", private: false, pinned: MAC ? ["https://docs.example.com/projet", "https://tickets.example.com/"] : ["https://docs.example.com/projet"] },
       { name: "Maison", private: false, pinned: ["https://recettes.example.com/"] },
     ]);
-    expect(s.essentials.map((f) => f.url)).toEqual(["https://mail.example.com/", "https://agenda.example.com/"]);
-    // Zen has the same spaces and favorites: nothing new.
-    const zenProfile = join(home, "Library/Application Support/zen/Profiles/abc.Default");
+    expect(s.essentials.map((f) => f.url)).toEqual(MAC ? ["https://mail.example.com/", "https://agenda.example.com/"] : ["https://mail.example.com/"]);
+    // Zen has the same spaces and favorites: nothing new (on Linux, the same Zen again).
     expect(await api("start(arguments[0])", [{ source: "zen", profile: zenProfile, types: ["spaces", "tabs"] }])).toEqual({ ok: true });
     expect(await finished()).toMatchObject({ counts: { spaces: 0, tabs: 0 }, failed: {} });
     expect((await state(m)).spaces).toEqual(s.spaces);
@@ -246,21 +270,25 @@ describe("import from another browser", () => {
     await click(m, '[data-testid="settings-replay-welcome"]');
     await click(m, '[data-testid="welcome-next"]');
     await shows("welcome-2", "Vous venez d'un autre navigateur ?");
-    await shows("browser-import", "Arc");
-    expect(await inUi(m, `return [...doc.querySelectorAll('[name="import-source"]')].map((r) => r.closest("label").textContent.trim())`)).toEqual(["Arc", "Google Chrome", "Safari", "Zen"]);
-    // None is chosen before a click (no browser's profiles are read); then every type is checked, Arc's spaces too.
-    expect(await checked("import-source-arc")).toBe(false);
+    // Arc on macOS, Zen elsewhere: a browser with spaces.
+    const spaced = MAC ? "arc" : "zen";
+    await shows("browser-import", MAC ? "Arc" : "Zen");
+    expect(await inUi(m, `return [...doc.querySelectorAll('[name="import-source"]')].map((r) => r.closest("label").textContent.trim())`)).toEqual(MAC ? ["Arc", "Google Chrome", "Safari", "Zen"] : ["Google Chrome", "Zen"]);
+    // None is chosen before a click (no browser's profiles are read); then every type is checked, the spaces too.
+    expect(await checked(`import-source-${spaced}`)).toBe(false);
     expect(await inUi(m, `return doc.querySelector('[data-testid="import-start"]').disabled`)).toBe(true);
-    await click(m, '[data-testid="import-source-arc"]');
+    await click(m, `[data-testid="import-source-${spaced}"]`);
     await shows("browser-import", "Espaces et onglets épinglés");
     expect(await checked("import-type-spaces")).toBe(true);
     await shows("browser-import", "Onglets ouverts");
     expect(await checked("import-type-tabs")).toBe(true);
     expect(await there("welcome-later")).toBe(true);
     await click(m, '[data-testid="import-source-chrome"]');
-    for (const t of ["bookmarks", "history", "passwords"]) expect(await checked(`import-type-${t}`)).toBe(true);
+    for (const t of MAC ? ["bookmarks", "history", "passwords"] : ["bookmarks", "history"]) expect(await checked(`import-type-${t}`)).toBe(true);
     await gone("import-type-spaces");
-    expect(await there("import-guide")).toBe(false);
+    // Linux: Chromium's passwords come by a CSV, with its guide.
+    if (MAC) expect(await there("import-guide")).toBe(false);
+    else await shows("import-guide", "Dans Google Chrome, ouvrez Paramètres › Mots de passe");
     if (process.env.RESSAC_SHOT) await new Promise((r) => setTimeout(r, 1_000)); // the page's rise ends
     if (process.env.RESSAC_SHOT) writeFileSync(process.env.RESSAC_SHOT, Buffer.from((await m.command<{ value: string }>("WebDriver:TakeScreenshot", { full: false, hash: false })).value, "base64"));
     await click(m, '[data-testid="import-start"]');
@@ -269,7 +297,7 @@ describe("import from another browser", () => {
     // The run's end and its failure are told once it ends.
     await shows("import-done", "Import terminé.");
     await gone("import-started");
-    await shows("import-failed-passwords", "Mots de passe : fichier illisible");
+    if (MAC) await shows("import-failed-passwords", "Mots de passe : fichier illisible");
     await click(m, '[data-testid="welcome-next"]');
     await shows("welcome-3", "Vos onglets vivent à gauche");
     // A replay with AI on: page 3, the search engine, the appearance, then straight to the first space.
@@ -298,7 +326,8 @@ describe("import from another browser", () => {
     await shows("import-csv-result", "0 mot de passe importé");
   });
 
-  it("Safari: the CSV guide's four steps, and a refused disk access opens System Settings", async () => {
+  // macOS only: Safari, its disk access, its icon and macOS 26's data access.
+  it.runIf(MAC)("Safari: the CSV guide's four steps, and a refused disk access opens System Settings", async () => {
     await openSettings();
     await click(m, '[data-testid="settings-nav-data"]');
     if (!(await there("browser-import"))) await click(m, '[data-testid="data-import"]');
@@ -325,8 +354,8 @@ describe("import from another browser", () => {
     }
   });
   it("a found app shows its icon; Réglages › À propos opens « Nouveautés »", async () => {
-    // Safari is on every Mac: its icon is drawn by macOS.
-    await waitUi(m, `const i = doc.querySelector('[data-testid="import-source-safari"]').closest("label").querySelector("img"); return !!i && i.complete && i.naturalWidth > 0 && !i.hidden`);
+    // Safari is on every Mac: its icon is drawn by macOS. shortcut: Linux's icons (the .desktop files' Icon) are not shown.
+    if (MAC) await waitUi(m, `const i = doc.querySelector('[data-testid="import-source-safari"]').closest("label").querySelector("img"); return !!i && i.complete && i.naturalWidth > 0 && !i.hidden`);
     await click(m, '[data-testid="settings-nav-about"]');
     await click(m, '[data-testid="settings-release-notes"]');
     await shows("release-notes", "Nouveautés");
@@ -338,7 +367,7 @@ describe("import from another browser", () => {
   });
 
   // A beta tester on macOS 26+: « Accès aux données bloqué », then raw engine errors. Brave stands for a protected browser.
-  it("macOS 26+: access is asked before any read; cancelled, refused and granted picks; a refused read is told plainly", async () => {
+  it.runIf(MAC)("macOS 26+: access is asked before any read; cancelled, refused and granted picks; a refused read is told plainly", async () => {
     const brave = join(home, "Library/Application Support/BraveSoftware/Brave-Browser");
     cpSync(join(home, "Library/Application Support/Google/Chrome"), brave, { recursive: true });
     const [pick, opened] = [join(home, "pick.txt"), join(home, "opened.txt")];

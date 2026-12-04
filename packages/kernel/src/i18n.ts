@@ -2,6 +2,12 @@ import { FluentBundle, FluentResource } from "@fluent/bundle";
 import { KERNEL_SOURCES } from "./i18n/messages.js";
 
 const REFERENCE = "en";
+
+/** Fluent's PLATFORM(): `macos`, `linux` or `windows`. */
+export const fluentPlatform = (): "macos" | "linux" | "windows" => {
+  const p = globalThis.navigator?.platform ?? "";
+  return /^Mac/.test(p) ? "macos" : /^Win/.test(p) ? "windows" : "linux";
+};
 export const KERNEL_LOCALES: readonly string[] = Object.keys(KERNEL_SOURCES);
 export { KERNEL_SOURCES };
 
@@ -11,7 +17,8 @@ function bundle(locale: string): FluentBundle | undefined {
   if (source === undefined) return undefined;
   let b = bundles.get(locale);
   if (!b) {
-    b = new FluentBundle(locale, { useIsolating: false });
+    // PLATFORM(), as the app's messages (apps/firefox/shared/platform.ts): the kernel runs in Node, which has navigator.platform.
+    b = new FluentBundle(locale, { useIsolating: false, functions: { PLATFORM: () => fluentPlatform() } });
     const errors = b.addResource(new FluentResource(source));
     if (errors.length) console.error(`[i18n] ${locale}:`, ...errors);
     bundles.set(locale, b);

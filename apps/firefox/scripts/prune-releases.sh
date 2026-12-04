@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Deletes the published releases older than the KEEP newest under updates/<RESSAC_UPDATE_KEY>/releases/ on R2. The
+# Deletes the published releases older than the KEEP newest of each system under updates/<RESSAC_UPDATE_KEY>/releases/ on R2. The
 # update feed only points at the newest MAR (a tester on any older version jumps straight to it), so older folders only
 # take room; the few kept allow a rollback. Run by publish.sh after a release; alone: scripts/prune-releases.sh.
 # Lists and deletes through R2's S3 API (wrangler cannot list), with the token in ~/.config/ressac/r2.env (RESSAC_R2_ENV
@@ -35,11 +35,14 @@ while :; do
   [[ -n $token ]] || break
 done
 
-# Versions, newest first (sort -V); only plain x.y.z folders are ever touched.
-versions=(${(f)"$(print -rl -- $keys | sed -E "s|^${prefix}([^/]+)/.*|\1|" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV -r)"})
-(( $#versions > keep )) || { print -r -- "prune-releases: $#versions releases, nothing to delete (keeping $keep)"; exit 0 }
-old=(${versions[$((keep + 1)),-1]})
-print -r -- "prune-releases: keeping ${versions[1,$keep]}, deleting $old"
+# The versions of the keys matching a pattern, newest first (sort -V); only plain x.y.z folders are ever touched.
+versions_of() { print -rl -- $keys | grep -E "$1" | sed -E "s|^${prefix}([^/]+)/.*|\1|" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV -r || true }
+versions=(${(f)"$(versions_of .)"})
+# The KEEP newest of each system (a .mar on macOS, an .AppImage on Linux): the two need not release together.
+kept=(${(f)"$(for ext in mar AppImage; do versions_of "\.$ext\$" | head -$keep; done | sort -uV -r)"})
+old=(${versions:|kept})
+(( $#old )) || { print -r -- "prune-releases: $#versions releases, nothing to delete (keeping $keep per system)"; exit 0 }
+print -r -- "prune-releases: keeping $kept, deleting $old"
 for k in $keys; do
   v=${${k#$prefix}%%/*}
   (( ${old[(Ie)$v]} )) || continue

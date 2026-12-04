@@ -86,7 +86,7 @@
   <button
     class="compact"
     aria-label={win.compact ? t("chrome-ui-compact-leave") : t("chrome-ui-compact")}
-    title="{win.compact ? t("chrome-ui-compact-leave") : t("chrome-ui-compact")} ({shortcutLabel("compact", appState.value?.settings)})"
+    title="{win.compact ? t("chrome-ui-compact-leave") : t("chrome-ui-compact")} ({shortcutLabel("compact", appState.value)})"
     aria-pressed={win.compact}
     onclick={() => api.dispatch({ type: "toggleCompact", windowId: win.id })}><Icon name="bar" /></button>
   <HideButton window={win} />

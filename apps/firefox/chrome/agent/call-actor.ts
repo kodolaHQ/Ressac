@@ -3,7 +3,8 @@
 // microphone and camera for the sidebar's call bar (chrome/window/calls.ts). The child acts only on the parent's demand; the parent only relays a state.
 // Packaged: a change here needs build:ui.
 
-import { CALL_SITES, type CallKey, type CallSite, type CallState } from "../../shared/call-sites";
+import { CALL_SITES, callKey, callKeyInit, type CallSite, type CallState } from "../../shared/call-sites";
+import { platform } from "../../shared/platform";
 
 const { setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
@@ -62,15 +63,18 @@ export class RessacCallChild extends JSWindowActorChild {
    */
   private press(which: "mic" | "camera"): void {
     const win = this.contentWindow as any;
-    const k: CallKey | undefined = this.site()?.[which];
+    const p = platform();
+    const site = this.site();
+    // A site from the ressac.call.sites pref may name no key for this button: Firefox's own mute then.
+    const k = site && callKey(site, which, p);
     if (!k) {
       const on = this.capture()[which];
       const topic = `getUserMedia:${on ? "mute" : "unmute"}${which === "mic" ? "Audio" : "Video"}`;
       return Services.obs.notifyObservers(null, topic, String(win.windowGlobalChild.innerWindowId));
     }
     const target = this.document.activeElement ?? this.document.body ?? this.document.documentElement;
-    for (const type of ["keydown", "keyup"])
-      target.dispatchEvent(new win.KeyboardEvent(type, { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, metaKey: !!k.meta, shiftKey: !!k.shift, bubbles: true, cancelable: true, composed: true, view: win }));
+    const init = callKeyInit(k, p);
+    for (const type of ["keydown", "keyup"]) target.dispatchEvent(new win.KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true, view: win }));
   }
 
   private unwatch(): void {

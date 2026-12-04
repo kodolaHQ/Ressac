@@ -24,7 +24,7 @@
     aria-label={t("chrome-site-design")}
     aria-pressed={e?.active ?? false}
     disabled={unavailable}
-    title={!labOn() ? t("settings-lab-off") : unavailable ? (e?.unavailable ?? "") : t("chrome-site-design-title", { shortcut: shortcutLabel("design", appState.value?.settings) })}
+    title={!labOn() ? t("settings-lab-off") : unavailable ? (e?.unavailable ?? "") : t("chrome-site-design-title", { shortcut: shortcutLabel("design", appState.value) })}
     onclick={() => api.design.toggle()}
     >✎{#if e && e.basket > 0}<span class="counter" data-testid="basket-counter">{e.basket}</span>{/if}</button
   >

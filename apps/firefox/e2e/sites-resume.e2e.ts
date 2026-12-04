@@ -30,7 +30,7 @@ const inStore = <T = unknown>(body: string, args: unknown[] = []) =>
   m.execute<T>(`return (async () => { const store = await ChromeUtils.importESModule("${STORE}").ready; ${body} })();`, args);
 const memoryFile = (id = "vidola") => path.join(dataDir, "sites", id, "memory.json");
 /** memory.json's positions (written 500 ms after a change), or null. */
-const positions = (id = "vidola"): Record<string, { t: number; duration: number }> | null => (existsSync(memoryFile(id)) ? JSON.parse(readFileSync(memoryFile(id), "utf8")).positions : null);
+const positions = (id = "vidola"): Record<string, { t: number; duration: number; when?: string; end?: boolean }> | null => (existsSync(memoryFile(id)) ? JSON.parse(readFileSync(memoryFile(id), "utf8")).positions : null);
 const viewUrl = (id: string) => m.execute<string | null>(`return ${siteWindowExpr(id)}?.gBrowser?.selectedBrowser.currentURI?.spec ?? null;`);
 const view = <T = unknown>(code: string, o: { frame?: number } = {}) => inSiteView<T>(m, "vidola", `return ${code};`, { frame: o.frame }).catch(() => null);
 /** In the `frame`-th frame of the view: `code`, with `v` the video. */
@@ -200,13 +200,19 @@ describe("video resume", () => {
     const v = 'document.getElementById("v")';
     await expect.poll(() => view(`${v}.duration`), { timeout: 15_000 }).toBe(90);
     await resumed();
-    // The page fakes the events that would note a position (pause and ended bypass the 10 s step).
-    await view(`(${v}.currentTime = 40, ["play", "timeupdate", "pause", "ended"].forEach((t) => ${v}.dispatchEvent(new Event(t, { bubbles: true }))), 1)`);
-    await sleep(1800);
-    expect(positions()?.["/manuel"] ?? null).toBeNull();
-    // A real pause notes it: the faked ones were not holding it back.
-    await view(`(${v}.play().catch(() => {}), ${v}.pause(), 1)`);
+    // The seek to 40 fires a trusted timeupdate, noted as a drag of the bar would be: waited for, then kept as is.
+    await view(`(${v}.currentTime = 40, 1)`);
     await expect.poll(() => positions()?.["/manuel"]?.t ?? null, { timeout: 10_000 }).toBeCloseTo(40, 0);
+    const noted = positions()!["/manuel"];
+    // The page fakes the events that would note a position (pause and ended bypass the 10 s step, ended marks the end):
+    // nothing changes, not even the time of the note. The window starts after the last faked event.
+    await view(`(["play", "timeupdate", "pause", "ended"].forEach((t) => ${v}.dispatchEvent(new Event(t, { bubbles: true }))), 1)`);
+    await sleep(1800);
+    expect(positions()?.["/manuel"]).toEqual(noted);
+    // A real pause notes it again: the faked ones were not holding it back.
+    await view(`(${v}.play().catch(() => {}), ${v}.pause(), 1)`);
+    await expect.poll(() => positions()?.["/manuel"]?.when, { timeout: 10_000 }).not.toBe(noted!.when);
+    expect(positions()?.["/manuel"]?.t).toBeCloseTo(40, 0);
   });
 
   it("the sign-in window of the same container notes and resumes nothing", async () => {

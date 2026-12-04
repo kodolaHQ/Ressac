@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { FILE_MANAGER, KEY_STORE_NAME } from "./platform";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -103,7 +104,7 @@ describe("Settings page, permissions and data", () => {
     await prepare();
     await launch();
     await openPage();
-    expect(await waitUi(m, `return doc.querySelector('[data-testid="settings-browsing-notes"]')?.textContent`)).toBe("Afficher dans le Finder");
+    expect(await waitUi(m, `return doc.querySelector('[data-testid="settings-browsing-notes"]')?.textContent`)).toBe(`Afficher dans ${FILE_MANAGER}`);
     await click(m, '[data-testid="settings-browsing-notes"]');
     await waitFor(m, "return true", () => read(reveals).includes(join(dataDir, "workspace", ".ressac", "browsing-notes.md")));
   });
@@ -160,7 +161,7 @@ describe("Settings page, permissions and data", () => {
     await openPage();
     await click(m, '[data-testid="data-reset"]');
     await waitUi(m, `return doc.querySelector('[data-testid="settings-data"]').textContent.includes("données des widgets et des actions) sont mises de côté")`);
-    await waitUi(m, `return doc.querySelector('[data-testid="settings-data"]').textContent.includes("les connexions de Claude et de Codex (boutons Se déconnecter, section Agent), la clé de l'API compatible de Codex (Trousseau macOS)")`);
+    await waitUi(m, `return doc.querySelector('[data-testid="settings-data"]').textContent.includes("les connexions de Claude et de Codex (boutons Se déconnecter, section Agent), la clé de l'API compatible de Codex (${KEY_STORE_NAME})")`);
     await click(m, '[data-testid="confirm-reset"]');
     const alive = () => {
       try {

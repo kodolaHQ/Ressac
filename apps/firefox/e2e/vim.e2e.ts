@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { perSystem } from "./platform";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -512,7 +513,7 @@ describe("vim mode: pause", () => {
   it("i pauses: keys and Escape reach the page, the pill shows; ⇧Escape resumes unseen", async () => {
     const id = await open();
     await pressKeys(m, "i");
-    await expect.poll(pill).toBe("vim en pause · ⇧Échap pour reprendre");
+    await expect.poll(pill).toBe(perSystem("vim en pause · ⇧Échap pour reprendre", "vim en pause · Maj+Échap pour reprendre"));
     await pressKeys(m, "j");
     await expect.poll(seen).toContain("keydown:j");
     await pressKeys(m, "x");
@@ -520,7 +521,7 @@ describe("vim mode: pause", () => {
     await expect.poll(seen).toContain("keydown:Escape");
     expect(await scrollY()).toBe(0);
     expect(!!(await state(m)).tabs[id]).toBe(true);
-    expect(await pill()).toBe("vim en pause · ⇧Échap pour reprendre");
+    expect(await pill()).toBe(perSystem("vim en pause · ⇧Échap pour reprendre", "vim en pause · Maj+Échap pour reprendre"));
     const before = await seen();
     await pressKeys(m, "Shift+Escape");
     await expect.poll(pill).toBeNull();
@@ -531,7 +532,7 @@ describe("vim mode: pause", () => {
     // ⇧Escape outside a pause starts one, unseen too.
     const before2 = await seen();
     await pressKeys(m, "Shift+Escape");
-    await expect.poll(pill).toBe("vim en pause · ⇧Échap pour reprendre");
+    await expect.poll(pill).toBe(perSystem("vim en pause · ⇧Échap pour reprendre", "vim en pause · Maj+Échap pour reprendre"));
     expect((await seen()).slice(before2.length)).not.toContain("Escape");
   });
 

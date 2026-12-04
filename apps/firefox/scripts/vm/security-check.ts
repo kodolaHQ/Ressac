@@ -17,7 +17,8 @@ const tools = {
   limactl: env("RESSAC_LIMACTL"),
   podman: env("RESSAC_PODMAN"),
   template: env("RESSAC_VM_TEMPLATE"),
-  // Set: the machine runs as the app runs it on macOS 14+ (lima-driver-ressac-vz, pause instead of stop).
+  // Set: the machine runs as the app runs it on macOS 14+ (lima-driver-ressac-vz, pause instead of stop), and on Linux
+  // (lima-driver-ressac-ch, which security-check.sh always sets there).
   ...(process.env.RESSAC_VM_DRIVER ? { driver: process.env.RESSAC_VM_DRIVER } : {}),
 };
 const kernelDir = join(import.meta.dirname, "..", "..", "..", "..", "packages", "kernel");
@@ -38,8 +39,12 @@ const pod = (args: string[], input?: string) => spawnSync(tools.podman, [...mach
 const vm = (cmd: string) => spawnSync(tools.limactl, ["shell", "--workdir", "/", "ressac", "sh", "-c", cmd], { encoding: "utf8", env: process.env, timeout: 120_000 });
 const out = (r: { stdout: string; stderr: string }) => `${r.stdout}${r.stderr}`;
 const mb = async () => (await machine.usage())?.memoryMB ?? 0;
-/** Physical footprint (what Activity Monitor shows) of the process holding the instance's disk: the vz machine. */
+/**
+ * Physical footprint (what Activity Monitor shows) of the process holding the instance's disk: the vz machine. macOS
+ * only: on Linux usage() already gives the PSS.
+ */
 const footprint = () => {
+  if (process.platform !== "darwin") return "no footprint off macOS";
   const pid = spawnSync("lsof", ["-t", join(home, "ressac", "disk")], { encoding: "utf8" }).stdout.split("\n").find((p) => /^\d+$/.test(p));
   if (!pid) return "no vz process";
   const f = spawnSync("footprint", [pid], { encoding: "utf8" }).stdout.match(/Footprint:\s*([\d.]+ \w+)/)?.[1];
@@ -107,9 +112,20 @@ try {
   const mounts = vm("grep virtiofs /proc/mounts | cut -d' ' -f2");
   const mounted = mounts.stdout.trim().split("\n").sort();
   line(JSON.stringify(mounted) === JSON.stringify([root, engineDir].sort()), "machine: only the Ressac root and the engine folder are mounted", mounted.join(", "));
+  // Linux: the guest asks Lima's host resolver, which follows the host's network (passt's own DNS would not), through
+  // the DNAT that Lima's boot sets from 192.168.5.3:53 to the host's 127.0.0.1 (passt's gateway).
+  if (process.platform === "linux") {
+    const d = vm("grep ^nameserver /etc/resolv.conf; sudo iptables -t nat -S LIMADNS; nslookup api.anthropic.com >/dev/null && echo resolved");
+    const servers = d.stdout.split("\n").filter((l) => l.startsWith("nameserver"));
+    line(JSON.stringify(servers) === JSON.stringify(["nameserver 192.168.5.3"]) && /-p udp .*--dport 53 -j DNAT --to-destination 192\.168\.5\.2:\d+/.test(d.stdout) && /-p tcp .*--dport 53 -j DNAT/.test(d.stdout) && /^resolved$/m.test(d.stdout), "machine: DNS goes to Lima's host resolver (192.168.5.3, DNAT to the host)", out(d));
+  }
+  // The host's home folder, seen from the guest: none of its files, only the folders that lead to a mount (the Ressac
+  // root or the engine folder when they lie in it), whatever the system (/Users/<you> on macOS, /home/<you> on Linux).
   const homeDir = process.env.HOME!;
-  const leaks = vm(`for f in ${homeDir}/.ssh ${homeDir}/Library ${homeDir}/Desktop ${homeDir}/.zshrc; do [ -e "$f" ] && echo "$f"; done; ls /Users`);
-  line(leaks.status === 0 && leaks.stdout.trim() === homeDir.split("/")[2], "machine: no home folder content (ls /Users, ~/.ssh, ~/Library)", out(leaks));
+  const leaks = vm(`for f in ${homeDir}/.ssh ${homeDir}/Library ${homeDir}/Desktop ${homeDir}/.zshrc ${homeDir}/.bashrc; do [ -e "$f" ] && echo "$f"; done; ls -A ${homeDir} 2>/dev/null; true`);
+  const leading = [...new Set([root, engineDir].filter((p) => p.startsWith(`${homeDir}/`)).map((p) => p.slice(homeDir.length + 1).split("/")[0]!))].sort();
+  const seen = leaks.stdout.trim().split("\n").filter(Boolean).sort();
+  line(leaks.status === 0 && JSON.stringify(seen) === JSON.stringify(leading), "machine: the home folder holds only the way to the mounts (no ~/.ssh, ~/Library, dotfiles)", `${seen.join(", ") || "absent"} (expected ${leading.join(", ") || "absent"})`);
   const users = await x("ls /Users 2>&1; echo code=$?");
   line(/No such file/.test(users.stdout) && !/code=0/.test(users.stdout), "workshop: ls /Users shows nothing (absent)", users.stdout);
   const whoami = await x("id -un");

@@ -26,7 +26,10 @@ home-welcome-tier-browser-detail = Un navigateur calme, sans IA. Rien ne tourne 
 home-welcome-tier-ai = IA
 home-welcome-tier-ai-detail = Un agent navigue et cherche pour vous, sous vos règles : passeport, masquage, widgets, recherche par le sens. Il lui faut un compte Claude ou ChatGPT.
 home-welcome-tier-ai-needs-machine = Ressac télécharge son atelier (environ { $machine }), votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
-home-welcome-tier-ai-needs = Il lui faut OrbStack (ou Docker Desktop). Ressac télécharge votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
+home-welcome-tier-ai-needs = Il lui faut { PLATFORM() ->
+        [macos] OrbStack (ou Docker Desktop)
+       *[other] { -docker-app }
+    }. Ressac télécharge votre agent (environ { $agent }) et un petit modèle de recherche (334 Mo).
 home-welcome-tier-later = Vous pourrez changer d'avis dans Réglages › Agent. Les fonctions expérimentales, le labo, s'activent là aussi.
 home-welcome-checking = Vérification…
 home-welcome-recheck = Vérifier à nouveau
@@ -42,21 +45,24 @@ home-welcome-engine-later = Vous pourrez le changer dans Réglages › Général
 home-welcome-appearance-title = Claire ou sombre ?
 home-welcome-appearance-later = Vous pourrez la changer dans Réglages › Général.
 home-welcome-agent-title = Brancher un agent
-home-welcome-agent-intro = Claude Code et Codex travaillent dans un conteneur à part, sur votre Mac. Il leur faut OrbStack (ou Docker Desktop).
+home-welcome-agent-intro = Claude Code et Codex travaillent dans un conteneur à part, sur votre { -computer }. Il leur faut { PLATFORM() ->
+        [macos] OrbStack (ou Docker Desktop)
+       *[other] { -docker-app }
+    }.
 home-welcome-docker-stopped = { $app } est installé mais arrêté.
 home-welcome-docker-start = Démarrer { $app }
-home-welcome-docker-absent = OrbStack n'est pas lancé ou pas installé.
-home-welcome-docker-install = Installer OrbStack
+home-welcome-docker-absent = { -docker-app } n'est pas lancé ou pas installé.
+home-welcome-docker-install = Installer { -docker-app }
 home-welcome-docker-unreachable = Impossible de vérifier pour l'instant.
 home-welcome-docker-ready = Docker est prêt.
-home-welcome-agent-intro-machine = Claude Code et Codex travaillent dans un atelier à part, une petite machine que Ressac télécharge sur votre Mac (environ { $machine }).
+home-welcome-agent-intro-machine = Claude Code et Codex travaillent dans un atelier à part, une petite machine que Ressac télécharge sur votre { -computer } (environ { $machine }).
 home-welcome-machine-downloading = Préparation de l'atelier… { $percent } %
 home-welcome-machine-preparing = Préparation de l'atelier…
 home-welcome-machine-ready = L'atelier est prêt : Ressac le démarre quand l'agent en a besoin.
 home-welcome-agent-group = Agent
 home-welcome-agent-login = Vous vous connecterez la première fois que vous ouvrirez l'agent ({ $key }).
 home-welcome-ai-title = La recherche par le sens
-home-welcome-ai-intro = Avec ⌘T, vous retrouvez une page par ce dont elle parle. Un petit modèle, EmbeddingGemma (334 Mo), tourne pour cela sur votre Mac : rien de ce qu'il lit ne quitte votre machine.
+home-welcome-ai-intro = Avec { -key-command }, vous retrouvez une page par ce dont elle parle. Un petit modèle, EmbeddingGemma (334 Mo), tourne pour cela sur votre { -computer } : rien de ce qu'il lit ne quitte votre machine.
 home-welcome-ai-triage = Le tri de vos widgets passe par le petit modèle de votre agent, en un appel par mise à jour.
 home-welcome-models-started = Téléchargement en cours. Le suivi est dans Réglages › IA locale.
 home-welcome-models-missing = Le modèle de recherche et votre agent ne sont pas encore téléchargés.
@@ -88,10 +94,12 @@ home-import-safari-1 = Ouvrez l'app Mots de passe.
 home-import-safari-2 = Fichier › Exporter tous les mots de passe…
 home-import-other-1 = Dans { $name }, ouvrez about:logins
 home-import-other-2 = ⋯ › Exporter les identifiants
+home-import-chromium-1 = Dans { $name }, ouvrez Paramètres › Mots de passe (le gestionnaire de mots de passe)
+home-import-chromium-2 = Exporter les mots de passe › Télécharger le fichier
 home-import-guide-choose = Choisissez le fichier ci-dessous.
 home-import-guide-delete = Supprimez ensuite le fichier exporté : il n'est pas chiffré.
 home-import-checking = Vérification…
-home-import-none = Aucun autre navigateur trouvé sur ce Mac.
+home-import-none = Aucun autre navigateur trouvé sur ce { -computer }.
 home-import-browser = Navigateur
 home-import-profile = Profil
 home-import-passwords = Mots de passe
@@ -352,7 +360,7 @@ home-request-mask-fill = Remplir { $name } dans « { $field } » sur { $where } 
 home-request-mask-devtools = Débloquer les outils de développement sur { $site } (onglet « { $tab } ») pour cette conversation ?
 home-request-mask-reveal-allow = Montrer
 home-request-mask-fill-allow = Remplir
-home-request-mask-fill-remember-hint = Sur ce site, la donnée restera masquée pour l'agent et se remplira sans Touch ID.
+home-request-mask-fill-remember-hint = Sur ce site, la donnée restera masquée pour l'agent et se remplira sans { -reauth }.
 home-request-mask-alert-allow = Envoyer l'étiquette
 home-request-mask-devtools-allow = Débloquer pour cette conversation
 home-request-mask-see = Voir

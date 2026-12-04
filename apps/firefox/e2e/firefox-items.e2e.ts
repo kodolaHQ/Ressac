@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MAC } from "./platform";
 import { FIREFOX_HIDDEN_ITEMS } from "../chrome/window/firefox-items";
 import { FIREFOX_COMMANDS, FIREFOX_KEYS } from "../chrome/window/keys";
 import { waitFor } from "./firefox";
@@ -47,6 +48,9 @@ describe("Firefox features in conflict", () => {
       [FIREFOX_HIDDEN_ITEMS],
     );
     expect(shown).toEqual([]);
+    // macOS only from here: the hidden window, its Dock menu and the app menu's « À propos ». Linux and Windows lack
+    // some of the items (no app menu), so a missing one says nothing there.
+    if (!MAC) return;
     // Some exist only in the hidden window's menu bar (the one macOS shows with no window open).
     const missing = await m.execute<string[]>(
       `const hidden = Services.appShell.hiddenDOMWindow.document;

@@ -34,7 +34,7 @@ export function browserCommands(state: { locale: string; settings: Settings }): 
     id,
     group: "shortcut",
     label: say(SHORTCUTS[id].label),
-    keys: shortcutLabel(id, s),
+    keys: shortcutLabel(id, state),
     words: "",
     current: false,
     run: { kind: "shortcut", id },

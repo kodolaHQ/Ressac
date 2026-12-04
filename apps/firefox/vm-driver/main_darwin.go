@@ -1,4 +1,4 @@
-// The Ressac VM driver: Lima's vz driver (copied in vz/), served as an external Lima driver named ressac-vz.
+// The Ressac VM driver on macOS: Lima's vz driver (copied in vz/), served as an external Lima driver named ressac-vz.
 package main
 
 import (

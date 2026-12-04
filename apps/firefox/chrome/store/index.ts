@@ -1,4 +1,5 @@
 import { shortcutLabel } from "../../shared/shortcuts";
+import { sealedSecretsHandlers } from "./sealed-secrets";
 import { DEFAULT_AURA } from "../../shared/aura";
 import { AGENT_PROFILE, keptLoaded, privateTab, tabProfile, profilesInUse, permissionProfiles, siteProfile, type BrowserState, type Tab, type Decision, type AccessState, type WindowId, type ProfileId, type Appearance, type Notice } from "../../shared/model";
 import type { ReportedError } from "../../shared/telemetry";
@@ -17,7 +18,7 @@ import { calendars, type Calendars } from "../connections/store";
 import { createAgentView, type AgentView } from "../agent/agent-view";
 import { readHtml, readPage } from "../agent/invisible";
 import { Questions } from "../agent/questions";
-import { reauth, onNoLoginPassword } from "../agent/reauth";
+import { reauth, onNoLoginPassword, reauthLocale } from "../agent/reauth";
 import { expectAgentLoad, forgetAgentLoad, installAgentLoadGuard, pruneAgentLoads, tabIdOf } from "../agent/load-guard";
 import type { PageReadOptions, ReadPage } from "../shims/kernel";
 import { apps, bindApps, type AgentApps } from "./apps";
@@ -310,6 +311,7 @@ async function start(): Promise<RessacStore> {
   applyMemoryPrefs();
   store.subscribe((s, p) => s.settings.saveMemory !== p.settings.saveMemory && applyMemoryPrefs());
   onNoLoginPassword(() => store.dispatch({ type: "showNotice", id: "no-login-password" }));
+  reauthLocale(() => store.state.locale);
   const questions = new Questions(store, () => sites.forAgent(), () => apps.forAgent(), (reason) => reauth(reason));
   // A site app or agent app window closed: the agent's questions on it fall.
   sites.onClosed(() => questions.dropStale());
@@ -489,13 +491,16 @@ async function start(): Promise<RessacStore> {
     safeForUntrustedWebProcess: true,
   });
   // Windows with Firefox's menu bar that are not Ressac's (browser.xhtml windows do this in window/index.ts): the hidden
-  // one, whose menu bar macOS shows with no window open, and Page Info, the Library, Firefox's About…
-  const hidden = Services.appShell.hiddenDOMWindow;
-  const hiddenMenus = (tries = 50) => {
-    if (hidden.document.getElementById("main-menubar")) neutralizeFirefoxWindow(hidden);
-    else if (tries > 0) setTimeout(() => hiddenMenus(tries - 1), 200);
-  };
-  hiddenMenus();
+  // one, whose menu bar macOS shows with no window open, and Page Info, the Library, Firefox's About… Only macOS has a
+  // hidden window: reading it elsewhere throws.
+  if (Services.appShell.hasHiddenWindow) {
+    const hidden = Services.appShell.hiddenDOMWindow;
+    const hiddenMenus = (tries = 50) => {
+      if (hidden.document.getElementById("main-menubar")) neutralizeFirefoxWindow(hidden);
+      else if (tries > 0) setTimeout(() => hiddenMenus(tries - 1), 200);
+    };
+    hiddenMenus();
+  }
   Services.ww.registerNotification((subject: unknown, topic: string) => {
     if (topic !== "domwindowopened") return;
     const win = subject as unknown as Window;
@@ -626,6 +631,8 @@ async function start(): Promise<RessacStore> {
       ...bridgeHandlers(store, questions, windows, devtools, () => agent, sites, apps),
       ...sites.handlers,
       ...apps.handlers,
+      // Outside macOS the host's API keys are sealed by the OS key store, which only the chrome reaches (host/keychain.ts).
+      ...sealedSecretsHandlers(),
       "bookmarks.search": ([text, limit]: [string, number]) => searchBookmarks(text, limit),
       // A review batch for the agent (host/design.ts): its window, then its panel with the keyboard, in front.
       "design.agentWindow": async () => (await mainWindow()) ?? null,
@@ -665,7 +672,7 @@ async function start(): Promise<RessacStore> {
     store.dispatch({ type: "openTab", windowId: windowId, url });
     toFront(windowId);
   };
-  const design = createDesign({ agent, windows, apps, sites, dispatch: store.dispatch, mainWindow, toFront, shortcutLabel: () => shortcutLabel("design", store.state.settings), locale: () => store.state.locale, aiOn: () => store.state.settings.aiEnabled, labOn: () => labOn(store.state.settings), giveAgent });
+  const design = createDesign({ agent, windows, apps, sites, dispatch: store.dispatch, mainWindow, toFront, shortcutLabel: () => shortcutLabel("design", store.state), locale: () => store.state.locale, aiOn: () => store.state.settings.aiEnabled, labOn: () => labOn(store.state.settings), giveAgent });
   bindSites(agent, dataDir, openInTab, design, () => store.state.locale, () => {
     const s = store.state, w = s.windows.find((x) => x.id === windows.active());
     return s.spaces.find((x) => x.id === w?.activeSpace)?.aura ?? DEFAULT_AURA;
@@ -673,7 +680,7 @@ async function start(): Promise<RessacStore> {
   design.overlays = createOverlays({ design, host: agent });
   // A remapped design shortcut: the windows re-read the label (a site app's « Mode design (⇧⌘D) » tooltip).
   store.subscribe((s, p) => {
-    if (shortcutLabel("design", s.settings) !== shortcutLabel("design", p.settings) || s.locale !== p.locale) design.refresh();
+    if (shortcutLabel("design", s) !== shortcutLabel("design", p) || s.locale !== p.locale) design.refresh();
     if (s.locale !== p.locale) relabelSiteWindows();
     // The effective lab off (AI off included): design mode stops, the site apps' windows and essential tabs close (tier 3).
     if (labOn(p.settings) && !labOn(s.settings)) {
@@ -814,3 +821,5 @@ export { remoteFrames };
 export { actionImagesContainer } from "./action-media";
 // For the e2e: test mode writes notifications to a file, so no alert is ever shown to click.
 export { alertObserver } from "./notifications";
+/** The one reauth of the app (its locale, its notice and its single prompt): the UI bundles call this one, never a copy of theirs. */
+export { reauth } from "../agent/reauth";

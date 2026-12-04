@@ -10,7 +10,8 @@ import type { Backup } from "../shared/settings";
 const run = promisify(execFile);
 const HISTORY = "history.sqlite";
 
-export const EXPORT_EXCLUDED = ["workspace", "local-ai", "ollama", "import-tmp"];
+// `secrets`: the API keys sealed by the OS key store (host/keychain.ts), as the macOS keychain stays out of the export: they open on this account only.
+export const EXPORT_EXCLUDED = ["workspace", "local-ai", "ollama", "import-tmp", "secrets"];
 
 export async function listBackups(dataDir: string): Promise<Backup[]> {
   const parent = dirname(dataDir);

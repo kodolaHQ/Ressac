@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGE, createMachine, createWakeGrace, engineCopy, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
+const VM_IMAGE = VM_IMAGES.arm64;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
 const dirs: string[] = [];
 const machines: { close(): Promise<void> }[] = [];
@@ -35,7 +36,8 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   writeFileSync(join(resources, "lima.yaml"), TEMPLATE);
   const dir = join(home, "ressac");
   const s = { instance: o.instance === undefined ? null : o.instance, guestVersion: o.guestVersion ?? VM_IMAGE.version, volume: o.volume ?? false, calls: [] as Call[], starts: 0, apk: 0, healed: false, failStops: o.failStops ?? 0, imageSeen: null as Buffer | null, saveSeen: [] as boolean[], failStarts: o.failStarts ?? 0, ps: "" };
-  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it.
+  // The driver option set of a pausable Mac (arm64, macOS 14): `machine()` passes it. `machine()` runs an arm64 Mac's
+// with its image unless told otherwise (platform, arch, image), whatever system runs the tests.
   const driver = join(root, "lima-driver-ressac-vz");
   writeFileSync(driver, "");
   const pause = o.pausable ? { driver, darwinMajor: 23, arch: "arm64" } : {};
@@ -96,7 +98,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
 }
 
 function machine(w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) {
-  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, ...w.pause, ...o });
+  const m = createMachine({ home: w.home, limactl: join(w.resources, "bin", "limactl"), podman: join(w.resources, "podman"), template: join(w.resources, "lima.yaml"), engine: join(w.resources, "docker", "engine"), ressacRoot: w.ressacRoot, run: w.run, busy: async () => false, supported: async () => true, pollMs: 5, brokenWaitMs: 0, detach: () => {}, platform: "darwin", arch: "arm64", image: VM_IMAGE, ...w.pause, ...o });
   machines.push(m);
   return m;
 }
@@ -1197,6 +1199,98 @@ describe("pause (macOS 14+, driver present)", () => {
   });
 });
 
+describe("Linux (Cloud Hypervisor)", () => {
+  const linux = (w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) => machine(w, { platform: "linux", driver: w.driver, ...o });
+
+  it("renders vmType ressac-ch and the host's architecture, every limactl call carries the driver, never paused", async () => {
+    for (const [arch, guest] of [["x64", "x86_64"], ["arm64", "aarch64"]]) {
+      const w = world({ instance: { status: "Stopped" } });
+      const m = linux(w, { arch });
+      await m.wake("user");
+      const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+      expect(yaml).toMatch(/^vmType: ressac-ch$/m);
+      expect(yaml).toContain(`  arch: ${guest}\n`);
+      // Lima's host resolver, which follows the host's network; no fixed DNS (Lima would then skip its resolver).
+      expect(yaml).toMatch(/^hostResolver: \{enabled: true\}$/m);
+      expect(yaml).not.toMatch(/^dns:/m);
+      expect(m.pausable()).toBe(false);
+      for (const c of w.s.calls.filter((c) => c.cmd.endsWith("limactl"))) expect(c.env?.LIMA_DRIVERS_PATH).toBe(w.driver);
+    }
+  });
+
+  it("a Mac's template values stay: vz without the pausing driver", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    await machine(w, { arch: "x64" }).wake("user");
+    const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+    expect(yaml).toMatch(/^vmType: vz$/m);
+    expect(yaml).toContain("  arch: x86_64\n");
+    expect(yaml).toMatch(/^hostResolver: \{enabled: false\}\ndns: \[192\.168\.5\.2\]$/m);
+  });
+
+  it("without its driver the machine is unsupported, with a message naming it, and nothing runs", async () => {
+    const w = world();
+    const missing = join(w.root, "missing-driver");
+    const m = linux(w, { supported: undefined, driver: missing });
+    await expect(m.install()).rejects.toThrow(missing);
+    expect(m.status().kind).toBe("unsupported");
+    expect(w.s.calls).toEqual([]);
+  });
+
+  it("tools the host could not put in place (the AppImage's copy failed): unsupported, saying where, and nothing runs", async () => {
+    const w = world();
+    const m = linux(w, { supported: undefined, unusable: { id: "host-machine-tools-copy", args: { path: "/x/tools" } } });
+    await expect(m.install()).rejects.toThrow("/x/tools");
+    expect(m.status().kind).toBe("unsupported");
+    expect(w.s.calls).toEqual([]);
+  });
+
+  it("linuxSupport: the driver, then /dev/kvm absent, closed to the user, or open", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kvm-"));
+    dirs.push(root);
+    const driver = join(root, "lima-driver-ressac-ch");
+    const kvm = join(root, "kvm");
+    expect(await linuxSupport(undefined, kvm)).toBe("driver-absent");
+    expect(await linuxSupport(driver, kvm)).toBe("driver-absent");
+    writeFileSync(driver, "");
+    expect(await linuxSupport(driver, kvm)).toBe("kvm-absent");
+    writeFileSync(kvm, "");
+    chmodSync(kvm, 0o444);
+    // root opens anything: the refusal is only seen as a user.
+    if (process.getuid?.() !== 0) expect(await linuxSupport(driver, kvm)).toBe("kvm-denied");
+    chmodSync(kvm, 0o666);
+    expect(await linuxSupport(driver, kvm)).toBe("ok");
+  });
+
+  it("linuxMachineMemoryMB: the PSS of the processes naming the instance folder, not of a folder that only starts like it", async () => {
+    const proc = mkdtempSync(join(tmpdir(), "proc-"));
+    dirs.push(proc);
+    const dir = "/home/u/.ressac-vm/ressac";
+    const pid = (n: string, args: string[], pssKB?: number) => {
+      mkdirSync(join(proc, n));
+      writeFileSync(join(proc, n, "cmdline"), args.join("\0") + "\0");
+      if (pssKB !== undefined) writeFileSync(join(proc, n, "smaps_rollup"), `Rss:  ${pssKB * 3} kB\nPss:  ${pssKB} kB\nPss_Anon:  1 kB\n`);
+    };
+    pid("10", ["cloud-hypervisor", "--api-socket", `path=${dir}/ch.sock`], 2048 * 1024);
+    pid("11", ["lima-driver-ressac-ch", "--inst-dir", dir], 30 * 1024);
+    pid("12", ["virtiofsd", `--socket-path=${dir}/virtiofs0.sock`]); // gone before its smaps_rollup was read
+    pid("13", ["cloud-hypervisor", `path=${dir}2/ch.sock`], 4096 * 1024);
+    pid("14", ["firefox"], 999 * 1024);
+    pid("15", ["podman", "--url", `unix://${dir}/sock/podman.sock`, "ps"], 50 * 1024); // a client, not the machine
+    mkdirSync(join(proc, "self"));
+    expect(await linuxMachineMemoryMB(dir, proc)).toBe(2078);
+  });
+
+  it("usage on Linux: memory from /proc, disk from du", async () => {
+    const w = world({ instance: { status: "Running" } });
+    const proc = join(w.root, "proc");
+    mkdirSync(join(proc, "7"), { recursive: true });
+    writeFileSync(join(proc, "7", "cmdline"), `cloud-hypervisor\0path=${w.dir}/disk\0`);
+    writeFileSync(join(proc, "7", "smaps_rollup"), "Pss:  1048576 kB\n");
+    const run: Runner = async (cmd, args, opts) => (cmd === "du" ? { code: 0, stdout: `1843200\t${w.dir}\n`, stderr: "" } : w.run(cmd, args, opts));
+    expect(await linux(w, { run, proc }).usage()).toEqual({ memoryMB: 1024, diskMB: 1800 });
+  });
+});
+
 describe("the guest upgrade job", () => {
   it("returns at once, apk runs detached, the mark is rewritten only once apk is done; a second launch while apk runs starts none", async () => {
     const d = mkdtempSync(join(tmpdir(), "u-"));
@@ -1256,13 +1350,93 @@ describe("engineCopy", () => {
   });
 });
 
+it("needsStorageConf: only over a user storage.conf that names no driver (never overrides a driver they chose)", () => {
+  const xdg = mkdtempSync(join(tmpdir(), "storage-"));
+  dirs.push(xdg);
+  mkdirSync(join(xdg, "containers"));
+  const conf = (text: string) => (writeFileSync(join(xdg, "containers", "storage.conf"), text), needsStorageConf({ XDG_CONFIG_HOME: xdg }));
+  expect(conf('[storage]\ngraphroot = "/x"\n')).toBe(true);
+  expect(conf('[storage]\ndriver = ""\n')).toBe(true);
+  expect(conf('[storage]\n  driver = "btrfs"\n')).toBe(false);
+});
+
+it("podmanWithStorageConf: only Ressac's Podman gets the storage.conf, paths with quotes and spaces intact", () => {
+  const d = mkdtempSync(join(tmpdir(), "p o'd-"));
+  dirs.push(d);
+  const podman = join(d, "pod'man");
+  writeFileSync(podman, '#!/bin/sh\nprintf "%s|" "$CONTAINERS_STORAGE_CONF" "$@"\n', { mode: 0o755 });
+  const conf = join(d, "it's.conf");
+  const script = podmanWithStorageConf(podman, conf, join(d, "tools"));
+  expect(script).not.toBe(podman);
+  expect(execFileSync(script, ["--url", "a b"], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })).toBe(`${conf}|--url|a b|`);
+  expect(process.env.CONTAINERS_STORAGE_CONF).toBeUndefined();
+  // Another Podman (another build): its own script.
+  expect(podmanWithStorageConf(`${podman}2`, conf, join(d, "tools"))).not.toBe(script);
+});
+
+describe("vmToolsCopy", () => {
+  it("copies the AppImage's tools once by their content.sha256, removes older copies nothing runs from and cut-short copies, null when it fails", () => {
+    const d = mkdtempSync(join(tmpdir(), "v-"));
+    dirs.push(d);
+    const shipped = join(d, "shipped");
+    mkdirSync(join(shipped, "bin"), { recursive: true });
+    writeFileSync(join(shipped, "bin", "limactl"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(shipped, "content.sha256"), "aa  bin/limactl\n");
+    // The tools folder reached through a symlink (a home moved to another disk): running processes show real paths.
+    mkdirSync(join(d, "real"));
+    symlinkSync(join(d, "real"), join(d, "link"));
+    const tools = join(d, "link", "tools");
+    const proc = join(d, "proc");
+    mkdirSync(join(proc, "1"), { recursive: true });
+    const first = vmToolsCopy(shipped, tools, proc)!;
+    expect(first).toMatch(/\/vm-[0-9a-f]{12}$/);
+    expect(statSync(join(first, "bin", "limactl")).mode & 0o111).not.toBe(0); // still executable
+    expect(vmToolsCopy(shipped, tools, proc)).toBe(first);
+    // A new build: its own copy; the older one stays while a process runs from it (a machine that outlived the app).
+    writeFileSync(join(shipped, "content.sha256"), "bb  bin/limactl\n");
+    symlinkSync(join(d, "real", "tools", first.split("/").at(-1)!, "bin", "limactl"), join(proc, "1", "exe"));
+    mkdirSync(join(tools, ".vm-part-1")); // a copy by a live process: left alone
+    mkdirSync(join(tools, ".vm-part-999999")); // cut short: its process is gone
+    const second = vmToolsCopy(shipped, tools, proc)!;
+    expect(second).not.toBe(first);
+    expect(existsSync(first)).toBe(true);
+    expect(existsSync(join(tools, ".vm-part-1"))).toBe(true);
+    expect(existsSync(join(tools, ".vm-part-999999"))).toBe(false);
+    rmSync(join(proc, "1", "exe"));
+    // Another launch, alive, uses the second copy with its machine stopped: nothing runs from it, its mark keeps it.
+    writeFileSync(join(second, ".pid-1"), "");
+    writeFileSync(join(shipped, "content.sha256"), "cc  bin/limactl\n");
+    const third = vmToolsCopy(shipped, tools, proc)!;
+    expect(existsSync(first)).toBe(false);
+    expect(existsSync(second)).toBe(true);
+    expect(existsSync(third)).toBe(true);
+    // That launch gone: its copy goes at the next launch.
+    rmSync(join(proc, "1"), { recursive: true });
+    mkdirSync(join(proc, "2"));
+    expect(vmToolsCopy(shipped, tools, proc)).toBe(third);
+    expect(existsSync(second)).toBe(false);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      rmSync(join(shipped, "content.sha256")); // no list: never a copy keyed on nothing, and never the mount instead
+      expect(vmToolsCopy(shipped, tools, proc)).toBeNull();
+      expect(err).toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+});
+
 describe("vmImage", () => {
   it("the pinned image unless RESSAC_VM_IMAGE_URL and RESSAC_VM_IMAGE_SHA256 are both set", async () => {
     const { vmImage } = await import("../host/machine");
-    expect(vmImage({})).toBe(VM_IMAGE);
-    expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///x.raw.zst" })).toBe(VM_IMAGE);
+    expect(vmImage({}, "arm64")).toBe(VM_IMAGE);
+    expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///x.raw.zst" }, "arm64")).toBe(VM_IMAGE);
     // The packaged app (its host runs with RESSAC_KERNEL_RESOURCES) only ever takes the pinned image.
-    expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toBe(VM_IMAGE);
+    expect(vmImage({ RESSAC_KERNEL_RESOURCES: "/App/k", RESSAC_VM_IMAGE_URL: "file:///x.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" }, "arm64")).toBe(VM_IMAGE);
+    // Each architecture its own pinned image.
+    expect(vmImage({}, "x64")).toBe(VM_IMAGES.x64);
+    expect(VM_IMAGES.x64.url).toMatch(/-x86_64\.raw\.zst$/);
     expect(vmImage({ RESSAC_VM_IMAGE_URL: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst", RESSAC_VM_IMAGE_SHA256: "ff" })).toEqual({
       version: "3.24.4-5.8.10-abc",
       url: "file:///b/ressac-vm-3.24.4-5.8.10-abc.raw.zst",
@@ -1275,5 +1449,31 @@ describe("vmImage", () => {
       sha256: "ee",
       bytes: 12,
     });
+  });
+});
+
+describe("linuxMemoryLevel", () => {
+  const meminfo = (totalKb: number, availableKb: number) => `MemTotal:       ${totalKb} kB\nMemFree:          1000 kB\nMemAvailable:   ${availableKb} kB\n`;
+  const psi = (some: number, full: number) => `some avg10=${some.toFixed(2)} avg60=0.00 avg300=0.00 total=1\nfull avg10=${full.toFixed(2)} avg60=0.00 avg300=0.00 total=1\n`;
+
+  it("reads what is available and the stalls, on macOS's scale", async () => {
+    const { linuxMemoryLevel } = await import("../host/machine");
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(0, 0))).toBe(1);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 1_500_000), psi(0, 0))).toBe(2);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 700_000), psi(0, 0))).toBe(4);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(25, 0))).toBe(2);
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), psi(40, 12.5))).toBe(4);
+  });
+
+  it("an older kernel without PSI, or nothing readable, is calm", async () => {
+    const { linuxMemoryLevel } = await import("../host/machine");
+    expect(linuxMemoryLevel(meminfo(16_000_000, 8_000_000), "")).toBe(1);
+    expect(linuxMemoryLevel("", "")).toBe(1);
+  });
+
+  it("this machine's /proc gives a level", async () => {
+    const { memoryLevel } = await import("../host/machine");
+    expect([1, 2, 4]).toContain(await memoryLevel({}, "linux"));
+    expect(await memoryLevel({}, "win32")).toBe(1);
   });
 });

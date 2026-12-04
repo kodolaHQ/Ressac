@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { MAC, keys } from "./platform";
 import os from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -521,7 +522,7 @@ it("⌘T › « Panneau de l'agent » on home opens the panel with the terminal 
   await pressKeys(m, "Meta+t");
   await waitUi(m, "return doc.activeElement?.dataset.testid === 'command-input'");
   await inUi(m, `const f = doc.activeElement; f.value = "agent"; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`);
-  await waitUi(m, "return doc.querySelector('[data-testid=\"command-row\"][aria-selected=\"false\"][data-type=\"command\"]')?.textContent.includes('⌘J')");
+  await waitUi(m, "return doc.querySelector('[data-testid=\"command-row\"][aria-selected=\"false\"][data-type=\"command\"]')?.textContent.includes(arguments[0])", [keys("⌘J")]);
   await pressKeys(m, "ArrowDown");
   await pressKeys(m, "Enter");
   await shown();
@@ -633,12 +634,15 @@ describe("one agent session per window", () => {
     await openPanel();
     await terminalShows("fake agent ready>");
     const pid = Number(read(pidFile()));
+    // On a PC, Ctrl+W in the terminal deletes a word (chrome/window/keys.ts): Ressac's is pressed outside it.
+    if (!MAC) await m.execute(`document.activeElement?.blur()`);
     await pressClosing(m, "Meta+w");
     await waitWindowCount(m, 0);
     await stopped(pid);
   });
 
-  it("⇧⌘W on the last window with a tab stops its agent; reopening it (Dock) starts a new one", async () => {
+  // macOS only: elsewhere the app quits with its last window (e2e/window.e2e.ts).
+  it.runIf(MAC)("⇧⌘W on the last window with a tab stops its agent; reopening it (Dock) starts a new one", async () => {
     await launch();
     await openPanel();
     await terminalShows("fake agent ready>");

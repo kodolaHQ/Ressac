@@ -66,14 +66,14 @@ settings-agent-logout = Se déconnecter
 settings-agent-account = Compte
 settings-lock-title = Verrou de l'atelier
 settings-quarantine-title = Quarantaine
-settings-quarantine-help = En quarantaine : l'agent ne les voit plus, vous les lisez dans le Finder.
+settings-quarantine-help = En quarantaine : l'agent ne les voit plus, vous les lisez dans { -file-manager }.
 settings-quarantine-restore = Rendre à l'atelier
 
-settings-ai-intro = Une petite IA tourne sur votre Mac, en plus de l'agent : elle retrouve vos pages par leur sens pour ⌘T Demander. Elle est gratuite et rien de ce qu'elle lit ne quitte votre machine. Elle utilise un modèle, que Ressac télécharge et fait tourner lui-même.
+settings-ai-intro = Une petite IA tourne sur votre { -computer }, en plus de l'agent : elle retrouve vos pages par leur sens pour { -key-command } Demander. Elle est gratuite et rien de ce qu'elle lit ne quitte votre machine. Elle utilise un modèle, que Ressac télécharge et fait tourner lui-même.
 settings-starting = Démarrage…
 settings-ai-model-failed = Téléchargement échoué : { $reason }. Nouvel essai au prochain lancement.
 settings-ai-search-model = Modèle de recherche
-settings-ai-search-detail = EmbeddingGemma (Google), 334 Mo : retrouve les pages de votre historique pour ⌘T Demander.
+settings-ai-search-detail = EmbeddingGemma (Google), 334 Mo : retrouve les pages de votre historique pour { -key-command } Demander.
 settings-ai-writer = Rédaction
 settings-ai-writer-none = Aucun compte connecté
 settings-ai-writer-workshop-stopped = L'atelier n'est pas démarré
@@ -107,7 +107,10 @@ settings-workshop-name = Atelier de l'agent
 settings-workshop-started = Démarré
 settings-workshop-stopped = Arrêté
 settings-workshop-absent = Atelier pas encore créé : il se construit à la première ouverture de l'agent.
-settings-workshop-docker-absent = Docker (OrbStack) n'est pas lancé ou pas installé.
+settings-workshop-docker-absent = { PLATFORM() ->
+    [macos] Docker (OrbStack)
+   *[other] { -docker-app }
+} n'est pas lancé ou pas installé.
 settings-workshop-restarting = Redémarrage…
 settings-workshop-rebuilding = Reconstruction… (quelques minutes)
 settings-workshop-confirm-restart = Les agents et les applis en cours s'arrêtent, puis les agents se relancent.
@@ -141,7 +144,7 @@ settings-workshop-machine-confirm-remove = Les agents et les applis en cours s'a
 settings-workshop-machine-force-remove = Supprimer quand même
 settings-workshop-machine-confirm-force-remove = La machine ne démarre plus, ses connexions Claude et Codex ne peuvent pas être sauvées. La supprimer quand même ? Il faudra vous reconnecter.
 settings-docker-start = Démarrer { $app }
-settings-docker-install = Installer OrbStack
+settings-docker-install = Installer { -docker-app }
 settings-restart = Redémarrer
 settings-rebuild = Reconstruire
 settings-cancel = Annuler
@@ -152,8 +155,14 @@ settings-crash-reports-help = Désactivé par défaut. Un rapport de plantage co
 settings-telemetry-unavailable = Cette version n'envoie rien.
 
 settings-language-label = Langue
-settings-language-system-named = Langue du Mac ({ $name })
-settings-language-system = Langue du Mac
+settings-language-system-named = { PLATFORM() ->
+    [macos] Langue du Mac ({ $name })
+   *[other] Langue du système ({ $name })
+}
+settings-language-system = { PLATFORM() ->
+    [macos] Langue du Mac
+   *[other] Langue du système
+}
 settings-language-agent-note = L'agent parlera { $language } à sa prochaine session.
 settings-engine-label = Moteur de recherche
 settings-engine-help = L'agent cherche aussi avec ce moteur. Un moteur qui demande un compte peut le gêner.
@@ -170,11 +179,14 @@ settings-default-browser-set = Définir par défaut
 settings-aura-motion-label = Aura animée
 settings-aura-motion-help = L'aura bouge lentement derrière les pages de Ressac. Coupée, elle reste figée partout.
 settings-save-memory-label = Économiser la mémoire
-settings-save-memory-help = Les essentiels se chargent au premier clic et peuvent être déchargés quand la mémoire manque, sauf ceux de messagerie et d'agenda autorisés à notifier, gardés chargés pour leurs notifications (à changer dans leur menu) ; les widgets et l'index de recherche attendent que la mémoire soit calme ; l'aura reste figée sauf si vous l'avez choisie. Le chargement des essentiels au lancement change au prochain démarrage. Jusqu'à 2 Go de moins au lancement. Activé par défaut sur les Mac de 8 Go.
+settings-save-memory-help = Les essentiels se chargent au premier clic et peuvent être déchargés quand la mémoire manque, sauf ceux de messagerie et d'agenda autorisés à notifier, gardés chargés pour leurs notifications (à changer dans leur menu) ; les widgets et l'index de recherche attendent que la mémoire soit calme ; l'aura reste figée sauf si vous l'avez choisie. Le chargement des essentiels au lancement change au prochain démarrage. Jusqu'à 2 Go de moins au lancement. Activé par défaut sur les { -computers } de 8 Go.
 settings-spellcheck-label = Correction orthographique
 settings-spellcheck-help = Vérifie l'orthographe dans les champs de texte (Gmail, formulaires…).
 settings-appearance-label = Apparence
-settings-appearance-system = Comme le Mac
+settings-appearance-system = { PLATFORM() ->
+    [macos] Comme le Mac
+   *[other] Comme le système
+}
 settings-appearance-light = Claire
 settings-appearance-dark = Sombre
 settings-sidebar-label = Barre de navigation
@@ -209,9 +221,12 @@ settings-passport-no-space = Sans espace
 settings-passport-profiles = Profil de connexion
 settings-passport-intro = Ce que vous mettez ici est caché à l'agent dans toutes vos sources, même ce qui n'a pas de forme reconnaissable, comme votre nom ou votre adresse. L'agent ne voit qu'une étiquette, par exemple { $label }, et Ressac remplit la vraie valeur lui-même, après votre accord.
 settings-passport-locked-title = Passeport « { $profile } » verrouillé
-settings-passport-locked-text = Il est chiffré sur ce Mac et sa clé est dans le trousseau de macOS. Verrouillé, il masque quand même : Touch ID protège seulement l'accès à vos valeurs.
+settings-passport-locked-text = { PLATFORM() ->
+    [macos] Il est chiffré sur ce Mac et sa clé est dans le trousseau de macOS.
+   *[other] Il est chiffré sur ce { -computer } et sa clé est dans { -key-store }.
+} Verrouillé, il masque quand même : { -reauth } protège seulement l'accès à vos valeurs.
 settings-passport-empty-title = Passeport « { $profile } » vide
-settings-passport-unlock = Déverrouiller avec Touch ID
+settings-passport-unlock = Déverrouiller avec { -reauth }
 settings-passport-touchid = ouvrir votre passeport « { $profile } »
 settings-passport-caption = Vos mots de passe n'y sont pas : ils restent dans le gestionnaire de mots de passe de Ressac.
 settings-passport-unlocked = Déverrouillé · se reverrouille dans { $minutes }:{ $seconds }
@@ -234,7 +249,7 @@ settings-passport-field-secu = N° de sécurité sociale
 settings-passport-field-plaque = Plaque d'immatriculation
 settings-passport-field-libre = Autre donnée
 settings-passport-origins = Remplissable sur : { $sites }
-settings-passport-no-origin = Aucun site : chaque remplissage demande Touch ID
+settings-passport-no-origin = Aucun site : chaque remplissage demande { -reauth }
 settings-passport-agent-sees = L'agent voit { $label }
 settings-passport-also = · aussi « { $variants } »
 settings-passport-show = Voir
@@ -255,7 +270,7 @@ settings-passport-variants = Autres écritures
 settings-passport-variants-help = Ressac les cache aussi : une abréviation, un nom d'usage, une ancienne adresse.
 settings-passport-variants-example = ex. C. Fontaine, puis Entrée
 settings-passport-origins-label = Remplissable sur
-settings-passport-origins-help = Sur ces sites, Ressac peut la remplir après votre accord. Ailleurs, Touch ID est demandé en plus.
+settings-passport-origins-help = Sur ces sites, Ressac peut la remplir après votre accord. Ailleurs, { -reauth } est demandé en plus.
 settings-passport-origins-example = ex. impots.gouv.fr, puis Entrée
 settings-passport-chip-remove = Retirer « { $value } »
 settings-passport-preview = L'agent verra : { $label }
@@ -296,7 +311,7 @@ settings-passport-dropped = { $n } donnée(s) n'ont pas pu être lues.
 settings-passport-stale = Ce passeport a changé dans une autre fenêtre : rouvrez-le.
 settings-passport-discarded = Verrouillé : vos modifications non enregistrées ont été abandonnées.
 settings-passport-newer = Ce passeport a été enregistré par une version plus récente de Ressac. Mettez Ressac à jour pour le modifier.
-settings-passport-unreadable = Ce passeport ne peut plus être déchiffré : sa clé n'est plus dans le trousseau de ce Mac, ou elle a changé. Si vous restaurez le trousseau d'origine, il redeviendra lisible au prochain lancement.
+settings-passport-unreadable = Ce passeport ne peut plus être déchiffré : sa clé n'est plus dans { -key-store }, ou elle a changé. Si vous restaurez le trousseau d'origine, il redeviendra lisible au prochain lancement.
 settings-passport-kept = Ce passeport n'appartient plus à aucun espace. Il masque toujours ses données.
 settings-passport-move = Déplacer vers…
 settings-passport-remove = Supprimer ce passeport
@@ -305,7 +320,7 @@ settings-passport-remove-confirm =
         [1] Supprimer ce passeport et sa donnée ? L'agent pourra de nouveau la lire là où elle s'affiche.
        *[other] Supprimer ce passeport et ses { $n } données ? L'agent pourra de nouveau les lire là où elles s'affichent.
     }
-settings-passport-remove-confirm-unread = Supprimer ce passeport illisible ? Il sera effacé de ce Mac : restaurer le trousseau ne le rendra plus lisible.
+settings-passport-remove-confirm-unread = Supprimer ce passeport illisible ? Il sera effacé de ce { -computer } : restaurer le trousseau ne le rendra plus lisible.
 settings-passport-touchid-delete = supprimer votre passeport
 settings-passport-touchid-move = déplacer votre passeport
 settings-passport-touchid-restart = recréer votre passeport
@@ -313,7 +328,7 @@ settings-passport-restart = Recommencer un passeport vide
 settings-passport-restart-confirm = L'ancien fichier sera gardé à côté, mais Ressac ne pourra plus le lire. Recommencer ?
 settings-passport-restart-failed = Le passeport n'a pas pu être recréé : l'ancien fichier est toujours là. Réessayez.
 settings-passport-removed = Passeport supprimé.
-settings-passport-remove-failed = La suppression a échoué : le passeport est toujours sur ce Mac. Réessayez.
+settings-passport-remove-failed = La suppression a échoué : le passeport est toujours sur ce { -computer }. Réessayez.
 settings-passport-moved = Passeport déplacé.
 settings-passport-move-failed = Le déplacement a échoué : rien n'a changé. Réessayez.
 settings-passport-move-full = Le passeport de destination serait plein : 200 données au plus.
@@ -350,7 +365,7 @@ settings-passwords-empty = Aucun mot de passe enregistré.
 settings-passwords-empty-import = Vous pouvez importer ceux d'un autre navigateur dans Réglages › Données.
 settings-passwords-go-import = Aller à Données
 settings-passwords-no-match = Aucun mot de passe ne correspond.
-settings-passwords-refused = Touch ID refusé : rien n'a changé.
+settings-passwords-refused = { -reauth-start } refusé : rien n'a changé.
 settings-passwords-primary = Un mot de passe principal Firefox protège ce profil : Ressac ne peut pas gérer vos mots de passe.
 settings-passwords-error-locked = Le déverrouillage a expiré : recommencez.
 settings-passwords-error-origin = Entrez l'adresse d'un site web, par exemple https://exemple.fr.
@@ -391,7 +406,7 @@ settings-passport-import-cancelled = Ajout annulé : rien n'a changé.
 settings-passport-import-close = Fermer
 settings-passport-import-nothing = Tout était déjà dans votre passeport.
 settings-passport-suggest-label = Proposer d'ajouter vos adresses quand vous remplissez un formulaire
-settings-passport-suggest-help = Quand vous tapez une adresse dans un formulaire, une barre propose de l'ajouter à votre passeport (Touch ID demandé). Désactivé, Ressac ne vous propose rien.
+settings-passport-suggest-help = Quand vous tapez une adresse dans un formulaire, une barre propose de l'ajouter à votre passeport ({ -reauth-bare } demandé). Désactivé, Ressac ne vous propose rien.
 settings-passport-muted-label = Sites où ne plus proposer
 settings-passport-unmute = Retirer { $site }
 
@@ -399,18 +414,18 @@ settings-passport-unmute = Retirer { $site }
 
 own-title = Votre modèle
 own-help = Un agent de Ressac qui utilise le modèle de votre choix. Il cherche, ouvre et lit des pages, sans cliquer. Avec un modèle en ligne (cloud d'Ollama, API distante), il remplit aussi les formulaires, avec les mêmes cartes que Claude.
-own-kind-ollama = Ollama sur ce Mac
+own-kind-ollama = Ollama sur ce { -computer }
 own-kind-api = API compatible OpenAI
 own-ollama-url = Adresse d'Ollama
 own-api-url = Adresse de l'API (se termine souvent par /v1)
 own-api-key = Clé d'API (facultative)
-own-api-key-saved = Clé enregistrée dans le trousseau de votre Mac
+own-api-key-saved = Clé enregistrée dans { -key-store }
 own-api-key-delete = Supprimer la clé
 own-model = Modèle
 own-model-typed = Ou saisissez son nom
 own-none = Choisissez un modèle pour le proposer dans les discussions.
-own-on-mac = Ce que le modèle lit et écrit reste sur votre Mac ; les recherches et les pages ouvertes passent par le web comme toute navigation.
-own-off-mac = Ce modèle n'est pas sur votre Mac : ce que l'agent lit et ce que vous lui écrivez sont envoyés à { $host }. Les données de votre passeport restent masquées.
+own-on-mac = Ce que le modèle lit et écrit reste sur votre { -computer } ; les recherches et les pages ouvertes passent par le web comme toute navigation.
+own-off-mac = Ce modèle n'est pas sur votre { -computer } : ce que l'agent lit et ce que vous lui écrivez sont envoyés à { $host }. Les données de votre passeport restent masquées.
 own-check = Vérifier
 own-check-ok = Connexion réussie avec { $model }.
 

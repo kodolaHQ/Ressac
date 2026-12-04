@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 # Ressac's languages other than English: the folders of locales/ (Mozilla names them the same way).
 locales=(locales/*(/:t))
 locales=(${locales:#en})
-obj=engine/obj-aarch64-apple-darwin
+. scripts/platform.sh
+obj=$RESSAC_OBJ
 base=$(sed -n 's/^L10NBASEDIR = //p' $obj/config/autoconf.mk)
 [[ -n $base ]] || { print -u2 "locales: no L10NBASEDIR in $obj/config/autoconf.mk (build the engine first)"; exit 1; }
 rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["revision"])' engine/browser/locales/l10n-changesets.json $locales[1])
@@ -26,5 +27,5 @@ fi
 if [[ ${1:-} == fetch ]]; then print -r -- $locales; exit 0; fi
 for l in $locales; do make -s -C $obj chrome-$l MOZ_CHROME_MULTILOCALE="$locales" >/dev/null; done
 print -r -- "${(j:,:)locales},en-US" > $obj/dist/bin/res/multilocale.txt
-# The engine build assembles Ressac.app from dist/bin before this script runs: assemble it again with the languages.
-make -s -C $obj/browser/app repackage >/dev/null
+# On macOS the engine build assembles Ressac.app from dist/bin before this script runs: assemble it again with the languages.
+if [[ $RESSAC_SYSTEM == Darwin ]]; then make -s -C $obj/browser/app repackage >/dev/null; fi

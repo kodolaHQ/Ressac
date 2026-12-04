@@ -5,9 +5,10 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { HashMismatchError, downloadVerified } from "../../../packages/kernel/src/index.ts";
 import { hostSay } from "./locale.ts";
-import { AGENT_CLIS, type Agent } from "../shared/downloads.ts";
+import { AGENT_CLI_PINS, guestArch, type Agent } from "../shared/downloads.ts";
 
-export { AGENT_CLIS };
+/** The CLIs for this computer's agent machine. */
+export const AGENT_CLIS = AGENT_CLI_PINS[guestArch(process.arch)];
 
 export const NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 /** The pinned CLI a profile runs (the image carries none): its command's when it is one, else by its MCP config. */

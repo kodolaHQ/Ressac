@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [svelte()],
   // theme.css is read raw by chrome/store/action-media.ts: Vitest empties CSS it does not include.
   // 15 s as the kernel's: a repo scan or a host start takes 0.7 s here and over 5 s on CI's 3-core runner.
-  test: { include: ["test/**/*.test.ts"], testTimeout: 15000, css: { include: [/theme\.css/] } },
+  test: { include: ["test/**/*.test.ts"], setupFiles: ["test/setup-platform.ts"], testTimeout: 15000, css: { include: [/theme\.css/] } },
 });

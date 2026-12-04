@@ -413,7 +413,7 @@ Tests: `test/ui-network.test.ts`, `e2e/ui-network.e2e.ts`, `e2e/ui-network-fail.
 
 ## The window
 
-No title bar (`browser.tabs.inTitlebar`, in `ressac.js`: needs `pnpm build:ui`). macOS places its window buttons on the box `#ressac-window-buttons` and hides them when there is none, as in compact mode (the theme geometry of `-moz-window-button-box`). The sidebar drags the window through `-moz-window-dragging`, which only counts in a nested document whose docShell has `windowDraggingAllowed`.
+No title bar on macOS (`browser.tabs.inTitlebar`, in `ressac.js`: needs `pnpm build:ui`); Linux and Windows keep the system's, since Firefox draws their window buttons in the hidden tab strip. macOS places its window buttons on the box `#ressac-window-buttons` and hides them when there is none, as in compact mode (the theme geometry of `-moz-window-button-box`). The sidebar drags the window through `-moz-window-dragging`, which only counts in a nested document whose docShell has `windowDraggingAllowed`.
 
 Sidebar side (Réglages › Général › « Barre de navigation »): `settings.sidebarSide` (`left` by default). On `right`, the controller sets `ressac-sidebar-side="right"` on the chrome root and `window.css` mirrors the frames: the sidebar on the right edge, the agent panel on the left, the design basket between the page and the agent. The window buttons stay in the sidebar's top row, which is still the drag zone. The UI follows the state: full-window pages (`App.svelte`), the compact column (it folds out to the right), the context menu clamp, and the agent's resize handle (on its right edge, one signed drag handler). The compact mouse zone uses `innerWidth - x`. Tests: `e2e/sidebar-right.e2e.ts` and the right-side cases in `agent-panel` and `compact`.
 

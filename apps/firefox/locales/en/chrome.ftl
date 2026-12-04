@@ -42,7 +42,7 @@ chrome-import-no-space = no space found
 chrome-import-format = { $name } format not recognized
 chrome-import-keychain-test = keychain not read during tests
 chrome-import-running = An import is already running
-chrome-import-no-browser = That browser is not on this Mac
+chrome-import-no-browser = That browser is not on this { -computer }
 chrome-import-nothing = Nothing to import
 chrome-import-no-profile = Profile not found
 chrome-import-csv-pick = Choose your passwords export (CSV)
@@ -89,7 +89,11 @@ chrome-duration-minutes = { $m } min { $s }
 
 # Start-up notifications and the confirmation before leaving a site.
 chrome-session-set-aside = Ressac is starting with a fresh session. The old one is kept in { $path }
-chrome-no-login-password = This Mac has no login password: Ressac cannot check that it is you. Add one in System Settings › Users & Groups, then try again.
+chrome-no-login-password = { PLATFORM() ->
+    [macos] This Mac has no login password: Ressac cannot check that it is you. Add one in System Settings › Users & Groups, then try again.
+    [windows] This computer has no sign-in password: Ressac cannot check that it is you. Add one in Settings › Accounts › Sign-in options, then try again.
+   *[other] Ressac cannot check your session password (no unix_chkpwd, or an account managed outside this computer), so it refuses.
+}
 chrome-data-reset = Ressac is starting fresh. Its old data is kept in { $backup } (Settings › Data). Your projects haven't moved.
 chrome-data-unknown-format = Ressac doesn't recognize the format of its data: it is starting fresh and keeps them in { $backup }. Your projects haven't moved.
 chrome-telemetry-stop = Stop sending
@@ -178,11 +182,16 @@ chrome-pill-reduce = Reduce
 chrome-pill-hide = Hide
 
 # The vim mode in pages.
-chrome-vim-paused = vim paused · ⇧Esc to resume
+chrome-vim-paused = { PLATFORM() ->
+    [macos] vim paused · ⇧Esc to resume
+   *[other] vim paused · Shift+Esc to resume
+}
 chrome-host-stopped = The agent kernel stopped.
 chrome-display-denied = Display refused: it contains &lt;link&gt;, &lt;meta http-equiv&gt; or speculation rules, which would send data out. See guides/widgets.md.
 
-# Touch ID after a masking card's « Yes »: macOS shows it as « Ressac is trying to … ».
+# Touch ID after a masking card's « Yes »: macOS shows it as « Ressac is trying to … »; Linux as « Ressac wants to … » (chrome-reauth-password).
+chrome-reauth-password = Ressac wants to { $reason }. Enter your session password to allow it.
+chrome-reauth-password-wrong = Wrong password. Ressac wants to { $reason }: enter your session password.
 chrome-mask-reauth-reveal = show { $name } to the agent
 chrome-mask-reauth-fill = fill { $name } on { $where }
 chrome-mask-reauth-devtools = unlock the developer tools on { $site }

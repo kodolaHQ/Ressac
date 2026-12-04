@@ -15,6 +15,8 @@ node_cache=$app_dir/dist/cache
 sentry_cli=@sentry/cli@2.58.6
 source $app_dir/scripts/portable.sh
 source $app_dir/scripts/llama-server.sh
+# The Mac app's VM tools, also when the release's Linux runner stages it.
+vm_target=darwin-arm64
 source $app_dir/scripts/vm-tools.sh
 
 # The packaged UI build blanks the dev host paths and bakes the DSN into src/ and the dev app: put the dev bundles back once the app is staged.
@@ -94,7 +96,7 @@ sha256_check $node_sha256 $node_cache/$node_tar || fail "$node_tar does not matc
 node_x=$(mktemp -d)
 tar -xzf $node_cache/$node_tar -C $node_x node-$node_version-darwin-arm64/bin/node node-$node_version-darwin-arm64/LICENSE
 step "llama-server $llama_version"
-fetch_llama $node_cache || fail "could not fetch llama-server"
+fetch_llama $node_cache Darwin-arm64 || fail "could not fetch llama-server"
 llama_src=$node_cache/llama-$llama_version
 step "Lima $lima_version, Podman $podman_version"
 fetch_vm_tools $node_cache/vm-tools || fail "could not fetch Lima or Podman"
@@ -122,6 +124,7 @@ cp $lima_src/share/lima/lima-guestagent.Linux-aarch64.gz $host/vm/share/lima/
 cp -R $lima_src/share/lima/templates $host/vm/share/lima/
 cp $node_cache/vm-tools/podman-$podman_version/podman $host/vm/podman
 cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
+cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
 if [[ -z ${RESSAC_SKIP_DRIVER:-} ]]; then
   # Our Lima driver (vm-driver/), where host/host.ts vmTools.driver looks for it; LIMA_DRIVERS_PATH points limactl there.
@@ -132,8 +135,8 @@ fi
 # Podman's release zip carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
 { print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
 # The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
-vm_image=$(sed -nE 's|^  url: "(https://[^"]+)\.raw\.zst",$|\1|p' $app_dir/host/machine.ts)
-[[ $vm_image == https://* ]] || fail "no VM_IMAGE url in host/machine.ts"
+vm_image=$(vm_image_url $app_dir/host/machine.ts arm64)
+[[ $vm_image == https://* ]] || fail "no arm64 url in host/machine.ts VM_IMAGES"
 cat > $host/LICENSES/machine-image-NOTICE.txt <<NOTICE
 Ressac downloads its Linux machine image ($vm_image.raw.zst) at first use: Alpine Linux with Podman
 and the workshop image. Each package in it keeps its own license. The list (name, version, origin, aports commit,

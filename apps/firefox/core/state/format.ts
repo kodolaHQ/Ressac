@@ -17,8 +17,11 @@ export const RESET_FILE = ".reset-requested";
 
 const STAMP = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z(-\d+)?$/;
 
-/** What a reset or a format change leaves in place: the agent's files, the local models (1.4 GB, not data), the Ollama an older Ressac downloaded, and the request itself. */
-const STAYS = ["workspace", "local-ai", "ollama", RESET_FILE];
+/**
+ * What a reset or a format change leaves in place: the agent's files, the local models (1.4 GB, not data), the Ollama an
+ * older Ressac downloaded, the API keys sealed off macOS (`secrets`, as the macOS keychain stays), and the request itself.
+ */
+const STAYS = ["workspace", "local-ai", "ollama", "secrets", RESET_FILE];
 
 /** The ISO date of a path that is exactly `<dataDir>.backup-<timestamp>[-n]` (what checkDataFormat writes), else null. */
 export function backupDate(dataDir: string, path: string): string | null {

@@ -99,10 +99,14 @@
     const r = await bi.importPasswordsCsv();
     csv = !r.ok ? r.error : t("home-import-csv-result", { count: r.count });
   }
+  // Chromium browsers export their passwords by CSV only on Linux (sources.ts): their own menu, not Firefox's about:logins.
+  const CHROMIUM = new Set(["arc", "chrome", "brave", "edge", "vivaldi", "opera"]);
   const guide = (s: ImportSource) =>
     s.id === "safari"
       ? [t("home-import-safari-1"), t("home-import-safari-2")]
-      : [t("home-import-other-1", { name: s.name }), t("home-import-other-2")];
+      : CHROMIUM.has(s.id)
+        ? [t("home-import-chromium-1", { name: s.name }), t("home-import-chromium-2")]
+        : [t("home-import-other-1", { name: s.name }), t("home-import-other-2")];
 </script>
 
 {#snippet status(id: string, tone: string, text: string)}

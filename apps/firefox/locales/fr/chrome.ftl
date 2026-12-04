@@ -42,7 +42,7 @@ chrome-import-no-space = aucun espace trouvé
 chrome-import-format = format { $name } non reconnu
 chrome-import-keychain-test = trousseau non consulté pendant les tests
 chrome-import-running = Un import est déjà en cours
-chrome-import-no-browser = Ce navigateur n'est pas sur ce Mac
+chrome-import-no-browser = Ce navigateur n'est pas sur ce { -computer }
 chrome-import-nothing = Rien à importer
 chrome-import-no-profile = Profil introuvable
 chrome-import-csv-pick = Choisissez l'export de vos mots de passe (CSV)
@@ -89,7 +89,11 @@ chrome-duration-minutes = { $m } min { $s }
 
 # Notifications au démarrage et confirmation avant de quitter un site.
 chrome-session-set-aside = Ressac repart avec une session neuve. L'ancienne est gardée dans { $path }
-chrome-no-login-password = Ce Mac n'a pas de mot de passe de session : Ressac ne peut pas vérifier que c'est vous. Ajoutez-en un dans Réglages Système › Utilisateurs et groupes, puis réessayez.
+chrome-no-login-password = { PLATFORM() ->
+    [macos] Ce Mac n'a pas de mot de passe de session : Ressac ne peut pas vérifier que c'est vous. Ajoutez-en un dans Réglages Système › Utilisateurs et groupes, puis réessayez.
+    [windows] Ce PC n'a pas de mot de passe de session : Ressac ne peut pas vérifier que c'est vous. Ajoutez-en un dans Paramètres › Comptes › Options de connexion, puis réessayez.
+   *[other] Ressac ne peut pas vérifier le mot de passe de votre session (outil unix_chkpwd absent, ou compte géré hors de ce PC) : il refuse donc.
+}
 chrome-data-reset = Ressac repart à neuf. Ses anciennes données sont gardées dans { $backup } (Réglages › Données). Vos projets n'ont pas bougé.
 chrome-data-unknown-format = Ressac ne reconnaît pas le format de ses données : il repart à neuf et les garde dans { $backup }. Vos projets n'ont pas bougé.
 chrome-telemetry-stop = Couper l'envoi
@@ -178,11 +182,16 @@ chrome-pill-reduce = Réduire
 chrome-pill-hide = Masquer
 
 # Mode vim dans les pages.
-chrome-vim-paused = vim en pause · ⇧Échap pour reprendre
+chrome-vim-paused = { PLATFORM() ->
+    [macos] vim en pause · ⇧Échap pour reprendre
+   *[other] vim en pause · Maj+Échap pour reprendre
+}
 chrome-host-stopped = Le noyau de l'agent s'est arrêté.
 chrome-display-denied = Affichage refusé : il contient &lt;link&gt;, &lt;meta http-equiv&gt; ou des règles de spéculation, qui feraient sortir des données. Voir guides/widgets.md.
 
-# Touch ID après le « Oui » d'une carte de masquage : macOS l'affiche « Ressac essaie de … ».
+# Touch ID après le « Oui » d'une carte de masquage : macOS l'affiche « Ressac essaie de … » ; Linux, « Ressac veut … » (chrome-reauth-password).
+chrome-reauth-password = Ressac veut { $reason }. Saisissez le mot de passe de votre session pour l'autoriser.
+chrome-reauth-password-wrong = Mot de passe incorrect. Ressac veut { $reason } : saisissez le mot de passe de votre session.
 chrome-mask-reauth-reveal = montrer { $name } à l'agent
 chrome-mask-reauth-fill = remplir { $name } sur { $where }
 chrome-mask-reauth-devtools = débloquer les outils de développement sur { $site }

@@ -14,11 +14,11 @@ fetch_vm_tools "$app/dist/cache/vm-tools"
 if [ -z "${RESSAC_VM_IMAGE_URL:-}" ]; then
   zst=$(ls "$app"/dist/vm/ressac-vm-*.raw.zst(om[1]))
   RESSAC_VM_IMAGE_URL=file://$zst
-  RESSAC_VM_IMAGE_SHA256=$(shasum -a 256 "$zst" | cut -d' ' -f1)
+  RESSAC_VM_IMAGE_SHA256=$(sha256_of "$zst")
 fi
 
-# A short path: the instance's sockets must stay under macOS's 104 bytes.
-tmp=$(mktemp -d /private/tmp/rsc.XXXXXX)
+# A short path: the instance's sockets must stay under macOS's 104 bytes (108 on Linux).
+tmp=$(mktemp -d "$([ -d /private/tmp ] && echo /private/tmp || echo /tmp)/rsc.XXXXXX")
 export LIMA_HOME=$tmp/l RESSAC_ROOT=$tmp/r
 cleanup() {
   "$app/dist/cache/vm-tools/lima-$lima_version/bin/limactl" delete --force ressac >/dev/null 2>&1 || true
@@ -31,7 +31,14 @@ export RESSAC_VM_IMAGE_URL RESSAC_VM_IMAGE_SHA256 RESSAC_CONTAINER_PORTS=5300-53
 export RESSAC_LIMACTL=$app/dist/cache/vm-tools/lima-$lima_version/bin/limactl
 export RESSAC_PODMAN=$app/dist/cache/vm-tools/podman-$podman_version/podman
 export RESSAC_VM_TEMPLATE=$here/lima.yaml
-# RESSAC_VM_DRIVER=<lima-driver-ressac-vz>: the app's macOS 14+ machine; the script's own limactl calls need to find it too.
-[[ -n ${RESSAC_VM_DRIVER:-} ]] && export LIMA_DRIVERS_PATH=$RESSAC_VM_DRIVER
+# As host/host.ts: Ressac's storage.conf, never the host's own (podman-storage.conf).
+export CONTAINERS_STORAGE_CONF=$here/podman-storage.conf
+# RESSAC_VM_DRIVER=<lima-driver-ressac-vz>: the app's macOS 14+ machine. Linux always runs the machine through
+# lima-driver-ressac-ch, built here. The script's own limactl calls need to find it too.
+if [[ $vm_host == linux-* && -z ${RESSAC_VM_DRIVER:-} ]]; then
+  build_vm_driver "$app/dist/cache/vm-tools"
+  RESSAC_VM_DRIVER=$app/dist/cache/vm-tools/ressac-ch/lima-driver-ressac-ch
+fi
+[[ -n ${RESSAC_VM_DRIVER:-} ]] && export RESSAC_VM_DRIVER LIMA_DRIVERS_PATH=$RESSAC_VM_DRIVER
 unset RESSAC_CONTAINER
 "$repo/packages/kernel/node_modules/.bin/tsx" "$here/security-check.ts"

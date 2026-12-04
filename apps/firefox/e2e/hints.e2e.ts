@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { PLATFORM, keys } from "./platform";
+import { fixedKeyLabel } from "../shared/shortcuts";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TIPS } from "../shared/hints";
@@ -42,32 +44,32 @@ const savedSeen = (want: string[], pick = () => seen().filter((id) => TIPS.some(
 
 describe("hints", () => {
   it("first tip", async () => {
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
   });
 
   it("close and next", async () => {
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
     await press("tip-close");
-    await cardShows("⌘T");
+    await cardShows(keys("⌘T"));
     await press("tip-next");
-    await cardShows("⌘L");
+    await cardShows(keys("⌘L"));
     await savedSeen(["ctrl-tab", "cmd-t"]);
   });
 
   it("gesture marks it", async () => {
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
     await press("tip-close");
-    await cardShows("⌘T");
+    await cardShows(keys("⌘T"));
     await pressKeys(m, "Meta+t");
     await pressKeys(m, "Escape");
     await savedSeen(["ctrl-tab", "cmd-t"]);
-    await cardShows("⌘L");
+    await cardShows(keys("⌘L"));
   });
 
   it("try it", async () => {
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
     await press("tip-close");
-    await cardShows("⌘T");
+    await cardShows(keys("⌘T"));
     await press("tip-try");
     await waitUi(m, "return !!doc.querySelector('[data-testid=\"command-bar\"]') || !!doc.querySelector('[data-testid=\"command-input\"]')");
   });
@@ -78,7 +80,7 @@ describe("hints", () => {
   });
 
   it("switch off", async () => {
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
     // Flips the Settings switch, then closes the Settings tab to come back to the empty page.
     const flip = async () => {
       await click(m, '[data-testid="settings-button"]');
@@ -91,7 +93,7 @@ describe("hints", () => {
     await noCard();
     expect((await state(m)).settings.hints.enabled).toBe(false);
     await flip();
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
   });
 });
 
@@ -126,13 +128,13 @@ describe("first-time notes", () => {
   });
 
   it("the tip waits for the agent note", async () => {
-    await cardShows("⌃Tab"); // the panel closed: no agent note to wait for
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr")); // the panel closed: no agent note to wait for
     await openAgent();
     await noteIn("agent", "agent");
     await noCard();
     expect(await inUi(m, `return !!doc.querySelector('${CARD}')`)).toBe(false);
     await click(m, '[data-testid="first-time-ok"]', { frame: "agent" });
-    await cardShows("⌃Tab");
+    await cardShows(fixedKeyLabel("recentTab", PLATFORM, "fr"));
   });
 
   it("the actions note waits for the agent note", async () => {

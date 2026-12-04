@@ -66,14 +66,14 @@ settings-agent-logout = Sign out
 settings-agent-account = Account
 settings-lock-title = Workshop lock
 settings-quarantine-title = Quarantine
-settings-quarantine-help = In quarantine: the agent no longer sees them, you read them in the Finder.
+settings-quarantine-help = In quarantine: the agent no longer sees them, you read them in { -file-manager }.
 settings-quarantine-restore = Give back to the workshop
 
-settings-ai-intro = A small AI runs on your Mac, alongside the agent: it finds your pages by their meaning for ⌘T Ask. It is free and nothing it reads leaves your machine. It uses one model, which Ressac downloads and runs itself.
+settings-ai-intro = A small AI runs on your { -computer }, alongside the agent: it finds your pages by their meaning for { -key-command } Ask. It is free and nothing it reads leaves your machine. It uses one model, which Ressac downloads and runs itself.
 settings-starting = Starting…
 settings-ai-model-failed = Download failed: { $reason }. Another try at the next launch.
 settings-ai-search-model = Search model
-settings-ai-search-detail = EmbeddingGemma (Google), 334 MB: finds the pages of your history for ⌘T Ask.
+settings-ai-search-detail = EmbeddingGemma (Google), 334 MB: finds the pages of your history for { -key-command } Ask.
 settings-ai-writer = Writing
 settings-ai-writer-none = No account connected
 settings-ai-writer-workshop-stopped = The workshop is not started
@@ -107,7 +107,10 @@ settings-workshop-name = Agent workshop
 settings-workshop-started = Started
 settings-workshop-stopped = Stopped
 settings-workshop-absent = Workshop not created yet: it is built the first time the agent opens.
-settings-workshop-docker-absent = Docker (OrbStack) is not running or not installed.
+settings-workshop-docker-absent = { PLATFORM() ->
+    [macos] Docker (OrbStack)
+   *[other] { -docker-app }
+} is not running or not installed.
 settings-workshop-restarting = Restarting…
 settings-workshop-rebuilding = Rebuilding… (a few minutes)
 settings-workshop-confirm-restart = Running agents and apps stop, then the agents start again.
@@ -141,7 +144,7 @@ settings-workshop-machine-confirm-remove = Running agents and apps stop. Your Cl
 settings-workshop-machine-force-remove = Remove anyway
 settings-workshop-machine-confirm-force-remove = The machine no longer starts, its Claude and Codex sign-ins cannot be saved. Remove it anyway? You will have to sign in again.
 settings-docker-start = Start { $app }
-settings-docker-install = Install OrbStack
+settings-docker-install = Install { -docker-app }
 settings-restart = Restart
 settings-rebuild = Rebuild
 settings-cancel = Cancel
@@ -152,8 +155,14 @@ settings-crash-reports-help = Off by default. A crash report holds a piece of Re
 settings-telemetry-unavailable = This version sends nothing.
 
 settings-language-label = Language
-settings-language-system-named = Mac language ({ $name })
-settings-language-system = Mac language
+settings-language-system-named = { PLATFORM() ->
+    [macos] Mac language ({ $name })
+   *[other] System language ({ $name })
+}
+settings-language-system = { PLATFORM() ->
+    [macos] Mac language
+   *[other] System language
+}
 settings-language-agent-note = The agent will speak { $language } from its next session.
 settings-engine-label = Search engine
 settings-engine-help = The agent searches with this engine too. An engine that asks for an account may get in its way.
@@ -170,11 +179,14 @@ settings-default-browser-set = Make default
 settings-aura-motion-label = Moving aura
 settings-aura-motion-help = The aura drifts slowly behind Ressac's pages. Off, it stays still everywhere.
 settings-save-memory-label = Save memory
-settings-save-memory-help = Essentials load on first click and may be unloaded when memory runs short, except messaging and calendar ones allowed to notify, kept loaded for their notifications (change it in their menu); widgets and the search index wait for memory to be calm; the aura stays still unless you chose it. How essentials load at launch changes at the next start. Up to 2 GB less at launch. On by default on 8 GB Macs.
+settings-save-memory-help = Essentials load on first click and may be unloaded when memory runs short, except messaging and calendar ones allowed to notify, kept loaded for their notifications (change it in their menu); widgets and the search index wait for memory to be calm; the aura stays still unless you chose it. How essentials load at launch changes at the next start. Up to 2 GB less at launch. On by default on 8 GB { -computers }.
 settings-spellcheck-label = Spellcheck
 settings-spellcheck-help = Checks spelling in text fields (Gmail, forms…).
 settings-appearance-label = Appearance
-settings-appearance-system = Like the Mac
+settings-appearance-system = { PLATFORM() ->
+    [macos] Like the Mac
+   *[other] Like the system
+}
 settings-appearance-light = Light
 settings-appearance-dark = Dark
 settings-sidebar-label = Navigation bar
@@ -209,9 +221,12 @@ settings-passport-no-space = No space
 settings-passport-profiles = Connection profile
 settings-passport-intro = What you put here is hidden from the agent in all your sources, even what has no recognisable shape, like your name or your address. The agent only sees a label, for example { $label }, and Ressac fills in the real value itself, once you agree.
 settings-passport-locked-title = Passport “{ $profile }” locked
-settings-passport-locked-text = It is encrypted on this Mac and its key is in the macOS keychain. Locked, it still masks: Touch ID only protects access to your values.
+settings-passport-locked-text = { PLATFORM() ->
+    [macos] It is encrypted on this Mac and its key is in the macOS keychain.
+   *[other] It is encrypted on this { -computer } and its key is in { -key-store }.
+} Locked, it still masks: { -reauth } only protects access to your values.
 settings-passport-empty-title = Passport “{ $profile }” empty
-settings-passport-unlock = Unlock with Touch ID
+settings-passport-unlock = Unlock with { -reauth }
 settings-passport-touchid = open your passport “{ $profile }”
 settings-passport-caption = Your passwords are not in it: they stay in Ressac's password manager.
 settings-passport-unlocked = Unlocked · locks again in { $minutes }:{ $seconds }
@@ -234,7 +249,7 @@ settings-passport-field-secu = Social security number
 settings-passport-field-plaque = Licence plate
 settings-passport-field-libre = Other item
 settings-passport-origins = Fillable on: { $sites }
-settings-passport-no-origin = No site: every fill asks for Touch ID
+settings-passport-no-origin = No site: every fill asks for { -reauth }
 settings-passport-agent-sees = The agent sees { $label }
 settings-passport-also = · also “{ $variants }”
 settings-passport-show = Show
@@ -255,7 +270,7 @@ settings-passport-variants = Other spellings
 settings-passport-variants-help = Ressac hides them too: an abbreviation, a usual name, a former address.
 settings-passport-variants-example = e.g. C. Fontaine, then Enter
 settings-passport-origins-label = Fillable on
-settings-passport-origins-help = On these sites, Ressac can fill it in once you agree. Elsewhere, Touch ID is asked as well.
+settings-passport-origins-help = On these sites, Ressac can fill it in once you agree. Elsewhere, { -reauth } is asked as well.
 settings-passport-origins-example = e.g. impots.gouv.fr, then Enter
 settings-passport-chip-remove = Remove “{ $value }”
 settings-passport-preview = The agent will see: { $label }
@@ -296,7 +311,7 @@ settings-passport-dropped = { $n } item(s) could not be read.
 settings-passport-stale = This passport changed in another window: open it again.
 settings-passport-discarded = Locked: your unsaved changes were discarded.
 settings-passport-newer = This passport was saved by a newer version of Ressac. Update Ressac to edit it.
-settings-passport-unreadable = This passport can no longer be decrypted: its key is no longer in this Mac's keychain, or it changed. If you restore the original keychain, it will be readable again at the next launch.
+settings-passport-unreadable = This passport can no longer be decrypted: its key is no longer in { -key-store }, or it changed. If you restore the original keychain, it will be readable again at the next launch.
 settings-passport-kept = This passport no longer belongs to any space. It still masks its data.
 settings-passport-move = Move to…
 settings-passport-remove = Delete this passport
@@ -305,7 +320,7 @@ settings-passport-remove-confirm =
         [1] Delete this passport and its item? The agent will be able to read it again where it appears.
        *[other] Delete this passport and its { $n } items? The agent will be able to read them again where they appear.
     }
-settings-passport-remove-confirm-unread = Delete this unreadable passport? It will be erased from this Mac: restoring the keychain will no longer make it readable.
+settings-passport-remove-confirm-unread = Delete this unreadable passport? It will be erased from this { -computer }: restoring the keychain will no longer make it readable.
 settings-passport-touchid-delete = delete your passport
 settings-passport-touchid-move = move your passport
 settings-passport-touchid-restart = recreate your passport
@@ -313,7 +328,7 @@ settings-passport-restart = Start over with an empty passport
 settings-passport-restart-confirm = The old file will be kept next to it, but Ressac will no longer be able to read it. Start over?
 settings-passport-restart-failed = The passport could not be recreated: the old file is still there. Try again.
 settings-passport-removed = Passport deleted.
-settings-passport-remove-failed = Deleting failed: the passport is still on this Mac. Try again.
+settings-passport-remove-failed = Deleting failed: the passport is still on this { -computer }. Try again.
 settings-passport-moved = Passport moved.
 settings-passport-move-failed = Moving failed: nothing changed. Try again.
 settings-passport-move-full = The destination passport would be full: 200 items at most.
@@ -350,7 +365,7 @@ settings-passwords-empty = No saved passwords.
 settings-passwords-empty-import = You can import another browser's in Settings › Data.
 settings-passwords-go-import = Go to Data
 settings-passwords-no-match = No password matches.
-settings-passwords-refused = Touch ID refused: nothing changed.
+settings-passwords-refused = { -reauth-start } refused: nothing changed.
 settings-passwords-primary = A Firefox primary password protects this profile: Ressac cannot manage your passwords.
 settings-passwords-error-locked = The unlock expired: try again.
 settings-passwords-error-origin = Enter a website's address, for example https://example.com.
@@ -391,7 +406,7 @@ settings-passport-import-cancelled = Add cancelled: nothing changed.
 settings-passport-import-close = Close
 settings-passport-import-nothing = Everything was already in your passport.
 settings-passport-suggest-label = Offer to add your addresses when you fill in a form
-settings-passport-suggest-help = When you type an address in a form, a bar offers to add it to your passport (Touch ID asked). Off, Ressac offers you nothing.
+settings-passport-suggest-help = When you type an address in a form, a bar offers to add it to your passport ({ -reauth-bare } asked). Off, Ressac offers you nothing.
 settings-passport-muted-label = Sites where not to offer
 settings-passport-unmute = Remove { $site }
 
@@ -399,18 +414,18 @@ settings-passport-unmute = Remove { $site }
 
 own-title = Your model
 own-help = A Ressac agent that uses the model of your choice. It searches, opens and reads pages, without clicking. With an online model (an Ollama cloud model, a remote API), it also fills in forms, with the same cards as Claude.
-own-kind-ollama = Ollama on this Mac
+own-kind-ollama = Ollama on this { -computer }
 own-kind-api = OpenAI-compatible API
 own-ollama-url = Ollama address
 own-api-url = API address (often ends with /v1)
 own-api-key = API key (optional)
-own-api-key-saved = Key saved in your Mac's keychain
+own-api-key-saved = Key saved in { -key-store }
 own-api-key-delete = Delete the key
 own-model = Model
 own-model-typed = Or type its name
 own-none = Choose a model to offer it in conversations.
-own-on-mac = What the model reads and writes stays on your Mac; searches and opened pages go through the web like any browsing.
-own-off-mac = This model is not on your Mac: what the agent reads and what you write to it are sent to { $host }. Your passport data stays masked.
+own-on-mac = What the model reads and writes stays on your { -computer }; searches and opened pages go through the web like any browsing.
+own-off-mac = This model is not on your { -computer }: what the agent reads and what you write to it are sent to { $host }. Your passport data stays masked.
 own-check = Check
 own-check-ok = Connected to { $model }.
 
