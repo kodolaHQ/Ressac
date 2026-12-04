@@ -1,7 +1,7 @@
 {
   "name": "firefox-ressac",
   "private": true,
-  "version": "0.1.36",
+  "version": "0.1.37",
   "type": "module",
   "scripts": {
     "engine:install": "zsh scripts/env.sh zsh scripts/engine.sh install",

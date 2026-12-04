@@ -10,6 +10,16 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.37",
+    date: "décembre 2026",
+    items: [
+      "Correction : sur Mac, depuis la 0.1.36, la machine de l'agent ne démarrait plus (« La machine de l'atelier n'a pas démarré »). Elle démarre de nouveau, sans rien perdre.",
+    ],
+    en: [
+      "Fix: on a Mac, since 0.1.36, the agent's machine no longer started. It starts again, with nothing lost.",
+    ],
+  },
+  {
     version: "0.1.36",
     date: "décembre 2026",
     items: [
