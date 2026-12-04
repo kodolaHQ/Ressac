@@ -1,0 +1,48 @@
+{
+  "groups": [
+    {
+      "deep": false,
+      "runtime": true,
+      "entitlements": "plugin-container.plist",
+      "globs": [
+        "/Contents/MacOS/plugin-container.app"
+      ]
+    },
+    {
+      "deep": false,
+      "runtime": true,
+      "entitlements": "media-plugin-helper.plist",
+      "globs": [
+        "/Contents/MacOS/media-plugin-helper.app"
+      ]
+    },
+    {
+      "deep": false,
+      "runtime": true,
+      "entitlements": null,
+      "globs": [
+        "/Contents/MacOS/crashhelper",
+        "/Contents/MacOS/crashreporter.app",
+        "/Contents/MacOS/updater.app/Contents/Frameworks/UpdateSettings.framework",
+        "/Contents/MacOS/updater.app",
+        "/Contents/MacOS/gpu-helper.app",
+        "/Contents/Library/LaunchServices/org.mozilla.updater",
+        "/Contents/Library/LaunchServices/org.mozilla.dmgInstallHelper",
+        "/Contents/MacOS/XUL",
+        "/Contents/MacOS/pingsender",
+        "/Contents/MacOS/nmhproxy",
+        "/Contents/MacOS/*.dylib",
+        "/Contents/Resources/gmp-clearkey/*/*.dylib",
+        "/Contents/Frameworks/ChannelPrefs.framework"
+      ]
+    },
+    {
+      "deep": false,
+      "runtime": true,
+      "entitlements": "firefox.browser.plist",
+      "globs": [
+        "/"
+      ]
+    }
+  ]
+}

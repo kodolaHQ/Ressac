@@ -1,4 +1,4 @@
-# Sourced (zsh) by scripts/package.sh: the DMG with its styled Finder window (background, icon positions).
+# Sourced (zsh) by scripts/sign.sh: the DMG with its styled Finder window (background, icon positions).
 # Finder writes the layout into the volume's .DS_Store, so it is laid out on a read-write image, then compressed.
 # Needs the terminal to be allowed to control Finder (System Settings › Privacy & Security › Automation), asked once.
 
@@ -80,6 +80,13 @@ APPLESCRIPT
   sync
   for i in {1..10}; do hdiutil detach $mnt >/dev/null 2>&1 && break; sleep 1; done
   [[ ! -e $mnt ]] || { hdiutil detach $mnt -force >/dev/null; print -u2 -- "dmg: $mnt would not detach"; return 1 }
-  hdiutil convert $rw -format UDZO -imagekey zlib-level=9 -o $out >/dev/null || return 1
+  # The image can stay busy a moment after the detach ("Resource temporarily unavailable" on CI Macs): retry.
+  local tries
+  for tries in 1 2 3; do
+    rm -f $out
+    hdiutil convert $rw -format UDZO -imagekey zlib-level=9 -o $out >/dev/null && break
+    (( tries < 3 )) || return 1
+    sleep 10
+  done
   rm -f $rw
 }
