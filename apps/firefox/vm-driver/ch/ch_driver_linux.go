@@ -28,6 +28,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
+	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 // DriverVersion is set by main from the build's version.
@@ -41,8 +42,6 @@ const (
 	guestIP   = "192.168.5.15"
 	gatewayIP = "192.168.5.2"
 	prefixLen = "24"
-	// A fixed locally administered MAC: one machine per Ressac.
-	guestMAC = "52:55:55:12:34:56"
 
 	apiSocket   = "ch.sock"
 	vsockSocket = "vsock.sock"
@@ -81,10 +80,19 @@ type LimaChDriver struct {
 	Instance     *limatype.Instance
 	SSHLocalPort int
 
-	mu      sync.Mutex
-	procs   []*exec.Cmd // virtiofsd…, passt, then cloud-hypervisor (last)
-	vmm     *exec.Cmd
-	vmmDone chan error
+	mu       sync.Mutex
+	helpers  []*helper // virtiofsd…, passt, then cloud-hypervisor (last)
+	vmm      *helper
+	stopping bool // set by killAll: no helper is started again
+	vmmDone  chan error
+}
+
+// helper is one program the machine needs, started again by mk when restart is set (see startHelper).
+type helper struct {
+	name    string
+	mk      func() *exec.Cmd
+	restart bool
+	cur     *exec.Cmd
 }
 
 var _ driver.Driver = (*LimaChDriver)(nil)
@@ -165,27 +173,73 @@ func (l *LimaChDriver) CreateDisk(ctx context.Context) error {
 
 func (l *LimaChDriver) path(name string) string { return filepath.Join(l.Instance.Dir, name) }
 
-// startHelper starts a helper with its output in <instance>/<name>.log. The channel is closed once it has exited.
-func (l *LimaChDriver) startHelper(name string, cmd *exec.Cmd) (<-chan struct{}, error) {
-	log, err := os.OpenFile(l.path(name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+func (l *LimaChDriver) pidFile() string { return l.path(filenames.PIDFile(*l.Instance.Config.VMType)) }
+
+// startHelper starts a helper with its output in <instance>/<name>.log. The channel is closed once it has exited for
+// good. With restart, a helper that exits while the machine runs is started again: a guest reboot (Lima's first boot
+// on Alpine reboots) makes Cloud Hypervisor reconnect its vhost-user devices, and virtiofsd exits at the first
+// disconnection. One that dies within restartMin of its start is left dead: starting it again would not heal it.
+func (l *LimaChDriver) startHelper(name string, mk func() *exec.Cmd, restart bool) (<-chan struct{}, error) {
+	h := &helper{name: name, mk: mk, restart: restart}
+	l.mu.Lock()
+	l.helpers = append(l.helpers, h)
+	l.mu.Unlock()
+	run := func(flags int) (*os.File, error) {
+		log, err := os.OpenFile(l.path(name+".log"), os.O_CREATE|os.O_WRONLY|flags, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		cmd := mk()
+		cmd.Stdout, cmd.Stderr = log, log
+		// Killed with the driver even when it is SIGKILLed: a machine never outlives Lima's host agent.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		logrus.Infof("ressac-ch: starting %s: %v", name, cmd.Args)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.stopping {
+			log.Close()
+			return nil, fmt.Errorf("ressac-ch: %s: the machine is stopping", name)
+		}
+		if err := cmd.Start(); err != nil {
+			log.Close()
+			return nil, fmt.Errorf("ressac-ch: %s: %w", name, err)
+		}
+		h.cur = cmd
+		return log, nil
+	}
+	log, err := run(os.O_TRUNC)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stdout, cmd.Stderr = log, log
-	// Killed with the driver even when it is SIGKILLed: a machine never outlives Lima's host agent.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	logrus.Infof("ressac-ch: starting %s: %v", name, cmd.Args)
-	if err := cmd.Start(); err != nil {
-		log.Close()
-		return nil, fmt.Errorf("ressac-ch: %s: %w", name, err)
-	}
 	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); log.Close(); close(done) }()
-	l.mu.Lock()
-	l.procs = append(l.procs, cmd)
-	l.mu.Unlock()
+	go func() {
+		defer close(done)
+		for {
+			started := time.Now()
+			err := h.cur.Wait()
+			log.Close()
+			l.mu.Lock()
+			again := h.restart && !l.stopping
+			l.mu.Unlock()
+			if !again {
+				return
+			}
+			if time.Since(started) < restartMin {
+				logrus.Errorf("ressac-ch: %s exited %v after its start (%v): not started again", name, time.Since(started), err)
+				return
+			}
+			logrus.Warnf("ressac-ch: %s exited (%v): starting it again", name, err)
+			if log, err = run(os.O_APPEND); err != nil {
+				logrus.WithError(err).Errorf("ressac-ch: %s", name)
+				return
+			}
+		}
+	}()
 	return done, nil
 }
+
+// restartMin: see startHelper.
+const restartMin = 2 * time.Second
 
 // waitSocket waits for a helper's socket to exist (it creates it once it listens).
 func waitSocket(ctx context.Context, path string) error {
@@ -209,6 +263,9 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		return nil, err
 	}
 	cfg := l.Instance.Config
+	l.mu.Lock()
+	l.stopping = false
+	l.mu.Unlock()
 	for _, s := range []string{apiSocket, vsockSocket, netSocket} {
 		_ = os.Remove(l.path(s))
 	}
@@ -223,7 +280,6 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 	var fsArgs []string
 	for i, m := range cfg.Mounts {
 		sock := l.path(fmt.Sprintf("virtiofs%d.sock", i))
-		_ = os.Remove(sock)
 		location, err := filepath.Abs(m.Location)
 		if err != nil {
 			return nil, err
@@ -232,7 +288,11 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		if m.Writable == nil || !*m.Writable {
 			args = append(args, "--readonly")
 		}
-		if _, err := l.startHelper(fmt.Sprintf("virtiofsd%d", i), exec.Command(tools.Virtiofsd, args...)); err != nil {
+		mk := func() *exec.Cmd {
+			_ = os.Remove(sock) // the socket of a previous run, which nothing listens on any more
+			return exec.Command(tools.Virtiofsd, args...)
+		}
+		if _, err := l.startHelper(fmt.Sprintf("virtiofsd%d", i), mk, true); err != nil {
 			return nil, err
 		}
 		if err := waitSocket(ctx, sock); err != nil {
@@ -244,9 +304,13 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 	// passt in vhost-user mode: the guest's DHCP, DNS (to the host's resolver through the gateway) and its SSH port on
 	// the host's 127.0.0.1 only. No other inbound port: the guest's servers stay inside, as on macOS.
 	netSock := l.path(netSocket)
-	if _, err := l.startHelper("passt", exec.Command(tools.Passt, "--foreground", "--vhost-user", "--socket", netSock,
-		"--address", guestIP, "--netmask", prefixLen, "--gateway", gatewayIP, "--dns-forward", gatewayIP,
-		"--tcp-ports", fmt.Sprintf("127.0.0.1/%d:22", l.SSHLocalPort), "--udp-ports", "none")); err != nil {
+	mkPasst := func() *exec.Cmd {
+		_ = os.Remove(netSock)
+		return exec.Command(tools.Passt, "--foreground", "--vhost-user", "--socket", netSock,
+			"--address", guestIP, "--netmask", prefixLen, "--gateway", gatewayIP, "--dns-forward", gatewayIP,
+			"--tcp-ports", fmt.Sprintf("127.0.0.1/%d:22", l.SSHLocalPort), "--udp-ports", "none")
+	}
+	if _, err := l.startHelper("passt", mkPasst, true); err != nil {
 		return nil, err
 	}
 	if err := waitSocket(ctx, netSock); err != nil {
@@ -263,27 +327,39 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		"--cpus", "boot=" + strconv.Itoa(*cfg.CPUs),
 		// shared=on: virtiofsd and passt map the guest's memory (vhost-user).
 		"--memory", fmt.Sprintf("size=%d,shared=on", memory),
-		"--disk", "path=" + l.path(filenames.Disk), "path=" + l.path(filenames.CIDataISO) + ",readonly=on",
-		"--net", fmt.Sprintf("vhost_user=true,socket=%s,mac=%s", netSock, guestMAC),
+		// CH requires image_type: it does not guess the format from the content.
+		"--disk", "path=" + l.path(filenames.Disk) + ",image_type=raw",
+		"path=" + l.path(filenames.CIDataISO) + ",image_type=raw,readonly=on",
+		// Lima's MAC for the instance, as the vz driver gives it: the cidata's network-config names eth0 by it.
+		"--net", fmt.Sprintf("vhost_user=true,socket=%s,mac=%s", netSock, limayaml.MACAddress(l.Instance.Dir)),
 		"--vsock", fmt.Sprintf("cid=3,socket=%s", l.path(vsockSocket)),
 		// The guest returns unused memory to the host, as the balloon does on macOS.
 		"--balloon", "size=0,free_page_reporting=on",
 		"--serial", "file=" + l.path(filenames.SerialLog),
-		"--console", "off",
-		"--rng",
+		// The virtio console (hvc0) too, as Lima's vz driver keeps it: some images log there and not on ttyS0.
+		"--console", "file=" + l.path(filenames.SerialVirtioLog),
+		"--rng", "src=/dev/urandom",
 	}
 	args = append(args, fsArgs...)
-	vmm := exec.Command(tools.CloudHypervisor, args...)
-	exited, err := l.startHelper("cloud-hypervisor", vmm)
+	exited, err := l.startHelper("cloud-hypervisor", func() *exec.Cmd { return exec.Command(tools.CloudHypervisor, args...) }, false)
 	if err != nil {
 		return nil, err
 	}
 	l.mu.Lock()
-	l.vmm = vmm
+	l.vmm = l.helpers[len(l.helpers)-1]
+	vmmPID := l.vmm.cur.Process.Pid
 	l.mu.Unlock()
+	// Lima reads the machine as Running only with <vmType>.pid naming a live process (the vz driver writes its own):
+	// here Cloud Hypervisor's, so that `limactl stop -f` ends the machine itself.
+	if err := store.WritePIDFile(l.pidFile(), vmmPID); err != nil {
+		return nil, err
+	}
 	l.vmmDone = make(chan error, 1)
 	go func() {
 		<-exited
+		_ = os.Remove(l.pidFile())
+		// The guest powered off or CH failed: its helpers serve nothing any more.
+		l.killAll()
 		l.vmmDone <- errors.New("ressac-ch: cloud-hypervisor exited")
 		close(l.vmmDone)
 	}()
@@ -335,12 +411,13 @@ func (l *LimaChDriver) Stop(ctx context.Context) error {
 func (l *LimaChDriver) killAll() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for i := len(l.procs) - 1; i >= 0; i-- {
-		if p := l.procs[i].Process; p != nil {
-			_ = p.Signal(syscall.SIGTERM)
+	l.stopping = true
+	for i := len(l.helpers) - 1; i >= 0; i-- {
+		if c := l.helpers[i].cur; c != nil && c.Process != nil {
+			_ = c.Process.Signal(syscall.SIGTERM)
 		}
 	}
-	l.procs = nil
+	l.helpers = nil
 	l.vmm = nil
 }
 
