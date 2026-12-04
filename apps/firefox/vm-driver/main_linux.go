@@ -29,9 +29,10 @@ func main() {
 			}
 		}
 	}()
-	// Lima 2.3.0 starts a driver server for each limactl that needs one (create, start, the host agent), on the same
-	// socket: the later one takes the socket and the earlier ones are left serving nothing once their limactl exited.
-	// With no machine running, a driver whose parent is gone exits.
+	// Seen on Linux with Lima 2.3.0 (not on macOS): a create then a start left three driver servers on the same socket
+	// (create, start, the host agent), the earlier ones serving nothing once their limactl exited, and Lima stops only
+	// the one its .drv.pid names. Why Lima did not reuse the running server was not looked into. With no machine
+	// running, a driver whose parent is gone exits.
 	go func() {
 		parent := os.Getppid()
 		for range time.Tick(2 * time.Second) {
