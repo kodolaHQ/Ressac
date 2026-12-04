@@ -1,5 +1,5 @@
 import type { ImportSourceId, ImportType } from "../../../shared/api";
-import { platform, type Platform } from "../../../shared/platform";
+import { filePath, platform, type Platform } from "../../../shared/platform";
 
 /** How a source is read: the engine's Chromium migrators, its Safari migrator, or our Firefox-format reader. */
 export type SourceKind = "chromium" | "safari" | "firefox";
@@ -69,12 +69,6 @@ export function sourcesFor(p: Platform): (SourceDef & { dirs: string[][] })[] {
 
 /** Every source of every system (the screen's ids and names). */
 export const SOURCES: readonly SourceRow[] = ROWS;
-
-/**
- * A file path written with `/`, in the system's form: the engine refuses `/` in a Windows path (nsLocalFileWin). A plain
- * replace, not PathUtils, keeps this module loadable by the unit tests.
- */
-export const filePath = (path: string, p: Platform = platform()) => (p === "windows" ? path.replaceAll("/", "\\") : path);
 
 export const sourceRoot = (home: string, def: SourceDef) => filePath([home, ...def.dir].join("/"));
 

@@ -11,6 +11,12 @@ export const platform = (): Platform => {
   return os === "Darwin" ? "mac" : os === "WINNT" ? "windows" : "linux";
 };
 
+/**
+ * A file path written with `/`, in the system's form: the engine refuses `/` in a Windows path (nsLocalFileWin). A plain
+ * replace, not PathUtils, keeps the callers loadable by the unit tests.
+ */
+export const filePath = (path: string, p: Platform = platform()): string => (p === "windows" ? path.replaceAll("/", "\\") : path);
+
 /** Fluent's PLATFORM() values, as Firefox's own: a message selects `[macos]`, `[linux]`, `[windows]` or `*[other]`. */
 const FLUENT = { mac: "macos", linux: "linux", windows: "windows" } as const;
 export const fluentPlatform = (): (typeof FLUENT)[Platform] => FLUENT[platform()];

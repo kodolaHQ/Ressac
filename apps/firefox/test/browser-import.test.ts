@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isAccessDenied, pruneBookmarks, summary, visitBatches } from "../chrome/store/import/importer";
-import { chromiumProfiles, detectSources, filePath, firefoxProfiles, sourceRoot, sourcesFor } from "../chrome/store/import/sources";
+import { filePath } from "../shared/platform";
+import { chromiumProfiles, detectSources, firefoxProfiles, sourceRoot, sourcesFor } from "../chrome/store/import/sources";
 
 let home = "";
 afterEach(() => home && rmSync(home, { recursive: true, force: true }));

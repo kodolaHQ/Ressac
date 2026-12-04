@@ -4,7 +4,8 @@ import type { AgentHost } from "../../agent/host";
 import { showAlert } from "../notifications";
 import type { Store } from "../store";
 import { parseArcSidebar, parseZenSpaces, planSpaceImport, planTabImport } from "./spaces";
-import { chromiumMigrator, chromiumProfiles, appIcon, detectSources, filePath, firefoxMigrator, sourceApp, firefoxProfiles, safariMigrator, sourceRoot, type SourceDef } from "./sources";
+import { filePath } from "../../../shared/platform";
+import { chromiumMigrator, chromiumProfiles, appIcon, detectSources, firefoxMigrator, sourceApp, firefoxProfiles, safariMigrator, sourceRoot, type SourceDef } from "./sources";
 import { testEnv } from "../../test-env";
 
 /** Visits per `history.import` call (the host takes up to 50 000). */

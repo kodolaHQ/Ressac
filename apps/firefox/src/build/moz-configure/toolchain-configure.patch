@@ -1,8 +1,20 @@
 diff --git a/build/moz.configure/toolchain.configure b/build/moz.configure/toolchain.configure
-index 4799b2cbba93e325aef6cd3b7637f75b2d3d9f19..9fdb66a774f19e9cdce75cfc61c5d46afc04ea82 100644
+index 4799b2cbba93e325aef6cd3b7637f75b2d3d9f19..b87db945170ef6ad67ee200ce48db46a63b03d7e 100644
 --- a/build/moz.configure/toolchain.configure
 +++ b/build/moz.configure/toolchain.configure
-@@ -3865,6 +3865,15 @@ def path_remappings(target, build_env, sysroot_path, windows_sdk_dir, vc_path):
+@@ -3827,9 +3827,10 @@ def path_remapping(value):
+     target_sysroot.path,
+     valid_windows_sdk_dir,
+     vc_path,
++    toolchains_base_dir,
+     when="--enable-path-remapping",
+ )
+-def path_remappings(target, build_env, sysroot_path, windows_sdk_dir, vc_path):
++def path_remappings(target, build_env, sysroot_path, windows_sdk_dir, vc_path, toolchains_base_dir):
+     win = target.kernel == "WINNT"
+ 
+     # The prefix maps are processed in the order they're specified on the
+@@ -3865,6 +3866,20 @@ def path_remappings(target, build_env, sysroot_path, windows_sdk_dir, vc_path):
          (normsep(old).rstrip("/") + "/", new) for old, new in path_remappings
      ]
  
@@ -14,6 +26,11 @@ index 4799b2cbba93e325aef6cd3b7637f75b2d3d9f19..9fdb66a774f19e9cdce75cfc61c5d46a
 +        path_remappings = [(root, "k:/" if win else "/vs/")] + [
 +            (old, new) for old, new in path_remappings if not old.startswith(root)
 +        ]
++
++    # Ressac: a Windows build also compiles sources the bootstrap fetched into ~/.mozbuild (the windows-rs crate): map the
++    # rest of that folder, after its more precise maps.
++    if win and toolchains_base_dir:
++        path_remappings.append((normsep(toolchains_base_dir).rstrip("/") + "/", "m:/"))
 +
      # It is tempting to sort these, but we want the order to be the same across
      # machines so that we can share cache hits.  Therefore we reject bad

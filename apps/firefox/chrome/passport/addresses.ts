@@ -1,4 +1,5 @@
-import { chromiumProfiles, filePath, firefoxProfiles, type SourceDef } from "../store/import/sources";
+import { filePath } from "../../shared/platform";
+import { chromiumProfiles, firefoxProfiles, type SourceDef } from "../store/import/sources";
 
 export type FoundAddress = { given: string; family: string; full: string; street: string; postcode: string; city: string; country: string; tel: string; email: string; usedAt: number; useCount: number };
 
