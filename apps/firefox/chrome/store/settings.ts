@@ -108,11 +108,18 @@ export function createSettingsChrome(dataDir: string, telemetryActive: boolean, 
     restartToUpdate: () => updates.restart(),
     // The packaged app's feed is its AppUpdateURL policy (scripts/sign.sh), as for Firefox's own check.
     updateDownloadUrl: () => updateDownloadUrl(String(Services.policies?.getActivePolicies()?.AppUpdateURL ?? Services.appinfo.updateURL)),
-    reveal(path) {
+    async reveal(given) {
+      // The UI writes paths under the data folder with "/": the system's form, before the check and the engine.
+      const path = typeof given === "string" ? filePath(given) : given;
       if (!revealable(dataDir, lastExportFolder, path)) return;
       const test = testEnv("RESSAC_TEST_REVEAL");
       if (test) return void IOUtils.writeUTF8(test, path + "\n", { mode: "appendOrCreate" }).catch((e: unknown) => console.warn("[settings] reveal not noted:", e));
       try {
+        // The notebook only exists once the agent wrote a lesson: an empty one to show, rather than nothing.
+        if (path === filePath(`${dataDir}/workspace/.ressac/browsing-notes.md`) && !(await IOUtils.exists(path))) {
+          await IOUtils.makeDirectory(PathUtils.parent(path)!, { createAncestors: true, ignoreExisting: true });
+          await IOUtils.writeUTF8(path, "", { mode: "create" });
+        }
         const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
         f.initWithPath(path);
         f.reveal();
