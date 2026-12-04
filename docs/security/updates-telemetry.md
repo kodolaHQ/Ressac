@@ -2,6 +2,8 @@
 
 Part of [Ressac's security documentation](README.md). Limits: [Known limits › Tier 1](limits.md#updates-and-telemetry).
 
+The updates below are the macOS ones. [On Linux](#the-linux-appimage-is-not-signed) the AppImage is not signed.
+
 ## Updates are signed
 
 - Updates are signed with Ressac's own key. Its certificate is built into the app.
@@ -12,6 +14,17 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits › 
 - The DMG is signed with a Developer ID and notarized.
 - Publishing refuses an update that does not verify.
 - The VM image and its tools are pinned by SHA-256.
+
+## The Linux AppImage is not signed
+
+The Linux AppImage (alpha) carries no signature, and Firefox's updater cannot run in it: its update lock lives in the install folder, read-only in an AppImage (`apps/firefox/scripts/package-appimage.sh`). So none of the above applies on Linux:
+
+- The AppImage names its `.zsync` file on Ressac's update server. AppImageUpdate, Gear Lever or AppImageLauncher read it over TLS, download the new AppImage and check it against the `.zsync`'s hashes. That proves the file arrived whole, not who made it, nor that it is newer.
+- Publishing refuses a version older than the live one, but nothing on your computer checks it.
+- Without one of those tools, Ressac does not update.
+- GitHub shows each release file's SHA-256 next to it on the release page.
+
+Limits: [Known limits › Linux](limits.md#linux-alpha).
 
 ## Telemetry
 

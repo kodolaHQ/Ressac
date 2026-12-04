@@ -14,7 +14,7 @@ export function githubNotes(r: Entry): string {
 ### Download
 
 - **macOS (beta)**: \`Ressac-${r.version}.dmg\`, signed and notarized by Apple. macOS 13.3 or later, Apple Silicon. Open it and drag Ressac to Applications; it then updates itself.
-- **Linux (alpha)**: the x86_64 AppImage, Ubuntu 22.04 or a newer system. Make it executable and run it. Updates go through AppImageUpdate, Gear Lever or AppImageLauncher. The agent's machine needs KVM (\`/dev/kvm\` open to your user). Expect rough edges.
+- **Linux (alpha)**: \`Ressac-${r.version}-x86_64.AppImage\`, Ubuntu 22.04 or a newer system. It is not signed: check its SHA-256 against the one shown next to it below. Make it executable and run it. Updates go through AppImageUpdate, Gear Lever or AppImageLauncher, and are not signed either ([security limits](https://github.com/kodolaHQ/Ressac/blob/main/docs/security/limits.md#linux-alpha)). The agent's machine needs KVM (\`/dev/kvm\` open to your user). Expect rough edges.
 
 ### What's new
 
@@ -29,7 +29,7 @@ Found a bug? [Open an issue](https://github.com/kodolaHQ/Ressac/issues).
 #### Télécharger
 
 - **macOS (bêta)** : \`Ressac-${r.version}.dmg\`, signé et notarisé par Apple. macOS 13.3 ou plus récent, puce Apple. Ouvrez-le et glissez Ressac dans Applications ; il se met ensuite à jour tout seul.
-- **Linux (alpha)** : l'AppImage x86_64, Ubuntu 22.04 ou un système plus récent. Rendez-la exécutable et lancez-la. Les mises à jour passent par AppImageUpdate, Gear Lever ou AppImageLauncher. La machine de l'agent a besoin de KVM (\`/dev/kvm\` accessible à votre utilisateur). Attendez-vous à quelques accrocs.
+- **Linux (alpha)** : \`Ressac-${r.version}-x86_64.AppImage\`, Ubuntu 22.04 ou un système plus récent. Elle n'est pas signée : vérifiez son SHA-256 avec celui affiché à côté d'elle ci-dessous. Rendez-la exécutable et lancez-la. Les mises à jour passent par AppImageUpdate, Gear Lever ou AppImageLauncher, et ne sont pas signées non plus ([limites de sécurité, en anglais](https://github.com/kodolaHQ/Ressac/blob/main/docs/security/limits.md#linux-alpha)). La machine de l'agent a besoin de KVM (\`/dev/kvm\` accessible à votre utilisateur). Attendez-vous à quelques accrocs.
 
 #### Nouveautés
 

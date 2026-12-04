@@ -27,6 +27,6 @@ The design assumes **web pages are hostile, including the ones the agent reads**
 | [Pages and apps the agent builds](built-pages.md) | Agent pages, site apps, widgets, actions, workflows, Connexions. |
 | [Extension quarantine](extensions.md) | Your extensions on sensitive sites. |
 | [Updates and telemetry](updates-telemetry.md) | Signed updates, what telemetry sends, the local log of approvals. |
-| [Known limits](limits.md) | What stays open, by tier: Navigateur, IA, Labo. |
+| [Known limits](limits.md) | What stays open, by tier: Navigateur, IA, Labo; and what differs on Linux (alpha). |
 
 How these protections were tested, and what is not tested yet: [docs/security-testing.md](../security-testing.md).

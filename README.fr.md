@@ -37,7 +37,7 @@ Firefox sous le capot, une barre latérale discrète, rien à créer, rien à ac
 Le *ressac*, c'est la vague qui revient vers le rivage. Tu envoies l'agent sur le web, il te revient avec la réponse.
 
 **Un agent qui navigue avec toi**
-- Claude Code ou Codex tourne dans un conteneur isolé, avec **ton propre compte**, à l'intérieur d'une petite machine Linux que Ressac télécharge une fois (environ 500 Mo) et, sur puce Apple avec macOS 14 ou plus, met en pause après 30 secondes sans usage (sa mémoire est sauvegardée sur le disque, puis reprise) ; ailleurs, éteint après 5 minutes sans usage (réglable dans Réglages › Atelier). Au premier usage, Ressac télécharge aussi la version figée de l'agent choisi (environ 170 Mo), vérifiée par son SHA-256. Pas besoin de Docker.
+- Claude Code ou Codex tourne dans un conteneur isolé, avec **ton propre compte**, à l'intérieur d'une petite machine Linux que Ressac télécharge une fois (environ 300 Mo) et, sur puce Apple avec macOS 14 ou plus, met en pause après 30 secondes sans usage (sa mémoire est sauvegardée sur le disque, puis reprise) ; ailleurs, éteint après 5 minutes sans usage (réglable dans Réglages › Atelier). Au premier usage, Ressac télécharge aussi la version figée de l'agent choisi (environ 170 Mo), vérifiée par son SHA-256. Pas besoin de Docker.
 - À ce niveau, l'agent n'a pas de terminal : il lit et écrit des fichiers dans son espace de travail, et navigue par Ressac.
 - Il navigue dans son propre onglet, que tu peux regarder ; une vignette montre ce qu'il fait pendant que tu continues.
 - Avant un achat ou un choix, il remplit un **récap en direct** : critères, sources indépendantes, offres, avantages et inconvénients sourcés.
@@ -82,7 +82,7 @@ Le *ressac*, c'est la vague qui revient vers le rivage. Tu envoies l'agent sur l
 - **L'IA reste éteinte tant que tu ne l'actives pas.** La machine de l'agent, le modèle de recherche local et l'agent ne démarrent qu'une fois que tu as dit oui.
 - **Open source.** Construit sur Firefox, sous licence MPL 2.0.
 
-Pendant la bêta, Ressac envoie à son développeur les plantages et les erreurs (sans adresse de page) et un identifiant d'installation anonyme, pour corriger les bugs ; désactivable dans Réglages › Confidentialité.
+Pendant la bêta, Ressac envoie à son développeur les plantages et les erreurs (sans adresse de page) et un identifiant d'installation anonyme, pour corriger les bugs, seulement après que tu as répondu à sa notice dans la barre latérale ; désactivable dans Réglages › Confidentialité.
 
 ## Obtenir Ressac
 
