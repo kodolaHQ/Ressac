@@ -4,7 +4,6 @@
 package ch
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -242,8 +241,8 @@ func (l *LimaChDriver) startHelper(name string, mk func() *exec.Cmd, restart boo
 // restartMin: see startHelper.
 const restartMin = 2 * time.Second
 
-// waitSocket waits for a helper's socket to exist (it creates it once it listens).
-func waitSocket(ctx context.Context, path string) error {
+// waitSocket waits for a helper's socket to exist (it creates it once it listens), or for the helper to exit.
+func waitSocket(ctx context.Context, path string, exited <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for {
@@ -253,6 +252,8 @@ func waitSocket(ctx context.Context, path string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("ressac-ch: %s never appeared", path)
+		case <-exited:
+			return fmt.Errorf("ressac-ch: exited before %s appeared (see its log in the instance folder)", path)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -277,7 +278,11 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		}
 	}()
 
-	// One virtiofsd per shared folder: unprivileged, no sandbox of its own (it runs as the user, who owns the folders).
+	// One virtiofsd per shared folder, in its own namespaces (user, mount, pid, net): a guest that took over virtiofsd
+	// sees the shared folder only, and no network. The user namespace maps the user to itself, so the guest sees the
+	// files' real owners. Where unprivileged user namespaces are closed (Ubuntu's AppArmor rule), it runs without one.
+	sandbox := []string{"--sandbox=namespace", fmt.Sprintf("--uid-map=:%d:%d:1:", os.Getuid(), os.Getuid()),
+		fmt.Sprintf("--gid-map=:%d:%d:1:", os.Getgid(), os.Getgid())}
 	var fsArgs []string
 	for i, m := range cfg.Mounts {
 		sock := l.path(fmt.Sprintf("virtiofs%d.sock", i))
@@ -285,36 +290,50 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		if err != nil {
 			return nil, err
 		}
-		args := []string{"--socket-path=" + sock, "--shared-dir=" + location, "--sandbox=none", "--cache=auto"}
-		if m.Writable == nil || !*m.Writable {
-			args = append(args, "--readonly")
+		name := fmt.Sprintf("virtiofsd%d", i)
+		start := func(sandbox []string) error {
+			args := append([]string{"--socket-path=" + sock, "--shared-dir=" + location, "--cache=auto"}, sandbox...)
+			if m.Writable == nil || !*m.Writable {
+				args = append(args, "--readonly")
+			}
+			mk := func() *exec.Cmd {
+				_ = os.Remove(sock) // the socket of a previous run, which nothing listens on any more
+				return exec.Command(tools.Virtiofsd, args...)
+			}
+			done, err := l.startHelper(name, mk, true)
+			if err != nil {
+				return err
+			}
+			return waitSocket(ctx, sock, done)
 		}
-		mk := func() *exec.Cmd {
-			_ = os.Remove(sock) // the socket of a previous run, which nothing listens on any more
-			return exec.Command(tools.Virtiofsd, args...)
-		}
-		if _, err := l.startHelper(fmt.Sprintf("virtiofsd%d", i), mk, true); err != nil {
-			return nil, err
-		}
-		if err := waitSocket(ctx, sock); err != nil {
-			return nil, err
+		if err := start(sandbox); err != nil {
+			if len(sandbox) == 1 {
+				return nil, err
+			}
+			logrus.WithError(err).Warnf("ressac-ch: %s cannot run in its namespace sandbox (unprivileged user namespaces closed?): started without", name)
+			sandbox = []string{"--sandbox=none"}
+			if err := start(sandbox); err != nil {
+				return nil, err
+			}
 		}
 		fsArgs = append(fsArgs, "--fs", fmt.Sprintf("tag=%s,socket=%s", limayaml.MountTag(m.Location, *m.MountPoint), sock))
 	}
 
 	// passt in vhost-user mode: the guest's DHCP, DNS (to the host's resolver through the gateway) and its SSH port on
-	// the host's 127.0.0.1 only. No other inbound port: the guest's servers stay inside, as on macOS.
+	// the host's 127.0.0.1 only. No other inbound port: the guest's servers stay inside, as on macOS. IPv4 only, as
+	// Lima's usernet on macOS: no IPv6 in the guest, so nothing of the host's that listens on ::1 only is reachable.
 	netSock := l.path(netSocket)
 	mkPasst := func() *exec.Cmd {
 		_ = os.Remove(netSock)
-		return exec.Command(tools.Passt, "--foreground", "--vhost-user", "--socket", netSock,
+		return exec.Command(tools.Passt, "--foreground", "--vhost-user", "--ipv4-only", "--socket", netSock,
 			"--address", guestIP, "--netmask", prefixLen, "--gateway", gatewayIP, "--dns-forward", gatewayIP,
 			"--tcp-ports", fmt.Sprintf("127.0.0.1/%d:22", l.SSHLocalPort), "--udp-ports", "none")
 	}
-	if _, err := l.startHelper("passt", mkPasst, true); err != nil {
+	passtDone, err := l.startHelper("passt", mkPasst, true)
+	if err != nil {
 		return nil, err
 	}
-	if err := waitSocket(ctx, netSock); err != nil {
+	if err := waitSocket(ctx, netSock, passtDone); err != nil {
 		return nil, err
 	}
 
@@ -342,12 +361,22 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		"--rng", "src=/dev/urandom",
 	}
 	args = append(args, fsArgs...)
+	// Landlock: Cloud Hypervisor opens nothing beyond what its configuration names (disks, firmware, sockets, logs) and
+	// the instance folder, where it reconnects to the vhost-user sockets after a guest reboot and makes the vsock ones.
+	// Without Landlock in the kernel it runs as before.
+	if landlockAvailable() {
+		args = append(args, "--landlock", "--landlock-rules", "path="+l.Instance.Dir+",access=rw")
+	} else {
+		logrus.Warn("ressac-ch: the kernel has no Landlock: cloud-hypervisor runs without it")
+	}
 	exited, err := l.startHelper("cloud-hypervisor", func() *exec.Cmd { return exec.Command(tools.CloudHypervisor, args...) }, false)
 	if err != nil {
 		return nil, err
 	}
+	vmmDone := make(chan error, 1)
 	l.mu.Lock()
 	l.vmm = l.helpers[len(l.helpers)-1]
+	l.vmmDone = vmmDone
 	vmmPID := l.vmm.cur.Process.Pid
 	l.mu.Unlock()
 	// Lima reads the machine as Running only with <vmType>.pid naming a live process (the vz driver writes its own):
@@ -355,17 +384,30 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 	if err := store.WritePIDFile(l.pidFile(), vmmPID); err != nil {
 		return nil, err
 	}
-	l.vmmDone = make(chan error, 1)
 	go func() {
 		<-exited
 		_ = os.Remove(l.pidFile())
 		// The guest powered off or CH failed: its helpers serve nothing any more.
 		l.killAll()
-		l.vmmDone <- errors.New("ressac-ch: cloud-hypervisor exited")
-		close(l.vmmDone)
+		vmmDone <- errors.New("ressac-ch: cloud-hypervisor exited")
+		close(vmmDone)
 	}()
 	ok = true
-	return l.vmmDone, nil
+	return vmmDone, nil
+}
+
+// landlockAvailable: Landlock is among the kernel's active security modules.
+func landlockAvailable() bool {
+	lsm, err := os.ReadFile("/sys/kernel/security/lsm")
+	if err != nil {
+		return false
+	}
+	for _, m := range strings.Split(strings.TrimSpace(string(lsm)), ",") {
+		if m == "landlock" {
+			return true
+		}
+	}
+	return false
 }
 
 // api sends one request to Cloud Hypervisor's REST API on its unix socket.
@@ -390,18 +432,21 @@ func (l *LimaChDriver) api(ctx context.Context, method, endpoint string) error {
 
 // Stop asks the guest to power off (ACPI), waits 30 s, then ends the machine and its helpers.
 func (l *LimaChDriver) Stop(ctx context.Context) error {
-	if l.vmm == nil {
+	l.mu.Lock()
+	vmm, vmmDone := l.vmm, l.vmmDone
+	l.mu.Unlock()
+	if vmm == nil {
 		return nil
 	}
 	if err := l.api(ctx, http.MethodPut, "vm.power-button"); err != nil {
 		logrus.WithError(err).Warn("ressac-ch: power button")
 	}
 	select {
-	case <-l.vmmDone:
+	case <-vmmDone:
 	case <-time.After(30 * time.Second):
 		_ = l.api(ctx, http.MethodPut, "vmm.shutdown")
 		select {
-		case <-l.vmmDone:
+		case <-vmmDone:
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -440,16 +485,22 @@ func (l *LimaChDriver) GuestAgentConn(ctx context.Context) (net.Conn, string, er
 		conn.Close()
 		return nil, "", err
 	}
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, "OK ") {
+	// Byte by byte: the guest agent (a gRPC server) writes as soon as it accepts, right behind CH's answer on the same
+	// stream, and those bytes belong to the caller.
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var line []byte
+	b := make([]byte, 1)
+	for len(line) < 64 && (len(line) == 0 || line[len(line)-1] != '\n') {
+		if _, err = conn.Read(b); err != nil {
+			break
+		}
+		line = append(line, b[0])
+	}
+	if err != nil || !strings.HasPrefix(string(line), "OK ") || line[len(line)-1] != '\n' {
 		conn.Close()
 		return nil, "", fmt.Errorf("ressac-ch: vsock handshake: %q %v", line, err)
 	}
-	if r.Buffered() > 0 {
-		conn.Close()
-		return nil, "", errors.New("ressac-ch: unexpected data after the vsock handshake")
-	}
+	_ = conn.SetReadDeadline(time.Time{})
 	return conn, "vsock", nil
 }
 
