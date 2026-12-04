@@ -50,7 +50,8 @@ const finish = (root: string, env: Record<string, string>, args: string[] = []) 
   });
 const test = (root: string) => ({ RESSAC_FINISH_FROM: `${root}/from`, RESSAC_FINISH_SKIP_APPLE: "1" });
 
-describe("finish.sh", () => {
+// Each case runs the whole script (hdiutil, openssl, a MAR): over 15 s on the 3-core CI runner.
+describe("finish.sh", { timeout: 60_000 }, () => {
   it("passes a good build: DMG, MAR and update.xml end up in dist, gh is never called", () => {
     const root = fixture();
     const r = finish(root, test(root));
