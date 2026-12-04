@@ -2,8 +2,8 @@
 # Builds the Windows x64 app on Linux: dist/Ressac-<version>-win64.zip, the app folder, and
 # dist/Ressac-<version>-win64-setup.exe, Firefox's NSIS installer around it. Run through scripts/env.sh with SURFER_PLATFORM=win32 (`SURFER_PLATFORM=win32 pnpm run package`:
 # scripts/package.sh hands over here). The steps follow scripts/package-appimage.sh; what differs: Windows' Node and
-# llama-server, node-pty's prebuilt Windows binaries, and no VM tools.
-# shortcut: no agent VM yet (WSL2 or Hyper-V is still to choose), no MAR and no signature: SmartScreen warns testers.
+# llama-server, node-pty's prebuilt Windows binaries, and the machine's tools for Hyper-V (ressac-hcs).
+# shortcut: no MAR and no signature: SmartScreen warns testers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app_dir=$PWD
@@ -23,6 +23,8 @@ node_dir=node-$node_version-win-x64
 node_zip=$node_dir.zip
 node_sha256=4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3
 source $app_dir/scripts/llama-server.sh
+vm_target=windows-x86_64
+source $app_dir/scripts/vm-tools.sh
 
 step() { print -r -- "==> $*" }
 fail() { print -u2 -- "package: $*"; exit 1 }
@@ -137,6 +139,37 @@ node -e '
   process.stdout.write([...seen.keys()].sort().map((k) => seen.get(k)).join("\n") + "\n");
 ' $scratch/kernel.json $scratch/app.json > $host/LICENSES/third-party.txt
 [[ -s $host/LICENSES/third-party.txt ]] || fail "empty third-party license list"
+
+# The machine (host/machine.ts shippedVmTools): Lima's own layout, so limactl finds its guest agent and templates in
+# share/lima; Podman's remote client; our driver and, next to it, the guest's ressac-9p-mount. Its own cache: the Linux
+# build's tools live in vm-tools/.
+step "Lima, Podman, lima-driver-ressac-hcs"
+vm_cache=$cache/vm-tools-win
+fetch_vm_tools $vm_cache || fail "could not fetch Lima or Podman"
+build_vm_driver $vm_cache || fail "could not build the VM driver"
+lima_src=$vm_cache/lima-$lima_version
+mkdir -p $host/vm/bin $host/vm/share/lima $host/vm/libexec/lima
+cp $lima_src/bin/limactl.exe $host/vm/bin/
+cp $lima_src/share/lima/lima-guestagent.Linux-x86_64.gz $host/vm/share/lima/
+cp -R $lima_src/share/lima/templates $host/vm/share/lima/
+cp $vm_cache/podman-$podman_version/podman.exe $host/vm/podman.exe
+cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
+cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
+cp $vm_cache/ressac-hcs/lima-driver-ressac-hcs.exe $vm_cache/ressac-hcs/ressac-9p-mount $host/vm/libexec/lima/
+cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
+driver_licences $host/LICENSES $vm_cache hcs || fail "could not write the VM driver's licences"
+# Podman's release carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.
+{ print -r -- "Podman $podman_version remote client, https://github.com/containers/podman, Apache License 2.0:"; print; cat $lima_src/share/doc/lima/LICENSE } > $host/LICENSES/podman-LICENSE
+# The machine image is downloaded at first use, not shipped; its package list and GPL sources are published next to it.
+vm_image=$(vm_image_url $app_dir/host/machine.ts x64)
+[[ $vm_image == https://* ]] || fail "no x64 url in host/machine.ts VM_IMAGES"
+cat > $host/LICENSES/machine-image-NOTICE.txt <<NOTICE
+Ressac downloads its Linux machine image ($vm_image.raw.zst) at first use: Alpine Linux with Podman
+and the workshop image. Each package in it keeps its own license. The list (name, version, origin, aports commit,
+license) and the sources of every GPL-licensed package are published next to the image:
+  $vm_image.packages.txt
+  $vm_image.sources.tar
+NOTICE
 
 # 6. Crash reports go to our Sentry, or nowhere.
 crash_section() { sed -n '/^\[Crash Reporter\]/,/^\[/p' $app/application.ini }

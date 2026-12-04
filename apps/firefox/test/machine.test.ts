@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, shippedVmTools, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const VM_IMAGE = VM_IMAGES.arm64;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -1475,5 +1475,23 @@ describe("linuxMemoryLevel", () => {
     const { memoryLevel } = await import("../host/machine");
     expect([1, 2, 4]).toContain(await memoryLevel({}, "linux"));
     expect(await memoryLevel({}, "win32")).toBe(1);
+  });
+});
+
+describe("shippedVmTools", () => {
+  it("names the .exe tools and ressac-hcs on win32", () => {
+    const vm = String.raw`C:\Program Files\Ressac\ressac-host\vm`;
+    expect(shippedVmTools(vm, "win32")).toEqual({
+      limactl: String.raw`C:\Program Files\Ressac\ressac-host\vm\bin\limactl.exe`,
+      podman: String.raw`C:\Program Files\Ressac\ressac-host\vm\podman.exe`,
+      template: String.raw`C:\Program Files\Ressac\ressac-host\vm\lima.yaml`,
+      storageConf: String.raw`C:\Program Files\Ressac\ressac-host\vm\podman-storage.conf`,
+      driver: String.raw`C:\Program Files\Ressac\ressac-host\vm\libexec\lima\lima-driver-ressac-hcs.exe`,
+    });
+  });
+
+  it("keeps ressac-vz and ressac-ch without an extension", () => {
+    expect(shippedVmTools("/a/vm", "darwin").driver).toBe("/a/vm/libexec/lima/lima-driver-ressac-vz");
+    expect(shippedVmTools("/a/vm", "linux")).toMatchObject({ limactl: "/a/vm/bin/limactl", podman: "/a/vm/podman", driver: "/a/vm/libexec/lima/lima-driver-ressac-ch" });
   });
 });

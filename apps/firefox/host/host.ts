@@ -66,7 +66,7 @@ const { AGENT_ACCOUNTS, createSettingsHandlers, SETTINGS_METHODS } = await impor
 const { createHostWriter, createWriterChoice } = await import("./writer.ts");
 const { createAgentCli, NAMES: AGENT_NAMES, profileCli } = await import("./agent-cli.ts");
 const { createDockerRuntime } = await import("./docker-runtime.ts");
-const { MACHINE_HOME, MACHINE_TOOLS, needsStorageConf, podmanWithStorageConf, createMachine, engineCopy, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
+const { MACHINE_HOME, MACHINE_TOOLS, needsStorageConf, podmanWithStorageConf, createMachine, engineCopy, shippedVmTools, VM_DRIVERS, vmToolsCopy, fakeMachine, createWakeGrace, memoryAllows, memoryLevel, vmImage } = await import("./machine.ts");
 const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
@@ -243,10 +243,9 @@ const docker = fakeDocker
   ? { status: async () => ({ kind: fakeDocker, app: "OrbStack" }) as DockerStatus, start: async () => {} }
   : createDockerRuntime({ running: () => dockerContainers.up(), managed: process.platform === "darwin" && !process.env.RESSAC_TEST_NO_SYSTEM });
 // Packaged: ressac-host/vm (Lima's bin/ and share/, podman, lima.yaml); dev: what scripts/vm-tools.sh caches.
-// Our Lima driver: ressac-vz on macOS, ressac-ch on Linux (Cloud Hypervisor, its tools in ch-tools/ next to it).
-// shortcut: none on Windows yet (Lima's own wsl2 driver when it is ported).
+// Our Lima driver: ressac-vz on macOS, ressac-ch on Linux (Cloud Hypervisor, its tools in ch-tools/ next to it), ressac-hcs
+// on Windows (Hyper-V).
 const vmTools = (() => {
-  const driverName = ({ darwin: "ressac-vz", linux: "ressac-ch" } as Partial<Record<NodeJS.Platform, string>>)[process.platform];
   const shipped = process.env.RESSAC_KERNEL_RESOURCES;
   if (shipped) {
     let vm = join(shipped, "..", "vm");
@@ -259,12 +258,13 @@ const vmTools = (() => {
       if (copy) vm = copy;
       else unusable = { id: "host-machine-tools-copy", args: { path: MACHINE_TOOLS } };
     }
-    return { limactl: join(vm, "bin", "limactl"), podman: join(vm, "podman"), template: join(vm, "lima.yaml"), storageConf: join(vm, "podman-storage.conf"), driver: driverName && join(vm, "libexec", "lima", `lima-driver-${driverName}`), unusable };
+    return { ...shippedVmTools(vm), unusable };
   }
   const app = join(import.meta.dirname, "..");
   const pins = readFileSync(join(app, "scripts", "vm-tools.sh"), "utf8");
   const version = (tool: string) => new RegExp(`^${tool}_version=(\\S+)`, "m").exec(pins)?.[1];
   const cache = join(app, "dist", "cache", "vm-tools");
+  const driverName = VM_DRIVERS[process.platform];
   return {
     limactl: join(cache, `lima-${version("lima")}`, "bin", "limactl"),
     podman: join(cache, `podman-${version("podman")}`, "podman"),

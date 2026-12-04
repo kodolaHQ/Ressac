@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -192,6 +192,23 @@ export function engineCopy(shipped: string, dataDir: string): string {
       return hash.digest("hex");
     }) ?? shipped
   );
+}
+
+/** Our Lima driver per system: Virtualization.framework, Cloud Hypervisor, Hyper-V (HCS). */
+export const VM_DRIVERS: Partial<Record<NodeJS.Platform, string>> = { darwin: "ressac-vz", linux: "ressac-ch", win32: "ressac-hcs" };
+
+/** The machine's tools in a shipped ressac-host/vm (Lima's bin/ and libexec/, podman, lima.yaml), `.exe` on Windows. */
+export function shippedVmTools(vm: string, platform: NodeJS.Platform = process.platform) {
+  const p = platform === "win32" ? win32 : posix;
+  const exe = platform === "win32" ? ".exe" : "";
+  const driver = VM_DRIVERS[platform];
+  return {
+    limactl: p.join(vm, "bin", `limactl${exe}`),
+    podman: p.join(vm, `podman${exe}`),
+    template: p.join(vm, "lima.yaml"),
+    storageConf: p.join(vm, "podman-storage.conf"),
+    driver: driver && p.join(vm, "libexec", "lima", `lima-driver-${driver}${exe}`),
+  };
 }
 
 /** Where vmToolsCopy puts the machine's tools: next to the machine's own folder, out of the user's data (exports, resets). */
