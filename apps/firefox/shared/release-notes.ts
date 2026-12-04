@@ -7,6 +7,14 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
 /** What changed for the user, newest first. Add an entry when bumping `version` in package.json: its page opens once after the update. */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.36",
+    date: "décembre 2026",
+    items: [
+      "La bêta de Ressac est ouverte à tous : chaque version se télécharge maintenant sur GitHub (github.com/kodolaHQ/Ressac, onglet Releases), pour macOS en bêta et pour Linux en alpha.",
+      "Ressac arrive sous Linux, en alpha : une AppImage pour x86_64 et aarch64 (Ubuntu 22.04 ou plus récent), avec la machine de l'agent (KVM nécessaire). Les raccourcis y utilisent Ctrl, et les textes parlent de votre système.",
+    ],
+  },
+  {
     version: "0.1.35",
     date: "décembre 2026",
     items: [
