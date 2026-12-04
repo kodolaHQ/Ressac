@@ -32,8 +32,8 @@ function runs(block: string[]): string[] {
   block.forEach((l, i) => {
     const m = /^(\s*)(?:- )?run: ?(.*)$/.exec(l);
     if (!m) return;
-    if (!/^[|>]-?$/.test(m[2])) return void out.push(m[2]);
-    const indent = m[1].length + (l.includes("- run:") ? 2 : 0);
+    if (!/^[|>]-?$/.test(m[2]!)) return void out.push(m[2]!);
+    const indent = m[1]!.length + (l.includes("- run:") ? 2 : 0);
     const body: string[] = [];
     for (const b of block.slice(i + 1)) {
       if (b.trim() !== "" && b.length - b.trimStart().length <= indent) break;
@@ -96,13 +96,13 @@ describe("release workflow", () => {
   it("on our box, resets the kept engine before importing; a release also clears ignored files and the checkout", () => {
     const build = steps(job("build"));
     const at = (needle: string) => build.findIndex((s) => s.join("\n").includes(needle));
-    const reset = build[at("name: Reset the kept engine")].join("\n");
+    const reset = build[at("name: Reset the kept engine")]!.join("\n");
     expect(reset).toContain("if: runner.environment == 'self-hosted'");
     expect(reset).toContain("git -C engine reset -q --hard");
     expect(reset).toMatch(/\*-ci\*.*clean -qffd;.*else git -C engine clean -qffdx/);
     expect(at("name: Reset the kept engine")).toBeGreaterThan(at("name: Download Firefox"));
     expect(at("name: Reset the kept engine")).toBeLessThan(at("name: Import patches"));
-    const clean = build[at("name: Clean the checkout")].join("\n");
+    const clean = build[at("name: Clean the checkout")]!.join("\n");
     expect(clean).toContain("if: runner.environment == 'self-hosted' && !contains(inputs.tag, '-ci')");
     expect(clean).toContain("git clean -qffdx -e apps/firefox/engine");
     expect(at("name: Clean the checkout")).toBeLessThan(at("name: Install"));
@@ -129,7 +129,7 @@ describe("release workflow", () => {
   describe("the tag check", () => {
     const build = steps(job("build"));
     const checkout = build.findIndex((s) => s.some((l) => l.includes("uses: actions/checkout@")));
-    const check = build[checkout + 1];
+    const check = build[checkout + 1]!;
     const tmp = mkdtempSync(path.join(os.tmpdir(), "ressac-release-wf-"));
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     mkdirSync(`${tmp}/apps/firefox`, { recursive: true });

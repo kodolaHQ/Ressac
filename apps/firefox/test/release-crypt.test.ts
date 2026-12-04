@@ -56,7 +56,7 @@ describe("release-crypt.sh", () => {
   it.each([
     ["one byte flipped in the ciphertext", (enc: string) => {
       const b = readFileSync(enc);
-      b[b.length >> 1] ^= 0x01;
+      b[b.length >> 1]! ^= 0x01;
       writeFileSync(enc, b);
     }],
     ["a truncated file", (enc: string) => writeFileSync(enc, readFileSync(enc).subarray(0, 30 * 1024 * 1024))],
