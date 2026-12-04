@@ -97,11 +97,14 @@ async function seedJournee(dataDir: string): Promise<void> {
   });
   await writeFixture(dataDir, "sorties", {
     name: sorties.name,
-    example: { sorties: [{ date: day(28, 20), fin: day(28, 23), lieu: sorties.place }, { date: day(33, 20), lieu: sorties.place }] },
-    resume: { moments: { elements: "sorties", debut: "date", fin: "fin", titre: "lieu" }, plus_tard: { elements: "sorties", date: "date", texte: sorties.later } },
+    // Tonight on the timeline, the next concert in « Plus tard » alone: one list each, or both show it twice.
+    example: { ce_soir: [{ date: day(28, 20), fin: day(28, 23), lieu: sorties.place }], a_venir: [{ date: day(33, 20), lieu: sorties.place }] },
+    resume: { moments: { elements: "ce_soir", debut: "date", fin: "fin", titre: "lieu" }, plus_tard: { elements: "a_venir", date: "date", texte: sorties.later } },
   });
   for (const id of ["meteo", "surf", "lecture", "sorties"]) await setOnHome(dataDir, id, undefined);
   await writeLayout(dataDir, [], { w: 1000, h: 640 });
+  // No « nouveau style » offer over the picture.
+  writeFileSync(path.join(dataDir, "home-migration-dismissed"), "");
 }
 
 let w: LaunchedRessac | undefined;
