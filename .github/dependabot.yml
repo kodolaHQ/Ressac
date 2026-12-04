@@ -31,3 +31,7 @@ updates:
     directory: /.claude/marketplace-local/plugins/svelte-lsp
     schedule:
       interval: monthly
+    # svelte-language-server needs TypeScript 6's tsserver API, which TypeScript 7 no longer has (CLAUDE.md).
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
