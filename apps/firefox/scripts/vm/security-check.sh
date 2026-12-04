@@ -14,7 +14,7 @@ fetch_vm_tools "$app/dist/cache/vm-tools"
 if [ -z "${RESSAC_VM_IMAGE_URL:-}" ]; then
   zst=$(ls "$app"/dist/vm/ressac-vm-*.raw.zst(om[1]))
   RESSAC_VM_IMAGE_URL=file://$zst
-  RESSAC_VM_IMAGE_SHA256=$(vm_tools_sha256 <"$zst" | cut -d' ' -f1)
+  RESSAC_VM_IMAGE_SHA256=$(sha256_of "$zst")
 fi
 
 # A short path: the instance's sockets must stay under macOS's 104 bytes (108 on Linux).

@@ -130,6 +130,6 @@ awk '{l = $0; sub(/^([^ ]+ ){4}/, "", l)} l ~ /GPL/ {print $3, $4}' $out/package
 tar -cf $out/sources.tar -C $tmp/sources .
 
 print -r -- "VM_VERSION $version"
-print -r -- "SHA-256    $(vm_tools_sha256 <$image | cut -d' ' -f1)"
+print -r -- "SHA-256    $(sha256_of $image)"
 print -r -- "bytes      $(wc -c <$image | tr -d ' ')"
 print -r -- "$image"

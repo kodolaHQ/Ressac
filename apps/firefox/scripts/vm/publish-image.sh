@@ -11,7 +11,7 @@ bucket=${RESSAC_R2_BUCKET:-ressac-update}
 public=https://updates.getressac.app
 r2env=${RESSAC_R2_ENV:-$HOME/.config/ressac/r2.env}
 repo=kodolaHQ/Ressac
-source scripts/vm-tools.sh # vm_tools_sha256
+source scripts/vm-tools.sh # sha256_of (portable.sh)
 
 fail() { print -u2 -- "publish-image: $*"; exit 1 }
 
@@ -45,7 +45,7 @@ put $name.packages.txt dist/vm/packages.txt text/plain
 put $name.sources.tar dist/vm/sources.tar application/x-tar
 # Last: the image is only reachable once its licence files are.
 put ${image:t} $image application/zstd
-sha=$(vm_tools_sha256 <$image | cut -d' ' -f1)
+sha=$(sha256_of $image)
 version=${name#ressac-vm-}
 mirror=(release create vm-$version --repo $repo --target $commit --latest=false --title "Machine image $version"
   --notes "Mirror of $public/vm/${image:t} (SHA-256 \`$sha\`, the value the app pins). Built by [scripts/vm/build-image.sh](https://github.com/$repo/tree/$commit/apps/firefox/scripts/vm) at this commit; package list and GPL sources attached."

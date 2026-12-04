@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Environment for surfer and mach commands: Python >= 3.10, Rust, GNU tar; on macOS, the 26.5 SDK.
+# Environment for surfer and mach commands: Python >= 3.10, GNU tar; on macOS, the 26.5 SDK (Rust: ~/.cargo/bin on PATH).
 export PATH="$HOME/.cargo/bin:$PATH"
 if [[ $(uname -s) == Darwin ]]; then
   export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"
@@ -11,5 +11,4 @@ else
   tar --version 2>/dev/null | grep -q 'GNU tar' || { echo "GNU tar missing" >&2; exit 1; }
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Python 3.10+ missing" >&2; exit 1; }
 fi
-command -v cargo >/dev/null || { echo "Rust missing: install it with rustup (~/.cargo/bin)" >&2; exit 1; }
 exec "$@"

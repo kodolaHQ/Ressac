@@ -1,5 +1,7 @@
-# Sourced (zsh) by scripts/vm/build-image.sh and scripts/package.sh: the tools that run the machine (macOS, Linux).
-# Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the rootful Podman inside it.
+# Sourced (zsh) by scripts/vm/build-image.sh, scripts/stage.sh and scripts/package-appimage.sh: the tools that run the
+# machine (macOS, Linux). Lima starts the VM (limactl + its Linux guest agent), the Podman remote client talks to the
+# rootful Podman inside it.
+source ${${(%):-%x}:A:h}/portable.sh
 lima_version=2.3.0
 podman_version=5.8.10
 go_version=1.26.11
@@ -20,10 +22,11 @@ ch_build_alpine=3.24.4
 # Its multi-architecture index, so a retagged image is never built from.
 ch_build_alpine_digest=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Per host (`uname -s`-`uname -m`): the release assets and their SHA-256 (SHA256SUMS on github.com/lima-vm/lima, the
-# asset digests on github.com/containers/podman, go.dev/dl). The machine runs the host's own architecture.
+# asset digests on github.com/containers/podman, go.dev/dl). The machine runs the host's own architecture. vm_target,
+# set before sourcing, names another host: the Mac app's tools (darwin-arm64) staged on the release's Linux runner.
 # shortcut: Windows' (lima Windows-x86_64.zip with its wsl2/hcs drivers, podman windows_amd64.zip) when it is ported.
 typeset -A vm_host_keys=(Darwin-arm64 darwin-arm64 Linux-x86_64 linux-x86_64 Linux-aarch64 linux-aarch64)
-vm_host=${vm_host_keys[$(uname -s)-$(uname -m)]:-}
+vm_host=${vm_target:-${vm_host_keys[$(uname -s)-$(uname -m)]:-}}
 case $vm_host in
   darwin-arm64)
     lima_tar=lima-$lima_version-Darwin-arm64.tar.gz
@@ -60,15 +63,6 @@ case $vm_host in
     ;;
 esac
 
-# vm_tools_sha256_ok <sum> <file>: sha256sum where there is one (Linux), else shasum (macOS).
-vm_tools_sha256_ok() {
-  if command -v sha256sum >/dev/null; then print -r -- "$1  $2" | sha256sum -c - >/dev/null
-  else print -r -- "$1  $2" | shasum -a 256 -c - >/dev/null; fi
-}
-# vm_tools_sha256: the SHA-256 of stdin, as hex then the name (sha256sum on Linux, shasum on macOS).
-vm_tools_sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi
-}
 # apps/firefox, wherever this file is sourced from.
 vm_tools_app=${${(%):-%x}:A:h:h}
 
@@ -82,7 +76,7 @@ vm_tools_download() {
     curl -fL --retry 3 -o $cache/$file.part $url || { print -u2 -- "could not download $file"; return 1 }
     mv $cache/$file.part $cache/$file
   fi
-  vm_tools_sha256_ok $sum $cache/$file || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
+  sha256_check $sum $cache/$file || { print -u2 -- "$file does not match its SHA-256, delete it from $cache and retry"; return 1 }
 }
 
 # fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the host architecture's guest agent)
@@ -150,7 +144,7 @@ fetch_ch_tools() {
   local recipe=$vm_tools_app/scripts/vm/build-ch-tools.sh
   # Every pin (hashes, commits, the build image) and the recipe: changing any of them rebuilds.
   local stamp="$ch_version $ch_firmware_tag $virtiofsd_version $passt_version $ch_build_alpine $(print -r -- $ch_sha256 $ch_source_sha256 \
-    $ch_firmware_sha256 $ch_edk2_commit $virtiofsd_sha256 $passt_commit $ch_build_alpine_digest | vm_tools_sha256 | cut -c1-12) $(vm_tools_sha256 <$recipe | cut -c1-12)"
+    $ch_firmware_sha256 $ch_edk2_commit $virtiofsd_sha256 $passt_commit $ch_build_alpine_digest | sha256_of /dev/stdin | cut -c1-12) $(sha256_of $recipe | cut -c1-12)"
   [[ $(cat $dir/stamp 2>/dev/null) == $stamp ]] && return 0
   [[ $vm_host == linux-* ]] || { print -u2 -- "Cloud Hypervisor runs on Linux hosts only"; return 1 }
   local engine
@@ -203,7 +197,7 @@ build_vm_driver() {
   local bin=$out/lima-driver-ressac-$name sum
   if [[ $name == ch ]]; then fetch_ch_tools $out/ch-tools || return 1; fi
   # Names and contents of every source file, so a rename or a new file also rebuilds.
-  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | vm_tools_sha256 | cut -c1-12)
+  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | sha256_of /dev/stdin | cut -c1-12)
   [[ -x $bin && $(cat $out/stamp 2>/dev/null) == $sum ]] && return 0
   fetch_go $cache || return 1
   mkdir -p $out
@@ -218,3 +212,38 @@ build_vm_driver() {
   mv $bin.part $bin
   print -r -- $sum > $out/stamp
 }
+
+# driver_licences <out_dir> [<cache>]: writes the driver's licence files into <out_dir> (lima-NOTICE,
+# lima-driver-ressac-vz-NOTICE.txt, lima-driver-ressac-vz-THIRD-PARTY.txt), read from the module cache
+# build_vm_driver <cache> built it from (default: dist/cache/vm-tools, where package builds it).
+driver_licences() (
+  setopt err_exit pipe_fail
+  local out=${1:A} cache=${${2:-$vm_tools_app/dist/cache/vm-tools}:A}
+  local go=$cache/go-$go_version mod_path mod_version mod_dir go_mods f
+  local -a mod_files
+  mkdir -p $out
+  # Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
+  cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE
+  {
+    print -r -- "lima-driver-ressac-vz is derived from Lima $lima_version pkg/driver/vz (https://github.com/lima-vm/lima),"
+    print -r -- "Apache License 2.0 (lima-LICENSE, lima-NOTICE), modified by Ressac. What was copied and every change:"
+    print
+    sed -n '/^## What is copied/,/^## Rebasing/p' $vm_tools_app/vm-driver/README.md | sed '$d'
+  } > $out/lima-driver-ressac-vz-NOTICE.txt
+  grep -q '^## Every change' $out/lima-driver-ressac-vz-NOTICE.txt || { print -u2 -- "no change list in vm-driver/README.md"; exit 1 }
+  # The LICENSE/NOTICE of every module the driver links, read from the module cache it was built from.
+  go_mods=$(cd $vm_tools_app/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
+    $go/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \
+    || { print -u2 -- "go list could not read the VM driver's modules"; exit 1 }
+  [[ -n $go_mods ]] || { print -u2 -- "no Go module listed for the VM driver"; exit 1 }
+  : > $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  while read -r mod_path mod_version mod_dir; do
+    # Any case: some modules name it License (and (#i) does not reach a [cs] class).
+    () { setopt localoptions extendedglob; mod_files=($mod_dir/(#i)(licence|license|notice|copying)*(N.)) }
+    (( ${#mod_files} )) || { print -u2 -- "no licence file for the Go module $mod_path $mod_version in $mod_dir"; exit 1 }
+    { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  done <<< $go_mods
+  # The Go runtime and standard library are linked in too (BSD-3-Clause); go list gives them no module.
+  [[ -f $go/LICENSE ]] || { print -u2 -- "no LICENSE in Go $go_version"; exit 1 }
+  { print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $go/LICENSE; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+)
