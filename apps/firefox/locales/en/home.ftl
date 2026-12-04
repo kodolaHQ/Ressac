@@ -73,7 +73,11 @@ home-welcome-ready-title = All set
 home-welcome-space-label = Your first space
 home-welcome-aura-group = Aura
 home-welcome-aura-choice = Aura { $name }
-home-welcome-notifications-note = To receive alerts from sites and from the watch, allow Ressac's notifications in System Settings.
+home-welcome-notifications-note = To receive alerts from sites and from the watch, allow Ressac's notifications in { PLATFORM() ->
+    [macos] System Settings
+    [windows] Windows Settings
+   *[other] the system settings
+}.
 home-welcome-notifications-open = Open notification settings
 home-welcome-finish = Open the browser
 home-welcome-page = Page { $page } of { $total }

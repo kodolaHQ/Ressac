@@ -73,7 +73,11 @@ home-welcome-ready-title = C'est prêt
 home-welcome-space-label = Votre premier espace
 home-welcome-aura-group = Aura
 home-welcome-aura-choice = Aura { $name }
-home-welcome-notifications-note = Pour recevoir les alertes des sites et de la veille, autorisez les notifications de Ressac dans les Réglages Système.
+home-welcome-notifications-note = Pour recevoir les alertes des sites et de la veille, autorisez les notifications de Ressac dans { PLATFORM() ->
+    [macos] les Réglages Système
+    [windows] les Paramètres de Windows
+   *[other] les paramètres du système
+}.
 home-welcome-notifications-open = Ouvrir les réglages de notifications
 home-welcome-finish = Ouvrir le navigateur
 home-welcome-page = Page { $page } sur { $total }
