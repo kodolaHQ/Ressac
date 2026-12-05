@@ -1,7 +1,8 @@
 import { format } from "../../shared/i18n";
 import { RELEASE_NOTES } from "../../shared/release-notes";
 import { customEngineError } from "../../shared/search";
-import { cleanAgentDomains } from "../../shared/settings";
+import { SYNCED_SETTINGS, cleanAgentDomains } from "../../shared/settings";
+import { SettingsSchema } from "./persistence";
 import { labOn } from "../../shared/tiers";
 import { randomUUID } from "node:crypto";
 import type { Action } from "../../shared/api";
@@ -861,6 +862,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
     case "chooseMachineIdle": {
       if (d.settings.machineIdleMinutes === a.minutes) return false;
       d.settings.machineIdleMinutes = a.minutes;
+      return true;
+    }
+    case "applySyncedSettings": {
+      const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)));
+      d.settings = SettingsSchema.parse({ ...d.settings, ...kept });
       return true;
     }
     case "setVimMode": {

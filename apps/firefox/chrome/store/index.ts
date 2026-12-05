@@ -47,6 +47,8 @@ import { registerPermissionHooks } from "./permission-hooks";
 import { createSitePermissions, fileOf, parse as parseDecisions, type SitePermission, type SitePermissions } from "./site-permissions";
 import { bindSites, relabelSiteWindows, sites, type SiteApps } from "./sites";
 import { labOn } from "../../shared/tiers";
+import type { SyncRecord } from "../../shared/sync";
+import { createSettingsSync } from "./sync";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -653,6 +655,9 @@ async function start(): Promise<RessacStore> {
       notify("settings.machineIdle", { minutes: store.state.settings.machineIdleMinutes });
       notify("settings.writer", { writer: store.state.settings.writer, model: store.state.settings.writerModel });
       notify("settings.saveMemory", { on: store.state.settings.saveMemory });
+      // Everything synced goes up once per host start (the engine drops what it holds): settings changed while no host ran are caught.
+      // onStart's own request: agent.request rejects until the spawn has returned.
+      createSettingsSync({ request, dispatch: store.dispatch }).all(store.state);
       // A rendrePrive sent while no host ran was dropped: replayed (idempotent) so no private space stays searchable.
       for (const e of store.state.spaces) if (e.private) notify("history.makePrivate", { spaceId: e.id });
       // Its sites handlers are up: the host asks which app windows are open (sites.ouvertes).
@@ -722,6 +727,10 @@ async function start(): Promise<RessacStore> {
       unloading = false;
     }
   });
+  // Synced settings: before agent.ensure() spawns the host, so a sync.apply sent at its start finds its listener (events with none are dropped).
+  const settingsSync = createSettingsSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch });
+  store.subscribe(settingsSync.changed);
+  agent.on("sync.apply", (records: SyncRecord[]) => settingsSync.arrived(records));
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
   agent.on("telemetryError", (e: ReportedError) => telemetry.report({ ...e, source: "host" }));

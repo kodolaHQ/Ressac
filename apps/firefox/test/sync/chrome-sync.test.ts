@@ -1,0 +1,51 @@
+import { expect, it, vi } from "vitest";
+import { createSettingsSync } from "../../chrome/store/sync.ts";
+import { initialState } from "../../core/state/initial-state";
+import type { BrowserState } from "../../shared/model";
+
+const base = initialState(() => "x");
+const withSettings = (o: Record<string, unknown>) => ({ ...base, settings: { ...base.settings, ...o } }) as BrowserState;
+const setup = (reject = false) => {
+  const request = vi.fn(() => (reject ? Promise.reject(new Error("off")) : Promise.resolve({})));
+  const dispatch = vi.fn();
+  return { request, dispatch, sync: createSettingsSync({ request, dispatch }) };
+};
+
+it("sends a changed synced setting", () => {
+  const { sync, request } = setup();
+  sync.changed(withSettings({ vimMode: true }), base, { type: "setVimMode", enabled: true });
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith("sync.put", { changes: [{ kind: "setting", id: "vimMode", data: true }] });
+});
+
+it("ignores a local setting", () => {
+  const { sync, request } = setup();
+  sync.changed(withSettings({ sidebarWidth: 999 }), base, { type: "setVimMode", enabled: false });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("does not echo what arrived", () => {
+  const { sync, request } = setup();
+  sync.changed(withSettings({ vimMode: true }), base, { type: "applySyncedSettings", settings: { vimMode: true } });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("dispatches arrived settings once, skipping deleted and other kinds", () => {
+  const { sync, dispatch } = setup();
+  const v = { c: 1, d: "a" };
+  sync.arrived([
+    { kind: "setting", id: "vimMode", v, data: true },
+    { kind: "setting", id: "sidebarSide", v, data: "right" },
+    { kind: "setting", id: "language", v, del: true },
+    { kind: "other", id: "x", v, data: 1 },
+  ]);
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(dispatch).toHaveBeenCalledWith({ type: "applySyncedSettings", settings: { vimMode: true, sidebarSide: "right" } });
+});
+
+it("all sends every synced key, and a rejected request is swallowed", async () => {
+  const { sync, request } = setup(true);
+  sync.all(base);
+  expect((request.mock.calls[0] as unknown[])[1]).toMatchObject({ changes: expect.arrayContaining([{ kind: "setting", id: "engine", data: base.settings.engine }]) });
+  await new Promise((r) => setTimeout(r, 0)); // no unhandled rejection
+});

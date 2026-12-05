@@ -1658,3 +1658,11 @@ test("Atelier needs the lab", () => {
   expect(e).toBe(off);
   expect(e.settings.agentMode).toBe("browser");
 });
+
+test("applySyncedSettings keeps only synced keys and lets the schema fix bad values", () => {
+  const before = e.settings.sidebarWidth;
+  ag({ type: "applySyncedSettings", settings: { vimMode: true, sidebarWidth: 999, appearance: "nope" } });
+  expect(e.settings.vimMode).toBe(true);
+  expect(e.settings.sidebarWidth).toBe(before);
+  expect(e.settings.appearance).toBe("system");
+});

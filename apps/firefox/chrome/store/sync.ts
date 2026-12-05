@@ -1,0 +1,33 @@
+import type { Action } from "../../shared/api";
+import type { BrowserState } from "../../shared/model";
+import { SYNCED_SETTINGS } from "../../shared/settings";
+import type { SyncRecord } from "../../shared/sync";
+
+// Settings are plain JSON, so JSON equality is a deep equal (no node:util in the chrome).
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+type Options = { request(method: string, params: unknown): Promise<unknown>; dispatch(a: Action): void };
+
+/** Carries the synced settings to the host (`sync.put`) and back (`sync.apply`). A failed sync never breaks a settings change. */
+export function createSettingsSync(o: Options) {
+  const put = (state: BrowserState, keys: readonly string[]) => {
+    const s = state.settings as Record<string, unknown>;
+    if (!keys.length) return;
+    // Rejected while sync is off (or no host): ignored, `all` resends everything at the next start.
+    void o.request("sync.put", { changes: keys.map((id) => ({ kind: "setting", id, data: s[id] })) }).catch(() => {});
+  };
+  return {
+    changed(state: BrowserState, previous: BrowserState, action?: Action) {
+      if (action?.type === "applySyncedSettings") return;
+      const s = state.settings as Record<string, unknown>, p = previous.settings as Record<string, unknown>;
+      put(state, SYNCED_SETTINGS.filter((k) => !same(s[k], p[k])));
+    },
+    arrived(records: SyncRecord[]) {
+      const settings = Object.fromEntries(records.filter((r) => r.kind === "setting" && !r.del).map((r) => [r.id, r.data]));
+      if (Object.keys(settings).length) o.dispatch({ type: "applySyncedSettings", settings });
+    },
+    all(state: BrowserState) {
+      put(state, SYNCED_SETTINGS);
+    },
+  };
+}

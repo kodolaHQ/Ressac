@@ -211,6 +211,8 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("showNotice"), id: z.literal("no-login-password") }),
   z.object({ type: z.literal("markHintSeen"), id: z.enum(HINT_IDS) }),
   z.object({ type: z.literal("setHintsEnabled"), enabled: z.boolean() }),
+  /** Settings that arrived from another device: only the synced keys are kept, then the schema fixes bad values. */
+  z.object({ type: z.literal("applySyncedSettings"), settings: z.record(z.string(), z.unknown()) }),
   z.object({ type: z.literal("setVimMode"), enabled: z.boolean() }),
   z.object({ type: z.literal("setExtensionQuarantine"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
