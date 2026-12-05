@@ -1,0 +1,153 @@
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { codeSalt } from "../../host/sync/code.ts";
+import { createSync, type Sync } from "../../host/sync/engine.ts";
+import { newIdentity, unwrap } from "../../host/sync/wrap.ts";
+import type { SyncRecord } from "../../shared/sync.ts";
+
+type Store = { v: string | null; read(): Promise<string | null>; write(x: string): Promise<void>; remove(): Promise<void> };
+
+let root: string;
+let folder: string;
+let vault: string;
+const stores: Record<string, Store> = {};
+const got: Record<string, SyncRecord[]> = {};
+const running: Sync[] = [];
+
+const newStore = (): Store => {
+  let v: string | null = null;
+  return { get v() { return v; }, read: async () => v, write: async (x) => { v = x; }, remove: async () => { v = null; } };
+};
+/** Each engine has its own key store: a joiner gets keys only through pairing. */
+const engine = (name: string) => {
+  got[name] = [];
+  stores[name] = newStore();
+  const s = createSync({ dataDir: join(root, name), appVersion: "1.0.0", key: stores[name], apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device")), pollMs: 20, device: { name, platform: "linux" } });
+  running.push(s);
+  return s;
+};
+const ring = (name: string) => JSON.parse(Buffer.from(stores[name]!.v!, "base64").toString());
+const selfId = async (s: Sync) => (await s.devices()).find((d) => d.self)!.id;
+const files = async (dir: string): Promise<string[]> =>
+  (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+/** The joiner's id, from the one join.json in the vault. */
+const requestId = async () => (await files(join(vault, "devices"))).find((f) => f.endsWith("join.json"))!.split("/").at(-2)!;
+const codeOf = (s: Sync) => { const st = s.status(); if (st.kind !== "joining") throw new Error(st.kind); return st.code; };
+/** A code that differs from `code` in its first character. */
+const wrongCode = (code: string) => (code[0] === "A" ? "B" : "A") + code.slice(1);
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ressac-pairing-"));
+  folder = join(root, "cloud");
+  vault = join(folder, "Ressac Sync");
+});
+afterEach(() => { running.splice(0).forEach((s) => s.stop()); vi.useRealTimers(); });
+
+it("a device joins once one in the vault approves its code, then both sync", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  const st = await B.join(folder);
+  expect(st).toMatchObject({ kind: "joining", folder });
+  const code = codeOf(B);
+  expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+  expect(stores.B!.v).toBeNull();
+  const id = await requestId();
+  expect(await A.requests()).toEqual([{ id, name: "B", platform: "linux" }]);
+  await B.start();
+  expect(await A.approve(id, code.toLowerCase())).toBe("ok");
+  await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+  expect(ring("B").keys).toEqual(ring("A").keys);
+  expect(typeof ring("B").identity).toBe("string");
+  await expect.poll(async () => (await B.devices()).length, { timeout: 10_000 }).toBe(2);
+  expect((await A.devices()).map((d) => d.joined).sort()).toEqual(["creator", "pairing"]);
+  expect((await B.devices()).find((d) => d.self)).toMatchObject({ id, name: "B", joined: "pairing" });
+  expect(await A.requests()).toEqual([]);
+  await expect(readdir(join(vault, "devices", id))).resolves.not.toContain("join.json");
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  await expect.poll(() => got.B!.map((r) => r.id), { timeout: 10_000 }).toContain("vimMode");
+  // The approver drops its pair file once it has read a chunk from the new device.
+  const pair = join(vault, "devices", await selfId(A), "keys", "pair", `${id}.key`);
+  await expect(readFile(pair)).resolves.toBeTruthy();
+  await B.put([{ kind: "setting", id: "x", data: 1 }]);
+  await A.scan();
+  await expect(readFile(pair)).rejects.toThrow();
+  expect(got.A!.map((r) => r.id)).toContain("x");
+});
+
+it("a wrong code is refused and the device keeps waiting for the right one", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  await B.join(folder);
+  const code = codeOf(B), id = await requestId();
+  await B.start();
+  expect(await A.approve(id, "nope")).toBe("bad-code");
+  expect(await A.approve("someone", code)).toBe("unknown");
+  expect(await A.approve(id, wrongCode(code))).toBe("ok");
+  await expect.poll(() => B.status(), { timeout: 10_000 }).toEqual({ kind: "joining", folder, code, refused: true });
+  expect(stores.B!.v).toBeNull();
+  expect(await A.approve(id, code)).toBe("ok");
+  await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+});
+
+it("a public key swapped in join.json gets nothing: the attacker cannot open the wrap and the joiner never joins", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  await B.join(folder);
+  const code = codeOf(B), id = await requestId();
+  const attacker = newIdentity();
+  const req = join(vault, "devices", id, "join.json");
+  await writeFile(req, JSON.stringify({ ...JSON.parse(await readFile(req, "utf8")), pub: attacker.pub.toString("base64") }));
+  await B.start();
+  expect(await A.approve(id, code)).toBe("ok");
+  const blob = await readFile(join(vault, "devices", await selfId(A), "keys", "pair", `${id}.key`));
+  const info = `ressac-pair/${ring("A").vaultId}/${id}`;
+  expect(unwrap(attacker.priv, blob, info)).toBeNull();
+  expect(unwrap(attacker.priv, blob, info, codeSalt(wrongCode(code)))).toBeNull();
+  await expect.poll(() => B.status(), { timeout: 10_000 }).toMatchObject({ refused: true });
+  expect(B.status().kind).toBe("joining");
+  expect(stores.B!.v).toBeNull();
+  // No key byte in the clear anywhere in the folder.
+  const secrets = [...Object.values(ring("A").keys), ring("A").identity] as string[];
+  for (const f of await files(folder)) {
+    const bytes = await readFile(f);
+    for (const b64 of secrets) {
+      expect(bytes.includes(Buffer.from(b64, "base64"))).toBe(false);
+      expect(bytes.includes(Buffer.from(b64))).toBe(false);
+    }
+  }
+});
+
+it("requests ignore members and malformed join.json files", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const self = await selfId(A);
+  const put = async (dev: string, body: string) => {
+    await mkdir(join(vault, "devices", dev), { recursive: true });
+    await writeFile(join(vault, "devices", dev, "join.json"), body);
+  };
+  const pub = newIdentity().pub.toString("base64");
+  await put(self, JSON.stringify({ pub, name: "me", platform: "linux" }));
+  await put("bad-json", "{");
+  await put("no-name", JSON.stringify({ pub, platform: "linux" }));
+  await put("short-pub", JSON.stringify({ pub: Buffer.alloc(16).toString("base64"), name: "x", platform: "linux" }));
+  await put("good", JSON.stringify({ pub, name: "ok", platform: "macos" }));
+  expect(await A.requests()).toEqual([{ id: "good", name: "ok", platform: "macos" }]);
+  expect(await A.approve("short-pub", "AAAA-AAAA-AAAA")).toBe("unknown");
+});
+
+it("a code older than ten minutes is replaced, the identity kept", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  await B.join(folder);
+  const code = codeOf(B), id = await requestId();
+  const before = await readFile(join(vault, "devices", id, "join.json"), "utf8");
+  await B.start();
+  vi.setSystemTime(Date.now() + 11 * 60_000);
+  await expect.poll(() => codeOf(B), { timeout: 10_000 }).not.toBe(code);
+  expect(await readFile(join(vault, "devices", id, "join.json"), "utf8")).toBe(before);
+  expect(await A.approve(id, codeOf(B))).toBe("ok");
+  await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+});

@@ -4,15 +4,17 @@ import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
+import { codeSalt, newJoinCode, normalizeCode } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
+import { CHUNK, DEVICE, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
-import { newIdentity } from "./wrap.ts";
+import { newIdentity, unwrap, wrap, type Identity } from "./wrap.ts";
 
 export type SyncStatus =
   | { kind: "off" }
   | { kind: "on"; folder: string }
   | { kind: "pairing-needed"; folder: string }
+  | { kind: "joining"; folder: string; code: string; refused?: true }
   | { kind: "update-needed"; folder: string; min: string }
   | { kind: "error"; message: string };
 
@@ -22,6 +24,12 @@ type Known = { v: Version; del?: true; data?: unknown };
 type Pending = Change & { ifAbsent?: true };
 type State = { folder: string; vaultId: string; deviceId: string; counter: number; seq: number; cursors: Record<string, number>; known: Record<string, Known>; pending?: Pending[] };
 type Header = { format: number; vaultId: string; minWriter: string };
+type JoinRequest = { pub: string; name: string; platform: string };
+/** A join in progress, in memory only: the device has no keyring and no state until an approver's wrap opens. `made` is when the code was shown. */
+type Joining = { folder: string; vaultId: string; id: string; identity: Identity; code: string; made: number; refused?: true };
+
+/** A code is replaced after this long, so one seen over a shoulder soon stops working. */
+const CODE_TTL = 10 * 60_000;
 
 export type Sync = {
   status(): SyncStatus;
@@ -30,6 +38,9 @@ export type Sync = {
   put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
   devices(): Promise<SyncDevice[]>;
+  join(folder: string): Promise<SyncStatus>;
+  requests(): Promise<{ id: string; name: string; platform: string }[]>;
+  approve(deviceId: string, code: string): Promise<"ok" | "bad-code" | "unknown">;
   start(): Promise<void>;
   stop(): void;
 };
@@ -70,6 +81,31 @@ const valid = (r: unknown): r is SyncRecord => {
   const x = r as SyncRecord | null;
   return plain(x) && typeof x.kind === "string" && typeof x.id === "string" && plain(x.v) && typeof x.v.c === "number" && typeof x.v.d === "string";
 };
+
+/** Epoch keys from their JSON form `{ "<epoch>": base64 }`; null unless every epoch is a uint32 and every key 32 bytes, and there is at least one. */
+const parseKeys = (j: unknown): Record<number, Buffer> | null => {
+  if (!plain(j)) return null;
+  const keys: Record<number, Buffer> = {};
+  for (const [e, b] of Object.entries(j)) {
+    if (!/^\d+$/.test(e) || Number(e) > 0xffffffff || typeof b !== "string") return null;
+    const raw = Buffer.from(b, "base64");
+    if (raw.length !== 32) return null;
+    keys[Number(e)] = raw;
+  }
+  return Object.keys(keys).length ? keys : null;
+};
+
+/** A device's join.json, or null unless it is `{ pub, name, platform }` strings with pub 32 bytes of base64. It is written by an unknown device through the cloud: nothing in it is trusted beyond that shape. */
+const readRequest = async (vault: string, id: string): Promise<JoinRequest | null> => {
+  if (!DEVICE.test(id)) return null;
+  const j = await readJson(join(vault, "devices", id, "join.json"));
+  if (!plain(j) || typeof j.pub !== "string" || typeof j.name !== "string" || typeof j.platform !== "string") return null;
+  const pub = Buffer.from(j.pub, "base64");
+  return pub.length === 32 && pub.toString("base64") === j.pub ? { pub: j.pub, name: j.name, platform: j.platform } : null;
+};
+
+/** What binds a pair wrap to one vault and one joining device. */
+const pairInfo = (vaultId: string, deviceId: string) => `ressac-pair/${vaultId}/${deviceId}`;
 
 /** The parsed file, or null when it is missing or not JSON. */
 const readJson = async (path: string): Promise<unknown> => {
@@ -130,6 +166,7 @@ export function createSync(o: {
   let state: State | null = null;
   let key: Keyring | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let joining: Joining | null = null;
 
   const save = (s: State) => writeAtomic(stateFile, JSON.stringify(s));
 
@@ -139,15 +176,9 @@ export function createSync(o: {
     if (!v) return null;
     try {
       const j = JSON.parse(Buffer.from(v, "base64").toString());
-      if (!plain(j) || j.vaultId !== vaultId || !plain(j.keys)) return null;
-      const keys: Record<number, Buffer> = {};
-      for (const [e, b] of Object.entries(j.keys)) {
-        if (!/^\d+$/.test(e) || Number(e) > 0xffffffff || typeof b !== "string") return null;
-        const raw = Buffer.from(b, "base64");
-        if (raw.length !== 32) return null;
-        keys[Number(e)] = raw;
-      }
-      if (!Object.keys(keys).length) return null;
+      if (!plain(j) || j.vaultId !== vaultId) return null;
+      const keys = parseKeys(j.keys);
+      if (!keys) return null;
       return { vaultId, keys, ...(typeof j.identity === "string" ? { identity: Buffer.from(j.identity, "base64") } : {}) };
     } catch { return null; }
   };
@@ -165,9 +196,10 @@ export function createSync(o: {
   };
 
   const enable = (folder: string) => queued(lane, async (): Promise<SyncStatus> => {
-    // Whatever comes out, the previous vault is no longer live.
+    // Whatever comes out, the previous vault (or join) is no longer live.
     state = null;
     key = null;
+    joining = null;
     try {
       let header = await readHeader(folder);
       // Set only when this call creates the vault: this device then records itself as its creator.
@@ -220,9 +252,102 @@ export function createSync(o: {
     return out;
   });
 
+  const joinStatus = (j: Joining): SyncStatus => ({ kind: "joining", folder: j.folder, code: j.code, ...(j.refused ? { refused: true as const } : {}) });
+
+  /** Ask to join the vault in `folder`: publish this device's public key, show a code, and wait (in the poll) for an approver's wrap. A device that already holds the key simply enables. */
+  const joinVault = async (folder: string): Promise<SyncStatus> => {
+    const r = await queued(lane, async (): Promise<SyncStatus | "has-key"> => {
+      state = null;
+      key = null;
+      joining = null;
+      try {
+        const h = await readHeader(folder);
+        if (!h) return (status = { kind: "error", message: "vault.json introuvable" });
+        if (await loadKey(h.vaultId)) return "has-key";
+        // Date.now() here is a UI-level clock (when to show a new code), never used for ordering.
+        const j: Joining = { folder, vaultId: h.vaultId, id: randomUUID(), identity: newIdentity(), code: newJoinCode(), made: Date.now() };
+        // Public data only, in this device's own folder.
+        const req: JoinRequest = { pub: j.identity.pub.toString("base64"), name: o.device.name, platform: o.device.platform };
+        await writeDurable(join(vaultOf(folder), "devices", j.id, "join.json"), JSON.stringify(req));
+        joining = j;
+        return (status = joinStatus(j));
+      } catch (e) {
+        return (status = { kind: "error", message: String(e) });
+      }
+    });
+    return r === "has-key" ? enable(folder) : r;
+  };
+
+  /** One joining pass: renew a stale code, then look for a pair file addressed to this device. Only a wrap salted with the code opens, which is what proves it comes from a device the user approved on. */
+  const joinCheck = () => queued(lane, async () => {
+    const j = joining;
+    if (!j) return;
+    // UI-level clock use, never ordering.
+    if (Date.now() - j.made >= CODE_TTL) {
+      j.code = newJoinCode();
+      j.made = Date.now();
+      delete j.refused;
+    }
+    const vault = vaultOf(j.folder);
+    for (const dev of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
+      if (!DEVICE.test(dev)) continue;
+      const blob = await readFile(join(vault, "devices", dev, "keys", "pair", `${j.id}.key`)).catch(() => null);
+      if (!blob) continue;
+      const opened = unwrap(j.identity.priv, blob, pairInfo(j.vaultId, j.id), codeSalt(j.code));
+      let keys: Record<number, Buffer> | null = null;
+      try { keys = opened && parseKeys(JSON.parse(opened.toString())); } catch { /* refused below */ }
+      if (!keys) { j.refused = true; continue; }
+      const k: Keyring = { vaultId: j.vaultId, keys, identity: j.identity.priv };
+      await o.key.write(encodeKeyring(k));
+      const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, seq: 0, cursors: {}, known: {} };
+      await save(s);
+      await rm(join(vault, "devices", j.id, "join.json"), { force: true });
+      joining = null;
+      state = s;
+      key = k;
+      status = await headerStatus(j.folder, j.vaultId);
+      return;
+    }
+    status = joinStatus(j);
+  });
+
+  /** Devices asking to join: a valid join.json from a device not in the list. */
+  const requests = async () => {
+    const s = state;
+    if (!s) return [];
+    const members = new Set((await devices()).map((d) => d.id));
+    const vault = vaultOf(s.folder);
+    const out: { id: string; name: string; platform: string }[] = [];
+    for (const id of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
+      if (members.has(id)) continue;
+      const r = await readRequest(vault, id);
+      if (r) out.push({ id, name: r.name, platform: r.platform });
+    }
+    return out;
+  };
+
+  /** Hand the vault keys to a requesting device, wrapped to its public key and salted with the code it shows: the cloud, which sees the request but not the code, can open nothing, and a swapped public key gets nothing either. */
+  const approve = async (deviceId: string, code: string): Promise<"ok" | "bad-code" | "unknown"> => {
+    const n = normalizeCode(code);
+    if (!n) return "bad-code";
+    const s = state, k = key;
+    if (!s || !k || status.kind !== "on") return "unknown";
+    const vault = vaultOf(s.folder);
+    const req = await readRequest(vault, deviceId);
+    if (!req) return "unknown";
+    // A member is never re-keyed by a join.json (one could be planted for it), except a retry of this device's own approval of that same key.
+    const m = s.known[`device/${deviceId}`];
+    if (m && !m.del && !(plain(m.data) && m.data.joined === "pairing" && m.data.by === s.deviceId && m.data.pub === req.pub)) return "unknown";
+    const payload = Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")]))));
+    await writeDurable(join(vault, "devices", s.deviceId, "keys", "pair", `${deviceId}.key`), wrap(Buffer.from(req.pub, "base64"), payload, pairInfo(s.vaultId, deviceId), codeSalt(n)));
+    await put([{ kind: "device", id: deviceId, data: { name: req.name, platform: req.platform, pub: req.pub, joined: "pairing", by: s.deviceId } }]);
+    return "ok";
+  };
+
   const disable = () => queued(lane, async () => {
     state = null;
     key = null;
+    joining = null;
     status = { kind: "off" };
     await rm(stateFile, { force: true });
     await o.key.remove();
@@ -311,6 +436,11 @@ export function createSync(o: {
       await save(next);
       state = next;
     }
+    // A pair file is dropped once its device has written a chunk we read: it has joined.
+    const pairDir = join(vaultOf(s.folder), "devices", s.deviceId, "keys", "pair");
+    for (const f of await readdir(pairDir).catch(() => [] as string[])) {
+      if (f.endsWith(".key") && (got.cursors[f.slice(0, -4)] ?? 0) > 0) await rm(join(pairDir, f), { force: true }).catch(() => {});
+    }
     if (failed) throw failed;
   });
 
@@ -329,6 +459,7 @@ export function createSync(o: {
   }).catch((e) => { loadFailed = true; status = { kind: "error", message: String(e) }; });
 
   const poll = async () => {
+    if (joining) await joinCheck().catch((e) => { status = { kind: "error", message: String(e) }; });
     if (loadFailed && !state) await load();
     await scan().catch((e) => { status = { kind: "error", message: String(e) }; });
   };
@@ -346,5 +477,5 @@ export function createSync(o: {
     timer = null;
   };
 
-  return { status: () => status, enable, disable, put, scan, devices, start, stop };
+  return { status: () => status, enable, disable, put, scan, devices, join: joinVault, requests, approve, start, stop };
 }

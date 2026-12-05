@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { open, seal } from "./crypto.ts";
 
-const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
+export const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
 export const CHUNK = /^(\d{8})\.chunk$/;
 const name = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
 
