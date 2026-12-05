@@ -36,7 +36,8 @@ const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
 };
 /** The raw epoch-1 key: the store holds the keyring JSON. */
 const rawKey = () => Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"], "base64");
-const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: rawKey() } });
+/** The keyring in the store, as log.ts takes it (its signing key included). */
+const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: rawKey() }, sign: Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).sign, "base64") });
 const stateFile = (name: string) => join(root, name, "sync", "state.json");
 const state = async (name: string): Promise<State> => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8"));
 const chunks = async (deviceId: string) => (await readdir(join(vault, "devices", deviceId)).catch(() => [])).length;
@@ -163,7 +164,8 @@ it("concurrent writes converge on the version newer() picks, whatever B's clock 
   await B.put([{ kind: "setting", id: "vimMode", data: false }]);
   await A.scan(); await B.scan();
   const a = (await state("A")).known["setting/vimMode"]!, b = (await state("B")).known["setting/vimMode"];
-  expect(a).toEqual(b);
+  // `at` is this device's own bookkeeping: the version and value are what must agree.
+  expect({ v: a.v, data: a.data }).toEqual({ v: b!.v, data: b!.data });
   const [va, vb] = [{ c: 2, d: (await state("A")).deviceId }, { c: 2, d: (await state("B")).deviceId }];
   expect(a.data).toBe(newer(va, vb));
 });

@@ -39,7 +39,7 @@ const byOf = async (name: string, id: string) => JSON.parse(await readFile(join(
 const codeOf = (s: Sync) => { const st = s.status(); if (st.kind !== "joining") throw new Error(st.kind); return st.code; };
 /** No vault key and no identity private key of these engines, raw or base64, in any file of the folder. */
 const noSecretsInFolder = async (...names: string[]) => {
-  const secrets = names.flatMap((n) => [...Object.values(ring(n).keys), ring(n).identity]) as string[];
+  const secrets = names.flatMap((n) => [...Object.values(ring(n).keys), ring(n).identity, ring(n).sign]) as string[];
   for (const f of await files(folder)) {
     const bytes = await readFile(f);
     for (const b64 of secrets) {
@@ -227,4 +227,45 @@ it("a code older than ten minutes is replaced, the identity kept", async () => {
   expect(await readFile(join(vault, "devices", id, "join.json"), "utf8")).toBe(before);
   expect(await A.approve(id, codeOf(B))).toBe("ok");
   await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+});
+
+it("the other devices take a joiner's chunks only once its approver has vouched for it", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  await B.join(folder);
+  const bId = await requestId();
+  expect(await A.approve(bId, codeOf(B))).toBe("ok");
+  await B.start();
+  await expect.poll(async () => { await A.scan(); return byOf("A", bId); }, { timeout: 10_000 }).toBe(await selfId(A));
+  B.stop();
+  const C = engine("C");
+  await C.join(folder);
+  const cId = await requestId();
+  expect(await A.approve(cId, codeOf(C))).toBe("ok");
+  await C.start();
+  await expect.poll(() => C.status().kind, { timeout: 10_000 }).toBe("on");
+  await C.put([{ kind: "setting", id: "from-c", data: 1 }]);
+  C.stop();
+  // A has not read C yet: B does not take C's chunks on C's word.
+  await B.scan();
+  expect((await B.devices()).map((d) => d.id)).not.toContain(cId);
+  expect(got.B!.map((r) => r.id)).not.toContain("from-c");
+  await A.scan();
+  await B.scan();
+  expect((await B.devices()).map((d) => d.id)).toContain(cId);
+  expect(got.B!.map((r) => r.id)).toContain("from-c");
+});
+
+it("an approver that restarts before the joiner's first chunk still vouches for it", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  await B.join(folder);
+  const id = await requestId(), store = stores.A!;
+  expect(await A.approve(id, codeOf(B))).toBe("ok");
+  A.stop();
+  const A2 = engine("A", store);
+  await A2.start(); A2.stop();
+  await B.start();
+  await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+  await expect.poll(async () => { await A2.scan(); return byOf("A", id); }, { timeout: 10_000 }).toBe(await selfId(A2));
 });

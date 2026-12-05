@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { createPrivateKey, sign } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createSync, encodeKeyring, type Sync } from "../../host/sync/engine.ts";
-import { readChunk, type Keyring } from "../../host/sync/log.ts";
-import { wrap } from "../../host/sync/wrap.ts";
+import { readChunk, writeChunk, type Keyring } from "../../host/sync/log.ts";
+import { signerPub, wrap } from "../../host/sync/wrap.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
 
 type Store = { v: string | null; read(): Promise<string | null>; write(x: string): Promise<void>; remove(): Promise<void> };
@@ -31,7 +32,12 @@ const engine = (name: string, store = newStore()) => {
 const ring = (name: string) => JSON.parse(Buffer.from(stores[name]!.v!, "base64").toString());
 const keyring = (name: string): Keyring => {
   const r = ring(name);
-  return { vaultId: r.vaultId, keys: Object.fromEntries(Object.entries(r.keys as Record<string, string>).map(([e, b]) => [e, Buffer.from(b, "base64")])) };
+  return { vaultId: r.vaultId, keys: Object.fromEntries(Object.entries(r.keys as Record<string, string>).map(([e, b]) => [e, Buffer.from(b, "base64")])), ...(r.sign ? { sign: Buffer.from(r.sign, "base64") } : {}) };
+};
+/** A key file as device `name` would sign it (blob ‖ Ed25519 over info ‖ blob), or the bare blob when its keyring has no signing key. */
+const signedBy = (name: string, info: string, blob: Buffer) => {
+  const k = keyring(name).sign;
+  return k ? Buffer.concat([blob, sign(null, Buffer.concat([Buffer.from(info), blob]), createPrivateKey({ key: k, format: "der", type: "pkcs8" }))]) : blob;
 };
 const selfId = async (s: Sync) => (await s.devices()).find((d) => d.self)!.id;
 const ids = (name: string) => got[name]!.map((r) => r.id);
@@ -104,7 +110,7 @@ it("removing a device rotates the key: the others go on, the removed one reads n
   expect((await known("A"))["setting/c1"]).toBeUndefined();
 
   // Old chunks still open with the two-epoch keyring.
-  expect(await readChunk(vault, ring("A").vaultId, keyring("A"), aId, 1)).not.toBeNull();
+  expect(await readChunk(vault, ring("A").vaultId, keyring("A"), aId, 1, () => [signerPub(keyring("A").sign!)])).not.toBeNull();
 });
 
 it("a device off during the removal learns the new key and re-sends what it wrote in the old epoch", async () => {
@@ -161,10 +167,12 @@ it("a rotation that would overflow the key store fails clearly and writes nothin
   await A.enable(folder);
   const aId = await selfId(A);
   const r = ring("A");
-  const fill = (n: number) => ({ vaultId: r.vaultId, identity: Buffer.from(r.identity, "base64"), keys: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, Buffer.alloc(32, i)])) });
+  const fill = (n: number) => ({ vaultId: r.vaultId, identity: Buffer.from(r.identity, "base64"), sign: Buffer.from(r.sign, "base64"), keys: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, Buffer.alloc(32, i)])) });
   let n = 1;
   const fits = (k: number) => { try { encodeKeyring(fill(k)); return true; } catch { return false; } };
   while (fits(n + 1)) n++;
+  // Identity and signing key included, the store still holds dozens of epochs.
+  expect(n).toBeGreaterThanOrEqual(40);
   await stores.A!.write(encodeKeyring(fill(n)));
   A.stop();
   const A2 = engine("A", stores.A!);
@@ -195,4 +203,115 @@ it("a crash before the rotator stored its keyring is finished on its next scan",
   await B.scan();
   expect(ids("B")).toContain("healed");
   expect((await A2.devices()).map((d) => d.id)).not.toContain(cId);
+});
+
+it("a removed device's key files, in its own folder or a member's, never become the vault key", async () => {
+  // readdir order decides which folder is looked at first: a few vaults cover the orders.
+  for (let run = 0; run < 3; run++) {
+    root = await mkdtemp(join(tmpdir(), "ressac-rotation-"));
+    folder = join(root, "cloud");
+    vault = join(folder, "Ressac Sync");
+    const { A, B, bId, cId } = await three();
+    const k1 = keyring("C"), info = `ressac-key/${k1.vaultId}/2/${bId}`;
+    const pub = Buffer.from((await known("C"))[`device/${bId}`].data.pub, "base64");
+    for (const w of [bId, cId]) {
+      await mkdir(join(vault, "devices", w, "keys", "2"), { recursive: true });
+      await writeFile(join(vault, "devices", w, "keys", "2", `${bId}.key`), signedBy("C", info, wrap(pub, Buffer.alloc(32, 7), info, k1.keys[1])));
+    }
+    expect(await A.remove(cId)).toBe("ok");
+    await B.scan();
+    expect(ring("B").keys["2"]).toBe(ring("A").keys["2"]);
+    running.splice(0).forEach((s) => s.stop());
+  }
+});
+
+it("chunks a removed device plants at a member's next seqs do not hide that member's later writes", async () => {
+  const { A, aId, B, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await B.scan();
+  const next = (await chunksOf(aId)).length, kc = keyring("C");
+  for (let i = 1; i <= 5; i++) await writeChunk(vault, kc.vaultId, aId, next + i, kc, [{ kind: "setting", id: "junk", v: { c: 1, d: aId }, data: 0 }]);
+  await B.scan();
+  await A.put([{ kind: "setting", id: "a-real", data: 1 }]);
+  await A.put([{ kind: "setting", id: "a-real2", data: 1 }]);
+  await B.scan();
+  expect(ids("B")).toContain("a-real");
+  expect(ids("B")).toContain("a-real2");
+  expect(ids("B")).not.toContain("junk");
+});
+
+it("a chunk a removed device plants in a member's folder is not folded back when that member restarts", async () => {
+  const { A, B, bId, cId } = await three();
+  await A.put([{ kind: "setting", id: "x", data: "v1" }]);
+  await B.scan();
+  expect(await A.remove(cId)).toBe("ok");
+  await B.scan();
+  const kc = keyring("C");
+  await writeChunk(vault, kc.vaultId, bId, (await chunksOf(bId)).length + 1, kc, [{ kind: "setting", id: "x", v: { c: 1e12, d: bId }, data: "forged" }]);
+  B.stop();
+  const B2 = engine("B", stores.B!);
+  await B2.start(); B2.stop();
+  await A.put([{ kind: "setting", id: "x", data: "v2" }]);
+  await B2.scan();
+  expect((await known("B"))["setting/x"].data).toBe("v2");
+});
+
+it("a rotation record from a writer that is not a member is ignored", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  const ka = keyring("A");
+  await writeChunk(vault, ka.vaultId, "intruder", 1, ka, [{ kind: "rotation", id: "2", v: { c: 1e9, d: "intruder" }, data: { cut: { [aId]: 0, [bId]: 0 } } }]);
+  await B.scan();
+  const rotations = async (name: string) => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8")).rotations;
+  expect((await rotations("B"))["2"]).toEqual((await rotations("A"))["2"]);
+});
+
+it("a device off during two rotations in a row catches up on both and re-sends", async () => {
+  const { A, B, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await A.rotate();
+  await B.put([{ kind: "setting", id: "offline", data: 1 }]);
+  await B.scan();
+  expect(Object.keys(ring("B").keys).sort()).toEqual(["1", "2", "3"]);
+  expect(ring("B").keys).toEqual(ring("A").keys);
+  await A.scan();
+  expect(ids("A")).toContain("offline");
+  await A.put([{ kind: "setting", id: "after", data: 1 }]);
+  await B.scan();
+  expect(ids("B")).toContain("after");
+});
+
+it("a removal whose first key file could not be written is finished on the next scan, the removed device left out", async () => {
+  const { A, aId, B, cId } = await three();
+  // A file where the epoch folder goes: the first key file write fails.
+  await mkdir(join(vault, "devices", aId, "keys"), { recursive: true });
+  await writeFile(join(vault, "devices", aId, "keys", "2"), "");
+  await expect(A.remove(cId)).rejects.toThrow();
+  expect(A.status().kind).toBe("error");
+  await rm(join(vault, "devices", aId, "keys", "2"));
+  await A.scan();
+  expect(Object.keys(ring("A").keys).sort()).toEqual(["1", "2"]);
+  await expect(readFile(join(vault, "devices", aId, "keys", "2", `${cId}.key`))).rejects.toThrow();
+  await B.scan();
+  expect(ring("B").keys).toEqual(ring("A").keys);
+  expect((await A.devices()).map((d) => d.id)).not.toContain(cId);
+});
+
+it("old history a removed device rewrites does not fool a device paired after the removal", async () => {
+  const { A, aId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  const kc = keyring("C"), record = (await known("A"))[`device/${cId}`];
+  // The last epoch-1 chunk of A holds C's tombstone.
+  const files = await chunksOf(aId);
+  let seq = files.length;
+  while ((await epochOf(aId, files[seq - 1]!)) !== 1) seq--;
+  const prev = (await known("C"))[`device/${cId}`].data;
+  await writeChunk(vault, kc.vaultId, aId, seq, kc, [
+    { kind: "device", id: cId, v: { c: 1e9, d: aId }, data: prev ?? record?.data },
+    { kind: "setting", id: "injected", v: { c: 1e9, d: aId }, data: 1 },
+  ]);
+  const D = await pair(A, "D");
+  await D.s.scan();
+  expect((await D.s.devices()).map((d) => d.id)).not.toContain(cId);
+  expect(ids("D")).not.toContain("injected");
 });
