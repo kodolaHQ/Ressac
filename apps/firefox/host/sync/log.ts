@@ -22,6 +22,13 @@ export async function writeChunk(folder: string, vaultId: string, deviceId: stri
   await rename(tmp, join(dir, name(seq)));
 }
 
+/** One chunk's records, or null when it is missing, does not open or is not a record list. */
+export async function readChunk(folder: string, vaultId: string, key: Buffer, dev: string, seq: number): Promise<SyncRecord[] | null> {
+  const got = await readFile(join(folder, "devices", dev, name(seq))).catch(() => null);
+  const plain = got && open(key, got, `${vaultId}/${dev}/${seq}`);
+  try { const j = plain && JSON.parse(plain.toString()); return Array.isArray(j?.records) ? j.records : null; } catch { return null; }
+}
+
 /** New records from every other device, in chunk order. A device is read up to its first chunk that does not open (still syncing, or a placeholder): its cursor stays before it so the next pass retries. */
 export async function readNewChunks(folder: string, vaultId: string, key: Buffer, cursors: Record<string, number>, self: string): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
   const records: SyncRecord[] = [];
@@ -36,10 +43,7 @@ export async function readNewChunks(folder: string, vaultId: string, key: Buffer
     for (const seq of seqs) {
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
       if (seq !== last + 1) break;
-      const got = await readFile(join(folder, "devices", dev, name(seq))).catch(() => null);
-      const plain = got && open(key, got, `${vaultId}/${dev}/${seq}`);
-      let recs: SyncRecord[] | null = null;
-      try { const j = plain && JSON.parse(plain.toString()); recs = Array.isArray(j?.records) ? j.records : null; } catch { /* not JSON */ }
+      const recs = await readChunk(folder, vaultId, key, dev, seq);
       if (!recs) break;
       records.push(...recs);
       last = seq;

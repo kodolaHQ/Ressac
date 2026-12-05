@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncRecord, Version } from "../../shared/sync.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, readNewChunks, writeChunk } from "./log.ts";
+import { CHUNK, readChunk, readNewChunks, writeChunk } from "./log.ts";
 import { newer, tick } from "./version.ts";
 
 export type SyncStatus =
@@ -52,13 +52,45 @@ const valid = (r: unknown): r is SyncRecord => {
   return plain(x) && typeof x.kind === "string" && typeof x.id === "string" && plain(x.v) && typeof x.v.c === "number" && typeof x.v.d === "string";
 };
 
-const readHeader = async (folder: string): Promise<Header | null> =>
-  readFile(join(vaultOf(folder), "vault.json"), "utf8").then((t) => JSON.parse(t) as Header, () => null);
+/** The parsed file, or null when it is missing or not JSON. */
+const readJson = async (path: string): Promise<unknown> => {
+  try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
+};
 
-/** Highest chunk number already in this device's folder: a crash between a chunk and the state must never make the next chunk reuse its name. */
-const lastOwnSeq = async (s: State) =>
-  (await readdir(join(vaultOf(s.folder), "devices", s.deviceId)).catch(() => [] as string[]))
+/** The vault header; null when there is none yet. A header that is there but unreadable throws: it must never be replaced by a new vault. */
+async function readHeader(folder: string): Promise<Header | null> {
+  const path = join(vaultOf(folder), "vault.json");
+  const text = await readFile(path, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+  if (text === null) return null;
+  let h: Partial<Header> | null = null;
+  try { h = JSON.parse(text); } catch { /* checked below */ }
+  if (!plain(h) || h.format !== 1 || typeof h.vaultId !== "string" || typeof h.minWriter !== "string") throw new Error("vault.json illisible");
+  return h as Header;
+}
+
+const readState = async (path: string): Promise<State | null> => {
+  const s = (await readJson(path)) as State | null;
+  return plain(s) && typeof s.folder === "string" && typeof s.vaultId === "string" && typeof s.deviceId === "string" &&
+    typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known) ? s : null;
+};
+
+/** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. */
+async function recover(s: State, key: Buffer): Promise<boolean> {
+  const vault = vaultOf(s.folder);
+  const last = (await readdir(join(vault, "devices", s.deviceId)).catch(() => [] as string[]))
     .reduce((m, f) => Math.max(m, Number(CHUNK.exec(f)?.[1] ?? 0)), 0);
+  if (last <= s.seq) return false;
+  for (let seq = s.seq + 1; seq <= last; seq++) {
+    for (const r of (await readChunk(vault, s.vaultId, key, s.deviceId, seq)) ?? []) {
+      if (!valid(r)) continue;
+      s.counter = Math.max(s.counter, r.v.c);
+      const k = `${r.kind}/${r.id}`;
+      if (!s.known[k] || newer(r.v, s.known[k].v)) s.known[k] = { v: r.v, ...(r.del ? { del: true as const } : { data: r.data }) };
+    }
+  }
+  s.seq = last;
+  return true;
+}
 
 /** Cross-device sync: this device's changes go out as versioned records in its own log, the others' come in and win by version only. */
 export function createSync(o: {
@@ -78,33 +110,45 @@ export function createSync(o: {
 
   const save = (s: State) => writeAtomic(stateFile, JSON.stringify(s));
 
+  /** The vault key, kept as `<vaultId>:<base64>` so a key is never used on another vault. */
+  const loadKey = async (vaultId: string): Promise<Buffer | null> => {
+    const v = await o.key.read();
+    const i = v?.lastIndexOf(":") ?? -1;
+    return v && i > 0 && v.slice(0, i) === vaultId ? Buffer.from(v.slice(i + 1), "base64") : null;
+  };
+
   /** Status for a folder whose key is known, from its header. */
   const headerStatus = async (folder: string): Promise<SyncStatus> => {
-    const h = await readHeader(folder);
-    if (!h) return { kind: "error", message: "vault.json introuvable" };
-    return newerVersion(h.minWriter, o.appVersion) ? { kind: "update-needed", folder, min: h.minWriter } : { kind: "on", folder };
+    try {
+      const h = await readHeader(folder);
+      if (!h) return { kind: "error", message: "vault.json introuvable" };
+      return newerVersion(h.minWriter, o.appVersion) ? { kind: "update-needed", folder, min: h.minWriter } : { kind: "on", folder };
+    } catch (e) {
+      return { kind: "error", message: String(e) };
+    }
   };
 
   const enable = (folder: string) => queued(lane, async (): Promise<SyncStatus> => {
+    // Whatever comes out, the previous vault is no longer live.
+    state = null;
+    key = null;
     try {
       let header = await readHeader(folder);
       if (!header) {
-        const k = newVaultKey();
-        await o.key.write(k.toString("base64"));
         header = { format: 1, vaultId: randomUUID(), minWriter: o.appVersion };
-        await mkdir(vaultOf(folder), { recursive: true });
-        await writeFile(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
+        await o.key.write(`${header.vaultId}:${newVaultKey().toString("base64")}`);
+        await writeAtomic(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
-      const b64 = await o.key.read();
-      if (!b64) return (status = { kind: "pairing-needed", folder });
-      key = Buffer.from(b64, "base64");
-      const old = await readFile(stateFile, "utf8").then((t) => JSON.parse(t) as State, () => null);
+      const k = await loadKey(header.vaultId);
+      if (!k) return (status = { kind: "pairing-needed", folder });
+      const old = await readState(stateFile);
       const s: State = old && old.folder === folder && old.vaultId === header.vaultId
         ? old
         : { folder, vaultId: header.vaultId, deviceId: randomUUID(), counter: 0, seq: 0, cursors: {}, known: {} };
-      s.seq = Math.max(s.seq, await lastOwnSeq(s));
+      await recover(s, k);
       await save(s);
       state = s;
+      key = k;
       return (status = await headerStatus(folder));
     } catch (e) {
       return (status = { kind: "error", message: String(e) });
@@ -115,8 +159,8 @@ export function createSync(o: {
     state = null;
     key = null;
     status = { kind: "off" };
-    await o.key.remove();
     await rm(stateFile, { force: true });
+    await o.key.remove();
   });
 
   const put = (changes: Change[]) => queued(lane, async () => {
@@ -141,7 +185,7 @@ export function createSync(o: {
     }
     if (!records.length) return;
     const seq = s.seq + 1;
-    // Chunk first, then state: a crash in between is caught by lastOwnSeq on the next start.
+    // Chunk first, then state: a crash in between is folded back by recover() on the next start.
     await writeChunk(vaultOf(s.folder), s.vaultId, s.deviceId, seq, key, records);
     const next = { ...s, seq, counter, known };
     await save(next);
@@ -161,28 +205,34 @@ export function createSync(o: {
       known[k] = { v: r.v, ...(r.del ? { del: true as const } : { data: r.data }) };
       collected.push(r);
     }
-    if (canon(got.cursors) === canon(s.cursors)) return;
-    // Applied before the state is saved: a failure re-applies next pass rather than losing records.
-    if (collected.length) o.apply(collected);
-    const next = { ...s, cursors: got.cursors, known };
-    await save(next);
-    state = next;
+    if (canon(got.cursors) !== canon(s.cursors)) {
+      // Applied before the state is saved: a failure re-applies next pass rather than losing records.
+      if (collected.length) o.apply(collected);
+      const next = { ...s, cursors: got.cursors, known };
+      await save(next);
+      state = next;
+    }
+    // A pass that went through clears the error a failed poll left.
+    if (status.kind === "error") status = await headerStatus(s.folder);
   });
+
+  const poll = () => scan().catch((e) => { status = { kind: "error", message: String(e) }; });
 
   const start = async () => {
     await queued(lane, async () => {
-      const s = await readFile(stateFile, "utf8").then((t) => JSON.parse(t) as State, () => null);
+      const s = await readState(stateFile);
       if (!s) return;
-      const b64 = await o.key.read();
-      if (!b64) { status = { kind: "pairing-needed", folder: s.folder }; return; }
-      key = Buffer.from(b64, "base64");
-      s.seq = Math.max(s.seq, await lastOwnSeq(s));
+      const k = await loadKey(s.vaultId);
+      if (!k) { status = { kind: "pairing-needed", folder: s.folder }; return; }
+      if (await recover(s, k)) await save(s);
       state = s;
+      key = k;
       status = await headerStatus(s.folder);
-    });
+    }).catch((e) => { status = { kind: "error", message: String(e) }; });
+    // Armed even when the load failed: the folder may come back.
     stop();
-    timer = setInterval(() => void scan().catch(() => {}), o.pollMs ?? 5000);
-    await scan();
+    timer = setInterval(() => void poll(), o.pollMs ?? 5000);
+    await poll();
   };
 
   const stop = () => {

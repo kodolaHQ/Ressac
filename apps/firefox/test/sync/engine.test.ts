@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -16,10 +16,13 @@ let vault: string;
 let keyStore: { v: string | null; read(): Promise<string | null>; write(x: string): Promise<void>; remove(): Promise<void> };
 const got: Record<string, SyncRecord[]> = {};
 
-const engine = (name: string, appVersion = "1.0.0") => {
+const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
   got[name] = [];
-  return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r) });
+  return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r), pollMs });
 };
+/** The raw vault key: the store holds `<vaultId>:<base64>`. */
+const rawKey = () => Buffer.from(keyStore.v!.split(":")[1]!, "base64");
+const stateFile = (name: string) => join(root, name, "sync", "state.json");
 const state = async (name: string): Promise<State> => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8"));
 const chunks = async (deviceId: string) => (await readdir(join(vault, "devices", deviceId)).catch(() => [])).length;
 const files = async (dir: string): Promise<string[]> =>
@@ -102,22 +105,86 @@ it("scan skips malformed records among good ones", async () => {
   const { vaultId } = await state("A");
   const good = (id: string): SyncRecord => ({ kind: "setting", id, v: { c: 1, d: "other" }, data: id });
   const bad = [{ kind: "setting", id: "b1" }, { kind: 1, id: "b2", v: { c: 1, d: "other" } }, { kind: "setting", id: "b3", v: { c: "1", d: "other" } }, null];
-  await writeChunk(vault, vaultId, "other", 1, Buffer.from(keyStore.v!, "base64"), [good("g1"), ...bad, good("g2")] as SyncRecord[]);
+  await writeChunk(vault, vaultId, "other", 1, rawKey(), [good("g1"), ...bad, good("g2")] as SyncRecord[]);
   await A.scan();
   expect(got.A!.map((r) => r.id)).toEqual(["g1", "g2"]);
 });
 
-it("after a crash between chunk and state, a restart never reuses a chunk name", async () => {
-  const A = engine("A");
-  await A.enable(folder);
+it("after a crash between chunk and state, a restart folds the lost chunk back and never reuses a name or version", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  const before = await readFile(stateFile("A"), "utf8");
   await A.put([{ kind: "setting", id: "x", data: 1 }]);
-  const s = await state("A");
-  await writeFile(join(root, "A", "sync", "state.json"), JSON.stringify({ ...s, seq: 0 }));
+  await writeFile(stateFile("A"), before); // the state save never happened
   const A2 = engine("A");
   await A2.start();
   A2.stop();
   await A2.put([{ kind: "setting", id: "x", data: 2 }]);
+  const s = await state("A");
   expect(await chunks(s.deviceId)).toBe(2);
+  expect(s.known["setting/x"]!.v.c).toBe(2);
+  await B.scan();
+  expect((await state("B")).known["setting/x"]!.data).toBe(2);
+});
+
+it("a corrupt state.json or vault.json gives a status, never a throw, and the poll recovers", async () => {
+  await mkdir(join(root, "A", "sync"), { recursive: true });
+  await writeFile(stateFile("A"), "{");
+  const A = engine("A");
+  await A.start();
+  A.stop();
+  expect(A.status()).toEqual({ kind: "off" });
+
+  const B = engine("B", "1.0.0", 20);
+  await B.enable(folder);
+  const header = await readFile(join(vault, "vault.json"), "utf8");
+  await writeFile(join(vault, "vault.json"), "{");
+  await B.start();
+  try {
+    expect(B.status().kind).toBe("error");
+    await writeFile(join(vault, "vault.json"), header);
+    await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+  } finally { B.stop(); }
+
+  await writeFile(join(vault, "vault.json"), JSON.stringify({ format: 1, vaultId: 3 }));
+  const C = engine("C");
+  expect((await C.enable(folder)).kind).toBe("error");
+  expect(JSON.parse(await readFile(join(vault, "vault.json"), "utf8")).vaultId).toBe(3);
+});
+
+it("a poll that fails shows an error, and the next good one restores the status", async () => {
+  const A = engine("A"), B = engine("B", "1.0.0", 20);
+  await A.enable(folder); await B.enable(folder);
+  await B.start();
+  const dir = join(root, "B", "sync");
+  try {
+    await chmod(dir, 0o500);
+    await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+    await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("error");
+    await chmod(dir, 0o700);
+    await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+    await expect.poll(() => got.B!.map((r) => r.id), { timeout: 10_000 }).toContain("vimMode");
+  } finally { B.stop(); await chmod(dir, 0o700); }
+});
+
+it("a key from another vault means pairing, and the previous vault stops", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const other = join(root, "other");
+  await mkdir(join(other, "Ressac Sync"), { recursive: true });
+  await writeFile(join(other, "Ressac Sync", "vault.json"), JSON.stringify({ format: 1, vaultId: "another", minWriter: "1.0.0" }));
+  expect(await A.enable(other)).toEqual({ kind: "pairing-needed", folder: other });
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  expect(await readdir(join(other, "Ressac Sync"))).toEqual(["vault.json"]);
+  expect(await readdir(vault)).toEqual(["vault.json"]);
+});
+
+it("a scan that finds nothing new leaves state.json untouched", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const before = await stat(stateFile("A"));
+  await A.scan();
+  expect((await stat(stateFile("A"))).mtimeMs).toBe(before.mtimeMs);
 });
 
 it("no byte of the key lands in the sync folder", async () => {
@@ -125,11 +192,12 @@ it("no byte of the key lands in the sync folder", async () => {
   await A.enable(folder); await B.enable(folder);
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await B.put([{ kind: "setting", id: "x", data: { a: 1 } }]);
-  const raw = Buffer.from(keyStore.v!, "base64");
+  const raw = rawKey();
+  const b64 = keyStore.v!.split(":")[1]!;
   expect(raw.length).toBe(newVaultKey().length);
   for (const f of await files(folder)) {
     const bytes = await readFile(f);
     expect(bytes.includes(raw)).toBe(false);
-    expect(bytes.includes(Buffer.from(keyStore.v!))).toBe(false);
+    expect(bytes.includes(Buffer.from(b64))).toBe(false);
   }
 });
