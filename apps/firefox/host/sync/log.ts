@@ -1,18 +1,24 @@
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open as openFile, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { open, seal } from "./crypto.ts";
 
 const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
-const CHUNK = /^(\d{8})\.chunk$/;
+export const CHUNK = /^(\d{8})\.chunk$/;
 const name = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
 
-/** Append one encrypted chunk to this device's folder. Written under a dot name then renamed, so readers never see a half file. */
+/** Append one encrypted chunk to this device's folder. Written under a dot name, synced to disk, then renamed, so readers never see a half file and a crash never leaves an empty one. */
 export async function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, key: Buffer, records: SyncRecord[]): Promise<void> {
   const dir = join(folder, "devices", deviceId);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${name(seq)}.tmp`);
-  await writeFile(tmp, seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
+  const h = await openFile(tmp, "w");
+  try {
+    await h.writeFile(seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
+    await h.sync();
+  } finally {
+    await h.close();
+  }
   await rename(tmp, join(dir, name(seq)));
 }
 
