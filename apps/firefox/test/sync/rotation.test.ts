@@ -1,5 +1,5 @@
 import { createPrivateKey, sign } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -438,4 +438,87 @@ it("a second key change while one is pending adds its exclusion instead of repla
   expect(made).toContain(`${aId}.key`);
   expect(made).not.toContain(`${cId}.key`);
   expect(made).not.toContain(`${bId}.key`);
+});
+
+const listed = async (s: Sync, id: string) => (await s.devices()).some((d) => d.id === id);
+const lastEpoch = (name: string) => Math.max(...Object.keys(ring(name).keys).map(Number));
+
+it("a removal holds against a device record with a higher version: the removed device gets no later key", async () => {
+  const { A, B, bId, cId } = await three();
+  const kc = keyring("C"), self = (await known("C"))[`device/${cId}`].data;
+  // C, still a member, renames itself with a huge counter; B reads it, A does not before removing C.
+  await writeChunk(vault, kc.vaultId, cId, (await chunksOf(cId)).length + 1, kc, [{ kind: "device", id: cId, v: { c: 1e9, d: cId }, data: { ...self, name: "C2" } }]);
+  await B.scan();
+  expect(await A.remove(cId)).toBe("ok");
+  for (let r = 0; r < 3; r++) { await B.scan(); await A.scan(); }
+  expect(await listed(B, cId)).toBe(false);
+  await B.rotate();
+  await expect(readFile(join(vault, "devices", bId, "keys", String(lastEpoch("B")), `${cId}.key`))).rejects.toThrow();
+});
+
+it("a removal holds against an honest rename the removed device made meanwhile", async () => {
+  const { A, B, C, cId } = await three();
+  for (let i = 0; i < 30; i++) await C.put([{ kind: "setting", id: `c${i}`, data: i }]);
+  await C.put([{ kind: "device", id: cId, data: { name: "C renamed" } }]);
+  await B.scan();
+  expect(await A.remove(cId)).toBe("ok");
+  for (let r = 0; r < 3; r++) { await B.scan(); await A.scan(); }
+  expect(await listed(B, cId)).toBe(false);
+  expect(await listed(A, cId)).toBe(false);
+});
+
+it("a cut a removed device wrote for itself while a member does not let its later chunks in", async () => {
+  const { A, B, C, cId } = await three();
+  await C.rotate();
+  const kc = keyring("C"), seq = (await chunksOf(cId)).length;
+  const c = await readChunk(vault, kc.vaultId, kc, cId, seq, () => [signerPub(kc.sign!)]);
+  await writeChunk(vault, kc.vaultId, cId, seq, kc, c!.records.map((r) => (r.kind === "rotation" ? { ...r, data: { cut: { ...(r.data as { cut: object }).cut, [cId]: 1e6 } } } : r)));
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  expect(await A.remove(cId)).toBe("ok");
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  const old: Keyring = { vaultId: kc.vaultId, keys: { 1: kc.keys[1]! }, sign: kc.sign };
+  await writeChunk(vault, kc.vaultId, cId, (await chunksOf(cId)).length + 1, old, [{ kind: "setting", id: "injected", v: { c: 1e9, d: cId }, data: 1 }]);
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  expect(ids("A")).not.toContain("injected");
+  expect(ids("B")).not.toContain("injected");
+});
+
+it("while in conflict a device writes nothing, even after a restart", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  const kc = keyring("C");
+  await writeChunk(vault, kc.vaultId, cId, (await chunksOf(cId)).length + 1, kc, [{ kind: "device", id: aId, v: { c: 1e9, d: cId }, del: true }]);
+  await B.scan();
+  expect(B.status().kind).toBe("error");
+  const before = await chunksOf(bId);
+  await B.put([{ kind: "setting", id: "secret", data: 42 }]);
+  expect(B.status().kind).toBe("error");
+  expect(await chunksOf(bId)).toEqual(before);
+  B.stop();
+  const B2 = engine("B", stores.B!);
+  await B2.start(); B2.stop();
+  await B2.put([{ kind: "setting", id: "secret", data: 43 }]);
+  expect(B2.status().kind).toBe("error");
+  expect(await chunksOf(bId)).toEqual(before);
+});
+
+it("a mutual removal read across two passes is a conflict, whichever tombstone arrives first", async () => {
+  for (const first of ["C", "A"] as const) {
+    await freshVault();
+    const { A, aId, B, cId } = await three();
+    const before = (await chunksOf(aId)).length;
+    expect(await A.remove(cId)).toBe("ok");
+    const hidden = join(root, "hidden");
+    await mkdir(hidden);
+    // First "C": all of A's removal held back; first "A": only A's rotation chunk held back.
+    const held = (await chunksOf(aId)).slice(first === "C" ? before : -1);
+    for (const f of held) await rename(join(vault, "devices", aId, f), join(hidden, f));
+    const kc = keyring("C"), tomb = { kind: "device", id: aId, v: { c: 1e9, d: cId }, del: true as const };
+    if (first === "A") await B.scan();
+    await writeChunk(vault, kc.vaultId, cId, (await chunksOf(cId)).length + 1, kc, [tomb]);
+    await B.scan();
+    if (first === "C") for (const f of held) await rename(join(hidden, f), join(vault, "devices", aId, f));
+    for (let r = 0; r < 2; r++) await B.scan();
+    expect(B.status()).toMatchObject({ kind: "error", message: expect.stringContaining("Conflit") });
+  }
 });

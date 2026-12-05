@@ -33,6 +33,8 @@ type Rotating = { epoch: number; exclude: string[]; tombstone: string[]; fresh?:
 type State = {
   folder: string; vaultId: string; deviceId: string; counter: number; seq: number; cursors: Record<string, number>; known: Record<string, Known>; pending?: Pending[];
   rotations?: Record<string, Record<string, Record<string, number>>>; pins?: Record<string, Pin>; approvals?: Record<string, Approval>; rotating?: Rotating;
+  /** Set while two members removed each other: nothing is written until the device is paired again. */
+  conflict?: true;
 };
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
@@ -476,6 +478,8 @@ export function createSync(o: {
       const key = `${ch.kind}/${ch.id}`;
       const prev = known[key];
       if (ch.ifAbsent && prev) continue;
+      // A device tombstone is final.
+      if (ch.kind === "device" && prev?.del && !ch.del) continue;
       // Fields this app version does not know are kept from the record it last had.
       const data = !ch.del && plain(prev?.data) && plain(ch.data) ? { ...prev.data, ...ch.data } : ch.del ? undefined : ch.data;
       if (!ch.again && prev && !!prev.del === !!ch.del && canon(prev.data) === canon(data)) continue;
@@ -511,6 +515,8 @@ export function createSync(o: {
       all.set(k, opts?.ifAbsent ? { ...c, ifAbsent: true } : c);
     }
     status = await headerStatus(s.folder, s.vaultId);
+    // In conflict, a write would go out under a key a removed device may hold: it waits.
+    if (status.kind === "on" && s.conflict) status = { kind: "error", message: CONFLICT };
     if (status.kind === "on") await flush(s, key, [...all.values()]);
     else if (changes.length) await keep(s, [...all.values()]);
   });
@@ -559,7 +565,8 @@ export function createSync(o: {
     if (todo.length) s = await flush(s, k, [...(s.pending ?? []), ...todo.map((id) => ({ kind: "device", id, del: true as const }))]);
     // The marked epoch's key if this device already handed it out (a crash after its own file), else a new key for the epoch after the current one.
     const own = r.fresh ? null : await ownKey(s, k, r.epoch);
-    const e = own ? r.epoch : current(k) + 1;
+    // A fresh attempt never reuses the marked epoch: a device may already hold the earlier attempt's key for it.
+    const e = own ? r.epoch : Math.max(current(k) + 1, r.fresh ? r.epoch + 1 : 0);
     if (own && s.rotations?.[e]?.[self]) {
       // Done already (the record went out, maybe still pending): only the marker is left.
       const done = { ...s, rotating: undefined };
@@ -598,6 +605,7 @@ export function createSync(o: {
     const s = state, k = key;
     if (!s || !k) return "refused";
     status = await headerStatus(s.folder, s.vaultId);
+    if (status.kind === "on" && s.conflict) status = { kind: "error", message: CONFLICT };
     if (status.kind !== "on") return "refused";
     const p = plan(s);
     if (p === "refused") return p;
@@ -637,8 +645,8 @@ export function createSync(o: {
     if (status.kind !== "on") return;
     // A failed write must not stop reading: the error is raised once the others' records are in.
     let failed: unknown = null;
-    if (s.pending?.length) s = await flush(s, key, s.pending).catch((e) => { failed = e; return state ?? s!; });
-    if (s.rotating) s = await finishRotation(s, key).then(() => state!, (e) => { failed ??= e; return state ?? s!; });
+    if (s.pending?.length && !s.conflict) s = await flush(s, key, s.pending).catch((e) => { failed = e; return state ?? s!; });
+    if (s.rotating && !s.conflict) s = await finishRotation(s, key).then(() => state!, (e) => { failed ??= e; return state ?? s!; });
     const st = s;
     let k = key;
     const vault = vaultOf(st.folder);
@@ -708,7 +716,9 @@ export function createSync(o: {
           if (!old && pin) w.pins[r.id] = pin;
         }
         const kk = `${r.kind}/${r.id}`;
-        if (w.known[kk] && !newer(r.v, w.known[kk].v)) continue;
+        // A member's device tombstone is final: it wins whatever its version, and nothing brings the device back (only pairing, under a new id).
+        const final = r.kind === "device" && w.known[kk]?.del;
+        if (final || (w.known[kk] && !newer(r.v, w.known[kk].v) && !(r.kind === "device" && r.del))) continue;
         w.known[kk] = { v: r.v, ...(r.del ? { del: true as const } : { data: r.data }) };
         collected.push(r);
       }
@@ -730,22 +740,34 @@ export function createSync(o: {
           if (w.rotations[e]) break;
         }
       }
-      const all = Object.values(w.rotations[e] ?? {});
+      // Only rotators still members: a removed one may have written itself any cut while it was one.
+      const all = Object.entries(w.rotations[e] ?? {}).filter(([id]) => isMember(id)).map(([, c]) => c);
       if (!all.length) return null;
       const cut: Record<string, number> = {};
       for (const c of all) for (const [d, n] of Object.entries(c)) cut[d] = Math.max(cut[d] ?? 0, n);
       return cut;
     };
     /** Member tombstones in this pass, resolved before anything else is applied: one counts when its writer is not tombstoned too. Members whose tombstones cancel out (each removed by the other) are refused both, and the device stalls rather than pick a side. */
-    const resolve = (batch: { dev: string; records: SyncRecord[] }[]) => {
+    const resolve = async (batch: { dev: string; seq: number; epoch: number; records: SyncRecord[] }[]) => {
       const ts: [string, string][] = [];
+      const out = new Set<string>();
+      // A device removed in an earlier pass that removes back the device that removed it, in a chunk not past its cut: the same mutual removal, read in two passes.
+      for (const c of batch) {
+        const killer = w.known[`device/${c.dev}`];
+        if (!w.pins[c.dev] || !killer?.del) continue;
+        for (const r of c.records) {
+          if (!valid(r) || r.kind !== "device" || !r.del || r.v.d !== c.dev || r.id !== killer.v.d) continue;
+          const cut = c.epoch < current(k) ? await cutOf(c.epoch + 1) : null;
+          if (cut && c.seq > (cut[c.dev] ?? 0)) continue;
+          out.add(c.dev).add(r.id);
+        }
+      }
       for (const c of batch) {
         if (!isMember(c.dev)) continue;
         for (const r of c.records) if (valid(r) && r.kind === "device" && r.del && r.v.d === c.dev && r.id !== c.dev && isMember(r.id)) ts.push([c.dev, r.id]);
       }
       const targeted = new Set(ts.map(([, y]) => y));
       for (const [x, y] of ts) if (!targeted.has(x)) gone.add(y);
-      const out = new Set<string>();
       for (const [x, y] of ts) if (targeted.has(x) && !gone.has(x)) { out.add(x); out.add(y); }
       return out;
     };
@@ -754,7 +776,7 @@ export function createSync(o: {
     for (let round = 0; round < 8; round++) {
       const batch: { dev: string; seq: number; epoch: number; records: SyncRecord[] }[] = [];
       await readNewChunks(vault, st.vaultId, k, cursors, st.deviceId, signers, (dev, seq, epoch, records) => { batch.push({ dev, seq, epoch, records }); return true; });
-      conflict = resolve(batch);
+      conflict = await resolve(batch);
       const before = canon([cursors, w.pins, w.rotations]);
       const stopped = new Set<string>();
       for (const c of batch) {
@@ -789,14 +811,14 @@ export function createSync(o: {
         again.set(kk, { kind: kk.slice(0, i), id: kk.slice(i + 1), again: true, ...(x.del ? { del: true as const } : { data: x.data }) });
       }
     }
-    if (canon([cursors, w.rotations, w.pins, approvals]) !== canon([st.cursors, st.rotations ?? {}, st.pins ?? {}, st.approvals ?? {}])) {
+    if (canon([cursors, w.rotations, w.pins, approvals, !!conflict.size]) !== canon([st.cursors, st.rotations ?? {}, st.pins ?? {}, st.approvals ?? {}, !!st.conflict])) {
       // Applied before the state is saved: a failure re-applies next pass rather than losing records.
       if (collected.length) o.apply(collected);
       // Vouches and re-sends go pending in the same save, so a crash or a failed write still sends them later.
-      const next = { ...st, cursors, known: w.known, pins: w.pins, rotations: w.rotations, approvals, pending: [...(st.pending ?? []), ...vouch, ...again.values()] };
+      const next = { ...st, cursors, known: w.known, pins: w.pins, rotations: w.rotations, approvals, pending: [...(st.pending ?? []), ...vouch, ...again.values()], conflict: conflict.size ? (true as const) : undefined };
       await save(next);
       state = next;
-      if (next.pending.length) await flush(next, k, next.pending).catch((e) => { failed ??= e; });
+      if (next.pending.length && !next.conflict) await flush(next, k, next.pending).catch((e) => { failed ??= e; });
     }
     // Two members rotated to the current epoch at once: each one's key reached the device the other removed. The live rotator whose id sorts highest rotates again, every removed device left out.
     const cur = current(k), rotators = Object.keys(w.rotations[cur] ?? {});
@@ -828,6 +850,7 @@ export function createSync(o: {
     state = s;
     key = k;
     status = await headerStatus(s.folder, s.vaultId);
+    if (status.kind === "on" && s.conflict) status = { kind: "error", message: CONFLICT };
   }).catch((e) => { loadFailed = true; status = { kind: "error", message: String(e) }; });
 
   const poll = async () => {
