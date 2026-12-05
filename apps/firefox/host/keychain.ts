@@ -148,7 +148,7 @@ export function sealedKeychain(o: { dir: string; sealer: Sealer; service: string
       return (await this.read()) !== null;
     },
     async write(key, origin) {
-      if (!(service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      if (!(o.service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       let sealed: string;
       try {
         sealed = await o.sealer.seal(key);

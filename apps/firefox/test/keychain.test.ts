@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AMO_SERVICE, CLAUDE_KEY, OWN_KEY, keychain, removeAmoAccount, type Sealer } from "../host/keychain";
+import { AMO_SERVICE, CLAUDE_KEY, OWN_KEY, SYNC_KEY, keychain, removeAmoAccount, type Sealer } from "../host/keychain";
 
 let dir: string;
 let log: string;
@@ -203,6 +203,17 @@ describe("sealed keychain (Linux, Windows)", () => {
     const kc = keychain({ platform: "linux", sealed: { dir: path.join(dir, "secrets"), sealer: sl } });
     await expect(kc.write("a b")).rejects.toThrow("Clé invalide");
     expect(sl.calls).toEqual([]);
+  });
+
+  it("only the sync service takes a long base64 value", async () => {
+    const long = "QUJD".repeat(300);
+    const sl = sealer();
+    const sealed = { dir: path.join(dir, "secrets"), sealer: sl };
+    const sync = keychain({ ...SYNC_KEY, platform: "linux", sealed });
+    await sync.write(long);
+    expect(await sync.read()).toBe(long);
+    await expect(keychain({ ...OWN_KEY, platform: "linux", sealed }).write(long)).rejects.toThrow("Clé invalide");
+    await expect(sync.write("a b")).rejects.toThrow("Clé invalide");
   });
 
   it("the test file still stands in for it, and no sealed store is a mistake", async () => {
