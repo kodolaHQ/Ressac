@@ -6,6 +6,13 @@ import { createSync, type Sync } from "../../host/sync/engine.ts";
 import type { Gen } from "../../host/sync/log.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
 
+// Device ids are random: `h.lead` sets the first characters of the next ones, so a test decides how two ids sort.
+const uuid = vi.hoisted(() => ({ lead: "" }));
+vi.mock("node:crypto", async (orig) => {
+  const m = await orig<typeof import("node:crypto")>();
+  return { ...m, randomUUID: () => uuid.lead + m.randomUUID().slice(uuid.lead.length) };
+});
+
 export type Store = { v: string | null; read(): Promise<string | null>; write(x: string): Promise<void>; remove(): Promise<void> };
 type Pin = { sig: string; pub: string };
 type State = {
@@ -25,10 +32,12 @@ export function harness(prefix: string) {
   const running: Sync[] = [];
   const h = {
     root: "", folder: "", vault: "", stores, got,
+    set lead(x: string) { uuid.lead = x; },
     /** A new cloud folder (also run before each test): for one more run of a scenario. */
     async fresh() {
       running.splice(0).forEach((s) => s.stop());
       for (const k of Object.keys(stores)) delete stores[k];
+      uuid.lead = "";
       h.root = await mkdtemp(join(tmpdir(), prefix));
       h.folder = join(h.root, "cloud");
       h.vault = join(h.folder, "Ressac Sync");
@@ -60,8 +69,9 @@ export function harness(prefix: string) {
     requestId: async () => (await h.files(join(h.vault, "devices"))).find((f) => f.endsWith("join.json"))!.split("/").at(-2)!,
     selfId: async (s: Sync) => (await s.devices()).find((d) => d.self)!.id,
     /** Pair a new device through `approver` until it is vouched for, then stop its poll so the test drives its scans. */
-    async pair(approver: Sync, name: string, o: { appVersion?: string } = {}) {
+    async pair(approver: Sync, name: string, o: { appVersion?: string; lead?: string } = {}) {
       const s = h.engine(name, o);
+      if (o.lead) uuid.lead = o.lead;
       const st = await s.join(h.folder);
       if (st.kind !== "joining") throw new Error(st.kind);
       const id = await h.requestId();
@@ -79,11 +89,13 @@ export function harness(prefix: string) {
       const B = await h.pair(A, "B");
       return { A, aId: await h.selfId(A), B: B.s, bId: B.id, g: (await h.state("A")).gen };
     },
-    /** A creator and two devices paired through it, every one knowing the others. */
-    async three() {
+    /** A creator and two devices paired through it, every one knowing the others. Their ids sort A < B < C unless `leads` says otherwise. */
+    async three(leads = "abc") {
       const A = h.engine("A");
+      uuid.lead = leads[0]!;
       await A.enable(h.folder);
-      const B = await h.pair(A, "B"), C = await h.pair(A, "C");
+      const B = await h.pair(A, "B", { lead: leads[1] }), C = await h.pair(A, "C", { lead: leads[2] });
+      uuid.lead = "";
       for (const s of [B.s, C.s, A]) await s.scan();
       return { A, aId: await h.selfId(A), B: B.s, bId: B.id, C: C.s, cId: C.id };
     },

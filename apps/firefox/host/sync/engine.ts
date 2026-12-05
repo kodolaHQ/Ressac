@@ -36,10 +36,13 @@ type State = {
   gen: string; seq: number; cursors: Record<string, number>; pins: Pins;
   /** The generation it came from and its members then: what generations opened beside the current one are checked against. */
   parent?: { gen: string; pins: Pins };
+  /** The generations before the parent, oldest first, and the generations seen to lose to one of this device's: what tells a fork it never weighed from one it did. */
+  older?: { gen: string; pins: Pins }[];
+  seen?: string[];
   /** Devices this one approved, until it vouches for them. */
   approvals?: Record<string, Approval>;
-  /** A generation this device is opening, without `exclude`; `out` once its files are all written. Finished by the next pass. */
-  creating?: { gen: string; exclude: string[]; out?: true };
+  /** A generation this device is opening, without `exclude`; `out` once its files are all written; `redraw` while a key written for fewer exclusions may still be in its files. Finished by the next pass. */
+  creating?: { gen: string; exclude: string[]; out?: true; redraw?: true };
   /** Not vouched for yet. */
   waiting?: true;
   /** Set when two generations left out each other's creator: nothing is read or written until the device is paired again. */
@@ -201,8 +204,9 @@ const readState = async (path: string): Promise<State | null> => {
   s.approvals = plain(s.approvals) ? Object.fromEntries(Object.entries(s.approvals).filter(([, a]) => plain(a) && typeof a.pub === "string" && typeof a.proof === "string" && typeof a.at === "number")) : {};
   const parent = plain(s.parent) && typeof s.parent.gen === "string" && GEN.test(s.parent.gen) ? parsePins(s.parent.pins) : null;
   const c = s.creating;
-  return { ...s, pins, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined,
-    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.out ? { out: true as const } : {}) } : undefined };
+  const older = (Array.isArray(s.older) ? s.older : []).flatMap((a) => { const p = plain(a) && typeof a.gen === "string" && GEN.test(a.gen) ? parsePins(a.pins) : null; return p ? [{ gen: a.gen, pins: p }] : []; });
+  return { ...s, pins, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
+    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.out ? { out: true as const } : {}), ...(c.redraw ? { redraw: true as const } : {}) } : undefined };
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. Only chunks it signed count: anything else there was planted, and the next write replaces it. */
@@ -509,15 +513,20 @@ export function createSync(o: {
     else if (changes.length) await save({ ...s, pending: [...all.values()] });
   });
 
+  /** The key of generation `id` from this device's key file there: signed by the creator (`by`) for a generation that comes from `from`, and opened with the key of `from` as salt. */
+  const keyFor = async (s: State, k: Keyring, id: string, from: string, by: Pin): Promise<Buffer | null> => {
+    const info = keyInfo(s.vaultId, id, s.deviceId), salt = k.gens[from];
+    const file = await readFile(join(genDir(s.folder, id), "keys", `${s.deviceId}.key`)).catch(() => null);
+    const blob = file && salt && openSigned(file, signedInfo(info, from), [sigOf(by)]);
+    const key = blob && unwrap(k.identity, blob, info, salt);
+    return key?.length === 32 ? key : null;
+  };
+
   /** Generation `id` if this device may enter it: opened by a member in `pins`, with a key file for this device (signed by that member, salted with the key of the generation it comes `from`, so neither the cloud nor a device removed before can make one) and the creator's complete snapshot, ending in a gen record that comes from `from` and leaves every member it keeps, this device among them, with the keys it had. Null otherwise: not all there yet, or not for us. */
   // shortcut: a generation that lost to another opened beside it is read again at every pass; cache the verdict if such folders pile up before plan 3's compaction.
   const candidate = async (s: State, k: Keyring, id: string, from: string, pins: Pins): Promise<Candidate | null> => {
-    const creator = creatorOf(id), by = pins[creator], salt = k.gens[from], info = keyInfo(s.vaultId, id, s.deviceId);
-    if (!by || !salt) return null;
-    const file = await readFile(join(genDir(s.folder, id), "keys", `${s.deviceId}.key`)).catch(() => null);
-    const blob = file && openSigned(file, signedInfo(info, from), [sigOf(by)]);
-    const genKey = blob && unwrap(k.identity, blob, info, salt);
-    if (genKey?.length !== 32) return null;
+    const creator = creatorOf(id), by = pins[creator], genKey = by && await keyFor(s, k, id, from, by);
+    if (!by || !genKey) return null;
     const records: SyncRecord[] = [];
     for (let seq = 1; ; seq++) {
       const chunk = await readChunk(genOf(s, id, genKey), creator, seq, () => [sigOf(by)]);
@@ -534,35 +543,63 @@ export function createSync(o: {
   /** The generations at `level` that come from `from` and that this device may enter, the current one aside. */
   const candidates = async (s: State, k: Keyring, level: number, from: string, pins: Pins): Promise<Candidate[]> => {
     const out: Candidate[] = [];
-    for (const id of await readdir(join(vaultOf(s.folder), "gens")).catch(() => [] as string[])) {
-      const c = GEN.test(id) && levelOf(id) === level && id !== s.gen ? await candidate(s, k, id, from, pins) : null;
+    for (const id of await gensAt(s, level)) {
+      const c = id !== s.gen ? await candidate(s, k, id, from, pins) : null;
       if (c) out.push(c);
     }
     return out;
   };
 
-  /** True when a member has opened a generation from the current one: a key file there, for any device, carries its signature. */
+  /** True when `by` has opened generation `id` from `from`: a key file there, for any device, carries its signature. No key is needed to see it. */
+  const signedBy = async (s: State, id: string, from: string, by: Pin): Promise<boolean> => {
+    const dir = join(genDir(s.folder, id), "keys");
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      const file = f.endsWith(".key") ? await readFile(join(dir, f)).catch(() => null) : null;
+      if (file && openSigned(file, signedInfo(keyInfo(s.vaultId, id, f.slice(0, -4)), from), [sigOf(by)])) return true;
+    }
+    return false;
+  };
+  const gensAt = async (s: State, level: number) => (await readdir(join(vaultOf(s.folder), "gens")).catch(() => [] as string[])).filter((id) => GEN.test(id) && levelOf(id) === level);
+
+  /** True when a member has opened a generation from the current one. */
   const opened = async (s: State): Promise<boolean> => {
-    for (const id of await readdir(join(vaultOf(s.folder), "gens")).catch(() => [] as string[])) {
-      const by = GEN.test(id) && levelOf(id) === levelOf(s.gen) + 1 ? s.pins[creatorOf(id)] : null;
-      if (!by) continue;
-      for (const f of await readdir(join(genDir(s.folder, id), "keys")).catch(() => [] as string[])) {
-        const file = f.endsWith(".key") ? await readFile(join(genDir(s.folder, id), "keys", f)).catch(() => null) : null;
-        if (file && openSigned(file, signedInfo(keyInfo(s.vaultId, id, f.slice(0, -4)), s.gen), [sigOf(by)])) return true;
-      }
+    for (const id of await gensAt(s, levelOf(s.gen) + 1)) {
+      const by = s.pins[creatorOf(id)];
+      if (by && (await signedBy(s, id, s.gen, by))) return true;
     }
     return false;
   };
 
-  /** Write out the generation `s.creating` names: a fresh key wrapped to every member not excluded, then this device's snapshot of all it knows (the excluded devices tombstoned), ending in the gen record. This device then enters it the way every other does. An attempt cut short starts over with a new key: the old one may have reached a device excluded since. */
-  const publish = async (s: State, k: Keyring): Promise<void> => {
-    const { gen, exclude } = s.creating!, self = s.deviceId, g = genOf(s, gen, newVaultKey());
-    const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id));
+  /** Generations opened from one this device went through, before its parent, that it did not take and never weighed: the vault forked behind it (a removed device led it away, or it built on a generation that lost), and it holds no key to cross over. Returns "conflict", or the forks that change nothing: their creator is still a member here and would have lost on its id. */
+  const forks = async (s: State): Promise<string[] | "conflict"> => {
+    const line = [...(s.older ?? []), ...(s.parent ? [s.parent] : []), { gen: s.gen, pins: s.pins }], harmless: string[] = [];
+    for (let i = 0; i < line.length - 2; i++) {
+      const from = line[i]!, taken = line[i + 1]!.gen;
+      for (const id of await gensAt(s, levelOf(from.gen) + 1)) {
+        const creator = creatorOf(id), by = from.pins[creator];
+        if (id === taken || s.seen?.includes(id) || !by || !(await signedBy(s, id, from.gen, by))) continue;
+        if (!s.pins[creator] || creator < creatorOf(taken)) return "conflict";
+        harmless.push(id);
+      }
+    }
+    return harmless;
+  };
+
+  /** Write out the generation `s.creating` names: a fresh key wrapped to every member not excluded, then this device's snapshot of all it knows (the excluded devices tombstoned), ending in the gen record. This device then enters it the way every other does. An attempt cut short goes on with the key in this device's own key file, so a generation another device may already have entered is never sealed anew; unless a removal joined it since (`redraw`): its key may have reached the device now excluded, and a new one is drawn. */
+  const publish = async (start: State, k: Keyring): Promise<void> => {
+    let s = start;
+    const { gen, exclude, redraw } = s.creating!, self = s.deviceId;
+    // All there already (a crash before `out` was saved): nothing is written again.
+    if (!redraw && (await candidate(s, k, gen, s.gen, s.pins))) { published = gen; await save({ ...s, creating: { ...s.creating!, out: true } }); return; }
+    const g = genOf(s, gen, (!redraw && (await keyFor(s, k, gen, s.gen, s.pins[self]!))) || newVaultKey());
+    // This device's key file first: it is what a later attempt takes the key from.
+    const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id)).sort(([a], [b]) => Number(b === self) - Number(a === self));
     for (const id of exclude) await rm(join(g.dir, "keys", `${id}.key`), { force: true });
     for (const [id, p] of members) {
       const info = keyInfo(s.vaultId, gen, id);
       await writeDurable(join(g.dir, "keys", `${id}.key`), signFile(k.sign, signedInfo(info, s.gen), wrap(Buffer.from(p.pub, "base64"), g.key, info, k.gens[s.gen])));
     }
+    if (redraw) s = await save({ ...s, creating: { gen, exclude } });
     const v: Version = { c: Object.values(s.known).reduce((m, x) => Math.max(m, x.v.c), s.counter) + 1, d: self };
     const known: Record<string, Known> = { ...s.known, ...Object.fromEntries(exclude.map((id) => [`device/${id}`, { v, del: true as const }])) };
     const table = Object.fromEntries(members.map(([id, p]) => {
@@ -604,7 +641,7 @@ export function createSync(o: {
     // Applied before the state is saved: a failure re-applies next pass rather than losing records.
     if (fresh.length) o.apply(fresh);
     held = false;
-    await save({ ...s, gen: c.id, parent, known, pins: c.members, seq: c.creator === self ? c.last : 0, cursors: c.creator === self ? {} : { [c.creator]: c.last },
+    await save({ ...s, gen: c.id, parent, older: parent === s.parent ? s.older : [...(s.older ?? []), ...(s.parent ? [s.parent] : [])], known, pins: c.members, seq: c.creator === self ? c.last : 0, cursors: c.creator === self ? {} : { [c.creator]: c.last },
       pending: [...carried, ...(s.pending ?? [])], approvals: {}, waiting: undefined,
       creating: exclude.length ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude } : undefined });
   };
@@ -616,15 +653,22 @@ export function createSync(o: {
       let s = state!;
       const k = key!;
       if (s.creating && !s.creating.out && published !== s.creating.gen) { await publish(s, k); s = state!; }
+      const behind = await forks(s);
+      if (behind === "conflict") { await save({ ...s, conflict: true }); return; }
       const here = { creator: creatorOf(s.gen), members: s.pins };
       const beside = s.parent ? await candidates(s, k, levelOf(s.gen), s.parent.gen, s.parent.pins) : [];
       let to: typeof here | Candidate | "conflict" = pick([here, ...beside]);
+      let next: Candidate[] = [];
       if (to === here) {
-        const next = await candidates(s, k, levelOf(s.gen) + 1, s.gen, s.pins);
-        if (!next.length) { held = await opened(s); return; }
-        to = pick(next);
+        next = await candidates(s, k, levelOf(s.gen) + 1, s.gen, s.pins);
+        if (next.length) to = pick(next);
+        else held = await opened(s);
       }
       if (to === "conflict") { await save({ ...s, conflict: true }); return; }
+      // What was weighed here and not taken (the current generation too, when it is left for one beside it) is no surprise later.
+      const weighed = [...behind, ...(beside.includes(to as Candidate) ? [s.gen] : []), ...[...beside, ...next].filter((c) => c !== to).map((c) => c.id)].filter((id) => !s.seen?.includes(id));
+      if (weighed.length) s = await save({ ...s, seen: [...(s.seen ?? []), ...weighed] });
+      if (to === here) return;
       await enter(s, k, to as Candidate, beside.includes(to as Candidate) ? s.parent! : { gen: s.gen, pins: s.pins });
     }
   };
@@ -722,7 +766,8 @@ export function createSync(o: {
     if (!s || !key) return "refused";
     status = await statusOf(s);
     if (status.kind !== "on" || deviceId === s.deviceId || !s.pins[deviceId]) return "refused";
-    await save({ ...s, creating: { ...s.creating, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(s.creating?.exclude ?? []), deviceId])] } });
+    const c = s.creating, joins = !!c && !c.out && !c.exclude.includes(deviceId);
+    await save({ ...s, creating: { ...c, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(c?.exclude ?? []), deviceId])], ...(joins ? { redraw: true as const } : {}) } });
     try {
       await pass();
     } catch (e) {
