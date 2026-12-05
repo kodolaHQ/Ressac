@@ -1,11 +1,12 @@
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+// First: its mock of randomUUID must be in place before the engine loads.
+import { harness } from "./harness.ts";
 import { encodeKeyring, pick, type Sync } from "../../host/sync/engine.ts";
 import { type Gen, writeChunk, writeDurable } from "../../host/sync/log.ts";
 import { newIdentity, newSigner, signFile, wrap } from "../../host/sync/wrap.ts";
 import { SyncChangesSchema, type SyncRecord } from "../../shared/sync.ts";
-import { harness } from "./harness.ts";
 
 const h = harness("ressac-gen-");
 const { engine, pair, three, ring, state, signer, gen, chunksOf, ids } = h;
@@ -25,7 +26,7 @@ const forge = async (name: string, members: string[], from?: string, on?: string
   const s = await state(name), parent = on ?? s.gen, id = `${Number(parent.split("-")[0]) + 1}-${s.deviceId}`;
   const o = { vaultId: s.vaultId, id, from: from ?? parent, salt: on ? EVIL.toString("base64") : ring(name).gens[s.gen]!, sign: signer(name) };
   for (const m of members) await keyFile(o, m, s.pins[m]!.pub);
-  await writeChunk({ dir: join(h.vault, "gens", id), vaultId: s.vaultId, id, key: EVIL }, s.deviceId, 1, o.sign, [{ kind: "gen", id, v: { c: 1e9, d: s.deviceId }, data: { from: o.from, members: Object.fromEntries(members.map((m) => [m, s.pins[m]!])), removed: [] } }]);
+  await writeChunk({ dir: join(h.vault, "gens", id), vaultId: s.vaultId, id, key: EVIL }, s.deviceId, 1, o.sign, [{ kind: "gen", id, v: { c: 1e9, d: s.deviceId }, data: { from: o.from, members: Object.fromEntries(members.map((m) => [m, s.pins[m]!])) } }]);
   return id;
 };
 /** Keep a generation's folder out of the cloud folder until the returned function is called: files another device has not received yet. */
@@ -238,14 +239,19 @@ it("a second removal while the first is stuck after its key files: retried with 
   expect(B.status().kind).toBe("pairing-needed");
 });
 
-it("a second removal after the first generation is out but not entered opens one more generation for it", async () => {
-  const { A, aId, bId, cId } = await three();
+it("a second removal after the first generation is out but not entered opens one more generation for it, and leaves the first as it is", async () => {
+  const { A, aId, B, bId, cId } = await three();
   const store = h.stores.A!, write = store.write;
   store.write = async () => { throw new Error("crash"); };
   await expect(A.remove(cId)).rejects.toThrow("crash");
+  // B is in it already: it is never sealed again, under any key.
+  await B.scan();
+  expect((await state("B")).gen).toBe(`2-${aId}`);
+  const sealed = await Promise.all((await h.files(join(h.vault, "gens", `2-${aId}`))).map(async (f) => [f, (await readFile(f)).toString("base64")]));
   await expect(A.remove(bId)).rejects.toThrow("crash");
   store.write = write;
   await A.scan();
+  for (const [f, bytes] of sealed) expect((await readFile(f!)).toString("base64")).toBe(bytes);
   expect((await state("A")).gen).toBe(`3-${aId}`);
   expect(await readdir(join(h.vault, "gens", `3-${aId}`, "keys"))).toEqual([`${aId}.key`]);
   expect((await A.devices()).map((d) => d.id)).toEqual([aId]);
@@ -374,17 +380,13 @@ it("a crash between entering a generation's keyring write and its state save: th
   await together(["A", A], ["B", B2]);
 });
 
-it("a crash after the last snapshot chunk, before that was saved: the generation is not sealed again, a device that entered it meanwhile stays in", async () => {
+it("a crash after the last snapshot chunk, before the generation was entered: the generation is not sealed again, a device that entered it meanwhile stays in", async () => {
   const { A, aId, B, bId, cId } = await three();
   const store = h.stores.A!, write = store.write;
   store.write = async () => { throw new Error("crash"); };
   await expect(A.remove(cId)).rejects.toThrow("crash");
   store.write = write;
   A.stop();
-  // As if the process died before the state said the generation was out.
-  const s = await state("A");
-  expect(s.creating).toMatchObject({ out: true });
-  await writeFile(h.stateFile("A"), JSON.stringify({ ...s, creating: { gen: s.creating!.gen, exclude: s.creating!.exclude } }));
   await B.scan();
   expect((await state("B")).gen).toBe(`2-${aId}`);
   const before = await Promise.all((await h.files(join(h.vault, "gens", `2-${aId}`))).filter((f) => !f.includes(`/${bId}/`)).map(async (f) => [f, (await readFile(f)).toString("base64")]));
@@ -442,7 +444,7 @@ it("a generation opened by a device that is no member is ignored", async () => {
   const sb = await state("B"), out = newSigner(), id = `2-intruder`;
   const g: Gen = { dir: join(h.vault, "gens", id), vaultId: sb.vaultId, id, key: EVIL };
   await keyFile({ vaultId: sb.vaultId, id, from: sb.gen, salt: ring("B").gens[sb.gen]!, sign: out.priv }, bId, sb.pins[bId]!.pub);
-  await writeChunk(g, "intruder", 1, out.priv, [{ kind: "gen", id, v: { c: 1, d: "intruder" }, data: { from: sb.gen, members: { [bId]: sb.pins[bId], intruder: { sig: out.pub.toString("base64"), pub: newIdentity().pub.toString("base64") } }, removed: [] } }]);
+  await writeChunk(g, "intruder", 1, out.priv, [{ kind: "gen", id, v: { c: 1, d: "intruder" }, data: { from: sb.gen, members: { [bId]: sb.pins[bId], intruder: { sig: out.pub.toString("base64"), pub: newIdentity().pub.toString("base64") } } } }]);
   await B.scan();
   expect((await state("B")).gen).toBe(`1-${aId}`);
   await together(["A", A], ["B", B]);
@@ -548,7 +550,7 @@ it("a puppet the removed device vouched for in the old generation is no member o
     const sb = await state("B"), id = "2-P";
     const g: Gen = { dir: join(h.vault, "gens", id), vaultId: sb.vaultId, id, key: EVIL };
     await keyFile({ vaultId: sb.vaultId, id, from: sb.gen, salt: ring("C").gens[sb.gen]!, sign: p.sig.priv }, bId, sb.pins[bId]!.pub);
-    await writeChunk(g, "P", 1, p.sig.priv, [{ kind: "gen", id, v: { c: 1, d: "P" }, data: { from: sb.gen, members: { [bId]: sb.pins[bId], P: pin, ...(mutual ? {} : { [aId]: sb.pins[aId] }) }, removed: [] } }]);
+    await writeChunk(g, "P", 1, p.sig.priv, [{ kind: "gen", id, v: { c: 1, d: "P" }, data: { from: sb.gen, members: { [bId]: sb.pins[bId], P: pin, ...(mutual ? {} : { [aId]: sb.pins[aId] }) } } }]);
     await release();
     await B.scan();
     if (mutual) {
@@ -629,4 +631,147 @@ it("a device paired while its approver's vouch is more than an hour late shows w
   expect(await listed(A, id)).toBe(false);
   // A waiting device cannot remove anyone.
   expect(await J.remove(await h.selfId(A))).toBe("refused");
+});
+
+/** A, then B, C, D and E paired through it; `leads`: the first character of A's and B's ids. */
+const five = async (leads: string) => {
+  const A = engine("A");
+  h.lead = leads[0]!;
+  await A.enable(h.folder);
+  const B = await pair(A, "B", { lead: leads[1] }), C = await pair(A, "C", { lead: "c" }), D = await pair(A, "D", { lead: "d" }), E = await pair(A, "E", { lead: "e" });
+  h.lead = "";
+  for (const s of [B.s, C.s, D.s, E.s, A, B.s]) await s.scan();
+  return { A, aId: await h.selfId(A), B, C, D, E };
+};
+
+it("a later removal by a lagging device whose id sorts first does not bring the first removed device back: who leaves the generation that lost removes it again before writing", async () => {
+  const { A, B, C, D, E } = await five("ba");
+  expect(await A.remove(C.id)).toBe("ok");
+  await E.s.scan();
+  await E.s.put([setting("after-1")]);
+  // B has not scanned since: it removes D from the generation C is still in, and its id wins.
+  expect(await B.s.remove(D.id)).toBe("ok");
+  await E.s.scan();
+  await E.s.put([setting("after-2")]);
+  expect(await chunksOf(`2-${B.id}`, E.id)).toEqual([]);
+  // A comes back: three generations opened at that level in all, one taken by all.
+  for (let r = 0; r < 3; r++) for (const s of [A, B.s, E.s]) await s.scan();
+  const g = await together(["A", A], ["B", B.s], ["E", E.s]);
+  expect((await E.s.devices()).map((d) => d.name).sort()).toEqual(["A", "B", "E"]);
+  for (let r = 0; r < 3; r++) for (const s of [C.s, D.s]) await s.scan();
+  expect(ids("C").filter((x) => x.startsWith("after") || x.startsWith("talk"))).toEqual([]);
+  expect(ids("D")).not.toContain("after-2");
+  for (const name of ["C", "D"]) expect(ring(name).gens[g]).toBeUndefined();
+});
+
+it("a removed device whose id sorts first leads a device away on a chain that keeps its remover in: the device holds, writing nothing, once the remover's generation shows no key file for the chain's creator", async () => {
+  const { A, aId, B, bId, cId } = await three("cba");
+  expect(await A.remove(cId)).toBe("ok");
+  const release = await hold(`2-${aId}`);
+  const g2 = await forge("C", [aId, bId, cId]), g3 = await forge("C", [aId, bId, cId], undefined, g2);
+  await B.scan();
+  expect((await state("B")).gen).toBe(g3);
+  expect(B.status().kind).toBe("on");
+  await release();
+  await writesNothing(g3, bId, async () => {
+    await B.scan();
+    expect(B.status()).toEqual({ kind: "waiting", folder: h.folder });
+    await B.put([setting("secret")]);
+    await B.scan();
+    expect(await B.remove(aId)).toBe("refused");
+    // Not saved: the key file may only be late. A restart holds from its first moment.
+    expect((await state("B")).conflict).toBeUndefined();
+    B.stop();
+    const B2 = engine("B"), started = B2.start();
+    await B2.put([setting("more")]);
+    await started; B2.stop();
+    expect(B2.status().kind).toBe("waiting");
+  });
+});
+
+it("an honest generation that lost on its id and arrives two levels late stalls nobody: it holds a key file for the winner's creator", async () => {
+  const { A, B, C, D, E } = await five("ab");
+  expect(await A.remove(C.id)).toBe("ok");
+  expect(await B.s.remove(D.id)).toBe("ok");
+  const release = await hold(`2-${B.id}`);
+  for (let r = 0; r < 2; r++) for (const s of [B.s, E.s, A]) await s.scan();
+  expect(Number((await state("E")).gen.split("-")[0])).toBe(3);
+  await release();
+  for (let r = 0; r < 2; r++) for (const s of [B.s, E.s, A]) await s.scan();
+  const g = await together(["A", A], ["B", B.s], ["E", E.s]);
+  expect((await E.s.devices()).map((d) => d.name).sort()).toEqual(["A", "B", "E"]);
+  for (const name of ["C", "D"]) expect(ring(name).gens[g]).toBeUndefined();
+});
+
+it("a device left out of the next generation writes nothing where the removed one reads, enabled again or restarted; paired again it is a new device, and its waiting changes go out", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await rm(join(h.vault, "gens", `2-${aId}`, "keys", `${bId}.key`));
+  await writesNothing(`1-${aId}`, bId, async () => {
+    await B.scan();
+    expect(B.status().kind).toBe("pairing-needed");
+    await B.put([setting("secret")]);
+    expect((await B.enable(h.folder)).kind).toBe("pairing-needed");
+    B.stop();
+    // A change that arrives while the restarted host loads waits too.
+    const B2 = engine("B"), started = B2.start();
+    await B2.put([setting("resent")], { ifAbsent: true });
+    await started; B2.stop();
+    expect(B2.status().kind).toBe("pairing-needed");
+    const again = await pair(A, "B");
+    expect(again.id).not.toBe(bId);
+    await together(["A", A], ["B", again.s]);
+    expect(ids("A")).toEqual(expect.arrayContaining(["secret", "resent"]));
+  });
+});
+
+it("a device in conflict that is paired again joins as a new device", async () => {
+  const { A, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await forge("C", [bId, cId]);
+  await B.scan();
+  expect(B.status().kind).toBe("error");
+  await B.put([setting("kept")]);
+  B.stop();
+  const again = await pair(A, "B");
+  expect(again.id).not.toBe(bId);
+  await together(["A", A], ["B", again.s]);
+  expect(ids("A")).toContain("kept");
+});
+
+it("a vouch still waiting when its voucher enters a generation is dropped: the joiner, with no key there, is no member of it", async () => {
+  const { A, aId, B, cId } = await three();
+  const J = engine("J"), st = await J.join(h.folder);
+  if (st.kind !== "joining") throw new Error(st.kind);
+  const id = await h.requestId();
+  expect(await A.approve(id, st.code)).toBe("ok");
+  await J.start();
+  await expect.poll(() => J.status().kind, { timeout: 10_000 }).toBe("waiting");
+  J.stop();
+  // A reads the joiner's chunk and cannot write its vouch.
+  const dir = join(h.vault, "gens", `1-${aId}`, "devices", aId);
+  await chmod(dir, 0o500);
+  try { await expect(A.scan()).rejects.toThrow(/EACCES/); } finally { await chmod(dir, 0o700); }
+  expect((await state("A")).pending).toMatchObject([{ kind: "device", id }]);
+  expect(await B.remove(cId)).toBe("ok");
+  for (let r = 0; r < 2; r++) for (const s of [A, B]) await s.scan();
+  await together(["A", A], ["B", B]);
+  for (const name of ["A", "B"]) expect((await state(name)).pins[id]).toBeUndefined();
+  expect(await listed(B, id)).toBe(false);
+});
+
+it("a device whose key file for the next generation opens before the snapshot is all there waits, writing nothing, then enters", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  const dir = join(h.vault, "gens", `2-${aId}`, "devices"), away = join(h.root, "late");
+  await rename(dir, away);
+  await writesNothing(`1-${aId}`, bId, async () => {
+    await B.scan();
+    expect(B.status()).toEqual({ kind: "waiting", folder: h.folder });
+    await B.put([setting("held")]);
+  });
+  await rename(away, dir);
+  await B.scan();
+  await together(["A", A], ["B", B]);
+  expect(ids("A")).toContain("held");
 });

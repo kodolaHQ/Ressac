@@ -75,6 +75,8 @@ export function harness(prefix: string) {
       const st = await s.join(h.folder);
       if (st.kind !== "joining") throw new Error(st.kind);
       const id = await h.requestId();
+      // Fails when the test file imported the engine before this harness: the mock above is then not in it.
+      if (o.lead) expect(id.startsWith(o.lead)).toBe(true);
       expect(await approver.approve(id, st.code)).toBe("ok");
       await s.start();
       // The joiner opens the pair file and writes its record, the approver vouches on reading it, the joiner reads the vouch.
