@@ -646,8 +646,10 @@ export function createSync(o: {
   /** Write out the generation `s.creating` names: a fresh key wrapped to every member not excluded, then this device's snapshot of all it knows (the excluded devices tombstoned), ending in the gen record. This device then enters it the way every other does. Once all there it is never written again: another device may be in it, and a removal asked since takes one more generation. An attempt cut short goes on with the key in this device's own key file; unless a removal joined it since (`redraw`): its key may have reached the device now excluded, and a new one is drawn. */
   const publish = async (start: State, k: Keyring): Promise<void> => {
     let s = start;
-    const { gen, exclude, redraw } = s.creating!, self = s.deviceId;
+    const { gen, redraw } = s.creating!, self = s.deviceId;
     if (await candidate(s, k, gen, s.gen, s.pins)) return;
+    // A recovered device no other has confirmed is left out like a removed one, unless it opens the generation itself: a removed device that kept the words' secret can plant one where a late device still reads, and it must not be handed the next key. A real one recovers again.
+    const exclude = [...new Set([...s.creating!.exclude, ...Object.keys(s.pins).filter((id) => id !== self && unconfirmed(s.known[`device/${id}`]))])];
     const g = genOf(s, gen, (!redraw && (await keyFor(s, k, gen, s.gen, s.pins[self]!))) || newVaultKey());
     // This device's key file first: it is what a later attempt takes the key from.
     const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id)).sort(([a], [b]) => Number(b === self) - Number(a === self));
@@ -664,7 +666,7 @@ export function createSync(o: {
       const info = keyInfo(s.vaultId, gen, rid!);
       await writeDurable(join(g.dir, "keys", `${rid}.key`), signFile(k.sign, signedInfo(info, s.gen), wrap(rec.pub, g.key, info, rec.salt)));
     }
-    if (redraw) s = await save({ ...s, creating: { gen, exclude } });
+    if (redraw) s = await save({ ...s, creating: { gen, exclude: s.creating!.exclude } });
     const v: Version = { c: Object.values(s.known).reduce((m, x) => Math.max(m, x.v.c), s.counter) + 1, d: self };
     const known: Record<string, Known> = { ...s.known, ...Object.fromEntries(exclude.map((id) => [`device/${id}`, { v, del: true as const }])) };
     const table = Object.fromEntries(members.map(([id, p]) => {
@@ -879,20 +881,23 @@ export function createSync(o: {
     if (!s || !k || status.kind !== "on" || held) throw new Error("Synchronisation indisponible");
     const entropy = randomBytes(32), { pub, salt } = recoveryOf(entropy), c = s.creating;
     const drop = async () => { if (key?.next) await o.key.write(encodeKeyring((key = { ...key, next: undefined }))).catch(() => {}); };
+    let failed: unknown = null;
     try {
       await o.key.write(encodeKeyring((key = { ...k, next: { pub, salt } })));
       // A generation being opened takes the new member; its key may have reached the old one: redrawn.
       await save({ ...s, creating: { ...c, auto: undefined, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: c?.exclude ?? [], ...(c ? { redraw: true as const } : {}) } });
       await pass();
     } catch (e) {
-      // Not put in place later, behind the user's back: the words there were go on working.
-      await drop();
+      failed = e;
       status = { kind: "error", message: String(e) };
-      throw e;
     }
     if (!key?.recovery?.pub.equals(pub)) {
-      await drop();
-      throw new Error("Clé de secours non créée : réessayez");
+      // Not entered. A generation with the new member all written is entered by the next pass whatever happens: its words are good. Otherwise nothing is put in place later, behind the user's back: the words there were go on working.
+      const st = state!, written = (await candidates(st, key!, levelOf(st.gen) + 1, st.gen, st.pins).catch(() => [])).some((x) => x.recovery?.pub.equals(pub));
+      if (!written) {
+        await drop();
+        throw failed ?? new Error("Clé de secours non créée : réessayez");
+      }
     }
     await save({ ...state!, words: pub.toString("base64") });
     return toWords(entropy);

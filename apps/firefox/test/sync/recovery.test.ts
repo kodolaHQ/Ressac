@@ -1,9 +1,9 @@
 import { hkdfSync, randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 // First: its mock of randomUUID must be in place before the engine loads.
-import { harness } from "./harness.ts";
+import { harness, newStore } from "./harness.ts";
 import type { Sync } from "../../host/sync/engine.ts";
 import { fromWords, toWords } from "../../host/sync/bip39.ts";
 import { vouchProof } from "../../host/sync/code.ts";
@@ -163,8 +163,9 @@ it("after two removals, the words reach the newest generation and all the data",
   expect((await state("R")).gen).toBe(tip);
   expect(ids("R").sort()).toEqual(["fromA", "fromA2", "fromB", "fromC"]);
   expect((await R.s.devices()).map((d) => d.name).sort()).toEqual(["B", "R"]);
-  // It then moves with the vault like any member: B accepts it, and takes it into the next generation.
+  // Once B has confirmed it, it moves with the vault like any member: B takes it into the next generation.
   await B.scan();
+  expect(await B.confirm(R.id)).toBe("ok");
   const J = await pair(B, "J");
   expect(await B.remove(J.id)).toBe("ok");
   await B.put([setting("later")]);
@@ -338,5 +339,70 @@ it("words never handed out (the app stopped first) are not put in place at the n
   expect((await state("A")).gen).toBe(`3-${aId}`);
   expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
   expect((h.ring("A") as { next?: unknown }).next).toBeUndefined();
+  expect(recoveryOf("A")!.pub).toBe(member(words).pub.toString("base64"));
+});
+
+it("a recovered device nobody confirmed gets no key of a generation another device opens: it recovers again", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  expect((await A.devices()).map((d) => d.name).sort()).toEqual(["A", "R"]);
+  const J = await pair(A, "J");
+  expect(await A.remove(J.id)).toBe("ok");
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
+  expect((await A.devices()).map((d) => d.name)).toEqual(["A"]);
+  await A.put([setting("after")]);
+  await R.s.scan();
+  expect(R.s.status().kind).toBe("pairing-needed");
+  expect(ids("R")).not.toContain("after");
+  expect(ids((await recovered("R2", words), "R2"))).toContain("after");
+});
+
+it("a removed device that kept the words' secret plants a recovered puppet: a lagging device that read it does not take it into the generation it opens", async () => {
+  // B's id sorts first: the generation it opens wins over A's.
+  const { A, aId, B, bId, C, cId } = await three("bac");
+  const words = await A.createRecovery();
+  for (let r = 0; r < 2; r++) for (const s of [A, B, C]) await s.scan();
+  const old = await gen("C"), m = member(words);
+  expect(old.id).toBe(`2-${aId}`);
+  expect(await A.remove(cId)).toBe("ok");
+  // B has not received A's generation yet.
+  const away = join(h.root, "held");
+  await rename(join(h.vault, "gens", `3-${aId}`), away);
+  // C still holds the old generation's key and the secret: it writes a device that proves the words.
+  const signer = newSigner(), pin = { pub: newIdentity().pub.toString("base64"), sig: signer.pub.toString("base64") };
+  await writeChunk(old, "puppet", 1, signer.priv, [{ kind: "device", id: "puppet", v: { c: 1e6, d: "puppet" },
+    data: { name: "P", platform: "linux", ...pin, joined: "recovery", proof: vouchProof(hk(m.salt, "ressac-recovery-vouch"), "puppet", pin.pub, pin.sig).toString("base64") } }]);
+  await B.scan();
+  expect(await device(B, "puppet")).toMatchObject({ joined: "recovery", confirmed: false });
+  expect(await B.remove(cId)).toBe("ok");
+  await rename(away, join(h.vault, "gens", `3-${aId}`));
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  for (const n of ["A", "B"]) {
+    expect((await state(n)).gen).toBe(`3-${bId}`);
+    expect(Object.keys((await state(n)).pins).sort()).toEqual([aId, bId].sort());
+  }
+  expect(await keysOf(`3-${bId}`)).toEqual([`${aId}.key`, `${bId}.key`, m.file].sort());
+  expect(await readdir(join(h.vault, "gens"))).not.toContain(`4-${aId}`);
+});
+
+it("words whose generation is written are handed out even when this device could not enter it yet", async () => {
+  // A key store that refuses its second write from now: the pending member is stored, the new generation's key is not.
+  const inner = newStore();
+  let left = Infinity;
+  const store = { ...inner, get v() { return inner.v; }, read: inner.read, remove: inner.remove, write: async (x: string) => { if (left-- <= 0) throw new Error("locked"); await inner.write(x); } };
+  const A = engine("A", { store });
+  await A.enable(h.folder);
+  await A.put([setting("s1")]);
+  const aId = await h.selfId(A);
+  left = 1;
+  const words = await A.createRecovery();
+  expect(words).toHaveLength(24);
+  expect((await state("A")).gen).toBe(`1-${aId}`);
+  expect(await keysOf(`2-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
+  expect(ids((await recovered("R", words), "R"))).toEqual(["s1"]);
+  left = Infinity;
+  await A.scan();
+  expect((await state("A")).gen).toBe(`2-${aId}`);
   expect(recoveryOf("A")!.pub).toBe(member(words).pub.toString("base64"));
 });
