@@ -226,11 +226,52 @@ it("an unconfirmed recovered device removes nobody until the others have been si
   const age = async (days: number) => { for (const f of (await h.files(h.vault)).filter((x) => x.includes(`/devices/${aId}/`) && x.endsWith(".chunk"))) await utimes(f, old(days), old(days)); };
   await age(6);
   expect(await R.s.remove(aId)).toBe("refused");
+  // Nor does it replace the words, or pass for a device of another kind once its own record is gone from its state.
+  await expect(R.s.regenerateRecovery()).rejects.toThrow(/confirm/);
+  const st = await state("R"), { [`device/${R.id}`]: _own, ...rest } = st.known;
+  await writeFile(h.stateFile("R"), JSON.stringify({ ...st, known: rest }));
+  R.s = engine("R");
+  await R.s.start(); R.s.stop();
+  expect(await R.s.remove(aId)).toBe("refused");
+  await expect(R.s.createRecovery()).rejects.toThrow(/confirm/);
+  await writeFile(h.stateFile("R"), JSON.stringify(st));
+  R.s = engine("R");
+  await R.s.start(); R.s.stop();
+  expect((await state("R")).gen).toBe(`2-${aId}`);
+  await age(8);
+  expect(await R.s.regenerateRecovery()).toHaveLength(24);
+  expect((await state("R")).gen).toBe(`3-${R.id}`);
+  await A.scan();
   await age(8);
   expect(await R.s.remove(aId)).toBe("ok");
-  expect((await state("R")).gen).toBe(`3-${R.id}`);
+  expect((await state("R")).gen).toBe(`4-${R.id}`);
   expect((await R.s.devices()).map((d) => d.name)).toEqual(["R"]);
 });
+
+it.each(["confirmedBy", "foreign-version", "member-record-first"] as const)("someone with the words cannot join as anything but an unconfirmed recovery (%s), and gets no later key", async (variant) => {
+  const { A, aId, words } = await withWords();
+  const m = member(words), J = await pair(A, "J"), K = await pair(A, "K");
+  const g = await gen("A"), signer = newSigner(), pin = { pub: newIdentity().pub.toString("base64"), sig: signer.pub.toString("base64") };
+  const own = { name: "P", platform: "linux", ...pin, joined: "recovery", proof: vouchProof(hk(m.salt, "ressac-recovery-vouch"), "puppet", pin.pub, pin.sig).toString("base64") };
+  const paired = { name: "Mac", platform: "darwin", ...pin, joined: "pairing" };
+  const rec = (c: number, d: string, data: object) => ({ kind: "device", id: "puppet", v: { c, d }, data });
+  // Its proven record says it is confirmed already.
+  if (variant === "confirmedBy") await writeChunk(g, "puppet", 1, signer.priv, [rec(1e5, "puppet", { ...own, confirmedBy: "whoever" })]);
+  // Before the proven record, one that says it was paired, under another device's version.
+  if (variant === "foreign-version") await writeChunk(g, "puppet", 1, signer.priv, [rec(1e5, "zzz", paired), rec(1e5 + 1, "puppet", own)]);
+  // A pinned writer (a removed device a late one still reads) first writes a record about it naming an honest device as its approver.
+  if (variant === "member-record-first") {
+    await writeChunk(g, K.id, (await state("K")).seq + 1, h.signer("K"), [rec(2e5, K.id, { ...paired, by: aId })]);
+    await writeChunk(g, "puppet", 1, signer.priv, [rec(1e5, "puppet", own)]);
+  }
+  for (let i = 0; i < 2; i++) await A.scan();
+  const pinned = !!(await state("A")).pins.puppet;
+  expect(pinned).toBe(variant !== "confirmedBy");
+  if (pinned) expect(await device(A, "puppet")).toMatchObject({ joined: "recovery", confirmed: false });
+  expect(await A.remove(J.id)).toBe("ok");
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, `${K.id}.key`, m.file].sort());
+});
+
 
 it("another device confirms a recovered one, which then removes like any member; it cannot confirm itself", async () => {
   const { A, aId, B, bId } = await two();

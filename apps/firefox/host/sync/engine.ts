@@ -177,8 +177,10 @@ const recoveryJson = (r: Recovery) => ({ pub: r.pub.toString("base64"), salt: r.
 const parseRecovery = (j: unknown): Recovery | undefined =>
   plain(j) && b64of(j.pub, 32) && b64of(j.salt, 32) ? { pub: Buffer.from(j.pub, "base64"), salt: Buffer.from(j.salt, "base64") } : undefined;
 const sameRecovery = (a?: Recovery, b?: Recovery) => !!a && !!b && a.pub.equals(b.pub);
-/** True for a device that came in with the recovery words and that no other device has confirmed. */
-const unconfirmed = (x: Known | undefined) => plain(x?.data) && x.data.joined === "recovery" && !x.data.confirmedBy;
+/** True for a device that came in with the recovery words and that no other device has confirmed. Also for one whose record is not there: what cannot be told is not trusted. */
+const unconfirmed = (x: { data?: unknown } | undefined) => !plain(x?.data) || (x.data.joined === "recovery" && !x.data.confirmedBy);
+/** The same from a saved state: the device's record, or the one still waiting to go out (this device's own before its first chunk, a vouch not sent yet). */
+const unconfirmedIn = (s: State, id: string) => unconfirmed(s.known[`device/${id}`] ?? s.pending?.find((c) => c.kind === "device" && c.id === id));
 const samePin = (a: Pin, b: Pin) => a.sig === b.sig && a.pub === b.pub;
 
 /** What binds a generation's key file to one vault, generation and member. */
@@ -649,7 +651,7 @@ export function createSync(o: {
     const { gen, redraw } = s.creating!, self = s.deviceId;
     if (await candidate(s, k, gen, s.gen, s.pins)) return;
     // A recovered device no other has confirmed is left out like a removed one, unless it opens the generation itself: a removed device that kept the words' secret can plant one where a late device still reads, and it must not be handed the next key. A real one recovers again.
-    const exclude = [...new Set([...s.creating!.exclude, ...Object.keys(s.pins).filter((id) => id !== self && unconfirmed(s.known[`device/${id}`]))])];
+    const exclude = [...new Set([...s.creating!.exclude, ...Object.keys(s.pins).filter((id) => id !== self && unconfirmedIn(s, id))])];
     const g = genOf(s, gen, (!redraw && (await keyFor(s, k, gen, s.gen, s.pins[self]!))) || newVaultKey());
     // This device's key file first: it is what a later attempt takes the key from.
     const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id)).sort(([a], [b]) => Number(b === self) - Number(a === self));
@@ -766,23 +768,29 @@ export function createSync(o: {
     };
     const proofKey = key!.recovery && recoveryProofKey(key!.recovery.salt);
     /** A device that came in with the recovery words, by its first chunk: its own record says so and proves it holds the words' secret, which stands for an approver's vouch. Never one removed before. */
-    const recovered = (dev: string, records: SyncRecord[]): Pin | null => {
-      const data = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev)?.data, pin = pinOf({ data });
-      return proofKey && pin && plain(data) && data.joined === "recovery" && !known[`device/${dev}`]?.del && vouchOk(proofKey, dev, pin.pub, pin.sig, data.proof) ? pin : null;
+    const recovered = (dev: string, records: SyncRecord[]): { pin: Pin; r: SyncRecord } | null => {
+      const r = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev), data = r?.data, pin = pinOf({ data });
+      // Never one that says it is confirmed already: that is another device's to say, later.
+      return proofKey && r && pin && plain(data) && data.joined === "recovery" && data.confirmedBy === undefined && !known[`device/${dev}`]?.del && vouchOk(proofKey, dev, pin.pub, pin.sig, data.proof) ? { pin, r } : null;
     };
     /** Who may have signed a chunk of `dev`: its pin, checked before opening; for a device this one approved or one that proves the recovery words, the key its first chunk carries; nobody else. */
     const signers = (dev: string, records?: SyncRecord[]): Buffer[] | null => {
       if (pins[dev]) return [sigOf(pins[dev])];
       if (!approvals[dev] && !proofKey) return [];
       if (!records) return null;
-      const pin = approved(dev, records)?.pin ?? recovered(dev, records);
+      const pin = approved(dev, records)?.pin ?? recovered(dev, records)?.pin;
       return pin ? [sigOf(pin)] : [];
     };
     const take = (dev: string, records: SyncRecord[]) => {
       const joiner = pins[dev] ? null : approved(dev, records);
-      // Its own record is taken as it is: every member checks the proof for itself.
+      // Every member checks the proof for itself.
       const back = pins[dev] || joiner ? null : recovered(dev, records);
-      if (back) pins[dev] = back;
+      if (back) {
+        pins[dev] = back.pin;
+        // What the list keeps is the record that carried the proof, whatever else was said of this id before or in this chunk; unless a member's record of this very recovered device (a confirmation read first) is already there.
+        const was = known[`device/${dev}`], p = pinOf(was);
+        if (!(p && samePin(p, back.pin) && (was!.data as { joined?: unknown }).joined === "recovery")) { known[`device/${dev}`] = knownOf(back.r); fresh.push(back.r); }
+      }
       if (joiner) {
         // Its first chunk opened with its own key and proved the code: vouch for it, so the others read it too. Its own record is left out: the vouch stands for it.
         pins[dev] = joiner.pin;
@@ -791,7 +799,7 @@ export function createSync(o: {
         delete approvals[dev];
       }
       for (const r of records) {
-        if (!valid(r) || r.kind === "gen" || (joiner && r.kind === "device" && r.id === dev)) continue;
+        if (!valid(r) || r.kind === "gen" || ((joiner || back) && r.kind === "device" && r.id === dev)) continue;
         const key = `${r.kind}/${r.id}`, old = known[key];
         if (r.kind === "device") {
           const pin = pinOf(r), has = pins[r.id];
@@ -857,10 +865,7 @@ export function createSync(o: {
     if (!s || !key) return "refused";
     status = await statusOf(s);
     if (status.kind !== "on" || deviceId === s.deviceId || !s.pins[deviceId]) return "refused";
-    // Stolen words must not push the real devices out: a recovered device no other has confirmed removes nobody while another still writes. Date.now() is a display-level clock here (how long the others have been silent, by their files' dates), never ordering.
-    if (unconfirmed(s.known[`device/${s.deviceId}`])) {
-      for (const id of Object.keys(s.pins)) if (id !== s.deviceId && ((await lastActive(s, id)) ?? 0) > Date.now() - RECOVERY_WAIT) return "refused";
-    }
+    if (await barred(s)) return "refused";
     const c = s.creating, joins = !!c && !c.exclude.includes(deviceId);
     await save({ ...s, creating: { ...c, auto: undefined, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(c?.exclude ?? []), deviceId])], ...(joins ? { redraw: true as const } : {}) } });
     try {
@@ -872,13 +877,20 @@ export function createSync(o: {
     return "ok";
   });
 
+  /** Stolen words must not push the real devices out, nor replace the words: a recovered device no other has confirmed removes nobody and makes no new words while another still writes. Date.now() is a display-level clock here (how long the others have been silent, by their files' dates), never ordering. */
+  const barred = async (s: State): Promise<boolean> => {
+    if (!unconfirmedIn(s, s.deviceId)) return false;
+    for (const id of Object.keys(s.pins)) if (id !== s.deviceId && ((await lastActive(s, id)) ?? 0) > Date.now() - RECOVERY_WAIT) return true;
+    return false;
+  };
+
   /** Mark a recovered device as known to the user. Not by a recovered device nobody confirmed. */
   const confirm = (deviceId: string) => queued(lane, async (): Promise<"ok" | "refused"> => {
     const s = state, k = key;
     if (!s || !k) return "refused";
     status = await statusOf(s);
     const d = s.known[`device/${deviceId}`];
-    if (status.kind !== "on" || held || deviceId === s.deviceId || !s.pins[deviceId] || !pinOf(d) || (d!.data as { joined: string }).joined !== "recovery" || unconfirmed(s.known[`device/${s.deviceId}`])) return "refused";
+    if (status.kind !== "on" || held || deviceId === s.deviceId || !s.pins[deviceId] || !pinOf(d) || (d!.data as { joined: string }).joined !== "recovery" || unconfirmedIn(s, s.deviceId)) return "refused";
     await flush(s, k, [...(s.pending ?? []), { kind: "device", id: deviceId, data: { confirmedBy: s.deviceId } }]);
     return "ok";
   });
@@ -888,6 +900,7 @@ export function createSync(o: {
     const s = state, k = key;
     if (s && k) status = await statusOf(s);
     if (!s || !k || status.kind !== "on" || held) throw new Error("Synchronisation indisponible");
+    if (await barred(s)) throw new Error("Appareil non confirmé : confirmez-le depuis un autre appareil");
     const entropy = randomBytes(32), { pub, salt } = recoveryOf(entropy), c = s.creating;
     const drop = async () => { if (key?.next) await o.key.write(encodeKeyring((key = { ...key, next: undefined }))).catch(() => {}); };
     let failed: unknown = null;
