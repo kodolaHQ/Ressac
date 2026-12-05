@@ -73,14 +73,18 @@ it("hidden: Firefox's panes and groups that contradict Ressac are not shown", as
   await launch();
   await openPrefs();
   // Every hidden name still exists in this Firefox: a rename (history became history2) must fail here, not show.
-  expect(
-    await inPrefs<string[]>(
+  // Polled: the panes' setting groups are built after the page loads, later on a busy machine.
+  await expect
+    .poll(() =>
+      inPrefs<string[]>(
       `const [categories, groups, panes] = arguments;
        return [...categories.filter((id) => !doc.getElementById(id)), ...groups.filter((g) => !doc.querySelector('setting-group[groupid="' + g + '"], [data-srd-groupid="' + g + '"]')),
                ...panes.filter((p) => !doc.querySelector('[data-category="' + p + '"]'))];`,
       [HIDDEN_CATEGORIES, HIDDEN_GROUPS, HIDDEN_PANES],
-    ),
-  ).toEqual([]);
+      ),
+      { timeout: 10_000 },
+    )
+    .toEqual([]);
   for (const [pane, rendered] of [...KEPT, ...MIXED]) {
     await showPane(pane, [...rendered]);
     const visible = await inPrefs<string[]>(
