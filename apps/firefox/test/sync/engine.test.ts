@@ -33,8 +33,9 @@ const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
   got[name] = [];
   return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r), pollMs });
 };
-/** The raw vault key: the store holds `<vaultId>:<base64>`. */
-const rawKey = () => Buffer.from(keyStore.v!.split(":")[1]!, "base64");
+/** The raw epoch-1 key: the store holds the keyring JSON. */
+const rawKey = () => Buffer.from(JSON.parse(keyStore.v!).keys["1"], "base64");
+const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: rawKey() } });
 const stateFile = (name: string) => join(root, name, "sync", "state.json");
 const state = async (name: string): Promise<State> => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8"));
 const chunks = async (deviceId: string) => (await readdir(join(vault, "devices", deviceId)).catch(() => [])).length;
@@ -190,7 +191,7 @@ it("scan skips malformed records among good ones", async () => {
   const { vaultId } = await state("A");
   const good = (id: string): SyncRecord => ({ kind: "setting", id, v: { c: 1, d: "other" }, data: id });
   const bad = [{ kind: "setting", id: "b1" }, { kind: 1, id: "b2", v: { c: 1, d: "other" } }, { kind: "setting", id: "b3", v: { c: "1", d: "other" } }, null];
-  await writeChunk(vault, vaultId, "other", 1, rawKey(), [good("g1"), ...bad, good("g2")] as SyncRecord[]);
+  await writeChunk(vault, vaultId, "other", 1, ringOf(vaultId), [good("g1"), ...bad, good("g2")] as SyncRecord[]);
   await A.scan();
   expect(got.A!.map((r) => r.id)).toEqual(["g1", "g2"]);
 });
@@ -252,6 +253,19 @@ it("a poll that fails shows an error, and the next good one restores the status"
   } finally { B.stop(); await chmod(dir, 0o700); }
 });
 
+it("new chunks are written in the highest epoch of the keyring", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const ring = JSON.parse(keyStore.v!);
+  ring.keys["2"] = newVaultKey().toString("base64");
+  await keyStore.write(JSON.stringify(ring));
+  const A2 = engine("A");
+  await A2.start(); A2.stop();
+  await A2.put([{ kind: "setting", id: "vimMode", data: true }]);
+  const { deviceId } = await state("A");
+  expect((await readFile(join(vault, "devices", deviceId, "00000001.chunk"))).readUInt32BE(0)).toBe(2);
+});
+
 it("a key from another vault means pairing, and the previous vault stops", async () => {
   const A = engine("A");
   await A.enable(folder);
@@ -278,7 +292,7 @@ it("no byte of the key lands in the sync folder", async () => {
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await B.put([{ kind: "setting", id: "x", data: { a: 1 } }]);
   const raw = rawKey();
-  const b64 = keyStore.v!.split(":")[1]!;
+  const b64 = JSON.parse(keyStore.v!).keys["1"] as string;
   expect(raw.length).toBe(newVaultKey().length);
   for (const f of await files(folder)) {
     const bytes = await readFile(f);

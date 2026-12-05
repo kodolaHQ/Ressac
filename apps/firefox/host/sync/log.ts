@@ -21,20 +21,34 @@ export async function writeDurable(path: string, data: string | Buffer): Promise
   await rename(tmp, path);
 }
 
-/** Append one encrypted chunk to this device's folder. */
-export function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, key: Buffer, records: SyncRecord[]): Promise<void> {
-  return writeDurable(join(folder, "devices", deviceId, name(seq)), seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
+/** The vault's keys by epoch (a new epoch replaces the key when a device is removed); `identity` is this device's private key, set by pairing. */
+export type Keyring = { vaultId: string; keys: Record<number, Buffer>; identity?: Buffer };
+
+/** The epoch new chunks are written in: the highest one. */
+export const current = (k: Keyring): number => Math.max(...Object.keys(k.keys).map(Number));
+
+const aad = (vaultId: string, epoch: number, dev: string, seq: number) => `${vaultId}/${epoch}/${dev}/${seq}`;
+
+/** Append one encrypted chunk to this device's folder: the epoch (4 bytes, big-endian) then the sealed records, the epoch also bound in the aad. */
+export function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, keyring: Keyring, records: SyncRecord[]): Promise<void> {
+  const epoch = current(keyring);
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(epoch);
+  return writeDurable(join(folder, "devices", deviceId, name(seq)), Buffer.concat([head, seal(keyring.keys[epoch]!, Buffer.from(JSON.stringify({ records })), aad(vaultId, epoch, deviceId, seq))]));
 }
 
-/** One chunk's records, or null when it is missing, does not open or is not a record list. */
-export async function readChunk(folder: string, vaultId: string, key: Buffer, dev: string, seq: number): Promise<SyncRecord[] | null> {
+/** One chunk's epoch and records, or null when it is missing, its epoch is unknown, it does not open or is not a record list. */
+export async function readChunk(folder: string, vaultId: string, keyring: Keyring, dev: string, seq: number): Promise<{ epoch: number; records: SyncRecord[] } | null> {
   const got = await readFile(join(folder, "devices", dev, name(seq))).catch(() => null);
-  const plain = got && open(key, got, `${vaultId}/${dev}/${seq}`);
-  try { const j = plain && JSON.parse(plain.toString()); return Array.isArray(j?.records) ? j.records : null; } catch { return null; }
+  if (!got || got.length < 4) return null;
+  const epoch = got.readUInt32BE(0);
+  const key = keyring.keys[epoch];
+  const plain = key && open(key, got.subarray(4), aad(vaultId, epoch, dev, seq));
+  try { const j = plain && JSON.parse(plain.toString()); return Array.isArray(j?.records) ? { epoch, records: j.records } : null; } catch { return null; }
 }
 
-/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open (still syncing, or a placeholder): its cursor stays before it so the next pass retries. */
-export async function readNewChunks(folder: string, vaultId: string, key: Buffer, cursors: Record<string, number>, self: string): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
+/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open or is not accepted (still syncing, or a placeholder): its cursor stays before it so the next pass retries. */
+export async function readNewChunks(folder: string, vaultId: string, keyring: Keyring, cursors: Record<string, number>, self: string, accept: (dev: string, seq: number, epoch: number) => boolean = () => true): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
   const records: SyncRecord[] = [];
   const next = { ...cursors };
   const devices = await readdir(join(folder, "devices")).catch(() => [] as string[]);
@@ -47,9 +61,9 @@ export async function readNewChunks(folder: string, vaultId: string, key: Buffer
     for (const seq of seqs) {
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
       if (seq !== last + 1) break;
-      const recs = await readChunk(folder, vaultId, key, dev, seq);
-      if (!recs) break;
-      records.push(...recs);
+      const got = await readChunk(folder, vaultId, keyring, dev, seq);
+      if (!got || !accept(dev, seq, got.epoch)) break;
+      records.push(...got.records);
       last = seq;
     }
     if (last > (cursors[dev] ?? 0)) next[dev] = last;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncRecord, Version } from "../../shared/sync.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, readChunk, readNewChunks, writeChunk, writeDurable } from "./log.ts";
+import { CHUNK, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
 
 export type SyncStatus =
@@ -83,13 +83,13 @@ const readState = async (path: string): Promise<State | null> => {
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. */
-async function recover(s: State, key: Buffer): Promise<boolean> {
+async function recover(s: State, keyring: Keyring): Promise<boolean> {
   const vault = vaultOf(s.folder);
   const last = (await readdir(join(vault, "devices", s.deviceId)).catch(() => [] as string[]))
     .reduce((m, f) => Math.max(m, Number(CHUNK.exec(f)?.[1] ?? 0)), 0);
   if (last <= s.seq) return false;
   for (let seq = s.seq + 1; seq <= last; seq++) {
-    for (const r of (await readChunk(vault, s.vaultId, key, s.deviceId, seq)) ?? []) {
+    for (const r of (await readChunk(vault, s.vaultId, keyring, s.deviceId, seq))?.records ?? []) {
       if (!valid(r)) continue;
       s.counter = Math.max(s.counter, r.v.c);
       const k = `${r.kind}/${r.id}`;
@@ -113,16 +113,26 @@ export function createSync(o: {
   const lane = `sync:${stateFile}`;
   let status: SyncStatus = { kind: "off" };
   let state: State | null = null;
-  let key: Buffer | null = null;
+  let key: Keyring | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const save = (s: State) => writeAtomic(stateFile, JSON.stringify(s));
 
-  /** The vault key, kept as `<vaultId>:<base64>` so a key is never used on another vault. */
-  const loadKey = async (vaultId: string): Promise<Buffer | null> => {
+  /** The keyring, kept as JSON; null when absent, damaged or of another vault, so a key is never used on another vault. */
+  const loadKey = async (vaultId: string): Promise<Keyring | null> => {
     const v = await o.key.read();
-    const i = v?.lastIndexOf(":") ?? -1;
-    return v && i > 0 && v.slice(0, i) === vaultId ? Buffer.from(v.slice(i + 1), "base64") : null;
+    if (!v) return null;
+    try {
+      const j = JSON.parse(v);
+      if (!plain(j) || j.vaultId !== vaultId || !plain(j.keys)) return null;
+      const keys: Record<number, Buffer> = {};
+      for (const [e, b] of Object.entries(j.keys)) {
+        if (!/^\d+$/.test(e) || typeof b !== "string") return null;
+        keys[Number(e)] = Buffer.from(b, "base64");
+      }
+      if (!Object.keys(keys).length) return null;
+      return { vaultId, keys, ...(typeof j.identity === "string" ? { identity: Buffer.from(j.identity, "base64") } : {}) };
+    } catch { return null; }
   };
 
   /** Status for a folder whose key is known, from its header. A header of another vault (replaced, recreated) needs pairing: our chunks would be unreadable there. */
@@ -145,7 +155,7 @@ export function createSync(o: {
       let header = await readHeader(folder);
       if (!header) {
         header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
-        await o.key.write(`${header.vaultId}:${newVaultKey().toString("base64")}`);
+        await o.key.write(JSON.stringify({ vaultId: header.vaultId, keys: { "1": newVaultKey().toString("base64") } }));
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);
@@ -180,7 +190,7 @@ export function createSync(o: {
   };
 
   /** Write the changes (the pending ones first) as one chunk; on a failed write they stay pending. */
-  const flush = async (s: State, k: Buffer, changes: Pending[]): Promise<State> => {
+  const flush = async (s: State, k: Keyring, changes: Pending[]): Promise<State> => {
     let counter = s.counter;
     const seen = Object.values(s.known).reduce((m, x) => Math.max(m, x.v.c), 0);
     const known = { ...s.known };
