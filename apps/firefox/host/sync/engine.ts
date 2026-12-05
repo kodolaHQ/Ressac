@@ -186,13 +186,13 @@ export function createSync(o: {
         ? old
         : { folder, vaultId: header.vaultId, deviceId: randomUUID(), counter: 0, seq: 0, cursors: {}, known: {} };
       await recover(s, k);
+      // Pending before the save: a crash or a vault not "on" yet leaves it for the next pass to send.
+      if (creatorPub) s.pending = [...(s.pending ?? []), { kind: "device", id: s.deviceId, data: { name: o.device.name, platform: o.device.platform, pub: creatorPub.toString("base64"), joined: "creator" } }];
       await save(s);
       state = s;
       key = k;
       status = await headerStatus(folder, s.vaultId);
-      if (creatorPub && status.kind === "on") {
-        await flush(s, k, [{ kind: "device", id: s.deviceId, data: { name: o.device.name, platform: o.device.platform, pub: creatorPub.toString("base64"), joined: "creator" } }]);
-      }
+      if (creatorPub && status.kind === "on") await flush(s, k, s.pending!);
       return status;
     } catch (e) {
       return (status = { kind: "error", message: String(e) });
@@ -205,13 +205,14 @@ export function createSync(o: {
     const out: SyncDevice[] = [];
     for (const [k, x] of Object.entries(s.known)) {
       const d = x.data;
-      if (!k.startsWith("device/") || x.del || !plain(d)) continue;
+      // A garbled record must not become a member: recovery rules trust `joined`.
+      if (!k.startsWith("device/") || x.del || !plain(d) || (d.joined !== "creator" && d.joined !== "pairing" && d.joined !== "recovery") || typeof d.pub !== "string" || typeof d.name !== "string") continue;
       const id = k.slice("device/".length);
       const dir = join(vaultOf(s.folder), "devices", id);
       const times = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)));
-      const joined = d.joined === "pairing" || d.joined === "recovery" ? d.joined : "creator";
+      const joined = d.joined;
       out.push({
-        id, name: String(d.name ?? ""), platform: String(d.platform ?? ""), self: id === s.deviceId, joined,
+        id, name: d.name, platform: String(d.platform ?? ""), self: id === s.deviceId, joined,
         confirmed: joined !== "recovery" || !!d.confirmedBy,
         lastActive: times.length ? Math.max(...times) : null,
       });

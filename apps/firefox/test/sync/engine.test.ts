@@ -128,6 +128,7 @@ it("without the key a device needs pairing and writes nothing", async () => {
   const B = engine("B");
   expect(await B.enable(folder)).toEqual({ kind: "pairing-needed", folder });
   await B.put([{ kind: "setting", id: "vimMode", data: true }]);
+  expect(await readdir(vault)).toEqual(["devices", "vault.json"]);
   expect(await readdir(join(vault, "devices"))).toEqual([(await state("A")).deviceId]);
 });
 
@@ -272,6 +273,7 @@ it("new chunks are written in the highest epoch of the keyring", async () => {
 it("a key from another vault means pairing, and the previous vault stops", async () => {
   const A = engine("A");
   await A.enable(folder);
+  const deviceA = (await state("A")).deviceId;
   const other = join(root, "other");
   await mkdir(join(other, "Ressac Sync"), { recursive: true });
   await writeFile(join(other, "Ressac Sync", "vault.json"), JSON.stringify({ format: 1, vaultId: "another", minWriter: "1.0.0" }));
@@ -279,6 +281,7 @@ it("a key from another vault means pairing, and the previous vault stops", async
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   expect(await readdir(join(other, "Ressac Sync"))).toEqual(["vault.json"]);
   expect(await readdir(vault)).toEqual(["devices", "vault.json"]);
+  expect(await chunks(deviceA)).toBe(1); // still only the device record
 });
 
 it("a scan that finds nothing new leaves state.json untouched", async () => {
@@ -391,4 +394,54 @@ it("the device record's pub is the keyring identity's public key", async () => {
   const priv = createPrivateKey({ key: Buffer.from(ring.identity, "base64"), format: "der", type: "pkcs8" });
   const x = createPublicKey(priv).export({ format: "jwk" }).x!;
   expect((await state("A")).known[`device/${(await state("A")).deviceId}`]!.data).toMatchObject({ pub: Buffer.from(x, "base64url").toString("base64") });
+});
+
+it("a creator whose vault is not 'on' right after creation still gets its device record out later", async () => {
+  const A = engine("A"), B = engine("B");
+  // minWriter is 0.1.40: an app at 0.0.0 creates the vault but may not write to it.
+  const old = engine("old", "0.0.0");
+  expect((await old.enable(folder)).kind).toBe("update-needed");
+  await B.enable(folder);
+  await B.scan();
+  expect(await B.devices()).toEqual([]); // nothing written yet
+  // The creator is upgraded: its next pass finds the vault on and sends the record.
+  await keyStore.write(keyStore.v!);
+  const old2 = engine("old", "1.0.0");
+  await old2.start(); old2.stop();
+  await B.scan();
+  expect((await B.devices()).map((d) => d.name)).toEqual(["old"]);
+});
+
+it("a device record without a valid joined, name or pub is not a member", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  await A.put([
+    { kind: "device", id: "bad1", data: { name: "x", platform: "linux", pub: "p", joined: "root" } },
+    { kind: "device", id: "bad2", data: { name: "x", platform: "linux", joined: "pairing" } },
+  ]);
+  await B.scan();
+  expect((await B.devices()).map((d) => d.name)).toEqual(["A"]);
+});
+
+it("re-enabling an existing vault writes no second device record and keeps the identity", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const ring = keyStore.v, id = (await state("A")).deviceId;
+  await A.enable(folder);
+  expect(keyStore.v).toBe(ring);
+  expect(await chunks(id)).toBe(1);
+  expect(await A.devices()).toHaveLength(1);
+});
+
+it("the identity survives a restart and still matches the device record", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const ring = keyStore.v;
+  const A2 = engine("A");
+  await A2.start(); A2.stop();
+  expect(keyStore.v).toBe(ring);
+  const pub = ((await state("A")).known[`device/${(await state("A")).deviceId}`]!.data as { pub: string }).pub;
+  const x = createPublicKey(createPrivateKey({ key: Buffer.from(JSON.parse(Buffer.from(ring!, "base64").toString()).identity, "base64"), format: "der", type: "pkcs8" })).export({ format: "jwk" }).x!;
+  expect(pub).toBe(Buffer.from(x, "base64url").toString("base64"));
+  expect((await A2.devices()).map((d) => d.self)).toEqual([true]);
 });
