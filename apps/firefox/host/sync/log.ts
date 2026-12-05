@@ -1,0 +1,44 @@
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { SyncRecord } from "../../shared/sync.ts";
+import { open, seal } from "./crypto.ts";
+
+const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
+const CHUNK = /^(\d{8})\.chunk$/;
+const name = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
+
+/** Append one encrypted chunk to this device's folder. Written under a dot name then renamed, so readers never see a half file. */
+export async function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, key: Buffer, records: SyncRecord[]): Promise<void> {
+  const dir = join(folder, "devices", deviceId);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.${name(seq)}.tmp`);
+  await writeFile(tmp, seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
+  await rename(tmp, join(dir, name(seq)));
+}
+
+/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open (still syncing, or a placeholder): its cursor stays before it so the next pass retries. */
+export async function readNewChunks(folder: string, vaultId: string, key: Buffer, cursors: Record<string, number>, self: string): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
+  const records: SyncRecord[] = [];
+  const next = { ...cursors };
+  const devices = await readdir(join(folder, "devices")).catch(() => [] as string[]);
+  for (const dev of devices) {
+    if (dev === self || !DEVICE.test(dev)) continue;
+    const seqs = (await readdir(join(folder, "devices", dev)).catch(() => [] as string[]))
+      .map((f) => CHUNK.exec(f)?.[1]).filter((s): s is string => !!s).map(Number)
+      .filter((s) => s > (cursors[dev] ?? 0)).sort((a, b) => a - b);
+    let last = cursors[dev] ?? 0;
+    for (const seq of seqs) {
+      // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
+      if (seq !== last + 1) break;
+      const got = await readFile(join(folder, "devices", dev, name(seq))).catch(() => null);
+      const plain = got && open(key, got, `${vaultId}/${dev}/${seq}`);
+      let recs: SyncRecord[] | null = null;
+      try { const j = plain && JSON.parse(plain.toString()); recs = Array.isArray(j?.records) ? j.records : null; } catch { /* not JSON */ }
+      if (!recs) break;
+      records.push(...recs);
+      last = seq;
+    }
+    if (last > (cursors[dev] ?? 0)) next[dev] = last;
+  }
+  return { records, cursors: next };
+}
