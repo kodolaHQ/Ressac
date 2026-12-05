@@ -775,3 +775,64 @@ it("a device whose key file for the next generation opens before the snapshot is
   await together(["A", A], ["B", B]);
   expect(ids("A")).toContain("held");
 });
+
+it("an honest device back late on the generation that lost does not open one of its own beside the others' to redo a removal: it follows theirs, and stalls nobody", async () => {
+  // E was removed meanwhile, then not removed but sorting before A, with a third removal in between.
+  for (const [leads, drop] of [["ba", "E"], ["fa", "B"]] as const) {
+    await h.fresh();
+    const { A, B, C, D, E } = await five(leads);
+    expect(await A.remove(C.id)).toBe("ok");
+    await E.s.scan();
+    // E goes away. B, lagging, removes D: its generation wins, A removes C again from there.
+    expect(await B.s.remove(D.id)).toBe("ok");
+    for (let r = 0; r < 3; r++) for (const s of [A, B.s]) await s.scan();
+    expect(await A.remove(drop === "E" ? E.id : B.id)).toBe("ok");
+    for (let r = 0; r < 3; r++) for (const s of [A, B.s]) await s.scan();
+    for (let r = 0; r < 3; r++) for (const s of [E.s, A, B.s]) await s.scan();
+    expect((await readdir(join(h.vault, "gens"))).filter((g) => g.endsWith(E.id))).toEqual([]);
+    expect(A.status().kind).toBe("on");
+    if (drop === "E") {
+      expect(E.s.status().kind).toBe("pairing-needed");
+      await together(["A", A], ["B", B.s]);
+    } else await together(["A", A], ["E", E.s]);
+    expect(ids("C").filter((x) => x.startsWith("talk"))).toEqual([]);
+  }
+});
+
+it("changes put while a device pairs again, before and after it asked, go out once it has joined", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await rm(join(h.vault, "gens", `2-${aId}`, "keys", `${bId}.key`));
+  await B.scan();
+  await B.put([setting("before-join")]);
+  const st = await B.join(h.folder);
+  if (st.kind !== "joining") throw new Error(st.kind);
+  await B.put([setting("during-join")]);
+  expect(await A.approve(await h.requestId(), st.code)).toBe("ok");
+  await B.start();
+  await expect.poll(async () => { await A.scan(); return B.status().kind; }, { timeout: 15_000 }).toBe("on");
+  B.stop();
+  await together(["A", A], ["B", B]);
+  expect(ids("A")).toEqual(expect.arrayContaining(["before-join", "during-join"]));
+});
+
+it("join() on a device below the vault's minimum version says so and asks nothing", async () => {
+  const { B } = await h.two();
+  const file = join(h.vault, "vault.json");
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), minWriter: "9.0.0" }));
+  expect((await B.join(h.folder)).kind).toBe("update-needed");
+  expect((await h.files(join(h.vault, "devices"))).filter((f) => f.endsWith("join.json"))).toEqual([]);
+});
+
+it("a device held by a fork it cannot weigh can pair again", async () => {
+  const { A, aId, B, bId, cId } = await three("cba");
+  expect(await A.remove(cId)).toBe("ok");
+  const release = await hold(`2-${aId}`);
+  const g2 = await forge("C", [aId, bId, cId]);
+  await forge("C", [aId, bId, cId], undefined, g2);
+  await B.scan();
+  await release();
+  await B.scan();
+  expect(B.status().kind).toBe("waiting");
+  expect((await B.join(h.folder)).kind).toBe("joining");
+});

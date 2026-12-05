@@ -42,7 +42,7 @@ type State = {
   /** Devices this one approved, until it vouches for them. */
   approvals?: Record<string, Approval>;
   /** A generation this device is opening, without `exclude`; `out` once its files are all written; `redraw` while a key written for fewer exclusions may still be in its files. Finished by the next pass. */
-  creating?: { gen: string; exclude: string[]; redraw?: true };
+  creating?: { gen: string; exclude: string[]; redraw?: true; auto?: true };
   /** Not vouched for yet. */
   waiting?: true;
   /** Set when two generations left out each other's creator: nothing is read or written until the device is paired again. */
@@ -51,7 +51,7 @@ type State = {
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
 /** A join in progress, in memory only: the device has no keyring and no state until an approver's wrap opens. `made` is when the code was shown. */
-type Joining = { folder: string; vaultId: string; id: string; identity: Identity; signer: Identity; code: string; made: number; refused?: true; salts: Map<string, Buffer> };
+type Joining = { folder: string; vaultId: string; id: string; identity: Identity; signer: Identity; code: string; made: number; refused?: true; salts: Map<string, Buffer>; puts: Pending[] };
 /** A generation this device may enter: its key, its members, and its creator's snapshot (`last` is the snapshot's last chunk). */
 type Candidate = { id: string; creator: string; key: Buffer; members: Pins; records: SyncRecord[]; last: number };
 
@@ -206,7 +206,7 @@ const readState = async (path: string): Promise<State | null> => {
   const c = s.creating;
   const older = (Array.isArray(s.older) ? s.older : []).flatMap((a) => { const p = plain(a) && typeof a.gen === "string" && GEN.test(a.gen) ? parsePins(a.pins) : null; return p ? [{ gen: a.gen, pins: p }] : []; });
   return { ...s, pins, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
-    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.redraw ? { redraw: true as const } : {}) } : undefined };
+    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.redraw ? { redraw: true as const } : {}), ...(c.auto ? { auto: true as const } : {}) } : undefined };
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. Only chunks it signed count: anything else there was planted, and the next write replaces it. */
@@ -357,10 +357,11 @@ export function createSync(o: {
       if (!h) return (status = { kind: "error", message: "vault.json introuvable" });
       await resume({ folder, vaultId: h.vaultId });
       await pass();
-      if (state && live()) return status;
+      // Too old for this vault: a join would change nothing. Held, it pairs again like a device left out.
+      if (state && (status.kind === "update-needed" || (live() && !held))) return status;
       forget();
       // Date.now() here is a UI-level clock (when to show a new code), never used for ordering.
-      const j: Joining = { folder, vaultId: h.vaultId, id: randomUUID(), identity: newIdentity(), signer: newSigner(), code: newJoinCode(), made: Date.now(), salts: new Map() };
+      const j: Joining = { folder, vaultId: h.vaultId, id: randomUUID(), identity: newIdentity(), signer: newSigner(), code: newJoinCode(), made: Date.now(), salts: new Map(), puts: [] };
       // Public data only, in this device's own folder.
       const req: JoinRequest = { pub: j.identity.pub.toString("base64"), name: o.device.name, platform: o.device.platform };
       await writeDurable(join(vaultOf(folder), "devices", j.id, "join.json"), JSON.stringify(req));
@@ -402,7 +403,7 @@ export function createSync(o: {
       const old = await readState(stateFile);
       const kept = old?.folder === j.folder && old.vaultId === j.vaultId ? old.pending!.filter((c) => !c.v && c.kind !== "device") : [];
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, known: {}, gen: got.gen, seq: 0, cursors: {}, pins: { ...got.pins, [j.id]: self }, waiting: true,
-        pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev, proof: vouchProof(vouchKey(salt), j.id, self.pub, self.sig).toString("base64") } }, ...kept] };
+        pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev, proof: vouchProof(vouchKey(salt), j.id, self.pub, self.sig).toString("base64") } }, ...kept, ...j.puts] };
       // State before keyring: a crash between them leaves a state with no key (pairing-needed, join again), never a keyring with no state.
       await save(s);
       await o.key.write(encodeKeyring(k));
@@ -501,7 +502,8 @@ export function createSync(o: {
 
   const put = (changes: Change[], opts?: { ifAbsent?: boolean }) => queued(lane, async () => {
     const s = state;
-    if (!s || !key) return;
+    // Asked while joining: kept for the state the join ends in.
+    if (!s || !key) { joining?.puts.push(...changes.map((c) => (opts?.ifAbsent ? { ...c, ifAbsent: true as const } : c))); return; }
     // Merged by item, last change wins; a start-time resend never replaces a change already waiting.
     const all = new Map((s.pending ?? []).map((c) => [`${c.kind}/${c.id}`, c]));
     for (const c of changes) {
@@ -648,7 +650,7 @@ export function createSync(o: {
     // A vouch not sent yet stays behind too: its device holds no key for this generation.
     await save({ ...s, gen: c.id, parent, older: parent === s.parent ? s.older : [...(s.older ?? []), ...(s.parent ? [s.parent] : [])], known, pins: c.members, seq: c.creator === self ? c.last : 0, cursors: c.creator === self ? {} : { [c.creator]: c.last },
       pending: [...carried, ...(s.pending ?? []).filter((p) => p.kind !== "device" || p.id === self)], approvals: {}, waiting: undefined,
-      creating: exclude.length ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude } : undefined });
+      creating: exclude.length ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude, ...(!s.creating || s.creating.auto ? { auto: true as const } : {}) } : undefined });
   };
 
   /** Move with the vault, one generation at a time: finish the one this device is opening, then go where every device goes, first among the generations opened beside the current one (same parent), then among those opened from it. */
@@ -657,7 +659,9 @@ export function createSync(o: {
     for (let hops = 0; hops < 64; hops++) {
       let s = state!;
       const k = key!;
-      if (s.creating) { await publish(s, k); s = state!; }
+      // A removal redone on leaving a generation that lost waits when another member's next generation is there to enter: opened beside it, it would fork the line. It is weighed again from that one.
+      const wait = s.creating?.auto && (await candidates(s, k, levelOf(s.gen) + 1, s.gen, s.pins)).some((c) => c.creator !== s.deviceId);
+      if (s.creating && !wait) { await publish(s, k); s = state!; }
       const behind = await forks(s);
       if (behind === "conflict") { await save({ ...s, conflict: true }); return; }
       if (behind === "waiting") { held = behind; return; }
@@ -771,7 +775,7 @@ export function createSync(o: {
     status = await statusOf(s);
     if (status.kind !== "on" || deviceId === s.deviceId || !s.pins[deviceId]) return "refused";
     const c = s.creating, joins = !!c && !c.exclude.includes(deviceId);
-    await save({ ...s, creating: { ...c, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(c?.exclude ?? []), deviceId])], ...(joins ? { redraw: true as const } : {}) } });
+    await save({ ...s, creating: { ...c, auto: undefined, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(c?.exclude ?? []), deviceId])], ...(joins ? { redraw: true as const } : {}) } });
     try {
       await pass();
     } catch (e) {
