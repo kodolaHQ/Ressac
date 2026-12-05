@@ -10,13 +10,23 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.38",
+    date: "décembre 2026",
+    items: [
+      "Correction : sur Mac, une machine de l'agent déjà démarrée sous la 0.1.36 restait « endommagée » après la 0.1.37. Elle se répare toute seule au démarrage, sans la réinstaller ni perdre vos connexions.",
+    ],
+    en: [
+      "Fix: on a Mac, an agent machine already started under 0.1.36 stayed \"damaged\" after 0.1.37. It now repairs itself at startup, with no reinstall and no lost logins.",
+    ],
+  },
+  {
     version: "0.1.37",
     date: "décembre 2026",
     items: [
-      "Correction : sur Mac, depuis la 0.1.36, la machine de l'agent ne démarrait plus (« La machine de l'atelier n'a pas démarré »). Elle démarre de nouveau, sans rien perdre.",
+      "Correction : sur Mac, depuis la 0.1.36, la machine de l'agent ne démarrait plus (« La machine de l'atelier n'a pas démarré »). Une nouvelle machine démarre de nouveau.",
     ],
     en: [
-      "Fix: on a Mac, since 0.1.36, the agent's machine no longer started. It starts again, with nothing lost.",
+      "Fix: on a Mac, since 0.1.36, the agent's machine no longer started. A new machine starts again.",
     ],
   },
   {
