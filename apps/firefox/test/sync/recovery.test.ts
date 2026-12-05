@@ -1,0 +1,342 @@
+import { hkdfSync, randomBytes } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+// First: its mock of randomUUID must be in place before the engine loads.
+import { harness } from "./harness.ts";
+import type { Sync } from "../../host/sync/engine.ts";
+import { fromWords, toWords } from "../../host/sync/bip39.ts";
+import { vouchProof } from "../../host/sync/code.ts";
+import { writeChunk, writeDurable } from "../../host/sync/log.ts";
+import { fingerprint, identityFromSeed, newIdentity, newSigner, signFile, wrap } from "../../host/sync/wrap.ts";
+
+const h = harness("ressac-recovery-");
+const { engine, pair, two, three, state, gen, ids } = h;
+
+const setting = (id: string, data: unknown = 1) => ({ kind: "setting", id, data });
+const device = async (s: Sync, id: string) => (await s.devices()).find((d) => d.id === id);
+const hk = (secret: Buffer, info: string) => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), info, 32));
+/** The recovery member a set of words stands for: its key file's name, its public key and the salt only the words and the members hold. */
+const member = (words: string[]) => {
+  const e = fromWords(words)!, pub = identityFromSeed(hk(e, "ressac-recovery-x25519")).pub;
+  return { file: `recovery-${fingerprint(pub)}.key`, pub, salt: hk(e, "ressac-recovery-salt") };
+};
+const recoveryOf = (name: string) => (h.ring(name) as unknown as { recovery?: { pub: string; salt: string } }).recovery;
+const keysOf = async (g: string) => (await readdir(join(h.vault, "gens", g, "keys"))).sort();
+/** A creator with a recovery key and one setting written before it. */
+const withWords = async () => {
+  const A = engine("A");
+  await A.enable(h.folder);
+  await A.put([setting("s1")]);
+  const words = await A.createRecovery();
+  return { A, aId: await h.selfId(A), words };
+};
+/** A new device coming in with the words. */
+const recovered = async (name: string, words: string[]) => {
+  const s = engine(name), st = await s.recover(h.folder, words);
+  return { s, st, id: st === "bad-words" ? "" : (await state(name)).deviceId };
+};
+
+it("the words open the vault on a new device: it reads the data, is listed as an unconfirmed recovery, and the others read it", async () => {
+  const { A, aId, words } = await withWords();
+  expect(words).toHaveLength(24);
+  expect(fromWords(words)).not.toBeNull();
+  // Creating the key opened a generation whose key is wrapped to the recovery member.
+  const g = (await state("A")).gen, m = member(words);
+  expect(g).toBe(`2-${aId}`);
+  expect(await keysOf(g)).toEqual([`${aId}.key`, m.file].sort());
+  expect(recoveryOf("A")).toEqual({ pub: m.pub.toString("base64"), salt: m.salt.toString("base64") });
+  // Neither the words' secret nor the member's public key is in the folder in the clear.
+  for (const f of await h.files(h.vault)) {
+    const b = await readFile(f);
+    for (const secret of [m.salt, m.pub]) expect(b.includes(secret) || b.includes(secret.toString("base64"))).toBe(false);
+  }
+
+  const R = await recovered("R", words);
+  expect(R.st).toEqual({ kind: "on", folder: h.folder });
+  expect(ids("R")).toContain("s1");
+  expect(await device(R.s, R.id)).toMatchObject({ self: true, joined: "recovery", confirmed: false, name: "R" });
+  expect((await R.s.devices()).map((d) => d.name).sort()).toEqual(["A", "R"]);
+
+  await R.s.put([setting("fromR")]);
+  await A.scan();
+  expect(await device(A, R.id)).toMatchObject({ self: false, joined: "recovery", confirmed: false });
+  expect(ids("A")).toContain("fromR");
+  await A.put([setting("fromA")]);
+  await R.s.scan();
+  expect(ids("R")).toContain("fromA");
+  expect(h.stores.R!.v!.length).toBeLessThan(3800);
+});
+
+it("wrong words give bad-words and write nothing", async () => {
+  const { words } = await withWords();
+  const before = (await h.files(h.root)).sort();
+  for (const w of [words.slice(1), words.with(0, "notaword"), [words[1]!, words[0]!, ...words.slice(2)], toWords(randomBytes(32))]) {
+    const R = await recovered("R", w);
+    expect(R.st).toBe("bad-words");
+    expect(R.s.status()).toEqual({ kind: "off" });
+  }
+  expect((await h.files(h.root)).sort()).toEqual(before);
+  expect(h.stores.R!.v).toBeNull();
+});
+
+it("the cloud alone cannot plant a vault for a recovering device: without the words' secret its key file opens nothing", async () => {
+  const { A, aId, words } = await withWords();
+  const s = await state("A"), m = member(words);
+  // The cloud knows the file names, and here even the member's public key; it makes a later generation of its own.
+  const evil = { id: "e".repeat(8), signer: newSigner(), identity: newIdentity(), key: Buffer.alloc(32, 7) };
+  const pin = { pub: evil.identity.pub.toString("base64"), sig: evil.signer.pub.toString("base64") };
+  const plant = async (id: string, from: string, salt?: Buffer) => {
+    const info = `ressac-gen/${s.vaultId}/${id}/${m.file.slice(0, -4)}`;
+    await writeDurable(join(h.vault, "gens", id, "keys", m.file), signFile(evil.signer.priv, `${info}/from/${from}`, wrap(m.pub, evil.key, info, salt)));
+    await writeChunk({ dir: join(h.vault, "gens", id), vaultId: s.vaultId, id, key: evil.key }, evil.id, 1, evil.signer.priv,
+      [{ kind: "setting", id: "planted", v: { c: 1, d: evil.id }, data: 1 }, { kind: "gen", id, v: { c: 1, d: evil.id }, data: { from, members: { [evil.id]: pin } } }]);
+  };
+  await plant(`3-${evil.id}`, s.gen);
+  await plant(`4-${evil.id}`, `3-${evil.id}`, randomBytes(32));
+  await plant(`5-${evil.id}`, `4-${evil.id}`, Buffer.alloc(32));
+  // A real key file copied into another generation does not open there either.
+  await writeDurable(join(h.vault, "gens", `6-${aId}`, "keys", m.file), await readFile(join(h.vault, "gens", s.gen, "keys", m.file)));
+
+  const R = await recovered("R", words);
+  expect(R.st).toEqual({ kind: "on", folder: h.folder });
+  expect((await state("R")).gen).toBe(s.gen);
+  expect(ids("R")).toEqual(["s1"]);
+  expect((await R.s.devices()).map((d) => d.name).sort()).toEqual(["A", "R"]);
+  await A.scan();
+  expect(A.status().kind).toBe("on");
+
+  // With only planted generations in a vault, the words open nothing.
+  await h.fresh();
+  const B = engine("B");
+  await B.enable(h.folder);
+  const sb = await state("B");
+  s.vaultId = sb.vaultId;
+  await plant(`2-${evil.id}`, sb.gen);
+  expect((await recovered("R2", words)).st).toBe("bad-words");
+});
+
+it("a device that says it came in with the words is ignored without the proof only the words give", async () => {
+  const { A, words } = await withWords();
+  const g = await gen("A"), m = member(words);
+  // Someone holding the generation's key (a patched device, a leak) but not the words' secret.
+  const fake = async (id: string, proof?: string) => {
+    const signer = newSigner(), pin = { pub: newIdentity().pub.toString("base64"), sig: signer.pub.toString("base64") };
+    const p = proof === "wrong-key" ? vouchProof(hk(Buffer.alloc(32, 1), "ressac-recovery-vouch"), id, pin.pub, pin.sig).toString("base64")
+      // The right key, another device's keys: a proof copied from a real recovered device.
+      : proof === "copied" ? vouchProof(hk(m.salt, "ressac-recovery-vouch"), "other", pin.pub, pin.sig).toString("base64") : proof;
+    await writeChunk(g, id, 1, signer.priv, [
+      { kind: "device", id, v: { c: 1e6, d: id }, data: { name: id, platform: "linux", ...pin, joined: "recovery", ...(p ? { proof: p } : {}) } },
+      { kind: "setting", id: `from-${id}`, v: { c: 1e6, d: id }, data: 1 },
+    ]);
+  };
+  await fake("x1");
+  await fake("x2", "wrong-key");
+  await fake("x3", "copied");
+  await fake("x4", "AAAA");
+  for (let i = 0; i < 2; i++) await A.scan();
+  expect((await A.devices()).map((d) => d.name)).toEqual(["A"]);
+  expect(ids("A").filter((x) => x.startsWith("from-"))).toEqual([]);
+  expect(Object.keys((await state("A")).pins)).toHaveLength(1);
+});
+
+it("after two removals, the words reach the newest generation and all the data", async () => {
+  const { A, aId, B, bId, C, cId } = await three();
+  await A.put([setting("fromA")]);
+  await C.put([setting("fromC")]);
+  const words = await A.createRecovery();
+  for (let r = 0; r < 2; r++) for (const s of [A, B, C]) await s.scan();
+  // Every member holds what it takes to wrap the next generation to the recovery member.
+  expect(recoveryOf("B")).toEqual(recoveryOf("A"));
+  expect(await A.remove(cId)).toBe("ok");
+  await A.put([setting("fromA2")]);
+  for (let r = 0; r < 2; r++) { await B.scan(); await A.scan(); }
+  expect(await B.remove(aId)).toBe("ok");
+  await B.put([setting("fromB")]);
+  const tip = (await state("B")).gen;
+  expect(tip).toBe(`4-${bId}`);
+  expect(await keysOf(tip)).toEqual([`${bId}.key`, member(words).file].sort());
+  expect(h.stores.B!.v!.length).toBeLessThan(3800);
+
+  const R = await recovered("R", words);
+  expect(R.st).toEqual({ kind: "on", folder: h.folder });
+  expect((await state("R")).gen).toBe(tip);
+  expect(ids("R").sort()).toEqual(["fromA", "fromA2", "fromB", "fromC"]);
+  expect((await R.s.devices()).map((d) => d.name).sort()).toEqual(["B", "R"]);
+  // It then moves with the vault like any member: B accepts it, and takes it into the next generation.
+  await B.scan();
+  const J = await pair(B, "J");
+  expect(await B.remove(J.id)).toBe("ok");
+  await B.put([setting("later")]);
+  await R.s.scan();
+  expect((await state("R")).gen).toBe(`5-${bId}`);
+  expect(ids("R")).toContain("later");
+  await R.s.put([setting("fromR")]);
+  await B.scan();
+  expect(ids("B")).toContain("fromR");
+});
+
+it("a device paired after the key was made carries it into the generations it opens", async () => {
+  const { A, aId, words } = await withWords();
+  const J = await pair(A, "J");
+  expect(recoveryOf("J")).toEqual(recoveryOf("A"));
+  expect(await J.s.remove(aId)).toBe("ok");
+  await J.s.put([setting("fromJ")]);
+  const R = await recovered("R", words);
+  expect((await state("R")).gen).toBe(`3-${J.id}`);
+  expect(ids("R").sort()).toEqual(["fromJ", "s1"]);
+});
+
+it("new words replace the old ones: the old words open nothing written after", async () => {
+  const { A, aId, words: old } = await withWords();
+  await A.put([setting("before")]);
+  const words = await A.regenerateRecovery();
+  expect(words).not.toEqual(old);
+  await A.put([setting("after")]);
+  expect((await state("A")).gen).toBe(`3-${aId}`);
+  // The new generation has a key file for the new recovery member only.
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
+
+  const O = await recovered("O", old);
+  expect(O.st).not.toBe("bad-words");
+  expect((await state("O")).gen).toBe(`2-${aId}`);
+  expect(ids("O").sort()).toEqual(["before", "s1"]);
+  for (let i = 0; i < 2; i++) { await O.s.scan(); await A.scan(); }
+  expect(ids("O")).not.toContain("after");
+  // It is told the vault moved on without it, and A never takes it for a member.
+  expect(O.s.status().kind).toBe("pairing-needed");
+  expect((await A.devices()).map((d) => d.name)).toEqual(["A"]);
+
+  const N = await recovered("N", words);
+  expect(N.st).toEqual({ kind: "on", folder: h.folder });
+  expect(ids("N").sort()).toEqual(["after", "before", "s1"]);
+  // A proof made with the old words' secret no longer makes a member.
+  await A.scan();
+  expect((await A.devices()).map((d) => d.name).sort()).toEqual(["A", "N"]);
+});
+
+it("an unconfirmed recovered device removes nobody until the others have been silent for 7 days", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  expect(await R.s.remove(aId)).toBe("refused");
+  expect((await state("R")).gen).toBe(`2-${aId}`);
+  const old = (days: number) => new Date(Date.now() - days * 86_400_000);
+  const age = async (days: number) => { for (const f of (await h.files(h.vault)).filter((x) => x.includes(`/devices/${aId}/`) && x.endsWith(".chunk"))) await utimes(f, old(days), old(days)); };
+  await age(6);
+  expect(await R.s.remove(aId)).toBe("refused");
+  await age(8);
+  expect(await R.s.remove(aId)).toBe("ok");
+  expect((await state("R")).gen).toBe(`3-${R.id}`);
+  expect((await R.s.devices()).map((d) => d.name)).toEqual(["R"]);
+});
+
+it("another device confirms a recovered one, which then removes like any member; it cannot confirm itself", async () => {
+  const { A, aId, B, bId } = await two();
+  const words = await A.createRecovery();
+  await B.scan();
+  const R = await recovered("R", words);
+  for (const s of [A, B]) await s.scan();
+  expect(await R.s.remove(bId)).toBe("refused");
+  expect(await R.s.confirm(aId)).toBe("refused");
+  expect(await A.confirm("nobody")).toBe("refused");
+  expect(await A.confirm(bId)).toBe("refused");
+
+  // A patched recovered device writes its own confirmation, or says it was paired: the others keep what they know.
+  const own = (await state("R")).known[`device/${R.id}`]!.data;
+  const forged = async (seq: number, data: object) => {
+    await writeChunk(await gen("R"), R.id, seq, h.signer("R"), [{ kind: "device", id: R.id, v: { c: 1e6 + seq, d: R.id }, data: { ...own, ...data } }]);
+    for (const s of [A, B]) await s.scan();
+    for (const s of [A, B]) expect(await device(s, R.id)).toMatchObject({ joined: "recovery", confirmed: false });
+  };
+  const seq = (await state("R")).seq;
+  await forged(seq + 1, { confirmedBy: aId });
+  await forged(seq + 2, { confirmedBy: R.id });
+  await forged(seq + 3, { joined: "pairing", by: aId });
+
+  expect(await A.confirm(R.id)).toBe("ok");
+  expect(await device(A, R.id)).toMatchObject({ joined: "recovery", confirmed: true });
+  await B.scan();
+  expect(await device(B, R.id)).toMatchObject({ confirmed: true });
+  // The restart folds back the chunks written by hand above, as a crash would have left them.
+  const R2 = engine("R");
+  await R2.start(); R2.stop();
+  await R2.scan();
+  expect(await device(R2, R.id)).toMatchObject({ self: true, confirmed: true });
+  expect(await R2.remove(bId)).toBe("ok");
+  await A.scan();
+  expect((await A.devices()).map((d) => d.name).sort()).toEqual(["A", "R"]);
+});
+
+it("words made while another device opens a generation beside are not lost: their generation is opened again from the one that won", async () => {
+  // B's id sorts first: its generation wins over A's.
+  const { A, aId, B, bId, cId } = await three("bac");
+  const words = await A.createRecovery();
+  expect(await B.remove(cId)).toBe("ok");
+  expect(recoveryOf("B")).toBeUndefined();
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  for (const n of ["A", "B"]) expect((await state(n)).gen).toBe(`3-${aId}`);
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, `${bId}.key`, member(words).file].sort());
+  await B.put([setting("fromB")]);
+  const R = await recovered("R", words);
+  expect((await state("R")).gen).toBe(`3-${aId}`);
+  expect(ids("R")).toContain("fromB");
+  expect((await R.s.devices()).map((d) => d.name).sort()).toEqual(["A", "B", "R"]);
+});
+
+it("new words that could not be put in place are not handed out, and the old ones go on working", async () => {
+  const { A, aId, words: old } = await withWords();
+  const dir = join(h.vault, "gens", `3-${aId}`);
+  // The snapshot's folder takes no entry: the key files go out, the snapshot does not.
+  await mkdir(join(dir, "devices"), { recursive: true });
+  await chmod(join(dir, "devices"), 0o500);
+  try {
+    await expect(A.regenerateRecovery()).rejects.toThrow(/EACCES/);
+    await expect(A.regenerateRecovery()).rejects.toThrow(/EACCES/);
+  } finally { await chmod(join(dir, "devices"), 0o700); }
+  await A.scan();
+  await A.put([setting("later")]);
+  expect((await state("A")).gen).toBe(`3-${aId}`);
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(old).file].sort());
+  expect(recoveryOf("A")!.pub).toBe(member(old).pub.toString("base64"));
+  expect((h.ring("A") as { next?: unknown }).next).toBeUndefined();
+  expect(ids((await recovered("R", old), "R"))).toContain("later");
+});
+
+it("words replaced while a removal was cut short: the key the old words' member was handed is not the one used", async () => {
+  const { A, aId, B, bId } = await two();
+  const old = await A.createRecovery();
+  await B.scan();
+  const dir = join(h.vault, "gens", `3-${aId}`), stale = join(dir, "keys", member(old).file);
+  await mkdir(join(dir, "devices"), { recursive: true });
+  await chmod(join(dir, "devices"), 0o500);
+  let first: Buffer;
+  try {
+    await expect(A.remove(bId)).rejects.toThrow(/EACCES/);
+    first = await readFile(stale);
+  } finally { await chmod(join(dir, "devices"), 0o700); }
+  const words = await A.regenerateRecovery();
+  await A.put([setting("after")]);
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
+  // The cloud kept the first attempt's file.
+  await writeFile(stale, first!);
+  const O = await recovered("O", old);
+  expect((await state("O")).gen).toBe(`2-${aId}`);
+  expect(ids("O")).not.toContain("after");
+  expect(ids((await recovered("N", words), "N"))).toContain("after");
+});
+
+it("words never handed out (the app stopped first) are not put in place at the next start", async () => {
+  const { A, aId, words } = await withWords();
+  const ring = h.ring("A") as Record<string, unknown>, st = await state("A");
+  await h.stores.A!.write(Buffer.from(JSON.stringify({ ...ring, next: { pub: newIdentity().pub.toString("base64"), salt: randomBytes(32).toString("base64") } })).toString("base64"));
+  await writeFile(h.stateFile("A"), JSON.stringify({ ...st, creating: { gen: `3-${aId}`, exclude: [] } }));
+  A.stop();
+  const A2 = engine("A");
+  await A2.start(); A2.stop();
+  await A2.scan();
+  expect((await state("A")).gen).toBe(`3-${aId}`);
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, member(words).file].sort());
+  expect((h.ring("A") as { next?: unknown }).next).toBeUndefined();
+  expect(recoveryOf("A")!.pub).toBe(member(words).pub.toString("base64"));
+});

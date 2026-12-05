@@ -1,14 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
+import { fromWords, toWords } from "./bip39.ts";
 import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, DEVICE, type Gen, readChunk, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
-import { newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
+import { fingerprint, identityFromSeed, newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
 
 export type SyncStatus =
   | { kind: "off" }
@@ -47,13 +48,17 @@ type State = {
   waiting?: true;
   /** Set when two generations left out each other's creator: nothing is read or written until the device is paired again. */
   conflict?: true;
+  /** The public key (base64) of the recovery member whose words this device handed to its user: opened again if the generation that carried it loses to one beside it. */
+  words?: string;
 };
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
 /** A join in progress, in memory only: the device has no keyring and no state until an approver's wrap opens. `made` is when the code was shown. */
 type Joining = { folder: string; vaultId: string; id: string; identity: Identity; signer: Identity; code: string; made: number; refused?: true; salts: Map<string, Buffer>; puts: Pending[] };
 /** A generation this device may enter: its key, its members, and its creator's snapshot (`last` is the snapshot's last chunk). */
-type Candidate = { id: string; creator: string; key: Buffer; members: Pins; records: SyncRecord[]; last: number };
+type Candidate = { id: string; creator: string; key: Buffer; members: Pins; records: SyncRecord[]; last: number; recovery?: Recovery };
+/** The recovery member, who the 24 words are: `pub` receives every generation's key, wrapped with `salt`, a secret only the words and the members hold. So the cloud, even knowing the public key, can wrap nothing that opens for a recovering device. */
+type Recovery = { pub: Buffer; salt: Buffer };
 
 /** A code is replaced after this long, so one seen over a shoulder soon stops working. */
 const CODE_TTL = 10 * 60_000;
@@ -62,6 +67,8 @@ const APPROVAL_TTL = 60 * 60_000;
 const CONFLICT = "Conflit entre appareils retirés : rejumelez cet appareil";
 /** Records per snapshot chunk. */
 const SNAPSHOT_CHUNK = 1000;
+/** How long the other devices must have been silent before an unconfirmed recovered device may remove one. */
+const RECOVERY_WAIT = 7 * 24 * 60 * 60_000;
 const GEN = /^([1-9]\d{0,8})-([A-Za-z0-9_-]{1,64})$/;
 const levelOf = (gen: string) => Number(GEN.exec(gen)![1]);
 const creatorOf = (gen: string) => GEN.exec(gen)![2]!;
@@ -77,17 +84,32 @@ export type Sync = {
   requests(): Promise<{ id: string; name: string; platform: string }[]>;
   approve(deviceId: string, code: string): Promise<"ok" | "bad-code" | "unknown">;
   remove(deviceId: string): Promise<"ok" | "refused">;
+  /** New recovery words (never stored): returned only once the vault is on a generation they open. Throws otherwise. */
+  createRecovery(): Promise<string[]>;
+  /** The same, in place of the words there were: those open nothing written from now on. */
+  regenerateRecovery(): Promise<string[]>;
+  /** Open the vault in `folder` on this device with the recovery words alone. */
+  recover(folder: string, words: string[]): Promise<SyncStatus | "bad-words">;
+  /** Mark a device that came in with the recovery words as one the user knows. */
+  confirm(deviceId: string): Promise<"ok" | "refused">;
   start(): Promise<void>;
   stop(): void;
 };
 
 /** What the OS key store holds: the keys of the current generation and the one before, this device's X25519 private key and its Ed25519 one (both PKCS8). */
-export type Keyring = { vaultId: string; gens: Record<string, Buffer>; identity: Buffer; sign: Buffer };
+export type Keyring = {
+  vaultId: string; gens: Record<string, Buffer>; identity: Buffer; sign: Buffer;
+  /** The current generation's recovery member, to wrap the next generation's key to it. */
+  recovery?: Recovery;
+  /** The recovery member the generation this device is opening will have instead. */
+  next?: Recovery;
+};
 
 /** The key store value for a keyring: base64 of JSON (the key stores only take plain characters). Throws when it would not fit, so a truncated keyring is never stored. */
 export function encodeKeyring(k: Keyring): string {
   const b64 = (b: Buffer) => b.toString("base64");
-  const v = Buffer.from(JSON.stringify({ vaultId: k.vaultId, gens: Object.fromEntries(Object.entries(k.gens).map(([g, key]) => [g, b64(key)])), identity: b64(k.identity), sign: b64(k.sign) })).toString("base64");
+  const v = Buffer.from(JSON.stringify({ vaultId: k.vaultId, gens: Object.fromEntries(Object.entries(k.gens).map(([g, key]) => [g, b64(key)])), identity: b64(k.identity), sign: b64(k.sign),
+    ...(k.recovery ? { recovery: recoveryJson(k.recovery) } : {}), ...(k.next ? { next: recoveryJson(k.next) } : {}) })).toString("base64");
   if (v.length > SYNC_KEY_MAX) throw new Error("Trousseau de synchronisation trop long pour le trousseau du système");
   return v;
 }
@@ -140,6 +162,23 @@ const parsePins = (j: unknown): Pins | null => {
   return pins;
 };
 const sigOf = (p: Pin) => Buffer.from(p.sig, "base64");
+
+const hk = (secret: Buffer, info: string) => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), info, 32));
+/** What 24 words (their 32 bytes) give: the recovery member's X25519 identity and the wrap salt. */
+const recoveryOf = (entropy: Buffer) => {
+  const identity = identityFromSeed(hk(entropy, "ressac-recovery-x25519"));
+  return { identity, pub: identity.pub, salt: hk(entropy, "ressac-recovery-salt") };
+};
+/** The recovery member's id: the name of its key file in a generation. No device has such an id (`readRequest`). */
+const recoveryId = (pub: Buffer) => `recovery-${fingerprint(pub)}`;
+/** The key a recovered device proves it holds the words with, in place of an approver's vouch. */
+const recoveryProofKey = (salt: Buffer) => hk(salt, "ressac-recovery-vouch");
+const recoveryJson = (r: Recovery) => ({ pub: r.pub.toString("base64"), salt: r.salt.toString("base64") });
+const parseRecovery = (j: unknown): Recovery | undefined =>
+  plain(j) && b64of(j.pub, 32) && b64of(j.salt, 32) ? { pub: Buffer.from(j.pub, "base64"), salt: Buffer.from(j.salt, "base64") } : undefined;
+const sameRecovery = (a?: Recovery, b?: Recovery) => !!a && !!b && a.pub.equals(b.pub);
+/** True for a device that came in with the recovery words and that no other device has confirmed. */
+const unconfirmed = (x: Known | undefined) => plain(x?.data) && x.data.joined === "recovery" && !x.data.confirmedBy;
 const samePin = (a: Pin, b: Pin) => a.sig === b.sig && a.pub === b.pub;
 
 /** What binds a generation's key file to one vault, generation and member. */
@@ -154,11 +193,11 @@ const recordOf = (key: string, x: Known): SyncRecord => ({ kind: key.slice(0, ke
 const knownOf = (r: SyncRecord): Known => ({ v: r.v, ...(r.del ? { del: true as const } : { data: r.data }) });
 
 /** A pair file's payload: the generation the approver is on, its key and its members. Null unless all three are well formed. */
-const parsePair = (b: Buffer): { gen: string; key: Buffer; pins: Pins } | null => {
+const parsePair = (b: Buffer): { gen: string; key: Buffer; pins: Pins; recovery?: Recovery } | null => {
   let j: unknown;
   try { j = JSON.parse(b.toString()); } catch { return null; }
   const pins = plain(j) ? parsePins(j.pins) : null;
-  return plain(j) && pins && typeof j.gen === "string" && GEN.test(j.gen) && b64of(j.key, 32) ? { gen: j.gen, key: Buffer.from(j.key, "base64"), pins } : null;
+  return plain(j) && pins && typeof j.gen === "string" && GEN.test(j.gen) && b64of(j.key, 32) ? { gen: j.gen, key: Buffer.from(j.key, "base64"), pins, recovery: parseRecovery(j.recovery) } : null;
 };
 
 /** Which of several generations opened from the same one every device takes. None when two leave out each other's creator: no telling which removal is the honest one. Never one whose creator another leaves out (a removed device's). Then the lowest creator id. */
@@ -171,7 +210,8 @@ export const pick = <T extends { creator: string; members: Pins }>(all: T[]): T 
 
 /** A device's join.json, or null unless it is `{ pub, name, platform }` strings with pub 32 bytes of base64. It is written by an unknown device through the cloud: nothing in it is trusted beyond that shape. */
 const readRequest = async (vault: string, id: string): Promise<JoinRequest | null> => {
-  if (!DEVICE.test(id)) return null;
+  // Never under a recovery member's name: its key file would be taken for the member's.
+  if (!DEVICE.test(id) || id.startsWith("recovery-")) return null;
   const j = await readJson(join(vault, "devices", id, "join.json"));
   if (!plain(j) || typeof j.pub !== "string" || typeof j.name !== "string" || typeof j.platform !== "string") return null;
   const pub = Buffer.from(j.pub, "base64");
@@ -205,7 +245,7 @@ const readState = async (path: string): Promise<State | null> => {
   const parent = plain(s.parent) && typeof s.parent.gen === "string" && GEN.test(s.parent.gen) ? parsePins(s.parent.pins) : null;
   const c = s.creating;
   const older = (Array.isArray(s.older) ? s.older : []).flatMap((a) => { const p = plain(a) && typeof a.gen === "string" && GEN.test(a.gen) ? parsePins(a.pins) : null; return p ? [{ gen: a.gen, pins: p }] : []; });
-  return { ...s, pins, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
+  return { ...s, pins, words: typeof s.words === "string" ? s.words : undefined, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
     creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.redraw ? { redraw: true as const } : {}), ...(c.auto ? { auto: true as const } : {}) } : undefined };
 };
 
@@ -261,7 +301,8 @@ export function createSync(o: {
       // Without its identity a device could open no later key, without its signing key write nothing the others accept.
       if (!plain(j) || j.vaultId !== vaultId || !plain(j.gens) || typeof j.identity !== "string" || typeof j.sign !== "string") return null;
       if (!Object.entries(j.gens).every(([g, b]) => GEN.test(g) && b64of(b, 32))) return null;
-      return { vaultId, gens: Object.fromEntries(Object.entries(j.gens).map(([g, b]) => [g, Buffer.from(b as string, "base64")])), identity: Buffer.from(j.identity, "base64"), sign: Buffer.from(j.sign, "base64") };
+      return { vaultId, gens: Object.fromEntries(Object.entries(j.gens).map(([g, b]) => [g, Buffer.from(b as string, "base64")])), identity: Buffer.from(j.identity, "base64"), sign: Buffer.from(j.sign, "base64"),
+        recovery: parseRecovery(j.recovery), next: parseRecovery(j.next) };
     } catch { return null; }
   };
 
@@ -296,6 +337,8 @@ export function createSync(o: {
     const k = await loadKey(s.vaultId);
     if (!k?.gens[s.gen]) { status = { kind: "pairing-needed", folder: s.folder }; return; }
     if (await recover(s, k)) await save(s);
+    // Words that were never handed out (the app stopped before the vault had them) are not put in place later: the ones the user holds go on working.
+    if (k.next && k.next.pub.toString("base64") !== s.words) delete k.next;
     state = s;
     key = k;
     held = "waiting";
@@ -327,6 +370,13 @@ export function createSync(o: {
     }
   });
 
+  /** The newest mtime among a device's chunks in this generation and the one before (a device that has not moved yet is not shown as never seen), or null. */
+  const lastActive = async (s: State, id: string): Promise<number | null> => {
+    const dirs = [s.gen, ...(s.parent ? [s.parent.gen] : [])].map((g) => join(genDir(s.folder, g), "devices", id));
+    const times = (await Promise.all(dirs.map(async (dir) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)))))).flat();
+    return times.length ? Math.max(...times) : null;
+  };
+
   const devices = () => queued(lane, async (): Promise<SyncDevice[]> => {
     const s = state;
     if (!s) return [];
@@ -335,13 +385,10 @@ export function createSync(o: {
       const x = s.known[`device/${id}`];
       if (!pinOf(x)) continue;
       const d = x!.data as { name: string; platform?: unknown; joined: SyncDevice["joined"]; confirmedBy?: unknown };
-      // Its chunks in this generation and the one before: a device that has not moved yet is not shown as never seen.
-      const dirs = [s.gen, ...(s.parent ? [s.parent.gen] : [])].map((g) => join(genDir(s.folder, g), "devices", id));
-      const times = (await Promise.all(dirs.map(async (dir) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)))))).flat();
       out.push({
         id, name: d.name, platform: String(d.platform ?? ""), self: id === s.deviceId, joined: d.joined,
         confirmed: d.joined !== "recovery" || !!d.confirmedBy,
-        lastActive: times.length ? Math.max(...times) : null,
+        lastActive: await lastActive(s, id),
       });
     }
     return out;
@@ -396,7 +443,7 @@ export function createSync(o: {
       const got = opened && parsePair(opened);
       // The file must also be signed by the approver's key as its own table gives it.
       if (!got || !got.pins[dev] || !openSigned(file, info, [sigOf(got.pins[dev])])) { j.refused = true; continue; }
-      const k: Keyring = { vaultId: j.vaultId, gens: { [got.gen]: got.key }, identity: j.identity.priv, sign: j.signer.priv };
+      const k: Keyring = { vaultId: j.vaultId, gens: { [got.gen]: got.key }, identity: j.identity.priv, sign: j.signer.priv, recovery: got.recovery };
       const self: Pin = { pub: j.identity.pub.toString("base64"), sig: j.signer.pub.toString("base64") };
       // Its own record goes out only now, once it has opened the key, in its first chunk: the approver vouches for it on reading that chunk, and until then this device is `waiting`. A wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       // A device pairing again (left out, in conflict) keeps the changes that never went out; what it carried from older generations is another device's to say now.
@@ -441,7 +488,7 @@ export function createSync(o: {
     // A member, or a device removed once, is never re-keyed by a join.json: one could be planted for it.
     if (!req || s.pins[deviceId] || s.known[`device/${deviceId}`]) return "unknown";
     // The generation, its key and its members: the joiner pins them before it reads any chunk.
-    const payload = Buffer.from(JSON.stringify({ gen: s.gen, key: k.gens[s.gen]!.toString("base64"), pins: s.pins }));
+    const payload = Buffer.from(JSON.stringify({ gen: s.gen, key: k.gens[s.gen]!.toString("base64"), pins: s.pins, ...(k.recovery ? { recovery: recoveryJson(k.recovery) } : {}) }));
     const info = pairInfo(s.vaultId, s.deviceId, deviceId);
     const salt = await pairSalt(n, s.vaultId, s.deviceId, deviceId);
     const blob = wrap(Buffer.from(req.pub, "base64"), payload, info, salt);
@@ -540,7 +587,7 @@ export function createSync(o: {
       if (!valid(last) || last.kind !== "gen" || last.id !== id) continue;
       const members = plain(last.data) && last.data.from === from ? parsePins(last.data.members) : null;
       if (!members?.[creator] || !members[s.deviceId] || Object.entries(members).some(([m, p]) => pins[m] && !samePin(pins[m], p))) return null;
-      return { id, creator, key: genKey, members, records: records.slice(0, -1), last: seq };
+      return { id, creator, key: genKey, members, records: records.slice(0, -1), last: seq, recovery: parseRecovery((last.data as { recovery?: unknown }).recovery) };
     }
   };
 
@@ -605,9 +652,17 @@ export function createSync(o: {
     // This device's key file first: it is what a later attempt takes the key from.
     const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id)).sort(([a], [b]) => Number(b === self) - Number(a === self));
     for (const id of exclude) await rm(join(g.dir, "keys", `${id}.key`), { force: true });
+    // The recovery member comes along, or is replaced: a key file an attempt cut short wrote for another one goes (`redraw` then draws a new key).
+    const rec = k.next ?? k.recovery, rid = rec && recoveryId(rec.pub);
+    for (const f of await readdir(join(g.dir, "keys")).catch(() => [] as string[])) if (f.startsWith("recovery-") && f !== `${rid}.key`) await rm(join(g.dir, "keys", f), { force: true });
     for (const [id, p] of members) {
       const info = keyInfo(s.vaultId, gen, id);
       await writeDurable(join(g.dir, "keys", `${id}.key`), signFile(k.sign, signedInfo(info, s.gen), wrap(Buffer.from(p.pub, "base64"), g.key, info, k.gens[s.gen])));
+    }
+    if (rec) {
+      // Salted with the words' secret, not the key of the generation before: a recovering device holds nothing else.
+      const info = keyInfo(s.vaultId, gen, rid!);
+      await writeDurable(join(g.dir, "keys", `${rid}.key`), signFile(k.sign, signedInfo(info, s.gen), wrap(rec.pub, g.key, info, rec.salt)));
     }
     if (redraw) s = await save({ ...s, creating: { gen, exclude } });
     const v: Version = { c: Object.values(s.known).reduce((m, x) => Math.max(m, x.v.c), s.counter) + 1, d: self };
@@ -616,7 +671,7 @@ export function createSync(o: {
       const d = known[`device/${id}`]?.data;
       return [id, { ...(plain(d) ? { name: d.name, platform: d.platform, joined: d.joined, by: d.by } : {}), ...p }];
     }));
-    const records = [...Object.entries(known).map(([key, x]) => recordOf(key, x)), { kind: "gen", id: gen, v, data: { from: s.gen, members: table } }];
+    const records = [...Object.entries(known).map(([key, x]) => recordOf(key, x)), { kind: "gen", id: gen, v, data: { from: s.gen, members: table, ...(rec ? { recovery: recoveryJson(rec) } : {}) } }];
     for (let i = 0; i < records.length; i += SNAPSHOT_CHUNK) await writeChunk(g, self, i / SNAPSHOT_CHUNK + 1, k.sign, records.slice(i, i + SNAPSHOT_CHUNK));
   };
 
@@ -624,7 +679,10 @@ export function createSync(o: {
   const enter = async (s: State, k: Keyring, c: Candidate, parent: NonNullable<State["parent"]>): Promise<void> => {
     const self = s.deviceId;
     // Keyring first: a crash before the state is saved finds the same generation again. The key of a generation left for one beside it stays until the next move.
-    const ring: Keyring = { ...k, gens: { [parent.gen]: k.gens[parent.gen]!, [s.gen]: k.gens[s.gen]!, [c.id]: c.key } };
+    // The recovery member is the generation's to say, like its members. One this device is putting in place stays to be until a generation has it; so do words it handed out, when the generation that carried them is left for one beside it.
+    const mine = parent.gen !== s.gen && k.recovery?.pub.toString("base64") === s.words ? k.recovery : undefined;
+    const next = [k.next, mine].find((r) => r && !sameRecovery(r, c.recovery));
+    const ring: Keyring = { ...k, gens: { [parent.gen]: k.gens[parent.gen]!, [s.gen]: k.gens[s.gen]!, [c.id]: c.key }, recovery: c.recovery, next };
     await o.key.write(encodeKeyring(ring));
     key = ring;
     const known = { ...s.known }, theirs = new Map<string, Version>(), fresh: SyncRecord[] = [];
@@ -650,7 +708,7 @@ export function createSync(o: {
     // A vouch not sent yet stays behind too: its device holds no key for this generation.
     await save({ ...s, gen: c.id, parent, older: parent === s.parent ? s.older : [...(s.older ?? []), ...(s.parent ? [s.parent] : [])], known, pins: c.members, seq: c.creator === self ? c.last : 0, cursors: c.creator === self ? {} : { [c.creator]: c.last },
       pending: [...carried, ...(s.pending ?? []).filter((p) => p.kind !== "device" || p.id === self)], approvals: {}, waiting: undefined,
-      creating: exclude.length ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude, ...(!s.creating || s.creating.auto ? { auto: true as const } : {}) } : undefined });
+      creating: exclude.length || next ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude, ...(!s.creating || s.creating.auto ? { auto: true as const } : {}) } : undefined });
   };
 
   /** Move with the vault, one generation at a time: finish the one this device is opening, then go where every device goes, first among the generations opened beside the current one (same parent), then among those opened from it. */
@@ -695,15 +753,25 @@ export function createSync(o: {
       const a = approvals[dev], data = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev)?.data, pin = pinOf({ data });
       return a && pin && plain(data) && pin.pub === a.pub && data.by === st.deviceId && vouchOk(Buffer.from(a.proof, "base64"), dev, pin.pub, pin.sig, data.proof) ? { pin, data } : null;
     };
-    /** Who may have signed a chunk of `dev`: its pin, checked before opening; for a device this one approved, the key its first chunk carries; nobody else. */
+    const proofKey = key!.recovery && recoveryProofKey(key!.recovery.salt);
+    /** A device that came in with the recovery words, by its first chunk: its own record says so and proves it holds the words' secret, which stands for an approver's vouch. Never one removed before. */
+    const recovered = (dev: string, records: SyncRecord[]): Pin | null => {
+      const data = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev)?.data, pin = pinOf({ data });
+      return proofKey && pin && plain(data) && data.joined === "recovery" && !known[`device/${dev}`]?.del && vouchOk(proofKey, dev, pin.pub, pin.sig, data.proof) ? pin : null;
+    };
+    /** Who may have signed a chunk of `dev`: its pin, checked before opening; for a device this one approved or one that proves the recovery words, the key its first chunk carries; nobody else. */
     const signers = (dev: string, records?: SyncRecord[]): Buffer[] | null => {
       if (pins[dev]) return [sigOf(pins[dev])];
-      if (!approvals[dev]) return [];
-      const a = records && approved(dev, records);
-      return records ? (a ? [sigOf(a.pin)] : []) : null;
+      if (!approvals[dev] && !proofKey) return [];
+      if (!records) return null;
+      const pin = approved(dev, records)?.pin ?? recovered(dev, records);
+      return pin ? [sigOf(pin)] : [];
     };
     const take = (dev: string, records: SyncRecord[]) => {
       const joiner = pins[dev] ? null : approved(dev, records);
+      // Its own record is taken as it is: every member checks the proof for itself.
+      const back = pins[dev] || joiner ? null : recovered(dev, records);
+      if (back) pins[dev] = back;
       if (joiner) {
         // Its first chunk opened with its own key and proved the code: vouch for it, so the others read it too. Its own record is left out: the vouch stands for it.
         pins[dev] = joiner.pin;
@@ -718,6 +786,10 @@ export function createSync(o: {
           const pin = pinOf(r), has = pins[r.id];
           // A member is never removed or given other keys here, and a removed device never comes back.
           if (has ? !pin || !samePin(pin, has) : old?.del) continue;
+          // What the list shows about a recovered device is not its own to say: how a member came in never changes, and only another member, not itself an unconfirmed recovery, confirms it.
+          const d = r.data as { joined?: unknown; confirmedBy?: unknown } | undefined, was = plain(old?.data) ? old.data : undefined;
+          if (d && was && d.joined !== was.joined) continue;
+          if (d?.joined === "recovery" && d.confirmedBy !== was?.confirmedBy && !(d.confirmedBy === dev && dev !== r.id && pins[dev] && !unconfirmed(known[`device/${dev}`]))) continue;
           // A vouch: a member's record of a device it approved.
           const vouch = pin && r.id !== dev && (r.data as { by?: unknown }).by === dev;
           if (vouch && !has) pins[r.id] = pin;
@@ -774,6 +846,10 @@ export function createSync(o: {
     if (!s || !key) return "refused";
     status = await statusOf(s);
     if (status.kind !== "on" || deviceId === s.deviceId || !s.pins[deviceId]) return "refused";
+    // Stolen words must not push the real devices out: a recovered device no other has confirmed removes nobody while another still writes. Date.now() is a display-level clock here (how long the others have been silent, by their files' dates), never ordering.
+    if (unconfirmed(s.known[`device/${s.deviceId}`])) {
+      for (const id of Object.keys(s.pins)) if (id !== s.deviceId && ((await lastActive(s, id)) ?? 0) > Date.now() - RECOVERY_WAIT) return "refused";
+    }
     const c = s.creating, joins = !!c && !c.exclude.includes(deviceId);
     await save({ ...s, creating: { ...c, auto: undefined, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: [...new Set([...(c?.exclude ?? []), deviceId])], ...(joins ? { redraw: true as const } : {}) } });
     try {
@@ -783,6 +859,107 @@ export function createSync(o: {
       throw e;
     }
     return "ok";
+  });
+
+  /** Mark a recovered device as known to the user. Not by a recovered device nobody confirmed. */
+  const confirm = (deviceId: string) => queued(lane, async (): Promise<"ok" | "refused"> => {
+    const s = state, k = key;
+    if (!s || !k) return "refused";
+    status = await statusOf(s);
+    const d = s.known[`device/${deviceId}`];
+    if (status.kind !== "on" || held || deviceId === s.deviceId || !s.pins[deviceId] || !pinOf(d) || (d!.data as { joined: string }).joined !== "recovery" || unconfirmed(s.known[`device/${s.deviceId}`])) return "refused";
+    await flush(s, k, [...(s.pending ?? []), { kind: "device", id: deviceId, data: { confirmedBy: s.deviceId } }]);
+    return "ok";
+  });
+
+  /** New recovery words: open a generation whose key is also wrapped to the member the words stand for, in place of the one before if any (its words then open nothing written from now on). The words are returned only once this device is on a generation they open, and are stored nowhere. */
+  const newRecovery = () => queued(lane, async (): Promise<string[]> => {
+    const s = state, k = key;
+    if (s && k) status = await statusOf(s);
+    if (!s || !k || status.kind !== "on" || held) throw new Error("Synchronisation indisponible");
+    const entropy = randomBytes(32), { pub, salt } = recoveryOf(entropy), c = s.creating;
+    const drop = async () => { if (key?.next) await o.key.write(encodeKeyring((key = { ...key, next: undefined }))).catch(() => {}); };
+    try {
+      await o.key.write(encodeKeyring((key = { ...k, next: { pub, salt } })));
+      // A generation being opened takes the new member; its key may have reached the old one: redrawn.
+      await save({ ...s, creating: { ...c, auto: undefined, gen: `${levelOf(s.gen) + 1}-${s.deviceId}`, exclude: c?.exclude ?? [], ...(c ? { redraw: true as const } : {}) } });
+      await pass();
+    } catch (e) {
+      // Not put in place later, behind the user's back: the words there were go on working.
+      await drop();
+      status = { kind: "error", message: String(e) };
+      throw e;
+    }
+    if (!key?.recovery?.pub.equals(pub)) {
+      await drop();
+      throw new Error("Clé de secours non créée : réessayez");
+    }
+    await save({ ...state!, words: pub.toString("base64") });
+    return toWords(entropy);
+  });
+
+  /** Generation `id` as the recovery words open it: its key from the recovery member's key file (only the words' secret salts a wrap that opens), then its creator's complete snapshot. The creator's signing key is in the gen record that ends the snapshot: that chunk is found first, then the key file and every chunk before it are checked against it. */
+  const recoverable = async (v: { folder: string; vaultId: string }, id: string, r: ReturnType<typeof recoveryOf>): Promise<Candidate | null> => {
+    const creator = creatorOf(id), info = keyInfo(v.vaultId, id, recoveryId(r.pub));
+    const file = await readFile(join(genDir(v.folder, id), "keys", `${recoveryId(r.pub)}.key`)).catch(() => null);
+    const genKey = file && file.length > 64 ? unwrap(r.identity.priv, file.subarray(0, -64), info, r.salt) : null;
+    if (genKey?.length !== 32) return null;
+    const g = genOf(v, id, genKey);
+    const ending = (records: SyncRecord[]) => {
+      const last = records.at(-1), data = valid(last) && last.kind === "gen" && last.id === id && plain(last.data) ? last.data : null;
+      const members = data && typeof data.from === "string" ? parsePins(data.members) : null;
+      return members?.[creator] ? { from: data!.from as string, members, sig: sigOf(members[creator]) } : null;
+    };
+    const count = (await readdir(join(g.dir, "devices", creator)).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).length;
+    for (let seq = 1; seq <= count; seq++) {
+      const tail = await readChunk(g, creator, seq, (x) => (x ? [ending(x)?.sig ?? Buffer.alloc(0)] : null));
+      const end = tail && ending(tail);
+      if (!end) continue;
+      if (!openSigned(file!, signedInfo(info, end.from), [end.sig])) return null;
+      const records: SyncRecord[] = [];
+      for (let i = 1; i <= seq; i++) {
+        const chunk = await readChunk(g, creator, i, () => [end.sig]);
+        if (!chunk) return null;
+        records.push(...chunk.filter((x) => valid(x) && x.kind !== "gen"));
+      }
+      return { id, creator, key: genKey, members: end.members, records, last: seq };
+    }
+    return null;
+  };
+
+  /** Open the vault with the recovery words alone, as a new device: take the newest generation the words open, pin its members, and introduce this device with a proof of the words in place of an approver's vouch. Wrong words, or words that open nothing here, write nothing. */
+  // shortcut: among generations of one level it takes the one every device takes, but one still syncing then is not seen later (a recovered device has no key of the generation before); recover again if the vault was being changed by other devices at that very time.
+  const recoverVault = (folder: string, words: string[]) => queued(lane, async (): Promise<SyncStatus | "bad-words"> => {
+    const entropy = fromWords(words);
+    if (!entropy) return "bad-words";
+    try {
+      const h = await readHeader(folder);
+      if (!h) return (status = { kind: "error", message: "vault.json introuvable" });
+      const r = recoveryOf(entropy), found: Candidate[] = [];
+      const gens = (await readdir(join(vaultOf(folder), "gens")).catch(() => [] as string[])).filter((id) => GEN.test(id)).sort((a, b) => levelOf(b) - levelOf(a));
+      for (const id of gens) {
+        if (found.length && levelOf(id) < levelOf(found[0]!.id)) break;
+        const c = await recoverable({ folder, vaultId: h.vaultId }, id, r);
+        if (c) found.push(c);
+      }
+      if (!found.length) return "bad-words";
+      const c = pick(found);
+      if (c === "conflict") return (status = { kind: "error", message: CONFLICT });
+      forget();
+      const identity = newIdentity(), signer = newSigner(), deviceId = randomUUID();
+      const self: Pin = { pub: identity.pub.toString("base64"), sig: signer.pub.toString("base64") };
+      const s: State = { folder, vaultId: h.vaultId, deviceId, counter: 0, known: Object.fromEntries(c.records.map((x) => [`${x.kind}/${x.id}`, knownOf(x)])), gen: c.id, seq: 0, cursors: { [c.creator]: c.last }, pins: { ...c.members, [deviceId]: self },
+        pending: [{ kind: "device", id: deviceId, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "recovery", proof: vouchProof(recoveryProofKey(r.salt), deviceId, self.pub, self.sig).toString("base64") } }] };
+      // Applied before the state is saved, and state before keyring, as for a join.
+      if (c.records.length) o.apply(c.records);
+      await save(s);
+      await o.key.write(encodeKeyring((key = { vaultId: h.vaultId, gens: { [c.id]: c.key }, identity: identity.priv, sign: signer.priv, recovery: { pub: r.pub, salt: r.salt } })));
+      status = await statusOf(s);
+      await pass();
+      return status;
+    } catch (e) {
+      return (status = { kind: "error", message: String(e) });
+    }
   });
 
   // Set when loading the saved state threw (a keyring still locked at login): the poll tries again.
@@ -811,5 +988,5 @@ export function createSync(o: {
     timer = null;
   };
 
-  return { status: () => status, enable, disable, put, scan, devices, join: joinVault, requests, approve, remove, start, stop };
+  return { status: () => status, enable, disable, put, scan, devices, join: joinVault, requests, approve, remove, createRecovery: newRecovery, regenerateRecovery: newRecovery, recover: recoverVault, confirm, start, stop };
 }
