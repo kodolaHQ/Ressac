@@ -85,7 +85,7 @@ export const AGENT_CLI_PINS: Record<GuestArch, Record<Agent, AgentCliPin>> = {
 };
 
 /** The machine image's size in bytes per architecture (host/machine.ts VM_IMAGES' bytes). */
-export const VM_IMAGE_BYTES: Record<GuestArch, number> = { arm64: 275803395, x64: 292272772 };
+export const VM_IMAGE_BYTES: Record<GuestArch, number> = { arm64: 275803395, x64: 291988741 };
 
 /** A download size in MB rounded to tens, as the welcome says it (« environ 170 Mo »). */
 export const aboutMb = (bytes: number): number => Math.round(bytes / 1e7) * 10;
