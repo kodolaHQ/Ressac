@@ -142,9 +142,9 @@ const savedOwn = (): OwnEngine | undefined => {
 };
 const ownSaved = (ok: (e: OwnEngine) => boolean) => waitFor(m, "return true", () => !!savedOwn() && ok(savedOwn()!), 15_000);
 const shows = (wanted: string, ms = 10_000) => waitUi(m, "return doc.querySelector(arguments[0])?.textContent.replace(/\\s+/g, ' ').includes(arguments[1])", [OWN, wanted], ms);
-/** Types into a field of « Votre modèle » and leaves it (the `change` the page validates on). */
+/** Types into a field of « Votre modèle » and leaves it (the `change` the page validates on, the `focusout` that saves a key). */
 const fill = (id: string, value: string) =>
-  inUi(m, "const f = doc.querySelector(arguments[0]); f.value = arguments[1]; f.dispatchEvent(new ui.Event('input', { bubbles: true })); f.dispatchEvent(new ui.Event('change', { bubbles: true }));", [`${OWN} [data-testid="${id}"]`, value]);
+  inUi(m, "const f = doc.querySelector(arguments[0]); f.value = arguments[1]; f.dispatchEvent(new ui.Event('input', { bubbles: true })); f.dispatchEvent(new ui.Event('change', { bubbles: true })); f.dispatchEvent(new ui.FocusEvent('focusout', { bubbles: true }));", [`${OWN} [data-testid="${id}"]`, value]);
 
 async function openSettings(): Promise<void> {
   await click(m, '[data-testid="settings-button"]');
@@ -238,8 +238,8 @@ it("API avec une clé : la clé va au serveur, jamais ailleurs", { timeout: 90_0
   await click(m, `${OWN} [data-testid="own-kind-api"]`);
   await fill("api-url", `${model.url}/v1`);
   await ownSaved((e) => e.kind === "api" && e.apiUrl === `${model.url}/v1`);
+  // Saved as the field is left: no button to press.
   await fill("api-key", KEY);
-  await click(m, `${OWN} [data-testid="api-key-save"]`);
   await waitUi(m, "return !!doc.querySelector(arguments[0])", [`${OWN} [data-testid="api-key-saved"]`]);
   // Picked from the API's list (asked with the key).
   await waitUi(m, "const s = doc.querySelector(arguments[0]); return s?.tagName === 'SELECT' && [...s.options].some((o) => o.value === 'gpt-test')", [`${OWN} [data-testid="own-api-model"]`]);
@@ -374,6 +374,13 @@ it("une adresse d'Ollama hors du Mac est refusée", async () => {
   expect(await waitAgent<boolean>("return !doc.querySelector('[data-testid=\"chat-profile-own\"]')")).toBe(true);
 });
 
+it("Claude Code jamais installé : le panneau s'ouvre sur votre modèle", async () => {
+  await launch({ env: { RESSAC_TEST_CLI_PRESENT: "0" } });
+  await ollamaOnFake();
+  await click(m, '[data-testid="agent-button"]');
+  await waitAgent("return doc.querySelector('[data-testid=\"chat-mode-chip\"]')?.textContent.includes('Votre modèle') && !!doc.querySelector('[data-testid=\"chat-input\"]')", [], 30_000);
+});
+
 it("pas de Mode avancé ni d'Atelier pour une discussion sur votre modèle", async () => {
   await launch();
   await ollamaOnFake();
@@ -465,6 +472,30 @@ it("une clé saisie juste après une nouvelle adresse va à cette adresse", asyn
   await ownSaved((e) => e.apiUrl === `${model.url}/v1`);
   await waitUi(m, "return !!doc.querySelector(arguments[0])", [`${OWN} [data-testid="own-key-not-sent"]`]);
   expect(to(model).length).toBeGreaterThan(0);
+  expect(to(model).every((l) => !l.headers.authorization)).toBe(true);
+});
+
+it("une clé collée avant l'adresse part avec cette adresse, pas avec l'ancienne", async () => {
+  await launch();
+  await openSettings();
+  await click(m, `${OWN} [data-testid="own-kind-api"]`);
+  await fill("api-url", `${model.url}/v1`);
+  await ownSaved((e) => e.kind === "api" && e.apiUrl === `${model.url}/v1`);
+  // The key typed, then the focus goes to the address field (provider B's address typed after its key).
+  await inUi(
+    m,
+    `const q = (id) => doc.querySelector(arguments[0] + ' [data-testid="' + id + '"]');
+     const key = q("api-key");
+     key.value = arguments[1];
+     key.dispatchEvent(new ui.Event("input", { bubbles: true }));
+     key.dispatchEvent(new ui.Event("change", { bubbles: true }));
+     key.dispatchEvent(new ui.FocusEvent("focusout", { bubbles: true, relatedTarget: q("api-url") }));`,
+    [OWN, KEY],
+  );
+  await fill("api-url", `${other.url}/v1`);
+  await waitUi(m, "return !!doc.querySelector(arguments[0])", [`${OWN} [data-testid="api-key-saved"]`]);
+  const to = (s: { url: string }) => logged().filter((l) => l.path === "/v1/models" && `http://${l.headers.host}` === s.url);
+  await expect.poll(() => to(other).some((l) => l.headers.authorization === `Bearer ${KEY}`), { timeout: 15_000 }).toBe(true);
   expect(to(model).every((l) => !l.headers.authorization)).toBe(true);
 });
 

@@ -1211,14 +1211,17 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
   };
   const own = (e: Record<string, string>) => ({ kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "", apiUrl: "", apiModel: "", ...e });
 
-  it("agent.ownEngine refuses a remote Ollama but accepts a remote https API", async () => {
+  it("agent.ownEngine refuses a remote Ollama but accepts a remote https API or a local-network http one", async () => {
     const { h } = await ownHost();
     expect(await h.rpc.request("agent.ownEngine", { engine: own({ ollamaUrl: "http://192.168.1.4:11434", ollamaModel: "m" }) })).toEqual({
       ok: false,
       error: "Adresse refusée : pour une adresse hors de votre Mac, choisissez « API compatible OpenAI ».",
     });
     expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "https://api.deepseek.com/v1", apiModel: "deepseek-chat" }) })).toEqual({ ok: true });
-    expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "http://192.168.1.4/v1", apiModel: "m" }) })).toMatchObject({ ok: false });
+    // http: on the local network yes (a model server there rarely has a certificate), across the Internet no.
+    expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "http://192.168.1.4/v1", apiModel: "m" }) })).toEqual({ ok: true });
+    expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "http://api.deepseek.com/v1", apiModel: "m" }) })).toMatchObject({ ok: false });
+    expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "http://u:p@192.168.1.4/v1", apiModel: "m" }) })).toMatchObject({ ok: false });
     // Credentials in the address would be kept in the settings and shown: refused.
     expect(await h.rpc.request("agent.ownEngine", { engine: own({ kind: "api", apiUrl: "https://u:p@api.deepseek.com/v1", apiModel: "m" }) })).toMatchObject({ ok: false });
     expect(await h.rpc.request("agent.ownEngine", { engine: { kind: "cloud" } })).toMatchObject({ ok: false });

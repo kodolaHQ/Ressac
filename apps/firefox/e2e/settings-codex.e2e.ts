@@ -169,8 +169,8 @@ describe("Codex in Settings", () => {
     await fill("api-model", "m");
     await engineSaved((e) => e.kind === "api" && e.apiUrl === `${server.url}/v1` && e.apiModel === "m");
     expect(await inUi(m, "const k = doc.querySelector(arguments[0]); return [k.type, k.autocomplete, k.value]", [`${CARD} [data-testid="api-key"]`])).toEqual(["password", "off", ""]);
+    // Saved as the field is left: no button to press.
     await fill("api-key", SECRET);
-    await click(m, `${CARD} [data-testid="api-key-save"]`);
     await waitUi(m, "return !!doc.querySelector(arguments[0])", [`${CARD} [data-testid="api-key-saved"]`]);
     expect(await inUi(m, "return doc.querySelector(arguments[0]).value", [`${CARD} [data-testid="api-key"]`])).toBe("");
     expect(read(keyFile)).toBe(SECRET);

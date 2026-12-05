@@ -89,6 +89,8 @@ export function createAgentCli(o: { internal: string; download?: typeof download
 
   return {
     installed,
+    /** Downloaded once, at any version: the user set this agent up (an update that moves the pin does not undo that). */
+    downloaded: async (a: Agent): Promise<boolean> => (dev && env.RESSAC_TEST_CLI_PRESENT === "1") || !!(await lstat(join(o.internal, "cli", a, "version")).catch(() => null)),
     /**
      * Installs `a`'s CLI unless it is there at its version; calls at the same time share one download. `wait` bounds this
      * caller's wait only (its signal, its delay): the download goes on for the next call.
