@@ -32,7 +32,7 @@ function Remove-Member([string]$sid) {
 }
 
 if (-not ($Enable -or $Disable -or $RemoveAll)) { throw 'one of -Enable, -Disable, -RemoveAll' }
-if (($Enable -or $Disable) -and $Sid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw "not an account's SID: $Sid" }
+if (($Enable -or $Disable) -and $Sid -notmatch '^S-1-(5-21|12-1)-\d+-\d+-\d+-\d+$') { throw "not an account's SID: $Sid" }
 
 if ($Enable) {
   Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All, VirtualMachinePlatform -All -NoRestart | Out-Null

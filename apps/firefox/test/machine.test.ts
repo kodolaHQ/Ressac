@@ -27,7 +27,7 @@ interface Call {
 }
 
 /** A fake world: one Lima instance, a Podman that answers when it runs, the guest's version file and the logins volume. */
-function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[]; pausable?: boolean; failStarts?: number; failClock?: boolean } = {}) {
+function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[]; pausable?: boolean; failStarts?: number; failClock?: boolean; unguarded?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "m-"));
   dirs.push(root);
   const home = o.home ?? join(root, "h");
@@ -83,6 +83,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
       if (line === "delete --force ressac") return rmSync(dir, { recursive: true, force: true }), (s.instance = null), ok();
       if (line.endsWith("sudo hwclock -s -u") && o.failClock) return { code: 1, stdout: "", stderr: "hwclock: boom" };
       if (line.endsWith("cat /etc/ressac-vm-version")) return ok(s.guestVersion + "\n");
+      if (line.includes("RESSAC-LAN") && o.unguarded) return { code: 1, stdout: "", stderr: "" };
       if (line.endsWith("pgrep -x apk")) return s.apk > 0 ? (s.apk--, ok("1")) : { code: 1, stdout: "", stderr: "" };
       if (line.endsWith("ressac sudo sh") && String(opts.input).includes("apk fix")) return (s.healed = true), ok();
       if (line.endsWith("sudo tee /etc/ressac-vm-version")) return (s.guestVersion = String(opts.input).trim()), ok();
@@ -1276,10 +1277,13 @@ describe("Windows (Hyper-V)", () => {
     await m.close();
     expect(detach.mock.calls.map((c) => [c[0][0], c[0][1]])).toEqual([[QUIT_STOP_PS, "ressac-vm-watch"], [QUIT_STOP_PS, "ressac-vm-stop"]]);
     for (const c of detach.mock.calls) expect(c[1]).toEqual({ LIMA_HOME: w.home, LIMA_DRIVERS_PATH: w.driver });
-    // The script's last argument: the driver, which stops the machine.
-    for (const c of detach.mock.calls) expect(c[0].at(-1)).toBe(w.driver);
-    expect(QUIT_STOP_PS).toContain("& $D --stop-machine (Join-Path $env:LIMA_HOME $N)");
+    // The same arguments as QUIT_STOP: the crash watcher's last one stays the host's pid (otherLaunchAlive reads it there).
+    expect(detach.mock.calls[0]![0].at(-1)).toBe(String(process.pid));
+    // The driver, in LIMA_DRIVERS_PATH, stops the machine.
+    expect(QUIT_STOP_PS).toContain("& $env:LIMA_DRIVERS_PATH --stop-machine (Join-Path $env:LIMA_HOME $N)");
     expect(QUIT_STOP_PS).not.toMatch(/\$L stop/);
+    expect(QUIT_STOP_PS.indexOf("sudo sync")).toBeGreaterThan(-1);
+    expect(QUIT_STOP_PS.indexOf("sudo sync")).toBeLessThan(QUIT_STOP_PS.indexOf("--stop-machine"));
   });
 
   it("stops and deletes through the driver: limactl's own stop cannot reach the host agent from another console", async () => {
@@ -1290,6 +1294,9 @@ describe("Windows (Hyper-V)", () => {
     const driverCalls = () => w.s.calls.filter((c) => c.cmd === w.driver).map((c) => c.args);
     // The gentle stop failed once: forced next.
     expect(driverCalls()).toEqual([["--stop-machine", w.dir], ["--stop-machine", w.dir, "--force"]]);
+    // HCS ends the VM at once: the guest's writes are flushed first.
+    const order = w.s.calls.map((c) => (c.cmd === w.driver ? "driver" : c.args.join(" ").endsWith("sudo sync") ? "sync" : "")).filter(Boolean);
+    expect(order.slice(0, 2)).toEqual(["sync", "driver"]);
     expect(limactl(w).filter((l) => l.startsWith("stop"))).toEqual([]);
     expect(w.s.instance?.status).toBe("Stopped");
   });
@@ -1300,6 +1307,31 @@ describe("Windows (Hyper-V)", () => {
     const m = windows(w, { totalMemory: 16 * 1024 ** 3 });
     expect(await m.usage()).toEqual({ memoryMB: 3072, diskMB: 3 });
     expect(w.s.calls.some((c) => ["du", "lsof", "footprint"].includes(c.cmd))).toBe(false);
+  });
+
+  it("a boot whose shares or network rules are missing is stopped and reported, never used", async () => {
+    const w = world({ instance: { status: "Stopped" }, unguarded: true });
+    const m = windows(w);
+    await expect(m.wake("user")).rejects.toThrow(/shares or network rules/);
+    expect(w.s.calls.filter((c) => c.cmd === w.driver).map((c) => c.args)).toContainEqual(["--stop-machine", w.dir, "--force"]);
+    expect(w.s.calls.some((c) => c.cmd.endsWith("podman"))).toBe(false);
+  });
+
+  it("a guarded boot goes on (the check asked once per start)", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    const m = windows(w);
+    await m.wake("user");
+    expect(limactl(w).filter((l) => l.includes("RESSAC-LAN"))).toHaveLength(1);
+  });
+
+  it("after « Désactiver », Hyper-V's state is asked again: the ok seen at launch does not stay", async () => {
+    let state: "ok" | "setup-needed" = "ok";
+    const w = world({ instance: null });
+    const m = windows(w, { supported: undefined, hyperV: async () => state, hyperVScript: String.raw`C:\vm\hyperv-setup.ps1` });
+    await vi.waitFor(() => expect(m.status().kind).toBe("absent"));
+    state = "setup-needed";
+    await m.hyperV("Disable");
+    expect(m.status()).toMatchObject({ kind: "error", hyperV: "setup-needed" });
   });
 
   it("another live launch is found from Windows' process list", async () => {

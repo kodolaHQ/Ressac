@@ -18,8 +18,9 @@ Part of [Ressac's security documentation](README.md). Limits: [Known limits](lim
 
 - The VM runs in Hyper-V through the Host Compute Service, driven by Lima with Ressac's driver (`apps/firefox/vm-driver/hcs`). It needs Windows 11 Pro, Enterprise or Education: Windows Home has no Hyper-V and gets no workshop machine.
 - The two folders are Hyper-V Plan 9 shares, mounted in the VM at `/ressac/data` (read-write) and `/ressac/engine` (read-only, enforced by Windows: a remount in the VM does not make it writable). No other share exists. A junction in the Ressac folder does not lead out of it.
-- The VM reaches the PC only at `192.168.5.2`, which Ressac's driver connects to the PC's `127.0.0.1`, as on the Mac. Hyper-V's network would let it reach the PC's network adapter and the local network: the VM refuses both itself, with rules set at each boot that a container cannot change. The internet stays open; the agent's own allowlist (below) still applies.
+- The VM reaches the PC only at `192.168.5.2`, which Ressac's driver connects to the PC's `127.0.0.1`, as on the Mac. Hyper-V's network would let it reach the PC's network adapter and the local network: the VM refuses both itself, with rules set at each boot that a container cannot change. The internet stays open; the agent's own allowlist (below) still applies. The VM itself reaches every port of the PC's `127.0.0.1`, as on the Mac and on Linux; the agent's container reaches only Ressac's own (its allowlist rules).
 - Running a VM without administrator rights needs the account in Windows' « Administrateurs Hyper-V » group (`S-1-5-32-578`). « Activer l'Atelier » enables Hyper-V and adds your account, after one Windows permission prompt; « Désactiver l'Atelier » and uninstalling Ressac remove from the group only the accounts Ressac added (`HKLM\SOFTWARE\Ressac\HyperVAdded`). The Windows features stay on.
+- The VM sets its shares and network rules itself at each boot; Ressac checks they are in place after each start, and stops the VM otherwise.
 - `apps/firefox/scripts/vm/security-check.ps1` checks this on a throwaway VM.
 
 ### A paused machine's memory is on disk

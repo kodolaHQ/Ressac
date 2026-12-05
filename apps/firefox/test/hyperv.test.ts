@@ -27,3 +27,15 @@ describe("hyperVSetup", () => {
     }
   });
 });
+
+describe("hyperv-setup.ps1", () => {
+  it("takes a local account's SID and an Entra ID account's, nothing else", async () => {
+    const { readFileSync } = await import("node:fs");
+    const script = readFileSync(new URL("../scripts/windows/hyperv-setup.ps1", import.meta.url), "utf8");
+    // The check as the script writes it (-notmatch, case-insensitive like PowerShell).
+    const pattern = new RegExp(/\$Sid -notmatch '([^']+)'/.exec(script)![1]!, "i");
+    expect(pattern.test("S-1-5-21-4115757451-931054684-3862372427-1000")).toBe(true);
+    expect(pattern.test("S-1-12-1-1234567890-1234567890-1234567890-1234567890")).toBe(true);
+    for (const bad of ["S-1-5-32-578", "S-1-5-18", "S-1-5-21-1-2-3-1000; whoami", "S-1-12-1-1-2-3"]) expect(pattern.test(bad)).toBe(false);
+  });
+});

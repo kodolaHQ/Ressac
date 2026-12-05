@@ -148,13 +148,21 @@ export const QUIT_STOP = [
   `mine`,
   `"$L" stop "$N" || "$L" stop --force "$N"`,
 ].join("\n");
+/** Windows: the guest's two Plan 9 shares and its network rules (the host forward, RESSAC-LAN) are in place. */
+export const GUEST_GUARDED = [
+  "grep -q ' /ressac/data 9p ' /proc/mounts",
+  "grep -q ' /ressac/engine 9p ' /proc/mounts",
+  "sudo iptables -t mangle -S RESSAC-LAN | grep -q DROP",
+  "sudo iptables -t nat -S OUTPUT | grep -q 192.168.5.2:5281",
+  "pgrep -f 'ressac-guest hostfwd' >/dev/null",
+].join(" && ");
 /**
- * QUIT_STOP for Windows (no /bin/sh): the same steps in Windows PowerShell, the same arguments ($args[0] is the tag), then
- * the driver ($D, always last: the host's pid may be empty). The driver stops the machine: limactl's stop reaches its host
- * agent only from the console that started it (see limaStop).
+ * QUIT_STOP for Windows (no /bin/sh): the same steps in Windows PowerShell, the same arguments ($args[0] is the tag). The
+ * driver (LIMA_DRIVERS_PATH) stops the machine: limactl's stop reaches its host agent only from the console that started
+ * it (see limaStop).
  */
 export const QUIT_STOP_PS = [
-  "$L, $N, $G, $F, $T, $P = $args[1..6]; $D = $args[-1]",
+  "$L, $N, $G, $F, $T, $P = $args[1..6]",
   "if ($P) { $h = Get-Process -Id $P -ErrorAction SilentlyContinue; if ($h) { $h.WaitForExit() } }",
   "Start-Sleep -Seconds $G",
   "function mine { if ((Get-Content -Raw (Join-Path $env:LIMA_HOME 'launch') -ErrorAction SilentlyContinue) -ne $T) { exit 0 } }",
@@ -164,7 +172,9 @@ export const QUIT_STOP_PS = [
   "if ((st) -ne 'Running') { exit 0 }",
   "$i = 0; while ($i -lt 150) { & $L shell --workdir / $N pgrep -x apk *> $null; if ($LASTEXITCODE -ne 0) { break }; Start-Sleep 2; $i++ }",
   "mine",
-  "& $D --stop-machine (Join-Path $env:LIMA_HOME $N)",
+  // HCS ends the VM at once (no guest shutdown): its writes are flushed first.
+  "& $L shell --workdir / $N sudo sync *> $null",
+  "& $env:LIMA_DRIVERS_PATH --stop-machine (Join-Path $env:LIMA_HOME $N)",
 ].join("\n");
 const detached = (args: string[], env: Record<string, string>) =>
   spawn("/bin/sh", ["-c", ...args], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref();
@@ -521,10 +531,12 @@ export function createMachine(o: {
    * another limactl (each runs in its own here) reaches nothing: the driver attaches to the agent's console and stops it,
    * or terminates it (`--stop-machine`, vm-driver/main_windows.go).
    */
-  const limaStop = (force: boolean) =>
-    win && o.driver
-      ? run(o.driver, ["--stop-machine", dir, ...(force ? ["--force"] : [])], { delayMs: 240_000, env })
-      : lima(force ? ["stop", "--force", NAME] : ["stop", NAME], force ? {} : { delayMs: 60_000 });
+  const limaStop = async (force: boolean) => {
+    if (!(win && o.driver)) return lima(force ? ["stop", "--force", NAME] : ["stop", NAME], force ? {} : { delayMs: 60_000 });
+    // HCS ends the VM at once (no guest shutdown): its writes are flushed first. A failure (not running) is ignored.
+    await shell(["sudo", "sync"], { delayMs: 30_000 }).catch(() => {});
+    return run(o.driver, ["--stop-machine", dir, ...(force ? ["--force"] : [])], { delayMs: 240_000, env });
+  };
   /** A forced delete: on Windows the machine is stopped first (limactl's own forced stop cannot reach it, see limaStop). */
   const limaDelete = async () => {
     if (win) await limaStop(false);
@@ -602,7 +614,7 @@ export function createMachine(o: {
       if (claimed) return claimed.then(() => claim()); // again at each use: another Ressac's quit may have taken it
       return (claimed = claim().then(
         // Should the host die without its quit (crash, kill -9), this stops the machine; a quit or a newer launch takes the token from it.
-        () => detach([quitStop, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid), ...(win ? [o.driver ?? ""] : [])], env),
+        () => detach([quitStop, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], env),
         (e) => {
           claimed = undefined; // tried again at the next change
           throw e;
@@ -755,6 +767,12 @@ export function createMachine(o: {
       let r = await limaStart();
       if (r.code !== 0 && saved) r = await limaStart(); // the state is gone by now: a cold boot
       if (r.code !== 0) throw startFailed(detail(r));
+      // Windows: the guest mounts its shares and sets its network rules itself at boot (05-ressac-guest.sh); Lima only
+      // warns when that fails and reports the machine up. Without them it would reach the LAN and write to its own disk.
+      if (win && (await shell(["sh", "-c", GUEST_GUARDED], { delayMs: 30_000 })).code !== 0) {
+        await limaStop(true);
+        throw startFailed("the machine's shares or network rules are missing");
+      }
       await pruneEngines();
     }
     // A restored guest's clock is late by the pause; Lima's own time sync comes only later. A failure is ignored.
@@ -1023,6 +1041,7 @@ export function createMachine(o: {
      */
     async hyperV(action: "Enable" | "Disable"): Promise<"ok" | "refused" | "failed"> {
       const r = o.hyperVScript ? await hyperVSetup(run, o.hyperVScript, action) : "failed";
+      hv = undefined; // an ok seen before the action is stale after it (Disable)
       if (!tooLong) await serial(look).catch(() => {});
       return r;
     },
@@ -1109,7 +1128,7 @@ export function createMachine(o: {
       // The stop duty is this quit's: a script of an older launch, and this launch's crash watcher, stand down.
       const quit = `${token}-quit`;
       await claim(quit).catch(() => {});
-      detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit, ...(win ? ["", o.driver ?? ""] : [])], env);
+      detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
     },
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
