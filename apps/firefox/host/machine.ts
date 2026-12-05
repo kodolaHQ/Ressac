@@ -27,9 +27,9 @@ export interface VmImage {
  */
 export const VM_IMAGES: Record<GuestArch, VmImage> = {
   arm64: {
-    version: "3.24.4-5.8.11-080782491c00",
-    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-080782491c00.raw.zst",
-    sha256: "05e944a7632aa6c5e6256d37b29c7d153adffef2d28bf91d1d42e3053086623d",
+    version: "3.24.4-5.8.11-1f3b6798d4f7",
+    url: "https://updates.getressac.app/vm/ressac-vm-3.24.4-5.8.11-1f3b6798d4f7-aarch64.raw.zst",
+    sha256: "1fb18d21381d4469cd92824d4b70d23744b4ad9d377df1bc5b04fd4587784e5c",
     bytes: VM_IMAGE_BYTES.arm64, // in shared/downloads.ts: the welcome shows it
   },
   x64: {
