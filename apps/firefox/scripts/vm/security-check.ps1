@@ -1,4 +1,4 @@
-﻿# The Windows machine's protections (lima-driver-ressac-hcs), on a throwaway instance: run in Windows as the user who
+# The Windows machine's protections (lima-driver-ressac-hcs), on a throwaway instance: run in Windows as the user who
 # runs Ressac (not elevated; a member of Hyper-V Administrators), from a folder holding the shipped vm/ tools. It
 # renders scripts/vm/lima.yaml as host/machine.ts does on win32, creates `rsc-check` in a fresh LIMA_HOME, prints one
 # PASS/FAIL line per protection, and deletes the instance and its folders at the end. Exits 1 on any FAIL.
@@ -60,6 +60,10 @@ try {
   $start = Lima @('start', '--tty=false', "--name=$name", "$tmp\lima.yaml")
   Line ($start.Code -eq 0) 'machine: created and started from the shipped template' ($start.Err -split "`n" | Select-Object -Last 2)
   if ($start.Code -ne 0) { throw 'no machine' }
+
+  # The check machine.ts runs after each start on Windows (GUEST_GUARDED), here on a real guest.
+  $guard = Guest "grep -q ' /ressac/data 9p ' /proc/mounts && grep -q ' /ressac/engine 9p ' /proc/mounts && sudo iptables -t mangle -S RESSAC-LAN | grep -q DROP && sudo iptables -t nat -S OUTPUT | grep -q 192.168.5.2:5281 && pgrep -f 'ressac-guest hostfwd' >/dev/null && echo guarded"
+  Line ($guard.Out.Trim() -eq 'guarded') 'machine: the boot check of machine.ts (GUEST_GUARDED) passes' "$($guard.Out) $($guard.Err)"
 
   # Shares: exactly the two, at their guest paths; nothing else of the host.
   $m = Guest "awk '`$3 == `"9p`" || `$3 == `"virtiofs`" || `$3 == `"cifs`" { print `$2 }' /proc/mounts | sort"

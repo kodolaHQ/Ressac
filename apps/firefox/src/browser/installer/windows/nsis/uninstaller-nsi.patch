@@ -1,7 +1,7 @@
 diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
 --- a/browser/installer/windows/nsis/uninstaller.nsi
 +++ b/browser/installer/windows/nsis/uninstaller.nsi
-@@ -424,6 +424,14 @@ Section "Uninstall"
+@@ -424,6 +424,17 @@ Section "Uninstall"
    Var /GLOBAL UnusedExecCatchReturn
    ExecWait '"$INSTDIR\${FileMainEXE}" --backgroundtask uninstall' $UnusedExecCatchReturn
  
@@ -12,6 +12,9 @@ diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/
 +  ${AndIf} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 +    ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$INSTDIR\ressac-host\vm\hyperv-setup.ps1" -RemoveAll' $UnusedExecCatchReturn
 +  ${EndIf}
++  ; Ressac: ressac-host (Node, the kernel, the machine's tools) is added after Firefox's package manifest, which
++  ; lists what this uninstaller removes: it goes here, once the hook above has used it.
++  RMDir /r "$INSTDIR\ressac-host"
 +
    ; Uninstall the default browser agent scheduled task and all other scheduled
    ; tasks registered by Firefox.
