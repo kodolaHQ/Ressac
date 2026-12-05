@@ -3,6 +3,7 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncRecord, Version } from "../../shared/sync.ts";
+import { SYNC_KEY_MAX } from "../keychain.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
@@ -30,6 +31,17 @@ export type Sync = {
   start(): Promise<void>;
   stop(): void;
 };
+
+/** The key store value for a keyring: base64 of JSON (the key stores only take plain characters). Throws when it would not fit, so a truncated keyring is never stored. */
+export function encodeKeyring(k: Keyring): string {
+  const v = Buffer.from(JSON.stringify({
+    vaultId: k.vaultId,
+    keys: Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")])),
+    ...(k.identity ? { identity: k.identity.toString("base64") } : {}),
+  })).toString("base64");
+  if (v.length > SYNC_KEY_MAX) throw new Error("Trousseau de synchronisation trop long pour le trousseau du système");
+  return v;
+}
 
 /** The vault lives in its own subfolder of the folder the user picks, so it never mixes with their files. */
 const vaultOf = (folder: string) => join(folder, "Ressac Sync");
@@ -127,8 +139,10 @@ export function createSync(o: {
       if (!plain(j) || j.vaultId !== vaultId || !plain(j.keys)) return null;
       const keys: Record<number, Buffer> = {};
       for (const [e, b] of Object.entries(j.keys)) {
-        if (!/^\d+$/.test(e) || typeof b !== "string") return null;
-        keys[Number(e)] = Buffer.from(b, "base64");
+        if (!/^\d+$/.test(e) || Number(e) > 0xffffffff || typeof b !== "string") return null;
+        const raw = Buffer.from(b, "base64");
+        if (raw.length !== 32) return null;
+        keys[Number(e)] = raw;
       }
       if (!Object.keys(keys).length) return null;
       return { vaultId, keys, ...(typeof j.identity === "string" ? { identity: Buffer.from(j.identity, "base64") } : {}) };
@@ -155,7 +169,7 @@ export function createSync(o: {
       let header = await readHeader(folder);
       if (!header) {
         header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
-        await o.key.write(Buffer.from(JSON.stringify({ vaultId: header.vaultId, keys: { "1": newVaultKey().toString("base64") } })).toString("base64"));
+        await o.key.write(encodeKeyring({ vaultId: header.vaultId, keys: { 1: newVaultKey() } }));
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);

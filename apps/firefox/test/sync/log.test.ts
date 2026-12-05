@@ -92,3 +92,11 @@ it("accept false stops that device like an unopenable chunk", async () => {
   expect(ids(r)).toEqual([]);
   expect(r.cursors.devA ?? 0).toBe(0);
 });
+it("a chunk under 4 bytes, or naming an epoch the keyring lacks, does not open", async () => {
+  await writeChunk(dir, "v", "devA", 1, ring, [rec("a")]);
+  await writeFile(chunk(dir, "devA", 1), Buffer.from([0, 0, 1]));
+  expect(await readChunk(dir, "v", ring, "devA", 1)).toBeNull();
+  const b = Buffer.concat([Buffer.from([0xff, 0xff, 0xff, 0xff]), Buffer.alloc(40)]);
+  await writeFile(chunk(dir, "devA", 1), b);
+  expect(await readChunk(dir, "v", ring, "devA", 1)).toBeNull();
+});

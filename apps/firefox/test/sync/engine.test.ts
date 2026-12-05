@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newVaultKey } from "../../host/sync/crypto.ts";
-import { createSync } from "../../host/sync/engine.ts";
+import { createSync, encodeKeyring } from "../../host/sync/engine.ts";
 import { writeChunk } from "../../host/sync/log.ts";
 import { newer } from "../../host/sync/version.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
@@ -291,13 +291,15 @@ it("no byte of the key lands in the sync folder", async () => {
   await A.enable(folder); await B.enable(folder);
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await B.put([{ kind: "setting", id: "x", data: { a: 1 } }]);
-  const raw = rawKey();
-  const b64 = JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"] as string;
-  expect(raw.length).toBe(newVaultKey().length);
+  const ring = JSON.parse(Buffer.from(keyStore.v!, "base64").toString());
+  const b64s = [...Object.values(ring.keys), ...(ring.identity ? [ring.identity] : [])] as string[];
+  expect(rawKey().length).toBe(newVaultKey().length);
   for (const f of await files(folder)) {
     const bytes = await readFile(f);
-    expect(bytes.includes(raw)).toBe(false);
-    expect(bytes.includes(Buffer.from(b64))).toBe(false);
+    for (const b64 of b64s) {
+      expect(bytes.includes(Buffer.from(b64, "base64"))).toBe(false);
+      expect(bytes.includes(Buffer.from(b64))).toBe(false);
+    }
   }
 });
 
@@ -344,4 +346,25 @@ it("a damaged pending entry in state.json is dropped, the good ones still go out
   await A2.start(); A2.stop();
   await B.scan();
   expect(got.B!.map((r) => r.id)).toEqual(["vimMode"]);
+});
+
+it("a keyring too long for the key store is refused, never truncated", async () => {
+  const keys: Record<number, Buffer> = {};
+  for (let e = 1; e <= 100; e++) keys[e] = newVaultKey();
+  expect(() => encodeKeyring({ vaultId: "v", keys })).toThrow(/trop long/);
+  expect(encodeKeyring({ vaultId: "v", keys: { 1: newVaultKey() } }).length).toBeLessThan(3800);
+});
+
+it("a key store value that is not a usable keyring means pairing", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const good = JSON.parse(Buffer.from(keyStore.v!, "base64").toString());
+  const enc = (j: unknown) => Buffer.from(JSON.stringify(j)).toString("base64");
+  const k = good.keys["1"];
+  for (const bad of ["!!!not base64!!!", Buffer.from("not json").toString("base64"),
+    enc({ ...good, keys: { "1": Buffer.from("short").toString("base64") } }),
+    enc({ ...good, keys: { "4294967296": k } }), enc({ ...good, keys: {} })]) {
+    await keyStore.write(bad);
+    expect(await engine("B").enable(folder)).toEqual({ kind: "pairing-needed", folder });
+  }
 });

@@ -15,8 +15,9 @@ const ABSENT = 44;
 /** How long a `security` call may take (a locked keychain asks for the password). */
 export const KEYCHAIN_DELAY_MS = 10_000;
 export const KEY_PATTERN = /^[A-Za-z0-9._~+/=:-]{1,512}$/;
-/** The sync keyring (base64 of JSON: epochs and the device identity) outgrows an API key's 512 characters. */
-const SYNC_KEY_PATTERN = /^[A-Za-z0-9+/=]{1,8192}$/;
+/** The sync keyring (base64 of JSON: epochs and the device identity) outgrows an API key's 512 characters. On macOS the value goes as one stdin line to `security -i`, which cuts lines over 4096 bytes (silent keyring loss): capped below that. */
+export const SYNC_KEY_MAX = 3800;
+const SYNC_KEY_PATTERN = new RegExp(`^[A-Za-z0-9+/=]{1,${SYNC_KEY_MAX}}$`);
 export const INVALID_KEY = () => hostSay("host-invalid-key");
 
 export interface Keychain {

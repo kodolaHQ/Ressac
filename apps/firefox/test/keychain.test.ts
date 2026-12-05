@@ -212,6 +212,10 @@ describe("sealed keychain (Linux, Windows)", () => {
     const sync = keychain({ ...SYNC_KEY, platform: "linux", sealed });
     await sync.write(long);
     expect(await sync.read()).toBe(long);
+    // `security -i` reads one 4096-byte line: a longer value would be cut silently.
+    await sync.write("A".repeat(3800));
+    await expect(sync.write("B".repeat(3801))).rejects.toThrow("Clé invalide");
+    expect(await sync.read()).toBe("A".repeat(3800));
     await expect(keychain({ ...OWN_KEY, platform: "linux", sealed }).write(long)).rejects.toThrow("Clé invalide");
     await expect(sync.write("a b")).rejects.toThrow("Clé invalide");
   });
