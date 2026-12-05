@@ -1,5 +1,5 @@
 import { mkdir, open as openFile, readdir, readFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { open, seal } from "./crypto.ts";
 
@@ -7,19 +7,23 @@ const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
 export const CHUNK = /^(\d{8})\.chunk$/;
 const name = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
 
-/** Append one encrypted chunk to this device's folder. Written under a dot name, synced to disk, then renamed, so readers never see a half file and a crash never leaves an empty one. */
-export async function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, key: Buffer, records: SyncRecord[]): Promise<void> {
-  const dir = join(folder, "devices", deviceId);
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${name(seq)}.tmp`);
+/** Write a file under a dot name, sync it to disk, then rename it: readers never see a half file and a crash (or power cut) never leaves an empty one. */
+export async function writeDurable(path: string, data: string | Buffer): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.tmp`);
   const h = await openFile(tmp, "w");
   try {
-    await h.writeFile(seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
+    await h.writeFile(data);
     await h.sync();
   } finally {
     await h.close();
   }
-  await rename(tmp, join(dir, name(seq)));
+  await rename(tmp, path);
+}
+
+/** Append one encrypted chunk to this device's folder. */
+export function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, key: Buffer, records: SyncRecord[]): Promise<void> {
+  return writeDurable(join(folder, "devices", deviceId, name(seq)), seal(key, Buffer.from(JSON.stringify({ records })), `${vaultId}/${deviceId}/${seq}`));
 }
 
 /** One chunk's records, or null when it is missing, does not open or is not a record list. */

@@ -9,7 +9,7 @@ it("refuses a wrong key, a wrong aad, a flipped byte and a truncated input", () 
   const k = newVaultKey(), s = seal(k, Buffer.from("x"), "a");
   expect(open(newVaultKey(), s, "a")).toBeNull();
   expect(open(k, s, "b")).toBeNull();
-  const t = Buffer.from(s); t[20] ^= 1; expect(open(k, t, "a")).toBeNull();
+  const t = Buffer.from(s); t[20]! ^= 1; expect(open(k, t, "a")).toBeNull();
   expect(open(k, s.subarray(0, s.length - 1), "a")).toBeNull();
   expect(open(k, Buffer.alloc(0), "a")).toBeNull();
 });

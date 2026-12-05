@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,7 +8,20 @@ import { writeChunk } from "../../host/sync/log.ts";
 import { newer } from "../../host/sync/version.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
 
-type State = { vaultId: string; deviceId: string; seq: number; known: Record<string, { v: { c: number; d: string }; data?: unknown }> };
+// Paths whose write was fsynced, seen through a pass-through mock of open().
+const synced = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async (orig) => {
+  const m = await orig<typeof import("node:fs/promises")>();
+  const open: typeof m.open = async (...a) => {
+    const h = await m.open(...a);
+    const sync = h.sync.bind(h);
+    h.sync = async () => { synced.push(String(a[0])); return sync(); };
+    return h;
+  };
+  return { ...m, open };
+});
+
+type State = { vaultId: string; deviceId: string; seq: number; cursors: Record<string, number>; pending?: unknown[]; known: Record<string, { v: { c: number; d: string }; data?: unknown }> };
 
 let root: string;
 let folder: string;
@@ -42,7 +55,68 @@ it("a second device joins the vault when the key is already there", async () => 
   expect((await A.enable(folder)).kind).toBe("on");
   expect(await B.enable(folder)).toEqual({ kind: "on", folder });
   expect((await state("A")).vaultId).toBe((await state("B")).vaultId);
-  expect(JSON.parse(await readFile(join(vault, "vault.json"), "utf8"))).toEqual({ format: 1, vaultId: (await state("A")).vaultId, minWriter: "1.0.0" });
+  expect(JSON.parse(await readFile(join(vault, "vault.json"), "utf8"))).toEqual({ format: 1, vaultId: (await state("A")).vaultId, minWriter: "0.1.40" });
+});
+
+it("minWriter is the vault format's floor, not the creator's version: an older compatible app still syncs", async () => {
+  await engine("A", "2.0.0").enable(folder);
+  expect(await engine("B", "0.1.40").enable(folder)).toEqual({ kind: "on", folder });
+});
+
+it("vault.json is fsynced before it is renamed into place", async () => {
+  await engine("A").enable(folder);
+  expect(synced.some((p) => p.startsWith(vault) && p.includes("vault.json"))).toBe(true);
+});
+
+it("a vault.json replaced by another vault means pairing: nothing is written or read", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  const header = JSON.parse(await readFile(join(vault, "vault.json"), "utf8"));
+  await writeFile(join(vault, "vault.json"), JSON.stringify({ ...header, vaultId: "someone-else" }));
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  expect(await chunks((await state("A")).deviceId)).toBe(0);
+  expect(A.status()).toEqual({ kind: "pairing-needed", folder });
+  await B.scan();
+  expect(B.status()).toEqual({ kind: "pairing-needed", folder });
+});
+
+it("a change refused while vault.json is missing is kept and reaches the other device once it is back", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  await rename(join(vault, "vault.json"), join(root, "vault.json"));
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  await A.put([{ kind: "setting", id: "vimMode", data: false }, { kind: "setting", id: "x", data: 1 }]);
+  expect(A.status().kind).toBe("error");
+  expect(await chunks((await state("A")).deviceId)).toBe(0);
+  await rename(join(root, "vault.json"), join(vault, "vault.json"));
+  await A.scan();
+  expect((await state("A")).pending).toEqual([]);
+  await B.scan();
+  expect(got.B!.map((r) => [r.id, r.data])).toEqual([["vimMode", false], ["x", 1]]);
+});
+
+it("a change whose chunk write fails is kept and sent on the next pass", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  await chmod(vault, 0o500);
+  try {
+    await expect(A.put([{ kind: "setting", id: "vimMode", data: true }])).rejects.toThrow();
+  } finally { await chmod(vault, 0o700); }
+  await A.put([]);
+  await B.scan();
+  expect(got.B!.map((r) => r.id)).toEqual(["vimMode"]);
+});
+
+it("a device below minWriter reads nothing and its cursors do not move", async () => {
+  const A = engine("A", "2.0.0"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  const header = JSON.parse(await readFile(join(vault, "vault.json"), "utf8"));
+  await writeFile(join(vault, "vault.json"), JSON.stringify({ ...header, minWriter: "2.0.0" }));
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  await B.scan();
+  expect(got.B).toEqual([]);
+  expect((await state("B")).cursors).toEqual({});
+  expect(B.status()).toEqual({ kind: "update-needed", folder, min: "2.0.0" });
 });
 
 it("without the key a device needs pairing and writes nothing", async () => {

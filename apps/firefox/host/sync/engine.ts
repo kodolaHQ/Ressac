@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncRecord, Version } from "../../shared/sync.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, readChunk, readNewChunks, writeChunk } from "./log.ts";
+import { CHUNK, readChunk, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
 
 export type SyncStatus =
@@ -16,7 +16,9 @@ export type SyncStatus =
 
 type Change = { kind: string; id: string; del?: true; data?: unknown };
 type Known = { v: Version; del?: true; data?: unknown };
-type State = { folder: string; vaultId: string; deviceId: string; counter: number; seq: number; cursors: Record<string, number>; known: Record<string, Known> };
+/** A change not yet written (vault refused it or the write failed); `ifAbsent` is kept so a start-time resend still never overwrites. */
+type Pending = Change & { ifAbsent?: true };
+type State = { folder: string; vaultId: string; deviceId: string; counter: number; seq: number; cursors: Record<string, number>; known: Record<string, Known>; pending?: Pending[] };
 type Header = { format: number; vaultId: string; minWriter: string };
 
 export type Sync = {
@@ -31,6 +33,9 @@ export type Sync = {
 
 /** The vault lives in its own subfolder of the folder the user picks, so it never mixes with their files. */
 const vaultOf = (folder: string) => join(folder, "Ressac Sync");
+
+/** The oldest app that can write vault format 1 (0.1.40 is the first release shipping it). Bump only when the vault format changes. */
+const MIN_WRITER = "0.1.40";
 
 /** True when version `a` is above `b`. Anything not plain dotted numbers counts as newer: refusing to write is the safe side. */
 export function newerVersion(a: string, b: string): boolean {
@@ -71,7 +76,7 @@ async function readHeader(folder: string): Promise<Header | null> {
 const readState = async (path: string): Promise<State | null> => {
   const s = (await readJson(path)) as State | null;
   return plain(s) && typeof s.folder === "string" && typeof s.vaultId === "string" && typeof s.deviceId === "string" &&
-    typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known) ? s : null;
+    typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known) && (s.pending === undefined || Array.isArray(s.pending)) ? s : null;
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. */
@@ -117,11 +122,12 @@ export function createSync(o: {
     return v && i > 0 && v.slice(0, i) === vaultId ? Buffer.from(v.slice(i + 1), "base64") : null;
   };
 
-  /** Status for a folder whose key is known, from its header. */
-  const headerStatus = async (folder: string): Promise<SyncStatus> => {
+  /** Status for a folder whose key is known, from its header. A header of another vault (replaced, recreated) needs pairing: our chunks would be unreadable there. */
+  const headerStatus = async (folder: string, vaultId: string): Promise<SyncStatus> => {
     try {
       const h = await readHeader(folder);
       if (!h) return { kind: "error", message: "vault.json introuvable" };
+      if (h.vaultId !== vaultId) return { kind: "pairing-needed", folder };
       return newerVersion(h.minWriter, o.appVersion) ? { kind: "update-needed", folder, min: h.minWriter } : { kind: "on", folder };
     } catch (e) {
       return { kind: "error", message: String(e) };
@@ -135,9 +141,9 @@ export function createSync(o: {
     try {
       let header = await readHeader(folder);
       if (!header) {
-        header = { format: 1, vaultId: randomUUID(), minWriter: o.appVersion };
+        header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
         await o.key.write(`${header.vaultId}:${newVaultKey().toString("base64")}`);
-        await writeAtomic(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
+        await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);
       if (!k) return (status = { kind: "pairing-needed", folder });
@@ -149,7 +155,7 @@ export function createSync(o: {
       await save(s);
       state = s;
       key = k;
-      return (status = await headerStatus(folder));
+      return (status = await headerStatus(folder, s.vaultId));
     } catch (e) {
       return (status = { kind: "error", message: String(e) });
     }
@@ -163,39 +169,70 @@ export function createSync(o: {
     await o.key.remove();
   });
 
-  const put = (changes: Change[], opts?: { ifAbsent?: boolean }) => queued(lane, async () => {
-    const s = state;
-    if (!s || !key) return;
-    status = await headerStatus(s.folder);
-    if (status.kind !== "on") return;
+  /** Keep changes the vault did not take, so the next pass that finds it "on" sends them. */
+  const keep = async (s: State, pending: Pending[]) => {
+    const next = { ...s, pending };
+    await save(next);
+    state = next;
+  };
+
+  /** Write the changes (the pending ones first) as one chunk; on a failed write they stay pending. */
+  const flush = async (s: State, k: Buffer, changes: Pending[]): Promise<State> => {
     let counter = s.counter;
-    const seen = Object.values(s.known).reduce((m, k) => Math.max(m, k.v.c), 0);
+    const seen = Object.values(s.known).reduce((m, x) => Math.max(m, x.v.c), 0);
     const known = { ...s.known };
     const records: SyncRecord[] = [];
     for (const ch of changes) {
-      const k = `${ch.kind}/${ch.id}`;
-      const prev = known[k];
-      if (opts?.ifAbsent && prev) continue;
+      const key = `${ch.kind}/${ch.id}`;
+      const prev = known[key];
+      if (ch.ifAbsent && prev) continue;
       // Fields this app version does not know are kept from the record it last had.
       const data = !ch.del && plain(prev?.data) && plain(ch.data) ? { ...prev.data, ...ch.data } : ch.del ? undefined : ch.data;
       if (prev && !!prev.del === !!ch.del && canon(prev.data) === canon(data)) continue;
       counter = tick(counter, seen);
       const r: SyncRecord = { kind: ch.kind, id: ch.id, v: { c: counter, d: s.deviceId }, ...(ch.del ? { del: true as const } : { data }) };
       records.push(r);
-      known[k] = { v: r.v, ...(ch.del ? { del: true as const } : { data }) };
+      known[key] = { v: r.v, ...(ch.del ? { del: true as const } : { data }) };
     }
-    if (!records.length) return;
+    if (!records.length) {
+      if (s.pending?.length) await keep(s, []);
+      return state ?? s;
+    }
     const seq = s.seq + 1;
     // Chunk first, then state: a crash in between is folded back by recover() on the next start.
-    await writeChunk(vaultOf(s.folder), s.vaultId, s.deviceId, seq, key, records);
-    const next = { ...s, seq, counter, known };
+    try {
+      await writeChunk(vaultOf(s.folder), s.vaultId, s.deviceId, seq, k, records);
+    } catch (e) {
+      await keep(s, changes);
+      throw e;
+    }
+    const next = { ...s, seq, counter, known, pending: [] };
     await save(next);
-    state = next;
+    return (state = next);
+  };
+
+  const put = (changes: Change[], opts?: { ifAbsent?: boolean }) => queued(lane, async () => {
+    const s = state;
+    if (!s || !key) return;
+    // Merged by item, last change wins; a start-time resend never replaces a change already waiting.
+    const all = new Map((s.pending ?? []).map((c) => [`${c.kind}/${c.id}`, c]));
+    for (const c of changes) {
+      const k = `${c.kind}/${c.id}`;
+      if (opts?.ifAbsent && all.has(k)) continue;
+      all.set(k, opts?.ifAbsent ? { ...c, ifAbsent: true } : c);
+    }
+    status = await headerStatus(s.folder, s.vaultId);
+    if (status.kind === "on") await flush(s, key, [...all.values()]);
+    else if (changes.length) await keep(s, [...all.values()]);
   });
 
   const scan = () => queued(lane, async () => {
-    const s = state;
+    let s = state;
     if (!s || !key) return;
+    // Below minWriter or on another vault, read nothing and move no cursor; this also clears the error a failed poll left.
+    status = await headerStatus(s.folder, s.vaultId);
+    if (status.kind !== "on") return;
+    if (s.pending?.length) s = await flush(s, key, s.pending);
     const got = await readNewChunks(vaultOf(s.folder), s.vaultId, key, s.cursors, s.deviceId);
     const known = { ...s.known };
     const collected: SyncRecord[] = [];
@@ -213,8 +250,6 @@ export function createSync(o: {
       await save(next);
       state = next;
     }
-    // A pass that went through clears the error a failed poll left.
-    if (status.kind === "error") status = await headerStatus(s.folder);
   });
 
   const poll = () => scan().catch((e) => { status = { kind: "error", message: String(e) }; });
@@ -228,7 +263,7 @@ export function createSync(o: {
       if (await recover(s, k)) await save(s);
       state = s;
       key = k;
-      status = await headerStatus(s.folder);
+      status = await headerStatus(s.folder, s.vaultId);
     }).catch((e) => { status = { kind: "error", message: String(e) }; });
     // Armed even when the load failed: the folder may come back.
     stop();

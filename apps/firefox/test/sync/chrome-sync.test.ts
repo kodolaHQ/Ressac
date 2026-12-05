@@ -18,6 +18,16 @@ it("sends a changed synced setting", () => {
   expect(request).toHaveBeenCalledWith("sync.put", { changes: [{ kind: "setting", id: "vimMode", data: true }] });
 });
 
+it("an action that leaves settings untouched costs no comparison", () => {
+  const { sync, request } = setup();
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    sync.changed({ ...base }, base, { type: "setVimMode", enabled: false });
+    expect(stringify).not.toHaveBeenCalled();
+  } finally { stringify.mockRestore(); }
+  expect(request).not.toHaveBeenCalled();
+});
+
 it("ignores a local setting", () => {
   const { sync, request } = setup();
   sync.changed(withSettings({ sidebarWidth: 999 }), base, { type: "setVimMode", enabled: false });

@@ -13,12 +13,12 @@ export function createSettingsSync(o: Options) {
   const put = (state: BrowserState, keys: readonly string[], ifAbsent?: true) => {
     const s = state.settings as Record<string, unknown>;
     if (!keys.length) return;
-    // Rejected while sync is off (or no host): ignored, `all` resends everything at the next start.
+    // Rejected only while sync is off (or no host): ignored, `all` resends everything at the next start. A vault that refuses a change keeps it pending on the host.
     void o.request("sync.put", { changes: keys.map((id) => ({ kind: "setting", id, data: s[id] })), ...(ifAbsent && { ifAbsent }) }).catch(() => {});
   };
   return {
     changed(state: BrowserState, previous: BrowserState, action?: Action) {
-      if (action?.type === "applySyncedSettings") return;
+      if (action?.type === "applySyncedSettings" || state.settings === previous.settings) return;
       const s = state.settings as Record<string, unknown>, p = previous.settings as Record<string, unknown>;
       put(state, SYNCED_SETTINGS.filter((k) => !same(s[k], p[k])));
     },
