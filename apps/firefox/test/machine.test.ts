@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, QUIT_STOP, QUIT_STOP_PS, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, shippedVmTools, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const VM_IMAGE = VM_IMAGES.arm64;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -27,7 +27,7 @@ interface Call {
 }
 
 /** A fake world: one Lima instance, a Podman that answers when it runs, the guest's version file and the logins volume. */
-function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[]; pausable?: boolean; failStarts?: number; failClock?: boolean } = {}) {
+function world(o: { instance?: { status: string; disk?: boolean } | null; guestVersion?: string; upgradedTo?: string; volume?: boolean; volumeExistsCode?: number; failStops?: number; home?: string; brokenPodman?: boolean; statuses?: string[]; pausable?: boolean; failStarts?: number; failClock?: boolean; unguarded?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "m-"));
   dirs.push(root);
   const home = o.home ?? join(root, "h");
@@ -48,6 +48,12 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
   const run: Runner = async (cmd, args, opts = {}) => {
     s.calls.push({ cmd, args, env: opts.env, input: opts.input });
+    // As the Windows driver's --stop-machine (vm-driver/main_windows.go): the machine stops, forced or not.
+    if (cmd === driver && args[0] === "--stop-machine") {
+      if (s.failStops > 0 && !args.includes("--force")) return s.failStops--, { code: 1, stdout: "", stderr: "stop failed" };
+      if (s.instance) s.instance.status = "Stopped";
+      return ok();
+    }
     const line = args.join(" ");
     if (cmd.endsWith("limactl")) {
       // As Lima: a ressac-vz instance is Broken to a limactl that was not given the driver.
@@ -77,6 +83,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
       if (line === "delete --force ressac") return rmSync(dir, { recursive: true, force: true }), (s.instance = null), ok();
       if (line.endsWith("sudo hwclock -s -u") && o.failClock) return { code: 1, stdout: "", stderr: "hwclock: boom" };
       if (line.endsWith("cat /etc/ressac-vm-version")) return ok(s.guestVersion + "\n");
+      if (line.includes("RESSAC-LAN") && o.unguarded) return { code: 1, stdout: "", stderr: "" };
       if (line.endsWith("pgrep -x apk")) return s.apk > 0 ? (s.apk--, ok("1")) : { code: 1, stdout: "", stderr: "" };
       if (line.endsWith("ressac sudo sh") && String(opts.input).includes("apk fix")) return (s.healed = true), ok();
       if (line.endsWith("sudo tee /etc/ressac-vm-version")) return (s.guestVersion = String(opts.input).trim()), ok();
@@ -85,6 +92,7 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
       return ok();
     }
     if (cmd === "ps") return ok(s.ps);
+    if (/powershell\.exe$/.test(cmd) && args.join(" ").includes("Win32_Process")) return ok(s.ps);
     if (cmd.endsWith("podman")) {
       const running = s.instance?.status === "Running";
       if (args.includes("info")) return { code: running && (!o.brokenPodman || s.healed) ? 0 : 125, stdout: "", stderr: "" };
@@ -1199,6 +1207,153 @@ describe("pause (macOS 14+, driver present)", () => {
   });
 });
 
+describe("Windows (Hyper-V)", () => {
+  const data = String.raw`C:\Users\Jérôme Dupont\Ressac`;
+  const engine = String.raw`C:\Users\Jérôme Dupont\AppData\Local\Ressac\engine`;
+  const windows = (w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) =>
+    machine(w, { platform: "win32", arch: "x64", driver: w.driver, ressacRoot: data, engine, hyperV: async () => "ok", ...o });
+
+  it("renders vmType ressac-hcs, 9p shares at fixed guest paths, Windows paths escaped; every limactl call carries the driver", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    const m = windows(w);
+    await m.wake("user");
+    const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+    expect(yaml).toMatch(/^vmType: ressac-hcs$/m);
+    expect(yaml).toMatch(/^mountType: 9p$/m);
+    expect(yaml).toContain(`- location: "C:\\\\Users\\\\Jérôme Dupont\\\\Ressac"\n  mountPoint: /ressac/data\n  writable: true`);
+    expect(yaml).toContain(`  mountPoint: /ressac/engine\n  writable: false`);
+    expect(yaml).toMatch(/^hostResolver: \{enabled: false\}\ndns: \[192\.168\.10\.1\]$/m);
+    // The host's loopback, as on macOS and Linux (ressac-guest hostfwd), whatever the HCN subnet.
+    expect(m.hostAddress()).toBe("192.168.5.2");
+    expect(m.pausable()).toBe(false);
+    for (const c of w.s.calls.filter((c) => c.cmd.endsWith("limactl"))) expect(c.env?.LIMA_DRIVERS_PATH).toBe(w.driver);
+  });
+
+  it("a Mac's and Linux's shares keep their host paths: no mountPoint, mountType virtiofs", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    await machine(w).wake("user");
+    const yaml = readFileSync(join(w.dir, "lima.yaml"), "utf8");
+    expect(yaml).toMatch(/^mountType: virtiofs$/m);
+    expect(yaml).not.toMatch(/^\s*mountPoint:/m);
+  });
+
+  it("podman reaches the socket through a device path: Go's dialer refuses `C:\\…` and `/C:/…` on Windows", async () => {
+    const base = mkdtempSync(join(tmpdir(), "win-"));
+    const w = world({ home: join(base, String.raw`C:\Users\Jérôme Dupont\.ressac-vm`), instance: { status: "Running" } });
+    expect(windows(w).args()).toEqual(["--url", `unix:////./${base}/C:/Users/Jérôme Dupont/.ressac-vm/ressac/sock/podman.sock`]);
+  });
+
+  it("guestPath: the two shares' paths become the guest's, anything else is refused; identity elsewhere", () => {
+    const m = windows(world());
+    expect(m.guestPath(String.raw`C:\Users\Jérôme Dupont\Ressac\workspace\mon fichier.txt`)).toBe("/ressac/data/workspace/mon fichier.txt");
+    expect(m.guestPath(String.raw`c:\users\jérôme dupont\ressac`)).toBe("/ressac/data");
+    expect(m.guestPath(`${engine}\\templates`)).toBe("/ressac/engine/templates");
+    expect(() => m.guestPath(String.raw`C:\Users\Jérôme Dupont\Ressac2\x`)).toThrow();
+    expect(() => m.guestPath(String.raw`C:\Windows`)).toThrow();
+    expect(machine(world()).guestPath("/Users/a/Ressac/x")).toBe("/Users/a/Ressac/x");
+  });
+
+  it("Windows Home or Windows 10: unsupported, saying why, and nothing runs", async () => {
+    vi.stubGlobal("navigator", { platform: "Win32" }); // the text's PLATFORM() variant
+    onTestFinished(() => void vi.unstubAllGlobals());
+    for (const state of ["home", "old-build"] as const) {
+      const w = world();
+      const m = windows(w, { supported: undefined, hyperV: async () => state });
+      await expect(m.install()).rejects.toThrow(/Windows 11 Pro/);
+      expect(m.status().kind).toBe("unsupported");
+      expect(w.s.calls).toEqual([]);
+    }
+  });
+
+  it("what the user can fix (setup, restart, new session, another account): an error with its text, and nothing runs", async () => {
+    for (const [state, text] of [["setup-needed", /Hyper-V/], ["restart-pending", /redémarrez Windows|restart Windows/], ["group-pending", /déconnectez-vous|sign out/], ["in-use", /autre compte Windows|another Windows account/]] as const) {
+      const w = world();
+      const m = windows(w, { supported: undefined, hyperV: async () => state });
+      await expect(m.install()).rejects.toThrow(text);
+      await vi.waitFor(() => expect(m.status()).toMatchObject({ kind: "error", message: expect.stringMatching(text), hyperV: state }));
+      // The status keeps what the user can fix (Réglages and Welcome show « Activer » from it) after install's guard.
+      expect(m.status()).toMatchObject({ hyperV: state });
+      expect(w.s.calls).toEqual([]);
+    }
+  });
+
+  it("the quit stop and crash watcher run Windows' own script (no /bin/sh), with the driver", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    const detach = vi.fn();
+    const m = windows(w, { detach, pollMs: 60_000 });
+    await m.wake("user");
+    await m.close();
+    expect(detach.mock.calls.map((c) => [c[0][0], c[0][1]])).toEqual([[QUIT_STOP_PS, "ressac-vm-watch"], [QUIT_STOP_PS, "ressac-vm-stop"]]);
+    for (const c of detach.mock.calls) expect(c[1]).toEqual({ LIMA_HOME: w.home, LIMA_DRIVERS_PATH: w.driver });
+    // The same arguments as QUIT_STOP: the crash watcher's last one stays the host's pid (otherLaunchAlive reads it there).
+    expect(detach.mock.calls[0]![0].at(-1)).toBe(String(process.pid));
+    // The driver, in LIMA_DRIVERS_PATH, stops the machine.
+    expect(QUIT_STOP_PS).toContain("& $env:LIMA_DRIVERS_PATH --stop-machine (Join-Path $env:LIMA_HOME $N)");
+    expect(QUIT_STOP_PS).not.toMatch(/\$L stop/);
+    expect(QUIT_STOP_PS.indexOf("sudo sync")).toBeGreaterThan(-1);
+    expect(QUIT_STOP_PS.indexOf("sudo sync")).toBeLessThan(QUIT_STOP_PS.indexOf("--stop-machine"));
+  });
+
+  it("stops and deletes through the driver: limactl's own stop cannot reach the host agent from another console", async () => {
+    const w = world({ instance: { status: "Running" }, failStops: 1 });
+    const m = windows(w);
+    await m.wake("user");
+    await m.stop();
+    const driverCalls = () => w.s.calls.filter((c) => c.cmd === w.driver).map((c) => c.args);
+    // The gentle stop failed once: forced next.
+    expect(driverCalls()).toEqual([["--stop-machine", w.dir], ["--stop-machine", w.dir, "--force"]]);
+    // HCS ends the VM at once: the guest's writes are flushed first.
+    const order = w.s.calls.map((c) => (c.cmd === w.driver ? "driver" : c.args.join(" ").endsWith("sudo sync") ? "sync" : "")).filter(Boolean);
+    expect(order.slice(0, 2)).toEqual(["sync", "driver"]);
+    expect(limactl(w).filter((l) => l.startsWith("stop"))).toEqual([]);
+    expect(w.s.instance?.status).toBe("Stopped");
+  });
+
+  it("usage: the instance folder's files and the machine's memory size, without du or lsof", async () => {
+    const w = world({ instance: { status: "Running" } });
+    writeFileSync(join(w.dir, "diffdisk"), Buffer.alloc(3 * 1024 * 1024));
+    linkSync(join(w.dir, "diffdisk"), join(w.dir, "diffdisk.vhdx")); // the driver's hard link: one disk, counted once
+    const m = windows(w, { totalMemory: 16 * 1024 ** 3 });
+    expect(await m.usage()).toEqual({ memoryMB: 3072, diskMB: 3 });
+    expect(w.s.calls.some((c) => ["du", "lsof", "footprint"].includes(c.cmd))).toBe(false);
+  });
+
+  it("a boot whose shares or network rules are missing is stopped and reported, never used", async () => {
+    const w = world({ instance: { status: "Stopped" }, unguarded: true });
+    const m = windows(w);
+    await expect(m.wake("user")).rejects.toThrow(/shares or network rules/);
+    expect(w.s.calls.filter((c) => c.cmd === w.driver).map((c) => c.args)).toContainEqual(["--stop-machine", w.dir, "--force"]);
+    expect(w.s.calls.some((c) => c.cmd.endsWith("podman"))).toBe(false);
+  });
+
+  it("a guarded boot goes on (the check asked once per start)", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    const m = windows(w);
+    await m.wake("user");
+    expect(limactl(w).filter((l) => l.includes("RESSAC-LAN"))).toHaveLength(1);
+  });
+
+  it("after « Désactiver », Hyper-V's state is asked again: the ok seen at launch does not stay", async () => {
+    let state: "ok" | "setup-needed" = "ok";
+    const w = world({ instance: null });
+    const m = windows(w, { supported: undefined, hyperV: async () => state, hyperVScript: String.raw`C:\vm\hyperv-setup.ps1` });
+    await vi.waitFor(() => expect(m.status().kind).toBe("absent"));
+    state = "setup-needed";
+    await m.hyperV("Disable");
+    expect(m.status()).toMatchObject({ kind: "error", hyperV: "setup-needed" });
+  });
+
+  it("another live launch is found from Windows' process list", async () => {
+    const w = world({ instance: { status: "Running" } });
+    w.s.ps = `C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -File C:\\h\\quit-stop.ps1 ressac-vm-watch C:\\vm\\bin\\limactl.exe ressac 0 0 tok ${process.ppid}\r\n`;
+    writeFileSync(join(w.dir, "lima.yaml"), "vmType: ressac-hcs\nother: mounts\n");
+    const m = windows(w, { busy: async () => true, inUse: async () => true, idleMs: 60_000 });
+    await vi.waitFor(() => expect(m.status().kind).toBe("running"));
+    await expect(m.wake("user")).rejects.toThrow(/autre configuration|another configuration/);
+    expect(w.s.calls.some((c) => c.cmd === "ps")).toBe(false);
+  });
+});
+
 describe("Linux (Cloud Hypervisor)", () => {
   const linux = (w: ReturnType<typeof world>, o: Partial<Parameters<typeof createMachine>[0]> = {}) => machine(w, { platform: "linux", driver: w.driver, ...o });
 
@@ -1479,5 +1634,24 @@ describe("linuxMemoryLevel", () => {
     const { memoryLevel } = await import("../host/machine");
     expect([1, 2, 4]).toContain(await memoryLevel({}, "linux"));
     expect(await memoryLevel({}, "win32")).toBe(1);
+  });
+});
+
+describe("shippedVmTools", () => {
+  it("names the .exe tools and ressac-hcs on win32", () => {
+    const vm = String.raw`C:\Program Files\Ressac\ressac-host\vm`;
+    expect(shippedVmTools(vm, "win32")).toEqual({
+      limactl: String.raw`C:\Program Files\Ressac\ressac-host\vm\bin\limactl.exe`,
+      podman: String.raw`C:\Program Files\Ressac\ressac-host\vm\podman.exe`,
+      template: String.raw`C:\Program Files\Ressac\ressac-host\vm\lima.yaml`,
+      storageConf: String.raw`C:\Program Files\Ressac\ressac-host\vm\podman-storage.conf`,
+      driver: String.raw`C:\Program Files\Ressac\ressac-host\vm\libexec\lima\lima-driver-ressac-hcs.exe`,
+      hyperVScript: String.raw`C:\Program Files\Ressac\ressac-host\vm\hyperv-setup.ps1`,
+    });
+  });
+
+  it("keeps ressac-vz and ressac-ch without an extension", () => {
+    expect(shippedVmTools("/a/vm", "darwin").driver).toBe("/a/vm/libexec/lima/lima-driver-ressac-vz");
+    expect(shippedVmTools("/a/vm", "linux")).toMatchObject({ limactl: "/a/vm/bin/limactl", podman: "/a/vm/podman", driver: "/a/vm/libexec/lima/lima-driver-ressac-ch" });
   });
 });

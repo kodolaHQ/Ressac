@@ -70,7 +70,7 @@ export function isLink(p: string): boolean {
   return f.isSymlink();
 }
 
-const name = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const name = (p: string) => PathUtils.filename(p);
 
 /** The key each app's home is served under now (one per app). */
 const current = new Map<string, string>();

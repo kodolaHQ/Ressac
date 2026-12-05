@@ -1,5 +1,5 @@
 import type { ImportSourceId, ImportType } from "../../../shared/api";
-import { platform, type Platform } from "../../../shared/platform";
+import { filePath, platform, type Platform } from "../../../shared/platform";
 
 /** How a source is read: the engine's Chromium migrators, its Safari migrator, or our Firefox-format reader. */
 export type SourceKind = "chromium" | "safari" | "firefox";
@@ -70,14 +70,13 @@ export function sourcesFor(p: Platform): (SourceDef & { dirs: string[][] })[] {
 /** Every source of every system (the screen's ids and names). */
 export const SOURCES: readonly SourceRow[] = ROWS;
 
-/** Plain `/` joins keep this module loadable by the unit tests; Windows takes them too. */
-export const sourceRoot = (home: string, def: SourceDef) => [home, ...def.dir].join("/");
+export const sourceRoot = (home: string, def: SourceDef) => filePath([home, ...def.dir].join("/"));
 
 /** The sources whose data folder exists under `home` (a test home too: there the importer never runs Safari's migrator), each with the folder found. */
 export async function detectSources(home: string, exists: (path: string) => Promise<boolean>, p: Platform = platform()): Promise<SourceDef[]> {
   const found = await Promise.all(
     sourcesFor(p).map(async ({ dirs, ...def }) => {
-      for (const dir of dirs) if (await exists([home, ...dir].join("/"))) return { ...def, dir };
+      for (const dir of dirs) if (await exists(filePath([home, ...dir].join("/"), p))) return { ...def, dir };
       return null;
     }),
   );
@@ -86,6 +85,7 @@ export async function detectSources(home: string, exists: (path: string) => Prom
 
 /** The installed app's bundle, or null when it is not in an Applications folder. */
 export async function sourceApp(home: string, def: SourceDef, exists: (path: string) => Promise<boolean>): Promise<string | null> {
+  if (platform() !== "mac") return null;
   for (const dir of ["/Applications", `${home}/Applications`]) {
     const path = `${dir}/${def.app}.app`;
     if (await exists(path)) return path;
@@ -143,7 +143,7 @@ export function firefoxProfiles(ini: string, root: string): { id: string; name: 
   const preferred = sections.find((s) => s[""]!.startsWith("[Install") && s.Default)?.Default;
   const profiles = sections
     .filter((s) => /^\[Profile\d+\]$/.test(s[""]!) && s.Path)
-    .map((s) => ({ id: s.IsRelative === "1" ? `${root}/${s.Path}` : s.Path!, name: s.Name || s.Path!, first: preferred ? s.Path === preferred : s.Default === "1" }));
+    .map((s) => ({ id: s.IsRelative === "1" ? filePath(`${root}/${s.Path}`) : s.Path!, name: s.Name || s.Path!, first: preferred ? s.Path === preferred : s.Default === "1" }));
   return profiles.sort((a, b) => Number(b.first) - Number(a.first)).map(({ id, name }) => ({ id, name }));
 }
 
@@ -179,11 +179,11 @@ export function firefoxMigrator(copyDir: string): any {
   const types = MigrationUtils.resourceTypes;
   return new (class extends FirefoxProfileMigrator {
     async getResources(profile: { id: string }) {
-      const source = `${profile.id}/places.sqlite`;
+      const source = filePath(`${profile.id}/places.sqlite`);
       if (!(await IOUtils.exists(source))) return [];
       // A running Firefox holds places.sqlite in exclusive mode: always read a copy, with its WAL.
       await IOUtils.makeDirectory(copyDir, { createAncestors: true, ignoreExisting: true });
-      const copy = `${copyDir}/places.sqlite`;
+      const copy = filePath(`${copyDir}/places.sqlite`);
       for (const suffix of ["", "-wal"]) if (await IOUtils.exists(source + suffix)) await IOUtils.copy(source + suffix, copy + suffix);
       const rows = async (sql: string) => {
         const db = await Sqlite.openConnection({ path: copy });

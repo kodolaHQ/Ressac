@@ -24,7 +24,8 @@ ch_build_alpine_digest=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d2
 # Per host (`uname -s`-`uname -m`): the release assets and their SHA-256 (SHA256SUMS on github.com/lima-vm/lima, the
 # asset digests on github.com/containers/podman, go.dev/dl). The machine runs the host's own architecture. vm_target,
 # set before sourcing, names another host: the Mac app's tools (darwin-arm64) staged on the release's Linux runner.
-# shortcut: Windows' (lima Windows-x86_64.zip with its wsl2/hcs drivers, podman windows_amd64.zip) when it is ported.
+# windows-x86_64 is only a vm_target: Windows' tools are fetched and built on a Linux x86_64 machine
+# (scripts/package-windows.sh), hence its Go.
 typeset -A vm_host_keys=(Darwin-arm64 darwin-arm64 Linux-x86_64 linux-x86_64 Linux-aarch64 linux-aarch64)
 vm_host=${vm_target:-${vm_host_keys[$(uname -s)-$(uname -m)]:-}}
 case $vm_host in
@@ -47,6 +48,14 @@ case $vm_host in
     ch_sha256=ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59
     ch_firmware=CLOUDHV.fd
     ch_firmware_sha256=dc2fc8f0e43b96712d9fccc52a3a590769606412b3e1bc911d217addd3bef624
+    ;;
+  windows-x86_64)
+    lima_tar=lima-$lima_version-Windows-AMD64.zip
+    lima_sha256=fbd49036909ba3833ea8618743bd3a051eb21049c80c0772452f79ed45af99dc
+    podman_zip=podman-remote-release-windows_amd64.zip
+    podman_sha256=d866e18aebf67d40567acf93b18b7d78d0b1760f74f1b55a4f70d7794d59b07e
+    go_tar=go$go_version.linux-amd64.tar.gz
+    go_sha256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
     ;;
   linux-aarch64)
     lima_tar=lima-$lima_version-Linux-aarch64.tar.gz
@@ -80,19 +89,20 @@ vm_tools_download() {
 }
 
 # fetch_vm_tools <cache>: makes <cache>/lima-<version>/ hold Lima's bin/ and share/ (limactl, the host architecture's guest agent)
-# and <cache>/podman-<version>/podman the remote client. A no-op when already there.
+# and <cache>/podman-<version>/podman the remote client (limactl.exe and podman.exe for Windows). A no-op when already there.
 fetch_vm_tools() {
   setopt localoptions errreturn # called as `fetch_vm_tools … || fail`, where zsh turns set -e off
   local cache=$1
-  local lima=$cache/lima-$lima_version podman=$cache/podman-$podman_version
-  if [[ ! -x $lima/bin/limactl ]]; then
+  local lima=$cache/lima-$lima_version podman=$cache/podman-$podman_version exe=
+  [[ $vm_host == windows-* ]] && exe=.exe
+  if [[ ! -f $lima/bin/limactl$exe ]]; then
     vm_tools_download $cache $lima_tar https://github.com/lima-vm/lima/releases/download/v$lima_version/$lima_tar $lima_sha256 || return 1
     rm -rf $lima.part
     mkdir -p $lima.part
-    tar -xzf $cache/$lima_tar -C $lima.part
+    if [[ $lima_tar == *.zip ]]; then unzip -q $cache/$lima_tar -d $lima.part; else tar -xzf $cache/$lima_tar -C $lima.part; fi
     mv $lima.part $lima
   fi
-  if [[ ! -x $podman/podman ]]; then
+  if [[ ! -f $podman/podman$exe ]]; then
     vm_tools_download $cache $podman_zip https://github.com/containers/podman/releases/download/v$podman_version/$podman_zip $podman_sha256 || return 1
     local x
     x=$(mktemp -d)
@@ -100,7 +110,7 @@ fetch_vm_tools() {
     mkdir -p $podman.part
     if [[ $podman_zip == *.zip ]]; then
       unzip -q $cache/$podman_zip -d $x
-      cp $x/podman-$podman_version/usr/bin/podman $podman.part/podman
+      cp $x/podman-$podman_version/usr/bin/podman$exe $podman.part/podman$exe
     else
       # Linux: one static binary, bin/podman-remote-static-linux_<arch>.
       tar -xzf $cache/$podman_zip -C $x
@@ -183,7 +193,8 @@ vm_image_url() {
 # build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-<name>/lima-driver-ressac-<name>, with
 # <cache>/ressac-<name>/stamp holding the hash of the sources it was built from (a no-op when they did not change).
 # macOS: ressac-vz, ad hoc signed for Virtualization.framework. Linux: ressac-ch, with Cloud Hypervisor's tools next to
-# it in ch-tools/, where the driver looks for them.
+# it in ch-tools/, where the driver looks for them. Windows: ressac-hcs.exe, with the guest's ressac-guest (Linux)
+# next to it, which its boot script brings into the machine.
 build_vm_driver() {
   setopt localoptions errreturn # called as `build_vm_driver … || fail`, where zsh turns set -e off
   local cache=${1:A}
@@ -191,10 +202,13 @@ build_vm_driver() {
   case $vm_host in
     darwin-*) name=vz ;;
     linux-*) name=ch ;;
+    windows-*) name=hcs ;;
     *) print -u2 -- "no VM driver for $(uname -s)-$(uname -m)"; return 1 ;;
   esac
   local out=$cache/ressac-$name src=$vm_tools_app/vm-driver
   local bin=$out/lima-driver-ressac-$name sum
+  local -a goenv=(CGO_ENABLED=1)
+  [[ $name == hcs ]] && bin+=.exe goenv=(GOOS=windows GOARCH=amd64 CGO_ENABLED=0)
   if [[ $name == ch ]]; then fetch_ch_tools $out/ch-tools || return 1; fi
   # Names and contents of every source file, so a rename or a new file also rebuilds.
   sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | sha256_of /dev/stdin | cut -c1-12)
@@ -203,8 +217,13 @@ build_vm_driver() {
   mkdir -p $out
   rm -f $bin.part
   # GOTOOLCHAIN=local: never fetch another Go; -mod=readonly: go.mod and go.sum are the whole truth.
-  (cd $src && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 $cache/go-$go_version/bin/go build -mod=readonly -modcacherw -trimpath \
+  (cd $src && env GOTOOLCHAIN=local GOMODCACHE=$cache/gomod $goenv $cache/go-$go_version/bin/go build -mod=readonly -modcacherw -trimpath \
     -ldflags "-s -w -X main.version=$lima_version-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
+  if [[ $name == hcs ]]; then
+    (cd $src && env GOTOOLCHAIN=local GOMODCACHE=$cache/gomod GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $cache/go-$go_version/bin/go build \
+      -mod=readonly -modcacherw -trimpath -ldflags "-s -w" -o $out/ressac-guest ./guest/ressac-guest) \
+      || { print -u2 -- "could not build ressac-guest"; return 1 }
+  fi
   if [[ $name == vz ]]; then
     codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $bin.part || return 1
   fi
@@ -213,37 +232,43 @@ build_vm_driver() {
   print -r -- $sum > $out/stamp
 }
 
-# driver_licences <out_dir> [<cache>]: writes the driver's licence files into <out_dir> (lima-NOTICE,
-# lima-driver-ressac-vz-NOTICE.txt, lima-driver-ressac-vz-THIRD-PARTY.txt), read from the module cache
-# build_vm_driver <cache> built it from (default: dist/cache/vm-tools, where package builds it).
+# driver_licences <out_dir> [<cache>] [<name>]: writes the driver's licence files into <out_dir> (lima-NOTICE,
+# lima-driver-ressac-<name>-NOTICE.txt, lima-driver-ressac-<name>-THIRD-PARTY.txt), read from the module cache
+# build_vm_driver <cache> built it from (default: dist/cache/vm-tools, where package builds it). <name>: vz (default) or hcs.
 driver_licences() (
   setopt err_exit pipe_fail
-  local out=${1:A} cache=${${2:-$vm_tools_app/dist/cache/vm-tools}:A}
+  local out=${1:A} cache=${${2:-$vm_tools_app/dist/cache/vm-tools}:A} name=${3:-vz}
+  local -a goenv=(CGO_ENABLED=1)
+  [[ $name == hcs ]] && goenv=(GOOS=windows GOARCH=amd64 CGO_ENABLED=0)
   local go=$cache/go-$go_version mod_path mod_version mod_dir go_mods f
   local -a mod_files
   mkdir -p $out
   # Lima's NOTICE (Apache-2.0 4(d)) is not in its release tarball: the driver's module cache has the source.
   cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE
   {
-    print -r -- "lima-driver-ressac-vz is derived from Lima $lima_version pkg/driver/vz (https://github.com/lima-vm/lima),"
+    print -r -- "lima-driver-ressac-$name is derived from Lima $lima_version pkg/driver/$name (https://github.com/lima-vm/lima),"
     print -r -- "Apache License 2.0 (lima-LICENSE, lima-NOTICE), modified by Ressac. What was copied and every change:"
     print
-    sed -n '/^## What is copied/,/^## Rebasing/p' $vm_tools_app/vm-driver/README.md | sed '$d'
-  } > $out/lima-driver-ressac-vz-NOTICE.txt
-  grep -q '^## Every change' $out/lima-driver-ressac-vz-NOTICE.txt || { print -u2 -- "no change list in vm-driver/README.md"; exit 1 }
+    if [[ $name == hcs ]]; then
+      sed -n '/^## What is copied (hcs)/,$p' $vm_tools_app/vm-driver/README.md
+    else
+      sed -n '/^## What is copied$/,/^## Rebasing/p' $vm_tools_app/vm-driver/README.md | sed '$d'
+    fi
+  } > $out/lima-driver-ressac-$name-NOTICE.txt
+  grep -q '^## Every change' $out/lima-driver-ressac-$name-NOTICE.txt || { print -u2 -- "no change list in vm-driver/README.md"; exit 1 }
   # The LICENSE/NOTICE of every module the driver links, read from the module cache it was built from.
-  go_mods=$(cd $vm_tools_app/vm-driver && GOTOOLCHAIN=local GOMODCACHE=$cache/gomod CGO_ENABLED=1 GOFLAGS=-mod=readonly \
+  go_mods=$(cd $vm_tools_app/vm-driver && env GOTOOLCHAIN=local GOMODCACHE=$cache/gomod $goenv GOFLAGS=-mod=readonly \
     $go/bin/go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u) \
     || { print -u2 -- "go list could not read the VM driver's modules"; exit 1 }
   [[ -n $go_mods ]] || { print -u2 -- "no Go module listed for the VM driver"; exit 1 }
-  : > $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  : > $out/lima-driver-ressac-$name-THIRD-PARTY.txt
   while read -r mod_path mod_version mod_dir; do
     # Any case: some modules name it License (and (#i) does not reach a [cs] class).
     () { setopt localoptions extendedglob; mod_files=($mod_dir/(#i)(licence|license|notice|copying)*(N.)) }
     (( ${#mod_files} )) || { print -u2 -- "no licence file for the Go module $mod_path $mod_version in $mod_dir"; exit 1 }
-    { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+    { print -r -- "== $mod_path $mod_version =="; for f in $mod_files; do print; cat $f; done; print } >> $out/lima-driver-ressac-$name-THIRD-PARTY.txt
   done <<< $go_mods
   # The Go runtime and standard library are linked in too (BSD-3-Clause); go list gives them no module.
   [[ -f $go/LICENSE ]] || { print -u2 -- "no LICENSE in Go $go_version"; exit 1 }
-  { print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $go/LICENSE; print } >> $out/lima-driver-ressac-vz-THIRD-PARTY.txt
+  { print -r -- "== Go $go_version (standard library and runtime) =="; print; cat $go/LICENSE; print } >> $out/lima-driver-ressac-$name-THIRD-PARTY.txt
 )

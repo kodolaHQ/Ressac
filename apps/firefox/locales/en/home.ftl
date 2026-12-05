@@ -59,6 +59,7 @@ home-welcome-agent-intro-machine = Claude Code and Codex work in a separate work
 home-welcome-machine-downloading = Preparing the workshop… { $percent } %
 home-welcome-machine-preparing = Preparing the workshop…
 home-welcome-machine-ready = The workshop is ready: Ressac starts it when the agent needs it.
+home-welcome-hyperv-enable = Turn on the Workshop
 home-welcome-agent-group = Agent
 home-welcome-agent-login = You will sign in the first time you open the agent ({ $key }).
 home-welcome-ai-title = Search by meaning
@@ -73,7 +74,11 @@ home-welcome-ready-title = All set
 home-welcome-space-label = Your first space
 home-welcome-aura-group = Aura
 home-welcome-aura-choice = Aura { $name }
-home-welcome-notifications-note = To receive alerts from sites and from the watch, allow Ressac's notifications in System Settings.
+home-welcome-notifications-note = To receive alerts from sites and from the watch, allow Ressac's notifications in { PLATFORM() ->
+    [macos] System Settings
+    [windows] Windows Settings
+   *[other] the system settings
+}.
 home-welcome-notifications-open = Open notification settings
 home-welcome-finish = Open the browser
 home-welcome-page = Page { $page } of { $total }

@@ -25,7 +25,7 @@
   /** Ressac's workshop machine; null where it cannot run (the Docker texts then). */
   let machine = $state<MachineShown | null>(null);
   let usage = $state<{ memoryMB: number; diskMB: number } | null>(null);
-  let askingMachine = $state<"remove" | "force" | "switch" | null>(null);
+  let askingMachine = $state<"remove" | "force" | "switch" | "disable" | null>(null);
   let loads = 0;
   const loadWorkshop = async () => {
     // A load started before an action (a removal) may answer after the one started after it: only the latest one shows.
@@ -59,8 +59,8 @@
     const r = await call;
     machineBusy = false;
     await loadWorkshop();
-    // A machine in error says it in its row already.
-    if (!r.ok && machine?.kind !== "error") failure = { at: "machine", text: r.error };
+    // A machine in error says it in its row already (not a declined UAC prompt: another message).
+    if (!r.ok && (machine?.kind !== "error" || machine.message !== r.error)) failure = { at: "machine", text: r.error };
   }
   async function startDocker() {
     startingDocker = true;
@@ -94,6 +94,10 @@
     void loadWorkshop();
   }
   const removable = $derived(machine && (machine.kind === "running" || machine.kind === "stopped" || (machine.kind === "error" && machine.forceRemovable)));
+  /** Windows' Hyper-V state the user must still change (`hyperV`); none elsewhere. */
+  const hyperV = $derived(machine?.kind === "error" ? machine.hyperV : undefined);
+  /** « Désactiver l'Atelier »: Windows, once Hyper-V was set up (the e2e's fake statuses carry `hyperV` on any system). */
+  const disablable = $derived(!!machine && (platform() === "windows" || !!hyperV) && hyperV !== "setup-needed");
 </script>
 
 {#snippet failed(at: "workshop" | "machine")}
@@ -136,7 +140,11 @@
         <div class="appear" out:fade={{ duration: 150 }}>
           <SettingsRow label={t("settings-workshop-machine-label")} testid="machine">
             <span class="state" data-testid="machine-state">{machineText(machine)}</span>
-            {#if machine.kind === "error"}
+            {#if hyperV === "setup-needed"}
+              <button class="primary" data-testid="machine-hyperv-enable" disabled={machineBusy} onclick={() => void machineAct(s.machineHyperV.bind(null, "enable"))}>{t("settings-workshop-hyperv-enable")}</button>
+            {:else if hyperV === "restart-pending" || hyperV === "group-pending"}
+              <!-- Only Windows can end it (a restart, a new session): the message says so. -->
+            {:else if machine.kind === "error"}
               <button data-testid="machine-retry" disabled={machineBusy} onclick={() => void machineAct(s.machineInstall)}>{t("settings-workshop-machine-retry")}</button>
             {:else if machine.kind === "absent" && machine.removed}
               <button class="appear" data-testid="machine-install" disabled={machineBusy} onclick={() => void machineAct(s.machineInstall)} out:fade={{ duration: 150 }}>{t("settings-workshop-machine-install")}</button>
@@ -171,11 +179,12 @@
         {/if}
       {/if}
     </div>
-    {#if removable && machine}
+    {#if (removable || disablable) && machine}
       {@const force = machine.kind === "error"}
       <div class="appear" out:fade={{ duration: 150 }}>
         <h3 class="group-title">{t("settings-danger")}</h3>
         <div class="group danger-zone">
+          {#if removable}
           <SettingsRow label={t("settings-workshop-machine-label")} help={force ? undefined : t("settings-workshop-machine-remove-help")}>
             {#if force}
               <button class="danger" data-testid="machine-force-remove" disabled={machineBusy} onclick={() => (askingMachine = "force")}>{t("settings-workshop-machine-force-remove")}</button>
@@ -194,6 +203,23 @@
               {/if}
             {/snippet}
           </SettingsRow>
+          {/if}
+          {#if disablable}
+          <SettingsRow label={t("settings-workshop-hyperv-label")} help={t("settings-workshop-hyperv-disable-help")}>
+            <button class="danger" data-testid="machine-hyperv-disable" disabled={!!operation || machineBusy} onclick={() => (askingMachine = "disable")}>{t("settings-workshop-hyperv-disable")}</button>
+            {#snippet below()}
+              {#if askingMachine === "disable" && !machineBusy}
+                <div class="confirmation" role="alertdialog" aria-label={t("settings-workshop-hyperv-disable")} out:fade={{ duration: 150 }}>
+                  <p>{t("settings-workshop-hyperv-confirm-disable")}</p>
+                  <div class="buttons">
+                    <button onclick={() => (askingMachine = null)}>{t("settings-cancel")}</button>
+                    <button class="primary" data-testid="confirm-machine-hyperv-disable" onclick={() => void machineAct(s.machineHyperV.bind(null, "disable"))}>{t("settings-workshop-hyperv-disable")}</button>
+                  </div>
+                </div>
+              {/if}
+            {/snippet}
+          </SettingsRow>
+          {/if}
         </div>
       </div>
     {/if}

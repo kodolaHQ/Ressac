@@ -53,3 +53,51 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
 3. Set the new version in `go.mod`, run `GOTOOLCHAIN=local go mod tidy` with the pinned Go, check that the versions in
    `go.mod` match Lima's own `go.mod`, and bump `lima_version` and `-X main.version=<lima>-ressac-` in `scripts/vm-tools.sh`.
 4. Build, then boot and stop a machine with the matching stock `limactl`.
+
+# lima-driver-ressac-hcs (Windows)
+
+Lima's `hcs` driver (Hyper-V through the Host Compute Service), built as the external driver `ressac-hcs`
+(`vmType: ressac-hcs`). It runs without elevation for a member of `Hyper-V Administrators` (`S-1-5-32-578`).
+
+## What is copied (hcs)
+
+From Lima v2.3.0: `pkg/driver/hcs/{hcs_driver_windows,hcs_api_windows,helper_windows,errors_windows}.go` → `hcs/`,
+without `register.go` and Lima's tests. `main_windows.go` is `main_linux.go`'s, waiting on the parent's process handle
+(Windows keeps the first parent's pid in `Getppid`).
+
+## Every change (hcs)
+
+- Names: the compute system, HCN network, endpoint and serial pipe are `ressac-<RID>-<sha256(SID)[:4]>-<instance>`
+  (`names_windows.go`), never `lima-<instance>`: HCS names are PC-wide. Start, Stop and Delete touch only these names;
+  Start first deletes this user's left endpoint and network (a killed driver leaves them).
+- `buildVMConfig` takes a `vmConfig`; `Owner` is `Ressac`; it adds `Devices.Plan9.Shares` (one per Lima mount, `m<i>`,
+  port 564, flags LinuxMetadata|CaseSensitive, plus ReadOnly for `writable: false`: enforced by the host) and
+  `Devices.HvSocket.HvSocketConfig` granting the user's SID (else only an elevated process reaches the guest's vsock).
+- `BootScripts`: `05-ressac-guest.sh` writes `ressac-guest` (`guest/ressac-guest`, a static Linux binary shipped next
+  to the driver) into the guest's `/run`, loads `hv_sock 9pnet_fd 9p` and mounts each share at its `mountPoint` (`ressac-guest
+  mount`): the image stays the same for every system. `mountType` must be `9p` (the default); Lima's own 9p fstab
+  lines fail, `nofail`. Then the network (`guestNetwork`): HCN's NAT would give the guest the host's adapter and the
+  LAN. 192.168.5.2 goes on `lo` and every TCP connection to it is DNATed to `ressac-guest hostfwd`, which hands it to
+  the driver (`hostForward`, hvsocket service of vsock port 5281, this VM only), which connects the host's 127.0.0.1 on
+  the original port: the host's loopback at the address Lima's user-mode network gives it on macOS and Linux. Out of
+  the uplink, private, shared and link-local destinations are dropped (mangle `RESSAC-LAN`, for the guest and its
+  containers; the gateway's DNS and DHCP and the replies of inbound connections kept).
+- Normal mode: `GuestAgentConn` dials the guest agent (vsock 2222) through hvsocket, `ForwardGuestAgent` is false.
+- SSH: `127.0.0.1:SSHLocalPort` is forwarded to the guest's sshd on the HCN network, and `SSHAddress` is `127.0.0.1`.
+  Lima's client never asks an external driver for `InspectStatus` or the guest's address, so `limactl shell` goes to
+  127.0.0.1. Features `DynamicSSHAddress`, `StaticSSHPort`, `SkipSocketForwarding` are off.
+- `Start` writes `ressac-hcs.pid` with the driver's own pid (Lima reads the machine as Running from it; killing the
+  driver ends the machine, `ShouldTerminateOnLastHandleClosed`) and removes a left `ga.sock` (Windows keeps an AF_UNIX
+  socket's file after its process dies, and the next bind fails).
+- `Stop` closes the compute system handle and the listeners (serial, SSH, host forward); `Idle`; `RunGUI` refuses.
+- `getComputeSystemState` returns the properties (`RuntimeId`, the VM id hvsocket addresses).
+- `main_windows.go` (`leadGroup`): Lima stops an external driver with `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)`
+  but starts it without `CREATE_NEW_PROCESS_GROUP`, so the break reached every process on the console and `limactl
+  create`, `delete --force` and `stop --force` killed themselves (`STATUS_CONTROL_C_EXIT`). The process Lima starts
+  relaunches the driver as a process group leader, writes that pid into `ressac-hcs.drv.pid` once Lima has written its
+  own, and only waits. Drop it once Lima starts external drivers in their own group.
+- `main_windows.go` (`--stop-machine <instance dir> [--force]`): Lima signals its host agent the same way, which reaches
+  only the caller's console, so `limactl stop`, `stop --force` and `delete --force` run from another console than
+  `limactl start`'s stop nothing (Ressac runs each limactl in its own). Ressac stops the machine with this instead: it
+  attaches to the host agent's console and breaks it (the agent leads its own group), waits up to 3 min, and with
+  `--force` or after that terminates the driver and the agent, only when their pids still name limactl and this driver.

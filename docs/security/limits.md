@@ -66,6 +66,16 @@ See [agent.md](agent.md#two-modes-navigateur-and-atelier).
 - **Token refreshes.** Codex's ChatGPT login was tried on a real session on 2026-11-29. Not checked: whether its token refresh (every 10 days) keeps working, and the hosts the lock keeps for Claude's token refresh and Codex's sign-in. *([not tested on a real session][t-agent])*
 - **No `bwrap`.** Ressac does not install Codex's sandbox helper (`bwrap`). Codex sessions run with their own sandbox off, and the writer runs Codex read-only with its shell tools disabled, so it should not be needed. *([not verified on a real Codex session yet][t-agent])*
 
+#### The workshop machine on Windows
+
+**The limit:** on Windows the machine runs in Hyper-V, and running a VM without administrator rights takes membership in « Administrateurs Hyper-V » ([how it is set up](agent.md#on-windows-hyper-v)). *([checked on one Windows 11 Pro test VM, security-check.ps1][t-agent])*
+
+- **The group's power** (fundamental). Any member of that group can open, stop or read any Hyper-V VM of the PC, the workshop machine included. On a PC shared with other accounts in the group, they can reach this account's machine and what its shares hold. You can: keep other accounts out of the group, or use « Désactiver l'Atelier ».
+- **One machine per PC** (not yet fixed). Two Windows accounts cannot run their workshop machines at once (one network, one address range); the second is told the first holds it.
+- **A local network on public addresses.** The VM refuses private, shared and link-local addresses. A LAN service reached by a public address, or by an IPv6 global address, is not caught.
+- **Slower project files** (not yet fixed). The Ressac folder reaches the VM through a Plan 9 share: an `npm install` writing 2170 files took 36 s there and 22 s on the VM's own disk *(measured once, test VM)*.
+- **Uninstall without administrator rights.** A per-user uninstall cannot change the group: the memberships Ressac added stay. Use « Désactiver l'Atelier » first.
+
 #### Instruction files: a gate in Navigateur only
 
 **The limit:** the agent can still write its own instruction files. In Navigateur a gate shows each change in a card before the next session, to keep or to revert ([how the gate works](agent.md#instruction-files-are-checked-in-navigateur)). In Atelier nothing does.

@@ -29,6 +29,26 @@ export function relaunchTarget(platform: RelaunchPlatform, exe: string, appImage
   return appImage && appDir && exe.startsWith(appDir + "/") ? appImage : exe;
 }
 
+/** A PowerShell literal: single quotes, a quote inside doubled (PowerShell takes ‘ ’ ‚ ‛ for one too). */
+const psQuote = (v: string): string => `'${v.replace(/['\u2018-\u201B]/g, "$&$&")}'`;
+
+/**
+ * Windows has no /bin/sh: PowerShell waits for the app (pid) to be gone, 60 s at most, then starts `exe` with `env`.
+ * Its process inherits the variables set before Start-Process.
+ */
+export function windowsRelaunchScript(pid: number, exe: string, env: Record<string, string> = {}): string {
+  return [
+    `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
+    "if ($p -and -not $p.WaitForExit(60000)) { exit 1 }",
+    ...Object.entries(env).map(([k, v]) => `[Environment]::SetEnvironmentVariable(${psQuote(k)}, ${psQuote(v)})`),
+    `Start-Process -FilePath ${psQuote(exe)}`,
+  ].join("; ");
+}
+
+/** PowerShell's -EncodedCommand: the script in UTF-16LE, base64. No quoting of its own to survive Windows' command line. */
+export const encodedCommand = (script: string): string =>
+  btoa(script.split("").map((c) => String.fromCharCode(c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8)).join("")); // UTF-16 units, an emoji's two included
+
 /** The variables a relaunched process must keep (its profile): `open` passes none of ours otherwise. */
 export const RELAUNCH_ENV = ["XRE_PROFILE_PATH", "XRE_PROFILE_LOCAL_PATH"];
 
@@ -38,18 +58,26 @@ export const relaunchEnv = (): Record<string, string> => Object.fromEntries(RELA
 /**
  * Reopens the app once this process has quit; the caller quits. Kept over Firefox's own restart (eRestart, through
  * updater.app on macOS): it carries RELAUNCH_ENV and behaves the same whether the build ships the updater or not
- * (dev builds do not). A pending update is applied at that launch either way. False when nothing was scheduled:
- * Windows has no /bin/sh (shortcut: its port should restart with eRestart instead).
+ * (dev builds do not). A pending update is applied at that launch either way.
  */
 export function relaunchAfterQuit(env: Record<string, string> = {}): boolean {
   const platform = Services.appinfo.OS === "Darwin" ? "macosx" : Services.appinfo.OS === "WINNT" ? "win" : "linux";
-  if (platform === "win") return false;
   const exe = Services.dirsvc.get("XREExeF", Ci.nsIFile).path;
+  const process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
+  process.startHidden = true;
+  if (platform === "win") {
+    const ps = Services.dirsvc.get("SysD", Ci.nsIFile);
+    ps.append("WindowsPowerShell");
+    ps.append("v1.0");
+    ps.append("powershell.exe");
+    process.init(ps);
+    const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encodedCommand(windowsRelaunchScript(Services.appinfo.processID, exe, env))];
+    process.runw(false, args, args.length);
+    return true;
+  }
   const sh = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
   sh.initWithPath("/bin/sh");
-  const process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
   process.init(sh);
-  process.startHidden = true;
   const args = relaunchArgs(Services.appinfo.processID, relaunchTarget(platform, exe, Services.env.get("APPIMAGE") || undefined, Services.env.get("APPDIR") || undefined), env, platform);
   process.runw(false, args, args.length);
   return true;

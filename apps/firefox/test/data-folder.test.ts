@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkDataFormat } from "../core/state/format";
 import { DatabaseSync } from "node:sqlite";
-import { EXPORT_EXCLUDED, deleteBackup, exportData, listBackups } from "../host/data-folder";
+import { EXPORT_EXCLUDED, deleteBackup, exportData, folderBytes, listBackups, systemTar } from "../host/data-folder";
 
 const tmp = async () => join(await mkdtemp(join(tmpdir(), "folder-")), "Ressac");
 const exists = (p: string) => stat(p).then(() => true, () => false);
@@ -16,6 +16,20 @@ async function seed(dir: string) {
 }
 
 describe("data folder", () => {
+  it("folderBytes: every file under the folder, a hard-linked one once (Windows has no du)", async () => {
+    const dir = await tmp();
+    await mkdir(join(dir, "a/b"), { recursive: true });
+    await writeFile(join(dir, "x"), Buffer.alloc(1000));
+    await writeFile(join(dir, "a/b/y"), Buffer.alloc(500));
+    await link(join(dir, "x"), join(dir, "a/x-link"));
+    expect(await folderBytes(dir)).toBe(1500);
+  });
+
+  it("systemTar: Windows' own bsdtar, /usr/bin/tar elsewhere", () => {
+    expect(systemTar("win32", "D:\\Win")).toBe(join("D:\\Win", "System32", "tar.exe"));
+    expect(systemTar("darwin")).toBe("/usr/bin/tar");
+  });
+
   it("lists backups", async () => {
     const dir = await tmp();
     await seed(dir);

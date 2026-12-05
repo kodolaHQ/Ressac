@@ -78,6 +78,7 @@ export const SETTINGS_METHODS = [
   "settings.machineInstall",
   "settings.machineRemove",
   "settings.machineSwitchNow",
+  "settings.machineHyperV",
   "settings.grants",
   "settings.revoke",
   "settings.backups",
@@ -111,7 +112,7 @@ export interface SettingsOptions {
   ai: Pick<LocalAi, "check" | "cancelInstall"> & { embed: Pick<LlamaModel, "install" | "state"> };
   docker: DockerRuntime;
   /** The workshop machine (host/machine.ts); `install` also hands the workshop over to it once installed. */
-  machine: Pick<ReturnType<typeof createMachine>, "status" | "usage" | "install" | "remove" | "pausable"> & {
+  machine: Pick<ReturnType<typeof createMachine>, "status" | "usage" | "install" | "remove" | "pausable" | "hyperV"> & {
     /** Ready, but waiting for the sessions in Docker's workshop to end before it takes over (host/engines.ts). */
     waiting(): boolean;
     /** Takes over at once, cutting those sessions. */
@@ -401,6 +402,24 @@ export function createSettingsHandlers(o: SettingsOptions): Record<(typeof SETTI
         await o.stopApps();
         await o.machine.remove({ force });
         return { ok: true };
+      } catch (e) {
+        return { ok: false, error: failure(e) };
+      }
+    },
+    /**
+     * Windows: « Activer l'Atelier » (Hyper-V on, the user in Hyper-V Administrators) or « Désactiver l'Atelier » (the
+     * apps and the machine removed, logins kept, then the user out of the group if Ressac put them there). UAC asks.
+     */
+    "settings.machineHyperV": async (p: { action?: unknown }): Promise<SettingsResult> => {
+      const action = p?.action === "disable" ? "Disable" : "Enable";
+      try {
+        if (action === "Disable") {
+          await o.stopApps();
+          const k = o.machine.status().kind;
+          if (k === "running" || k === "stopped") await o.machine.remove({ force: false });
+        }
+        const r = await o.machine.hyperV(action);
+        return r === "ok" ? { ok: true } : { ok: false, error: hostSay(r === "refused" ? "host-machine-windows-refused" : "host-machine-windows-failed") };
       } catch (e) {
         return { ok: false, error: failure(e) };
       }

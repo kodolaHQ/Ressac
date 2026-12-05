@@ -171,6 +171,15 @@ describe("welcome", () => {
     await shown("welcome-models");
   });
 
+  it("Windows without Hyper-V: the agent step offers « Activer l'Atelier », then says to restart", async () => {
+    await launch({ env: { RESSAC_TEST_MACHINE: "error:setup-needed" } });
+    await forward(1, 5);
+    await shows("welcome-machine", "L'Atelier a besoin d'Hyper-V.");
+    await press("welcome-hyperv-enable");
+    await shows("welcome-machine", "Pour finir d'activer l'Atelier, redémarrez Windows.");
+    await waitUi(m, "return !doc.querySelector(arguments[0])", [`${LAYER} [data-testid="welcome-hyperv-enable"]`]);
+  });
+
   it("a search server imposed by address counts its model as installed: the welcome says the models are in place", async () => {
     await launch({ env: { FAKE_DOCKER_ABSENT: "1", RESSAC_EMBED_SERVER_URL: "http://127.0.0.1:9" } });
     await forward(1, 5);

@@ -204,9 +204,12 @@ describe("settings api", () => {
   });
 
   it("revealable", () => {
-    const r = (p: string) => revealable("/u/Ressac", "/u/Downloads", p);
+    const r = (p: string) => revealable("/u/Ressac", "/u/Downloads", p, "mac");
     for (const p of ["/u/Ressac", "/u/Ressac.backup-2026-11-10T13-35-12-345Z", "/u/Downloads/Ressac-donnees-2026-11-10 (2).zip", "/u/Ressac/workspace/.ressac/browsing-notes.md", "/u/Ressac/masking/quarantine/2026-11-23T10-00-00Z/workspace/a.txt"]) expect(r(p)).toBe(true);
     for (const p of ["/u/Ressac/masking/quarantine/../lock.json", "/u/Ressac/masking/quarantine/", "/u/Ressac/masking/quarantine//x", "/u/Ressac/workspace", "/u/Ressac.backup-x", "/u/Downloads/autre.zip", "/u/Downloads/../Ressac-donnees-2026-11-10.zip", "/etc"]) expect(r(p)).toBe(false);
+    const w = (p: string) => revealable("C:\\u\\Ressac", "C:\\u\\Downloads", p, "windows");
+    for (const p of ["C:\\u\\Ressac\\workspace\\.ressac\\browsing-notes.md", "C:\\u\\Ressac\\masking\\quarantine\\x\\a.txt", "C:\\u\\Downloads\\Ressac-donnees-2026-11-10.zip"]) expect(w(p)).toBe(true);
+    for (const p of ["C:\\u\\Ressac\\masking\\quarantine\\..\\lock.json", "C:\\u\\Downloads\\..\\Ressac-donnees-2026-11-10.zip"]) expect(w(p)).toBe(false);
   });
 
   it("default browser: read and asked through the chrome", async () => {

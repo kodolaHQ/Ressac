@@ -2,13 +2,16 @@
 # ressac-vm-*.raw), {{RESSAC_ROOT}} (~/Ressac), {{ENGINE}} (the app's docker/engine folder), {{CPUS}},
 # {{MEMORY}} (1.5GiB on a Mac of 8 GiB or less, 3GiB otherwise), {{ARCH}} (the host's: aarch64 or x86_64) and {{VMTYPE}}:
 # on macOS ressac-vz (lima-driver-ressac-vz, which pauses the VM) on arm64 macOS 14+ with the driver present, vz
-# otherwise; on Linux ressac-ch (lima-driver-ressac-ch: Cloud Hypervisor on KVM).
+# otherwise; on Linux ressac-ch (lima-driver-ressac-ch: Cloud Hypervisor on KVM); on Windows ressac-hcs (Hyper-V).
+# {{MOUNT_TYPE}}: virtiofs, 9p on Windows (HCS Plan 9 shares). {{DATA_POINT}} and {{ENGINE_POINT}}: empty (the same
+# paths in the guest), on Windows a mountPoint line (/ressac/data, /ressac/engine: a Windows path is no guest path).
 # {{DNS}} is the guest's resolver, by vmType:
 #   vz, ressac-vz: `hostResolver: {enabled: false}` and `dns: [192.168.5.2]`. Lima gives the guest the usernet resolver
 #   only for vmType vz: set here, ressac-vz gets the same as vz.
 #   ressac-ch: `hostResolver: {enabled: true}`. Lima's host agent answers on the host's 127.0.0.1 (a free port, asking
 #   the host's resolver per query, so it follows a network change), and the guest's boot sends 192.168.5.3:53 there
 #   through passt's gateway.
+#   ressac-hcs: `hostResolver: {enabled: false}` and `dns: [192.168.10.1]`, the HCN network's gateway (its DNS proxy).
 # {{.Dir}} is left to Lima. Everything is baked into the image: no provisioning, no download at start.
 vmType: {{VMTYPE}}
 {{DNS}}
@@ -17,12 +20,12 @@ memory: {{MEMORY}}
 images:
 - location: "{{IMAGE}}"
   arch: {{ARCH}}
-mountType: virtiofs
-# Only these two folders, at the same paths in the guest: never the home folder.
+mountType: {{MOUNT_TYPE}}
+# Only these two folders, at the same paths in the guest (fixed ones on Windows): never the home folder.
 mounts:
-- location: "{{RESSAC_ROOT}}"
+- location: "{{RESSAC_ROOT}}"{{DATA_POINT}}
   writable: true
-- location: "{{ENGINE}}"
+- location: "{{ENGINE}}"{{ENGINE_POINT}}
   writable: false
 containerd: {system: false, user: false}
 video: {display: none}

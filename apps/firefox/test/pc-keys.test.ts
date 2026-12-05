@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { bindingFromKey, bindingLabel, bindingProblem, effectiveBindings, fixedKeyLabel, SHORTCUTS, shortcutLabel, type Binding, type ShortcutId } from "../shared/shortcuts";
 import { shortcutFor } from "../chrome/window/keys";
-import { accelOnly, platform, terminalCopy } from "../shared/platform";
+import { accelOnly, platform, terminalCopy, terminalPaste } from "../shared/platform";
 import { CALL_SITES, callKey, callKeyInit } from "../shared/call-sites";
 
 const asPlatform = (platform: string) => Object.defineProperty(globalThis.navigator, "platform", { value: platform, configurable: true });
@@ -155,6 +155,15 @@ describe("the main modifier outside the window's shortcuts", () => {
     expect(terminalCopy(e({ ctrl: true }, "c"), "linux")).toBe(false);
     expect(terminalCopy(e({ ctrl: true, shift: true }, "C"), "linux")).toBe(true);
     expect(terminalCopy(e({ ctrl: true, shift: true }, "C"), "windows")).toBe(true);
+  });
+
+  it("the terminal pastes on Ctrl+V on Windows, as Windows Terminal (Claude Code takes images on Alt+V there); Linux keeps Ctrl+Shift+V", () => {
+    expect(terminalPaste(e({ ctrl: true }, "v"), "windows")).toBe(true);
+    expect(terminalPaste(e({ ctrl: true }, "V"), "windows")).toBe(true);
+    expect(terminalPaste(e({ ctrl: true, shift: true }, "V"), "windows")).toBe(false); // the browser's own paste already
+    expect(terminalPaste(e({ ctrl: true, alt: true }, "v"), "windows")).toBe(false);
+    expect(terminalPaste(e({ ctrl: true }, "v"), "linux")).toBe(false);
+    expect(terminalPaste(e({ meta: true }, "v"), "mac")).toBe(false);
   });
 });
 

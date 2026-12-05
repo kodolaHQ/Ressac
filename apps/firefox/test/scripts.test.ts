@@ -185,8 +185,10 @@ describe("vm-tools.sh driver_licences", () => {
   const sh = script("vm-tools.sh");
   it("ships Lima's NOTICE and the driver's notice and third-party licences", () => {
     expect(sh).toContain("cp $cache/gomod/github.com/lima-vm/lima/v2@v$lima_version/NOTICE $out/lima-NOTICE");
-    expect(sh).toContain("$out/lima-driver-ressac-vz-NOTICE.txt");
-    expect(sh).toContain("$out/lima-driver-ressac-vz-THIRD-PARTY.txt");
+    // One function for the Mac's driver (vz, the default) and Windows' (hcs, package-windows.sh).
+    expect(sh).toContain("name=${3:-vz}");
+    expect(sh).toContain("$out/lima-driver-ressac-$name-NOTICE.txt");
+    expect(sh).toContain("$out/lima-driver-ressac-$name-THIRD-PARTY.txt");
     expect(sh).toContain("go list -deps -f");
   });
 });

@@ -3,6 +3,7 @@
   import { profileLabel } from "../home-profiles";
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
+  import { platform } from "../../shared/platform";
   import SettingsRow from "./SettingsRow.svelte";
 
   // Styles come from Settings.svelte.
@@ -96,6 +97,8 @@
   <p class="caption">{t("agent-grants-ephemeral")}</p>
 
   <div class="group">
+    <!-- tccutil: macOS keeps the screen-sharing grant that can break; elsewhere there is nothing to repair. -->
+    {#if platform() === "mac"}
     <SettingsRow label={t("agent-screen-title")} testid="screen-sharing-repair">
       {#if repaired}
         <span class="pill" data-tone="ok">{t("agent-screen-done")}</span>
@@ -106,6 +109,7 @@
         <span class="help">{t("agent-screen-broken")} {#if repaired}{t("agent-screen-repaired")}{:else if repaired === false}{t("agent-screen-failed")}{:else}{t("agent-screen-help")}{/if}</span>
       {/snippet}
     </SettingsRow>
+    {/if}
     {#if !telemetry}
       <SettingsRow label={t("settings-telemetry-label")}><span class="pill" data-tone="warn">{t("settings-checking")}</span></SettingsRow>
     {:else}

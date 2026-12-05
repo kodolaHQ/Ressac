@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/xterm";
-import { terminalCopy } from "../../shared/platform";
+import { terminalCopy, terminalPaste } from "../../shared/platform";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { AgentPanelState } from "../../shared/api";
@@ -154,6 +154,8 @@ function create(hostName: HTMLElement): void {
       if (e.type === "keydown") dismissBubble();
       return false;
     }
+    // Ctrl+V on Windows: left to the browser, whose paste xterm takes (bracketed), instead of a ^V to the program.
+    if (terminalPaste(e)) return false;
     if (e.type !== "keydown" || !terminalCopy(e) || !terminal!.hasSelection()) return true;
     void navigator.clipboard.writeText(terminal!.getSelection()).catch(() => {});
     return false;
