@@ -75,8 +75,11 @@ async function readHeader(folder: string): Promise<Header | null> {
 
 const readState = async (path: string): Promise<State | null> => {
   const s = (await readJson(path)) as State | null;
-  return plain(s) && typeof s.folder === "string" && typeof s.vaultId === "string" && typeof s.deviceId === "string" &&
-    typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known) && (s.pending === undefined || Array.isArray(s.pending)) ? s : null;
+  if (!(plain(s) && typeof s.folder === "string" && typeof s.vaultId === "string" && typeof s.deviceId === "string" &&
+    typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known))) return null;
+  // A damaged pending entry would fail every flush: dropped, the rest kept.
+  s.pending = Array.isArray(s.pending) ? s.pending.filter((c) => plain(c) && typeof c.kind === "string" && typeof c.id === "string") : [];
+  return s;
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. */
@@ -232,7 +235,9 @@ export function createSync(o: {
     // Below minWriter or on another vault, read nothing and move no cursor; this also clears the error a failed poll left.
     status = await headerStatus(s.folder, s.vaultId);
     if (status.kind !== "on") return;
-    if (s.pending?.length) s = await flush(s, key, s.pending);
+    // A failed write must not stop reading: the error is raised once the others' records are in.
+    let failed: unknown = null;
+    if (s.pending?.length) s = await flush(s, key, s.pending).catch((e) => { failed = e; return state ?? s!; });
     const got = await readNewChunks(vaultOf(s.folder), s.vaultId, key, s.cursors, s.deviceId);
     const known = { ...s.known };
     const collected: SyncRecord[] = [];
@@ -250,22 +255,31 @@ export function createSync(o: {
       await save(next);
       state = next;
     }
+    if (failed) throw failed;
   });
 
-  const poll = () => scan().catch((e) => { status = { kind: "error", message: String(e) }; });
+  // Set when loading the saved state threw (a keyring still locked at login): the poll tries again.
+  let loadFailed = false;
+  const load = () => queued(lane, async () => {
+    loadFailed = false;
+    const s = await readState(stateFile);
+    if (!s) return;
+    const k = await loadKey(s.vaultId);
+    if (!k) { status = { kind: "pairing-needed", folder: s.folder }; return; }
+    if (await recover(s, k)) await save(s);
+    state = s;
+    key = k;
+    status = await headerStatus(s.folder, s.vaultId);
+  }).catch((e) => { loadFailed = true; status = { kind: "error", message: String(e) }; });
+
+  const poll = async () => {
+    if (loadFailed && !state) await load();
+    await scan().catch((e) => { status = { kind: "error", message: String(e) }; });
+  };
 
   const start = async () => {
-    await queued(lane, async () => {
-      const s = await readState(stateFile);
-      if (!s) return;
-      const k = await loadKey(s.vaultId);
-      if (!k) { status = { kind: "pairing-needed", folder: s.folder }; return; }
-      if (await recover(s, k)) await save(s);
-      state = s;
-      key = k;
-      status = await headerStatus(s.folder, s.vaultId);
-    }).catch((e) => { status = { kind: "error", message: String(e) }; });
-    // Armed even when the load failed: the folder may come back.
+    await load();
+    // Armed even when the load failed: the folder or the key may come back.
     stop();
     timer = setInterval(() => void poll(), o.pollMs ?? 5000);
     await poll();

@@ -251,5 +251,5 @@ export interface PullProgress {
   status: string;
 }
 
-/** Settings that follow the user across devices. Local on purpose: agentPanelWidth, sidebarWidth (this screen), onboarded, seenVersion, lab (this install), shortcuts (⌘/Ctrl bindings). */
-export const SYNCED_SETTINGS = ["engine", "customEngine", "agentProfile", "agentMode", "agentView", "codexEngine", "claudeEngine", "ownEngine", "hints", "sidebarSide", "vimMode", "extensionQuarantine", "agentDomains", "machineIdleMinutes", "writer", "writerModel", "chatModels", "aiEnabled", "startOnHome", "auraMotion", "auraMotionChosen", "saveMemory", "saveMemoryChosen", "appearance", "language"] as const;
+/** Settings that follow the user across devices. Local on purpose: agentPanelWidth, sidebarWidth (this screen), onboarded, seenVersion, lab (this install), shortcuts (⌘/Ctrl bindings), hints (an older build drops the hint ids it does not know, so a seen tip would come back). */
+export const SYNCED_SETTINGS = ["engine", "customEngine", "agentProfile", "agentMode", "agentView", "codexEngine", "claudeEngine", "ownEngine", "sidebarSide", "vimMode", "extensionQuarantine", "agentDomains", "machineIdleMinutes", "writer", "writerModel", "chatModels", "aiEnabled", "startOnHome", "auraMotion", "auraMotionChosen", "saveMemory", "saveMemoryChosen", "appearance", "language"] as const;

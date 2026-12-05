@@ -25,6 +25,7 @@ Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your ow
 - **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager) when there is one. Where there is none, Gecko keeps the sealing key in the profile's NSS database, a weaker protection: whoever can read the profile can unseal it.
 - Never in the folder, never in `state.json`, never in a log.
 - « Désactiver » forgets the key and the local state, and leaves the folder as it is.
+- A key the store could not read at start (a keyring still locked at login) is asked again at each pass.
 
 **There is no way yet for a second device to join.** A device that opens a vault whose key it does not hold shows « pairing needed » and reads and writes nothing. That includes this device after « Désactiver » then re-enabling the same folder. Plan 2 adds pairing.
 
@@ -45,15 +46,15 @@ File names (so the device ids and the number of chunks), sizes, modification tim
 - Records from another device are applied without being sent back out (no echo).
 - A field this Ressac does not know is kept when it rewrites a record.
 - `minWriter` is the oldest Ressac that can write this vault format (0.1.40 for format 1), not the creator's version: it moves only when the format changes, so an older but compatible device keeps syncing. A Ressac older than it neither reads nor writes, and moves no cursor: « update needed ».
-- A change the vault refuses (`vault.json` missing, unreadable or replaced, « update needed ») or whose chunk fails to write is kept in `state.json` (`pending`, last change per item wins) and sent on the next pass that finds the vault usable.
+- A change the vault refuses (`vault.json` missing or unreadable, « update needed ») or whose chunk fails to write is kept in `state.json` (`pending`, last change per item wins) and sent on the next pass that finds the vault usable. A device that cannot write still reads the others. After « pairing needed » (a replaced `vault.json`), pairing again starts from a fresh state and these changes are dropped.
 - A resend at start (`ifAbsent`) never overwrites what this device has already read from the vault, such as another device's newer choice.
 - An unreadable `vault.json` is never replaced by a new vault.
 
 ## What syncs today
 
-Only the synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, hints, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences.
+Only the synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences.
 
-Never synced: paths, window sizes, shortcuts, and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport and keys are not part of it.
+Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport and keys are not part of it.
 
 ## Not covered yet
 

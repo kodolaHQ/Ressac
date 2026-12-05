@@ -286,3 +286,48 @@ it("no byte of the key lands in the sync folder", async () => {
     expect(bytes.includes(Buffer.from(b64))).toBe(false);
   }
 });
+
+it("a device that cannot write its own folder still reads the others", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  const own = join(vault, "devices", (await state("A")).deviceId);
+  await chmod(own, 0o500);
+  try {
+    await expect(A.put([{ kind: "setting", id: "vimMode", data: false }])).rejects.toThrow();
+    await B.put([{ kind: "setting", id: "appearance", data: "dark" }]);
+    await expect(A.scan()).rejects.toThrow();
+    expect(got.A!.map((r) => r.id)).toEqual(["appearance"]);
+  } finally { await chmod(own, 0o700); }
+  await A.scan();
+  await B.scan();
+  expect(got.B!.findLast((r) => r.id === "vimMode")?.data).toBe(false);
+});
+
+it("a key the store could not read at start is asked again by the poll", async () => {
+  const A = engine("A"), B = engine("B", "1.0.0", 20);
+  await A.enable(folder); await B.enable(folder);
+  const read = keyStore.read;
+  let locked = true;
+  keyStore.read = async () => { if (locked) throw new Error("keyring locked"); return read(); };
+  const B2 = engine("B", "1.0.0", 20);
+  try {
+    await B2.start();
+    expect(B2.status().kind).toBe("error");
+    locked = false;
+    await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+    await expect.poll(() => B2.status().kind, { timeout: 10_000 }).toBe("on");
+    await expect.poll(() => got.B!.map((r) => r.id), { timeout: 10_000 }).toContain("vimMode");
+  } finally { B2.stop(); B.stop(); }
+});
+
+it("a damaged pending entry in state.json is dropped, the good ones still go out", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  const s = await state("A");
+  await writeFile(stateFile("A"), JSON.stringify({ ...s, pending: [null, { kind: "setting" }, { kind: "setting", id: "vimMode", data: true }] }));
+  const A2 = engine("A");
+  await A2.start(); A2.stop();
+  await B.scan();
+  expect(got.B!.map((r) => r.id)).toEqual(["vimMode"]);
+});
