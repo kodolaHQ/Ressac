@@ -51,8 +51,10 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
     const line = args.join(" ");
     if (cmd.endsWith("limactl")) {
       // As Lima: a ressac-vz instance is Broken to a limactl that was not given the driver.
+      // As Lima: a lima.yaml it cannot parse lists with no status (0.1.36's Mac one: {{DNS}} filled inside a comment).
+      const unreadable = existsSync(join(dir, "lima.yaml")) && /^dns: \[[^\]]*\] \S/m.test(readFileSync(join(dir, "lima.yaml"), "utf8"));
       const unknown = !opts.env?.LIMA_DRIVERS_PATH && /^vmType: ressac-vz$/m.test(existsSync(join(dir, "lima.yaml")) ? readFileSync(join(dir, "lima.yaml"), "utf8") : "");
-      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: unknown ? "Broken" : (o.statuses?.length ?? 0) > 1 ? o.statuses!.shift()! : (o.statuses?.[0] ?? s.instance.status), dir }) + "\n" : "");
+      if (line === "list --json") return ok(s.instance ? JSON.stringify({ name: "ressac", status: unreadable ? "" : unknown ? "Broken" : (o.statuses?.length ?? 0) > 1 ? o.statuses!.shift()! : (o.statuses?.[0] ?? s.instance.status), dir }) + "\n" : "");
       if (args[0] === "create") {
         mkdirSync(dir, { recursive: true });
         const yaml = readFileSync(args.at(-1) as string, "utf8");
@@ -1187,6 +1189,16 @@ describe("pause (macOS 14+, driver present)", () => {
     const n = machine(v);
     await n.harvestable();
     expect(n.status()).toMatchObject({ kind: "error", forceRemovable: true });
+  });
+
+  it("a lima.yaml Lima cannot read (0.1.36 on a Mac) is written again: the machine starts, nothing deleted", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    writeFileSync(join(w.dir, "lima.yaml"), "vmType: vz\n# hostResolver: {enabled: false}\ndns: [192.168.5.2] is the guest's resolver, by vmType:\ncpus: 2\n");
+    const m = machine(w);
+    await m.wake("user");
+    expect(m.status()).toEqual({ kind: "running" });
+    expect(readFileSync(join(w.dir, "lima.yaml"), "utf8")).not.toContain("is the guest's resolver");
+    expect(limactl(w).some((l) => l.startsWith("delete") || l.startsWith("create"))).toBe(false);
   });
 
   it("not pausable keeps the idleMs rule and the setting (macOS 13)", async () => {

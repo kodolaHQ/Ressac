@@ -520,7 +520,7 @@ export function createMachine(o: {
     // Lima lists "Broken" for a moment between the host agent's PID file and the driver's: wait it out before calling it damaged.
     const t0 = Date.now();
     let found: { name: string; status: string } | undefined;
-    for (let switched = false; ;) {
+    for (let switched = false, rewritten = false; ;) {
       const r = await lima(["list", "--json"]);
       if (r.code !== 0) throw startFailed(detail(r));
       found = r.stdout
@@ -528,6 +528,12 @@ export function createMachine(o: {
         .filter((l) => l.trim())
         .map((l) => JSON.parse(l) as { name: string; status: string })
         .find((i) => i.name === NAME);
+      // Lima lists a lima.yaml it cannot read with no status (0.1.36 wrote one on Macs): write it again, once.
+      if (found?.status === "" && hasDisk() && !rewritten) {
+        rewritten = true;
+        await writeFile(join(dir, "lima.yaml"), await render());
+        continue;
+      }
       if (found?.status !== "Broken" || !hasDisk()) break;
       if (Date.now() - t0 >= brokenWaitMs) {
         if (switched || pausable || !(await backToVz())) break;
