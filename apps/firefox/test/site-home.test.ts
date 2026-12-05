@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { displayDenied } from "../chrome/window/widget-frame";
 import { HOME_ENTRIES_MAX, HOME_FILE_MAX, HOME_BRIDGE, cspFirefoxHome, forgetHome, homeServed, loadImage, serveHome as serve, type OpenRequest } from "../chrome/store/site-home";
@@ -18,7 +18,7 @@ beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ressac-site-home-")));
   writeFileSync(join(root, "secret.txt"), "secret du Mac");
   Object.assign(globalThis as any, {
-    PathUtils: { join: (...parts: string[]) => join(...parts), get profileDir() { return data; } },
+    PathUtils: { join: (...parts: string[]) => join(...parts), filename: (p: string) => basename(p), parent: (p: string) => dirname(p), get profileDir() { return data; } },
     IOUtils: {
       stat: async (p: string) => {
         const s = statSync(p);
