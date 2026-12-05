@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
-import { codeSalt, newJoinCode, normalizeCode } from "./code.ts";
+import { newJoinCode, normalizeCode, pairInfo, pairSalt } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, DEVICE, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
@@ -26,7 +26,7 @@ type State = { folder: string; vaultId: string; deviceId: string; counter: numbe
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
 /** A join in progress, in memory only: the device has no keyring and no state until an approver's wrap opens. `made` is when the code was shown. */
-type Joining = { folder: string; vaultId: string; id: string; identity: Identity; code: string; made: number; refused?: true };
+type Joining = { folder: string; vaultId: string; id: string; identity: Identity; code: string; made: number; refused?: true; salts: Map<string, Buffer> };
 
 /** A code is replaced after this long, so one seen over a shoulder soon stops working. */
 const CODE_TTL = 10 * 60_000;
@@ -103,9 +103,6 @@ const readRequest = async (vault: string, id: string): Promise<JoinRequest | nul
   const pub = Buffer.from(j.pub, "base64");
   return pub.length === 32 && pub.toString("base64") === j.pub ? { pub: j.pub, name: j.name, platform: j.platform } : null;
 };
-
-/** What binds a pair wrap to one vault and one joining device. */
-const pairInfo = (vaultId: string, deviceId: string) => `ressac-pair/${vaultId}/${deviceId}`;
 
 /** The parsed file, or null when it is missing or not JSON. */
 const readJson = async (path: string): Promise<unknown> => {
@@ -265,7 +262,7 @@ export function createSync(o: {
         if (!h) return (status = { kind: "error", message: "vault.json introuvable" });
         if (await loadKey(h.vaultId)) return "has-key";
         // Date.now() here is a UI-level clock (when to show a new code), never used for ordering.
-        const j: Joining = { folder, vaultId: h.vaultId, id: randomUUID(), identity: newIdentity(), code: newJoinCode(), made: Date.now() };
+        const j: Joining = { folder, vaultId: h.vaultId, id: randomUUID(), identity: newIdentity(), code: newJoinCode(), made: Date.now(), salts: new Map() };
         // Public data only, in this device's own folder.
         const req: JoinRequest = { pub: j.identity.pub.toString("base64"), name: o.device.name, platform: o.device.platform };
         await writeDurable(join(vaultOf(folder), "devices", j.id, "join.json"), JSON.stringify(req));
@@ -286,6 +283,7 @@ export function createSync(o: {
     if (Date.now() - j.made >= CODE_TTL) {
       j.code = newJoinCode();
       j.made = Date.now();
+      j.salts.clear();
       delete j.refused;
     }
     const vault = vaultOf(j.folder);
@@ -293,16 +291,20 @@ export function createSync(o: {
       if (!DEVICE.test(dev)) continue;
       const blob = await readFile(join(vault, "devices", dev, "keys", "pair", `${j.id}.key`)).catch(() => null);
       if (!blob) continue;
-      const opened = unwrap(j.identity.priv, blob, pairInfo(j.vaultId, j.id), codeSalt(j.code));
+      // The approver is the folder the file sits in: a file moved to another folder does not open. The slow salt is computed once per folder and code.
+      let salt = j.salts.get(dev);
+      if (!salt) j.salts.set(dev, (salt = await pairSalt(j.code, j.vaultId, dev, j.id)));
+      const opened = unwrap(j.identity.priv, blob, pairInfo(j.vaultId, dev, j.id), salt);
       let keys: Record<number, Buffer> | null = null;
       try { keys = opened && parseKeys(JSON.parse(opened.toString())); } catch { /* refused below */ }
       if (!keys) { j.refused = true; continue; }
       const k: Keyring = { vaultId: j.vaultId, keys, identity: j.identity.priv };
-      await o.key.write(encodeKeyring(k));
       // Its own record goes out only now, once it has opened the key: a wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, seq: 0, cursors: {}, known: {},
         pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, pub: j.identity.pub.toString("base64"), joined: "pairing", by: dev } }] };
+      // State before keyring: a crash between them leaves a state with no key (pairing-needed, join again), never a keyring with no state (a fresh id, no record).
       await save(s);
+      await o.key.write(encodeKeyring(k));
       await rm(join(vault, "devices", j.id, "join.json"), { force: true });
       joining = null;
       state = s;
@@ -341,7 +343,7 @@ export function createSync(o: {
     if ((await devices()).some((d) => d.id === deviceId)) return "unknown";
     const payload = Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")]))));
     // Only the pair file: the joiner records itself once it has opened it. A second approve overwrites it.
-    await writeDurable(join(vault, "devices", s.deviceId, "keys", "pair", `${deviceId}.key`), wrap(Buffer.from(req.pub, "base64"), payload, pairInfo(s.vaultId, deviceId), codeSalt(n)));
+    await writeDurable(join(vault, "devices", s.deviceId, "keys", "pair", `${deviceId}.key`), wrap(Buffer.from(req.pub, "base64"), payload, pairInfo(s.vaultId, s.deviceId, deviceId), await pairSalt(n, s.vaultId, s.deviceId, deviceId)));
     return "ok";
   };
 

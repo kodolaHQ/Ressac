@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { codeSalt, newJoinCode, normalizeCode } from "../../host/sync/code.ts";
+import { codeSalt, newJoinCode, normalizeCode, pairInfo, pairSalt } from "../../host/sync/code.ts";
 
 it("a join code is three groups of four Crockford characters, fresh each time", () => {
   const c = newJoinCode();
@@ -21,4 +21,14 @@ it("normalizeCode refuses a wrong length or a character outside the alphabet", (
 
 it("codeSalt is the normalized characters as UTF-8, whatever the typing", () => {
   expect(codeSalt("ab1o-ilxx-z98k")).toEqual(Buffer.from("AB1011XXZ98K"));
+});
+
+it("the pair salt is a slow hash of the code bound to vault, approver and joiner, never the raw code", async () => {
+  const code = "ab1o-ilxx-z98k";
+  const s = await pairSalt(code, "v", "a", "b");
+  expect(s.length).toBe(32);
+  expect(s.includes(codeSalt(code))).toBe(false);
+  expect(await pairSalt("AB10-11XX-Z98K", "v", "a", "b")).toEqual(s);
+  for (const other of [await pairSalt(code, "v", "c", "b"), await pairSalt(code, "v", "a", "c"), await pairSalt(code, "w", "a", "b"), await pairSalt("AB10-11XX-Z98M", "v", "a", "b")]) expect(other).not.toEqual(s);
+  expect(pairInfo("v", "a", "b")).toBe("ressac-pair/v/a/b");
 });

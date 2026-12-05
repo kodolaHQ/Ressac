@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, scrypt } from "node:crypto";
 
 /** Crockford base32: no I, L, O or U, so a code read aloud or retyped is not misread. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -22,4 +22,13 @@ export function codeSalt(code: string): Buffer {
   const n = normalizeCode(code);
   if (!n) throw new Error("Code invalide");
   return Buffer.from(n);
+}
+
+/** What binds a pair wrap to one vault, one approver and one joining device; also the slow hash's salt. */
+export const pairInfo = (vaultId: string, approverId: string, joinerId: string) => `ressac-pair/${vaultId}/${approverId}/${joinerId}`;
+
+/** The wrap salt for a code: a memory-hard hash of it, so someone holding a pair file (a swapped pub) pays ~a second and 128 MiB per guess of the 60-bit code. Async, so the host stays responsive. */
+export function pairSalt(code: string, vaultId: string, approverId: string, joinerId: string): Promise<Buffer> {
+  const pass = codeSalt(code);
+  return new Promise((ok, ko) => scrypt(pass, pairInfo(vaultId, approverId, joinerId), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (e, k) => (e ? ko(e) : ok(k))));
 }
