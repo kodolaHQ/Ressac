@@ -83,16 +83,18 @@
   }
 }
 
-:root[ressac-main] #ressac-aura i:nth-child(1) { background: var(--a1); left: -8%; top: -16%; animation: ressac-drift1 22s ease-in-out infinite alternate; }
-:root[ressac-main] #ressac-aura i:nth-child(2) { background: var(--a2); right: -20%; top: 2%; animation: ressac-drift2 26s ease-in-out infinite alternate; }
-:root[ressac-main] #ressac-aura i:nth-child(3) { background: var(--a3); left: 14%; bottom: -27%; animation: ressac-drift3 30s ease-in-out infinite alternate; }
+/* 10 steps a second, not every frame: a step moves a light about a pixel under its blur, and costs less than half. */
+:root[ressac-main] #ressac-aura i:nth-child(1) { background: var(--a1); left: -8%; top: -16%; animation: ressac-drift1 22s steps(220) infinite alternate; }
+:root[ressac-main] #ressac-aura i:nth-child(2) { background: var(--a2); right: -20%; top: 2%; animation: ressac-drift2 26s steps(260) infinite alternate; }
+:root[ressac-main] #ressac-aura i:nth-child(3) { background: var(--a3); left: 14%; bottom: -27%; animation: ressac-drift3 30s steps(300) infinite alternate; }
 
 @keyframes ressac-drift1 { to { transform: translate(14%, 10%) scale(1.1); } }
 @keyframes ressac-drift2 { to { transform: translate(-12%, 14%) scale(0.92); } }
 @keyframes ressac-drift3 { to { transform: translate(10%, -12%) scale(1.08); } }
 
-/* No drift behind a web page or with « Aura animée » off (controller.ts), nor while another app has the focus,
-   none at all with reduced motion. */
+/* Drifts only for a while after a change (controller.ts): no drift behind a web page or with « Aura animée » off, nor
+   while another app has the focus, none at all with reduced motion. */
+:root[ressac-main]:not([ressac-aura-drift]) #ressac-aura i,
 :root[ressac-main][ressac-web-page] #ressac-aura i,
 :root[ressac-main][ressac-aura-still] #ressac-aura i,
 :root[ressac-main]:-moz-window-inactive #ressac-aura i {
