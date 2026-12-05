@@ -1216,7 +1216,8 @@ describe("Windows (Hyper-V)", () => {
     expect(yaml).toContain(`- location: "C:\\\\Users\\\\Jérôme Dupont\\\\Ressac"\n  mountPoint: /ressac/data\n  writable: true`);
     expect(yaml).toContain(`  mountPoint: /ressac/engine\n  writable: false`);
     expect(yaml).toMatch(/^hostResolver: \{enabled: false\}\ndns: \[192\.168\.10\.1\]$/m);
-    expect(m.hostAddress()).toBe("192.168.10.1");
+    // The host's loopback, as on macOS and Linux (ressac-guest hostfwd), whatever the HCN subnet.
+    expect(m.hostAddress()).toBe("192.168.5.2");
     expect(m.pausable()).toBe(false);
     for (const c of w.s.calls.filter((c) => c.cmd.endsWith("limactl"))) expect(c.env?.LIMA_DRIVERS_PATH).toBe(w.driver);
   });

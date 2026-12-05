@@ -193,7 +193,7 @@ vm_image_url() {
 # build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-<name>/lima-driver-ressac-<name>, with
 # <cache>/ressac-<name>/stamp holding the hash of the sources it was built from (a no-op when they did not change).
 # macOS: ressac-vz, ad hoc signed for Virtualization.framework. Linux: ressac-ch, with Cloud Hypervisor's tools next to
-# it in ch-tools/, where the driver looks for them. Windows: ressac-hcs.exe, with the guest's ressac-9p-mount (Linux)
+# it in ch-tools/, where the driver looks for them. Windows: ressac-hcs.exe, with the guest's ressac-guest (Linux)
 # next to it, which its boot script brings into the machine.
 build_vm_driver() {
   setopt localoptions errreturn # called as `build_vm_driver … || fail`, where zsh turns set -e off
@@ -221,8 +221,8 @@ build_vm_driver() {
     -ldflags "-s -w -X main.version=$lima_version-ressac-$sum" -o $bin.part .) || { print -u2 -- "could not build the VM driver"; return 1 }
   if [[ $name == hcs ]]; then
     (cd $src && env GOTOOLCHAIN=local GOMODCACHE=$cache/gomod GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $cache/go-$go_version/bin/go build \
-      -mod=readonly -modcacherw -trimpath -ldflags "-s -w" -o $out/ressac-9p-mount ./guest/ressac-9p-mount) \
-      || { print -u2 -- "could not build ressac-9p-mount"; return 1 }
+      -mod=readonly -modcacherw -trimpath -ldflags "-s -w" -o $out/ressac-guest ./guest/ressac-guest) \
+      || { print -u2 -- "could not build ressac-guest"; return 1 }
   fi
   if [[ $name == vz ]]; then
     codesign --force --sign - --entitlements $vm_tools_app/scripts/limactl-entitlements.plist $bin.part || return 1

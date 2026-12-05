@@ -141,7 +141,7 @@ node -e '
 [[ -s $host/LICENSES/third-party.txt ]] || fail "empty third-party license list"
 
 # The machine (host/machine.ts shippedVmTools): Lima's own layout, so limactl finds its guest agent and templates in
-# share/lima; Podman's remote client; our driver and, next to it, the guest's ressac-9p-mount. Its own cache: the Linux
+# share/lima; Podman's remote client; our driver and, next to it, the guest's ressac-guest. Its own cache: the Linux
 # build's tools live in vm-tools/.
 step "Lima, Podman, lima-driver-ressac-hcs"
 vm_cache=$cache/vm-tools-win
@@ -156,7 +156,7 @@ cp $vm_cache/podman-$podman_version/podman.exe $host/vm/podman.exe
 cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
 cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
 cp $app_dir/scripts/windows/hyperv-setup.ps1 $host/vm/hyperv-setup.ps1
-cp $vm_cache/ressac-hcs/lima-driver-ressac-hcs.exe $vm_cache/ressac-hcs/ressac-9p-mount $host/vm/libexec/lima/
+cp $vm_cache/ressac-hcs/lima-driver-ressac-hcs.exe $vm_cache/ressac-hcs/ressac-guest $host/vm/libexec/lima/
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
 driver_licences $host/LICENSES $vm_cache hcs || fail "could not write the VM driver's licences"
 # Podman's release carries no LICENSE: it is Apache-2.0 too, the same text as Lima's.

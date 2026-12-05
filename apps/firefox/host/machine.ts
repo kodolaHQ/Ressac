@@ -120,8 +120,11 @@ const SOCKET_MAX = 103;
 const SOCKET_MAX_WINDOWS = 107;
 /** Lima's vz network: the Mac seen from the guest. */
 const HOST_ADDRESS = "192.168.5.2";
-/** ressac-hcs's HCN network (vm-driver/hcs, 192.168.10.0/24): its gateway is the host seen from the guest. */
-const HOST_ADDRESS_WINDOWS = "192.168.10.1";
+/**
+ * ressac-hcs's HCN network (vm-driver/hcs, 192.168.10.0/24): its gateway is the guest's resolver. The host itself is
+ * HOST_ADDRESS there too: ressac-guest hostfwd takes it to the host's loopback (vm-driver/README.md).
+ */
+const HCN_GATEWAY = "192.168.10.1";
 /** Where the two shares are mounted in a Windows host's guest (a Windows path is no guest path). */
 const GUEST_DATA = "/ressac/data";
 const GUEST_ENGINE = "/ressac/engine";
@@ -651,7 +654,7 @@ export function createMachine(o: {
       MEMORY: `${memoryGiB}GiB`,
       VMTYPE: win ? "ressac-hcs" : ch ? "ressac-ch" : pausable ? "ressac-vz" : "vz",
       // ressac-ch: Lima's host resolver, which follows the host's network (scripts/vm/lima.yaml).
-      DNS: ch ? "hostResolver: {enabled: true}" : `hostResolver: {enabled: false}\ndns: [${win ? HOST_ADDRESS_WINDOWS : "192.168.5.2"}]`,
+      DNS: ch ? "hostResolver: {enabled: true}" : `hostResolver: {enabled: false}\ndns: [${win ? HCN_GATEWAY : HOST_ADDRESS}]`,
       MOUNT_TYPE: win ? "9p" : "virtiofs",
       DATA_POINT: win ? `\n  mountPoint: ${GUEST_DATA}` : "",
       ENGINE_POINT: win ? `\n  mountPoint: ${GUEST_ENGINE}` : "",
@@ -969,7 +972,7 @@ export function createMachine(o: {
     kind: "machine" as const,
     binary: () => podman,
     args: () => ["--url", `unix://${socket}`],
-    hostAddress: () => (win ? HOST_ADDRESS_WINDOWS : HOST_ADDRESS),
+    hostAddress: () => HOST_ADDRESS,
     /**
      * The guest's path of a host path in the shared folders: the same path on macOS and Linux; on Windows the data root
      * and the engine become /ressac/data and /ressac/engine (case-insensitive, as NTFS). Anything else throws.

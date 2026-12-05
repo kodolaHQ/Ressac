@@ -9,6 +9,7 @@ package hcs
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,9 @@ var DriverVersion = "dev"
 // The guest agent's vsock port, as ressac-vz and ressac-ch.
 const vsockPort = 2222
 
+// hostFwdPort: ressac-guest hostfwd's vsock port (guest/ressac-guest HostFwdPort).
+const hostFwdPort = 5281
+
 type LimaHcsDriver struct {
 	Instance *limatype.Instance
 
@@ -98,6 +102,7 @@ type LimaHcsDriver struct {
 	runtimeID      string // the VM id hvsocket addresses
 	serialListener net.Listener
 	sshListener    net.Listener
+	hostFwd        net.Listener
 	sshAddress     string
 }
 
@@ -198,36 +203,64 @@ func validateConfig(_ context.Context, cfg *limatype.LimaYAML) error {
 	return nil
 }
 
-// guestHelper is ressac-9p-mount (vm-driver/guest, built for the guest), shipped next to this driver: the boot script
+// guestHelper is ressac-guest (vm-driver/guest, built for the guest), shipped next to this driver: the boot script
 // brings it into the guest, so the image stays the same for every system.
 var guestHelper = func() string {
 	exe, _ := os.Executable()
-	return filepath.Join(filepath.Dir(exe), "ressac-9p-mount")
+	return filepath.Join(filepath.Dir(exe), "ressac-guest")
 }()
 
-// BootScripts writes ressac-9p-mount into the guest's /run and mounts each share (m0, m1… in the order of Lima's
-// mounts) at its mountPoint, at every boot.
+// guestNetwork is the boot script's network part. HCN's NAT gives the guest a route to the host's adapter and the LAN,
+// where Lima's user-mode network on macOS and Linux gives it only the internet and the host's loopback at 192.168.5.2:
+//   - 192.168.5.2 on lo, every TCP connection to it sent (DNAT) to ressac-guest hostfwd, which takes it to the host's
+//     127.0.0.1 through the driver (hostForward);
+//   - out of the uplink, private, shared and link-local destinations refused (the gateway's DNS and DHCP kept, and the
+//     replies of connections made to the guest, as Lima's SSH), for the guest and its containers alike. mangle, not
+//     filter: netavark rewrites filter's FORWARD as containers come and go.
+const guestNetwork = `set -- $(ip route show default)
+gw=$3 dev=$5
+ip addr add 192.168.5.2/32 dev lo 2>/dev/null || ip addr show dev lo | grep -q ' 192.168.5.2/32 '
+for c in PREROUTING OUTPUT; do
+  iptables -t nat -C $c -d 192.168.5.2/32 -p tcp -j DNAT --to-destination 192.168.5.2:5281 2>/dev/null ||
+    iptables -t nat -A $c -d 192.168.5.2/32 -p tcp -j DNAT --to-destination 192.168.5.2:5281
+done
+for t in iptables ip6tables; do
+  $t -t mangle -N RESSAC-LAN 2>/dev/null || $t -t mangle -F RESSAC-LAN
+  $t -t mangle -A RESSAC-LAN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+  for c in OUTPUT FORWARD; do $t -t mangle -C $c -o "$dev" -j RESSAC-LAN 2>/dev/null || $t -t mangle -A $c -o "$dev" -j RESSAC-LAN; done
+done
+iptables -t mangle -A RESSAC-LAN -d "$gw" -p udp -m multiport --dports 53,67 -j RETURN
+iptables -t mangle -A RESSAC-LAN -d "$gw" -p tcp --dport 53 -j RETURN
+for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do iptables -t mangle -A RESSAC-LAN -d $n -j DROP; done
+ip6tables -t mangle -A RESSAC-LAN -p ipv6-icmp -j RETURN
+for n in fe80::/10 fc00::/7; do ip6tables -t mangle -A RESSAC-LAN -d $n -j DROP; done
+start-stop-daemon -S -b -x /run/ressac-guest -- hostfwd
+`
+
+// BootScripts writes ressac-guest into the guest's /run, mounts each share (m0, m1… in the order of Lima's mounts) at
+// its mountPoint, and sets up the guest's network (guestNetwork), at every boot.
 func (l *LimaHcsDriver) BootScripts(_ context.Context) (map[string][]byte, error) {
 	bin, err := os.ReadFile(guestHelper)
 	if err != nil {
 		return nil, fmt.Errorf("ressac-hcs: the guest's mount helper: %w", err)
 	}
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\nset -eu\nbase64 -d >/run/ressac-9p-mount <<'EOF'\n")
+	b.WriteString("#!/bin/sh\nset -eu\nbase64 -d >/run/ressac-guest <<'EOF'\n")
 	enc := base64.StdEncoding.EncodeToString(bin)
 	for len(enc) > 76 {
 		b.WriteString(enc[:76] + "\n")
 		enc = enc[76:]
 	}
-	b.WriteString(enc + "\nEOF\nchmod 700 /run/ressac-9p-mount\nfor m in hv_sock 9pnet_fd 9p; do modprobe $m; done\n")
+	b.WriteString(enc + "\nEOF\nchmod 700 /run/ressac-guest\nfor m in hv_sock 9pnet_fd 9p; do modprobe $m; done\n")
 	for i, m := range l.Instance.Config.Mounts {
-		fmt.Fprintf(&b, "mkdir -p %s\n/run/ressac-9p-mount m%d %s", shQuote(*m.MountPoint), i, shQuote(*m.MountPoint))
+		fmt.Fprintf(&b, "mkdir -p %s\n/run/ressac-guest mount m%d %s", shQuote(*m.MountPoint), i, shQuote(*m.MountPoint))
 		if !*m.Writable {
 			b.WriteString(" ro")
 		}
 		b.WriteString("\n")
 	}
-	return map[string][]byte{"05-ressac-9p.sh": []byte(b.String())}, nil
+	b.WriteString(guestNetwork)
+	return map[string][]byte{"05-ressac-guest.sh": []byte(b.String())}, nil
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -355,6 +388,9 @@ func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
 	if err := l.sshProxy(); err != nil {
 		return nil, err
 	}
+	if err := l.hostForward(props.RuntimeID); err != nil {
+		return nil, err
+	}
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -399,6 +435,45 @@ func (l *LimaHcsDriver) sshProxy() error {
 	return nil
 }
 
+// hostForward serves ressac-guest hostfwd's connections (hvsocket, vsock port hostFwdPort from this VM only): each
+// starts with the port the guest asked of 192.168.5.2 (2 bytes, big endian), then goes to 127.0.0.1 on that port, as
+// Lima's user-mode network does on macOS and Linux. The guest reaches the host's loopback only this way: its HCN
+// adapter is refused by the guest's own rules (BootScripts).
+func (l *LimaHcsDriver) hostForward(runtimeID string) error {
+	vmID, err := guid.FromString(runtimeID)
+	if err != nil {
+		return fmt.Errorf("ressac-hcs: no VM id: %w", err)
+	}
+	ln, err := winio.ListenHvsock(&winio.HvsockAddr{VMID: vmID, ServiceID: winio.VsockServiceID(hostFwdPort)})
+	if err != nil {
+		return fmt.Errorf("ressac-hcs: the host forward: %w", err)
+	}
+	l.hostFwd = ln
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var port uint16
+				if err := binary.Read(c, binary.BigEndian, &port); err != nil || port == 0 {
+					return
+				}
+				h, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), 10*time.Second)
+				if err != nil {
+					return
+				}
+				defer h.Close()
+				go func() { _, _ = io.Copy(h, c); _ = h.(*net.TCPConn).CloseWrite() }()
+				_, _ = io.Copy(c, h)
+			}()
+		}
+	}()
+	return nil
+}
+
 func (l *LimaHcsDriver) RunGUI(_ context.Context) error {
 	return errors.New("ressac-hcs: no display")
 }
@@ -414,7 +489,7 @@ func (l *LimaHcsDriver) Stop(ctx context.Context) error {
 	}
 	hcsCloseComputeSystem(l.system)
 	l.system = 0
-	for _, ln := range []net.Listener{l.serialListener, l.sshListener} {
+	for _, ln := range []net.Listener{l.serialListener, l.sshListener, l.hostFwd} {
 		if ln != nil {
 			_ = ln.Close()
 		}

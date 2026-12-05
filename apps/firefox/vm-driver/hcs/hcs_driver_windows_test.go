@@ -97,7 +97,7 @@ func TestStartRemovesLeftNetwork(t *testing.T) {
 }
 
 func TestBootScriptMountsShares(t *testing.T) {
-	helper := filepath.Join(t.TempDir(), "ressac-9p-mount")
+	helper := filepath.Join(t.TempDir(), "ressac-guest")
 	assert.NilError(t, os.WriteFile(helper, []byte("BIN"), 0o644))
 	defer func(p string) { guestHelper = p }(guestHelper)
 	guestHelper = helper
@@ -108,8 +108,14 @@ func TestBootScriptMountsShares(t *testing.T) {
 	}}}}
 	scripts, err := l.BootScripts(t.Context())
 	assert.NilError(t, err)
-	s := string(scripts["05-ressac-9p.sh"])
+	s := string(scripts["05-ressac-guest.sh"])
 	assert.Assert(t, strings.Contains(s, "\n"+base64.StdEncoding.EncodeToString([]byte("BIN"))+"\n"), s)
-	assert.Assert(t, strings.Contains(s, "/run/ressac-9p-mount m0 '/ressac/data'\n"), s)
-	assert.Assert(t, strings.Contains(s, `/run/ressac-9p-mount m1 '/ressac/en'\''gine' ro`), s)
+	assert.Assert(t, strings.Contains(s, "/run/ressac-guest mount m0 '/ressac/data'\n"), s)
+	assert.Assert(t, strings.Contains(s, `/run/ressac-guest mount m1 '/ressac/en'\''gine' ro`), s)
+	// The network comes after the mounts: the host's loopback at 192.168.5.2, the LAN refused, the forwarder started.
+	net := strings.Index(s, guestNetwork)
+	assert.Assert(t, net > strings.Index(s, "mount m1"), s)
+	assert.Assert(t, strings.Contains(guestNetwork, "-j DNAT --to-destination 192.168.5.2:5281"))
+	assert.Assert(t, strings.Contains(guestNetwork, "for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do iptables -t mangle -A RESSAC-LAN -d $n -j DROP"))
+	assert.Assert(t, strings.HasSuffix(s, "start-stop-daemon -S -b -x /run/ressac-guest -- hostfwd\n"), s)
 }
