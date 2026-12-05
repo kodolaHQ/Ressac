@@ -181,6 +181,13 @@ describe("stage.sh", () => {
   });
 });
 
+describe("package-appimage.sh", () => {
+  const sh = script("package-appimage.sh");
+  it("AppRun keeps one profile: the AppImage mounts in a new folder at each launch, which Gecko would take for a new install", () => {
+    expect(sh).toMatch(/cat > \$appdir\/AppRun <<'APPRUN'\n#!\/bin\/sh\n(#.*\n)*export MOZ_LEGACY_PROFILES=1\nexec /);
+  });
+});
+
 describe("package-windows.sh", () => {
   const sh = script("package-windows.sh");
   it("builds one installer, the one release:publish sends to GitHub: English wizard, the app inside speaks every language", () => {
