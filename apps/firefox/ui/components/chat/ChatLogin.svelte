@@ -5,6 +5,7 @@
   import { api } from "../../state.svelte";
   import { t } from "../../i18n.svelte";
   import { MONO_FALLBACK, palette } from "../terminalAgent.svelte";
+  import { terminalPaste } from "../../../shared/platform";
 
   /**
    * The engine reports signed out: its CLI's own sign-in (`claude auth login`, `codex login --device-auth`) runs in a
@@ -33,6 +34,8 @@
     term.loadAddon(fit);
     term.open(host);
     fit.fit();
+    // Ctrl+V on Windows pastes the sign-in code (the browser's paste), as in the agent's terminal, instead of a ^V.
+    term.attachCustomKeyEventHandler((e) => !terminalPaste(e));
     // Keys go out only once the host's login runs: it then routes agent.write to the login (logins.write), never to an
     // agent session or the outflow. Before that, the same call would take the agent terminal's path.
     let running = false;
