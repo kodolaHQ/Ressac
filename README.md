@@ -10,7 +10,7 @@
   <a href="README.fr.md">Lire en français</a>
 </p>
 
-<p align="center"><sub>Public beta on macOS 13.3+ (Apple Silicon) · Alpha on Linux · Open source</sub><br><a href="https://github.com/kodolaHQ/Ressac/releases/latest"><b>Download</b></a></p>
+<p align="center"><sub>Public beta on macOS 13.3+ (Apple Silicon) · Alpha on Linux and Windows · Open source</sub><br><a href="https://github.com/kodolaHQ/Ressac/releases/latest"><b>Download</b></a></p>
 
 <p align="center"><img src="docs/images/overview-en.jpg" alt="Ressac: a calm page, the sidebar with its tabs and spaces"></p>
 
@@ -89,10 +89,11 @@ During the beta, Ressac sends crash and error reports (without page addresses) a
 
 ## Get Ressac
 
-Download it from the **[latest release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Ressac then updates itself.
+Download it from the **[latest release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Ressac then updates itself (on macOS and Linux).
 
 - **macOS (beta)**: the DMG, signed and notarized by Apple. macOS 13.3 or later, Apple Silicon.
 - **Linux (alpha)**: the AppImage, for x86_64, on Ubuntu 22.04 or a newer system. Expect rough edges. It updates through AppImageUpdate, Gear Lever or AppImageLauncher. The agent's machine needs KVM (`/dev/kvm` open to your user).
+- **Windows (alpha)**: the installer, for Windows 11 x64. It is not signed yet, so SmartScreen warns before it runs, and it does not update itself yet: download each new version from the releases. The agent's machine runs in Hyper-V, so it needs Windows 11 Pro, Enterprise or Education (not Home); « Activer l'Atelier » turns Hyper-V on after one Windows prompt.
 - **For the agent**: a Claude or ChatGPT account (or an API key, or, optionally, your own [Ollama](https://ollama.com) for local models). Nothing else to install: Ressac downloads the agent's machine at first use.
 - **For local AI**: nothing to install. When you switch AI on, Ressac downloads its small search model once, EmbeddingGemma (334 MB), checked against its SHA-256. Widget sorting, summaries and action pages are written by your agent instead (your Claude Code or Codex account, an API key, or your Ollama), so one of them must be set up.
 
