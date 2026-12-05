@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newVaultKey } from "../../host/sync/crypto.ts";
 import { createSync, encodeKeyring } from "../../host/sync/engine.ts";
@@ -31,7 +32,7 @@ const got: Record<string, SyncRecord[]> = {};
 
 const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
   got[name] = [];
-  return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r), pollMs });
+  return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device")), pollMs, device: { name, platform: "linux" } });
 };
 /** The raw epoch-1 key: the store holds the keyring JSON. */
 const rawKey = () => Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"], "base64");
@@ -75,7 +76,7 @@ it("a vault.json replaced by another vault means pairing: nothing is written or 
   const header = JSON.parse(await readFile(join(vault, "vault.json"), "utf8"));
   await writeFile(join(vault, "vault.json"), JSON.stringify({ ...header, vaultId: "someone-else" }));
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
-  expect(await chunks((await state("A")).deviceId)).toBe(0);
+  expect(await chunks((await state("A")).deviceId)).toBe(1); // only the device record from enable
   expect(A.status()).toEqual({ kind: "pairing-needed", folder });
   await B.scan();
   expect(B.status()).toEqual({ kind: "pairing-needed", folder });
@@ -88,7 +89,7 @@ it("a change refused while vault.json is missing is kept and reaches the other d
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await A.put([{ kind: "setting", id: "vimMode", data: false }, { kind: "setting", id: "x", data: 1 }]);
   expect(A.status().kind).toBe("error");
-  expect(await chunks((await state("A")).deviceId)).toBe(0);
+  expect(await chunks((await state("A")).deviceId)).toBe(1); // only the device record from enable
   await rename(join(root, "vault.json"), join(vault, "vault.json"));
   await A.scan();
   expect((await state("A")).pending).toEqual([]);
@@ -99,10 +100,11 @@ it("a change refused while vault.json is missing is kept and reaches the other d
 it("a change whose chunk write fails is kept and sent on the next pass", async () => {
   const A = engine("A"), B = engine("B");
   await A.enable(folder); await B.enable(folder);
-  await chmod(vault, 0o500);
+  const dir = join(vault, "devices", (await state("A")).deviceId);
+  await chmod(dir, 0o500);
   try {
     await expect(A.put([{ kind: "setting", id: "vimMode", data: true }])).rejects.toThrow();
-  } finally { await chmod(vault, 0o700); }
+  } finally { await chmod(dir, 0o700); }
   await A.put([]);
   await B.scan();
   expect(got.B!.map((r) => r.id)).toEqual(["vimMode"]);
@@ -126,7 +128,7 @@ it("without the key a device needs pairing and writes nothing", async () => {
   const B = engine("B");
   expect(await B.enable(folder)).toEqual({ kind: "pairing-needed", folder });
   await B.put([{ kind: "setting", id: "vimMode", data: true }]);
-  expect(await readdir(vault)).toEqual(["vault.json"]);
+  expect(await readdir(join(vault, "devices"))).toEqual([(await state("A")).deviceId]);
 });
 
 it("one device's change reaches the other, and is never echoed back", async () => {
@@ -134,7 +136,7 @@ it("one device's change reaches the other, and is never echoed back", async () =
   await A.enable(folder); await B.enable(folder);
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await B.scan();
-  expect(got.B).toEqual([{ kind: "setting", id: "vimMode", v: { c: 1, d: (await state("A")).deviceId }, data: true }]);
+  expect(got.B).toEqual([{ kind: "setting", id: "vimMode", v: { c: 2, d: (await state("A")).deviceId }, data: true }]);
   await B.put([{ kind: "setting", id: "vimMode", data: true }]);
   expect(await chunks((await state("B")).deviceId)).toBe(0);
 });
@@ -156,11 +158,12 @@ it("concurrent writes converge on the version newer() picks, whatever B's clock 
   await A.enable(folder); await B.enable(folder);
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   vi.setSystemTime(Date.now() - 5 * 3600_000);
+  await B.put([{ kind: "setting", id: "other", data: 0 }]); // B's counter reaches A's (A's device record took 1)
   await B.put([{ kind: "setting", id: "vimMode", data: false }]);
   await A.scan(); await B.scan();
   const a = (await state("A")).known["setting/vimMode"]!, b = (await state("B")).known["setting/vimMode"];
   expect(a).toEqual(b);
-  const [va, vb] = [{ c: 1, d: (await state("A")).deviceId }, { c: 1, d: (await state("B")).deviceId }];
+  const [va, vb] = [{ c: 2, d: (await state("A")).deviceId }, { c: 2, d: (await state("B")).deviceId }];
   expect(a.data).toBe(newer(va, vb));
 });
 
@@ -181,7 +184,7 @@ it("an app older than the vault's minWriter refuses to write", async () => {
   const header = JSON.parse(await readFile(join(vault, "vault.json"), "utf8"));
   await writeFile(join(vault, "vault.json"), JSON.stringify({ ...header, minWriter: "99.0.0" }));
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
-  expect(await chunks((await state("A")).deviceId)).toBe(0);
+  expect(await chunks((await state("A")).deviceId)).toBe(1); // only the device record from enable
   expect(A.status()).toEqual({ kind: "update-needed", folder, min: "99.0.0" });
 });
 
@@ -207,8 +210,8 @@ it("after a crash between chunk and state, a restart folds the lost chunk back a
   A2.stop();
   await A2.put([{ kind: "setting", id: "x", data: 2 }]);
   const s = await state("A");
-  expect(await chunks(s.deviceId)).toBe(2);
-  expect(s.known["setting/x"]!.v.c).toBe(2);
+  expect(await chunks(s.deviceId)).toBe(3); // device record, lost x, new x
+  expect(s.known["setting/x"]!.v.c).toBe(3);
   await B.scan();
   expect((await state("B")).known["setting/x"]!.data).toBe(2);
 });
@@ -263,7 +266,7 @@ it("new chunks are written in the highest epoch of the keyring", async () => {
   await A2.start(); A2.stop();
   await A2.put([{ kind: "setting", id: "vimMode", data: true }]);
   const { deviceId } = await state("A");
-  expect((await readFile(join(vault, "devices", deviceId, "00000001.chunk"))).readUInt32BE(0)).toBe(2);
+  expect((await readFile(join(vault, "devices", deviceId, "00000002.chunk"))).readUInt32BE(0)).toBe(2);
 });
 
 it("a key from another vault means pairing, and the previous vault stops", async () => {
@@ -275,7 +278,7 @@ it("a key from another vault means pairing, and the previous vault stops", async
   expect(await A.enable(other)).toEqual({ kind: "pairing-needed", folder: other });
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   expect(await readdir(join(other, "Ressac Sync"))).toEqual(["vault.json"]);
-  expect(await readdir(vault)).toEqual(["vault.json"]);
+  expect(await readdir(vault)).toEqual(["devices", "vault.json"]);
 });
 
 it("a scan that finds nothing new leaves state.json untouched", async () => {
@@ -367,4 +370,25 @@ it("a key store value that is not a usable keyring means pairing", async () => {
     await keyStore.write(bad);
     expect(await engine("B").enable(folder)).toEqual({ kind: "pairing-needed", folder });
   }
+});
+
+it("the creator's device record lists the device, and a second engine sees it after a scan", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder);
+  const list = await A.devices();
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ name: "A", platform: "linux", self: true, joined: "creator", confirmed: true });
+  expect(typeof list[0]!.lastActive).toBe("number");
+  await B.enable(folder);
+  await B.scan();
+  expect((await B.devices()).map((d) => [d.name, d.self])).toEqual([["A", false]]);
+});
+
+it("the device record's pub is the keyring identity's public key", async () => {
+  const A = engine("A");
+  await A.enable(folder);
+  const ring = JSON.parse(Buffer.from(keyStore.v!, "base64").toString());
+  const priv = createPrivateKey({ key: Buffer.from(ring.identity, "base64"), format: "der", type: "pkcs8" });
+  const x = createPublicKey(priv).export({ format: "jwk" }).x!;
+  expect((await state("A")).known[`device/${(await state("A")).deviceId}`]!.data).toMatchObject({ pub: Buffer.from(x, "base64url").toString("base64") });
 });

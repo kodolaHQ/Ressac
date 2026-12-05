@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import type { BuildProgress, HostLaunch, InstructionChange, Kernel, LaunchSpec, TabInfo } from "../../../packages/kernel/src/index.ts";
 import type { OpenOptions } from "../core/agent/chats.ts";
 import type { AskReply, ChatModel, ChatView } from "../shared/chat.ts";
@@ -384,6 +385,7 @@ const sync = createSync({
   appVersion: process.env.RESSAC_VERSION || "0.0.0",
   key: syncKey,
   apply: (records) => rpc.notify("sync.apply", records),
+  device: { name: hostname(), platform: process.platform },
 });
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */

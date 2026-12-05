@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
-import type { SyncRecord, Version } from "../../shared/sync.ts";
+import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
+import { newIdentity } from "./wrap.ts";
 
 export type SyncStatus =
   | { kind: "off" }
@@ -28,6 +29,7 @@ export type Sync = {
   disable(): Promise<void>;
   put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
+  devices(): Promise<SyncDevice[]>;
   start(): Promise<void>;
   stop(): void;
 };
@@ -119,6 +121,7 @@ export function createSync(o: {
   key: { read(): Promise<string | null>; write(v: string): Promise<void>; remove(): Promise<void> };
   apply(records: SyncRecord[]): void;
   pollMs?: number;
+  device: { name: string; platform: string };
 }): Sync {
   const stateFile = join(o.dataDir, "sync", "state.json");
   // One queue for every state read or write, so a poll never interleaves with a put.
@@ -167,9 +170,13 @@ export function createSync(o: {
     key = null;
     try {
       let header = await readHeader(folder);
+      // Set only when this call creates the vault: this device then records itself as its creator.
+      let creatorPub: Buffer | null = null;
       if (!header) {
         header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
-        await o.key.write(encodeKeyring({ vaultId: header.vaultId, keys: { 1: newVaultKey() } }));
+        const id = newIdentity();
+        creatorPub = id.pub;
+        await o.key.write(encodeKeyring({ vaultId: header.vaultId, keys: { 1: newVaultKey() }, identity: id.priv }));
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);
@@ -182,10 +189,34 @@ export function createSync(o: {
       await save(s);
       state = s;
       key = k;
-      return (status = await headerStatus(folder, s.vaultId));
+      status = await headerStatus(folder, s.vaultId);
+      if (creatorPub && status.kind === "on") {
+        await flush(s, k, [{ kind: "device", id: s.deviceId, data: { name: o.device.name, platform: o.device.platform, pub: creatorPub.toString("base64"), joined: "creator" } }]);
+      }
+      return status;
     } catch (e) {
       return (status = { kind: "error", message: String(e) });
     }
+  });
+
+  const devices = () => queued(lane, async (): Promise<SyncDevice[]> => {
+    const s = state;
+    if (!s) return [];
+    const out: SyncDevice[] = [];
+    for (const [k, x] of Object.entries(s.known)) {
+      const d = x.data;
+      if (!k.startsWith("device/") || x.del || !plain(d)) continue;
+      const id = k.slice("device/".length);
+      const dir = join(vaultOf(s.folder), "devices", id);
+      const times = await Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)));
+      const joined = d.joined === "pairing" || d.joined === "recovery" ? d.joined : "creator";
+      out.push({
+        id, name: String(d.name ?? ""), platform: String(d.platform ?? ""), self: id === s.deviceId, joined,
+        confirmed: joined !== "recovery" || !!d.confirmedBy,
+        lastActive: times.length ? Math.max(...times) : null,
+      });
+    }
+    return out;
   });
 
   const disable = () => queued(lane, async () => {
@@ -314,5 +345,5 @@ export function createSync(o: {
     timer = null;
   };
 
-  return { status: () => status, enable, disable, put, scan, start, stop };
+  return { status: () => status, enable, disable, put, scan, devices, start, stop };
 }

@@ -11,3 +11,6 @@ export const SyncChangesSchema = z.array(z.object({ kind: z.string().max(64), id
 
 /** `sync.put` params: with `ifAbsent`, a change whose item the vault already holds is skipped (a start-time resend must not overwrite). */
 export const SyncPutSchema = z.object({ changes: SyncChangesSchema, ifAbsent: z.boolean().optional() });
+
+/** A device of the vault, from its `device` record plus the newest mtime among its chunks. `confirmed` is false for a recovery join no other device has confirmed. */
+export type SyncDevice = { id: string; name: string; platform: string; self: boolean; joined: "creator" | "pairing" | "recovery"; confirmed: boolean; lastActive: number | null };
