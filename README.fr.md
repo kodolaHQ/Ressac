@@ -86,11 +86,11 @@ Pendant la bêta, Ressac envoie à son développeur les plantages et les erreurs
 
 ## Obtenir Ressac
 
-Téléchargez-le depuis la **[dernière release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Ressac se met ensuite à jour tout seul (sur macOS et Linux).
+Téléchargez-le depuis la **[dernière release](https://github.com/kodolaHQ/Ressac/releases/latest)**. Sur macOS, Ressac se met ensuite à jour tout seul.
 
 - **macOS (bêta)** : le DMG, signé et notarisé par Apple. macOS 13.3 ou plus récent, puce Apple.
 - **Linux (alpha)** : l'AppImage, pour x86_64, sur Ubuntu 22.04 ou un système plus récent. Attendez-vous à des imperfections. Elle se met à jour avec AppImageUpdate, Gear Lever ou AppImageLauncher. La machine de l'agent demande KVM (`/dev/kvm` ouvert à votre utilisateur).
-- **Windows (alpha)** : l'installeur, pour Windows 11 x64. Il n'est pas encore signé, donc SmartScreen avertit avant de le lancer, et il ne se met pas encore à jour tout seul : téléchargez chaque nouvelle version depuis les releases. La machine de l'agent tourne dans Hyper-V : elle demande Windows 11 Pro, Entreprise ou Éducation (pas Famille) ; « Activer l'Atelier » active Hyper-V après une demande d'autorisation de Windows.
+- **Windows (alpha)** : l'installeur, pour Windows 11 x64. Il n'est pas encore signé, donc SmartScreen avertit avant de le lancer, et il ne se met pas encore à jour tout seul : téléchargez chaque nouvelle version depuis les releases. La machine de l'agent tourne dans Hyper-V : elle demande Windows 11 Pro, Entreprise ou Éducation (sur Famille, Ressac fonctionne sans elle) ; « Activer l'Atelier » active Hyper-V après une demande d'autorisation de Windows, puis il faut redémarrer Windows.
 - **Pour l'agent** : un compte Claude ou ChatGPT (ou une clé d'API, ou, si tu veux, ton propre [Ollama](https://ollama.com) pour des modèles locaux). Rien d'autre à installer : Ressac télécharge la machine de l'agent au premier usage.
 - **Pour l'IA locale** : rien à installer. Quand tu actives l'IA, Ressac télécharge une fois son petit modèle de recherche, EmbeddingGemma (334 Mo), vérifié par son SHA-256. Le tri et les résumés des widgets et les pages d'actions sont écrits par ton agent (ton compte Claude Code ou Codex, une clé d'API ou ton Ollama), il faut donc que l'un d'eux soit prêt.
 
