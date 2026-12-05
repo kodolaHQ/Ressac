@@ -406,3 +406,42 @@ it("words whose generation is written are handed out even when this device could
   expect((await state("A")).gen).toBe(`2-${aId}`);
   expect(recoveryOf("A")!.pub).toBe(member(words).pub.toString("base64"));
 });
+
+it.each(["pairing", "recovery"] as const)("a %s puppet a removed device vouches for where a late device still reads is left out when the removal is redone", async (how) => {
+  // B's id sorts first: the generation it opens wins over A's.
+  const { A, aId, B, bId, C, cId } = await three("bac");
+  const D = await pair(A, "D", { lead: "d" });
+  // E was added by C before anyone removed C: it stays.
+  const E = await pair(C, "E", { lead: "e" });
+  const all = async () => { for (let r = 0; r < 3; r++) for (const x of [A, B, C, D.s, E.s]) await x.scan(); };
+  await all();
+  const words = await A.createRecovery();
+  await all();
+  const old = await gen("C"), m = member(words);
+  expect(old.id).toBe(`2-${aId}`);
+  expect(Object.keys((await state("B")).pins)).toHaveLength(5);
+  expect(await A.remove(cId)).toBe("ok");
+  // B has not received A's generation yet; C, removed, still writes where B reads.
+  const away = join(h.root, "held");
+  await rename(join(h.vault, "gens", `3-${aId}`), away);
+  const signer = newSigner(), pin = { pub: newIdentity().pub.toString("base64"), sig: signer.pub.toString("base64") };
+  const data = { name: "P", platform: "linux", ...pin };
+  const v = { c: 1e6, d: cId }, seq = (await state("C")).seq + 1;
+  if (how === "pairing") await writeChunk(old, cId, seq, h.signer("C"), [{ kind: "device", id: "puppet", v, data: { ...data, joined: "pairing", by: cId } }]);
+  else {
+    const own = { ...data, joined: "recovery", proof: vouchProof(hk(m.salt, "ressac-recovery-vouch"), "puppet", pin.pub, pin.sig).toString("base64") };
+    await writeChunk(old, "puppet", 1, signer.priv, [{ kind: "device", id: "puppet", v: { c: 1e5, d: "puppet" }, data: own }]);
+    await writeChunk(old, cId, seq, h.signer("C"), [{ kind: "device", id: "puppet", v, data: { ...own, confirmedBy: cId } }]);
+  }
+  await B.scan();
+  expect(await device(B, "puppet")).toMatchObject({ joined: how, confirmed: true });
+  expect(await B.remove(D.id)).toBe("ok");
+  expect(await keysOf(`3-${bId}`)).toContain("puppet.key");
+  await rename(away, join(h.vault, "gens", `3-${aId}`));
+  for (let r = 0; r < 3; r++) for (const x of [A, B, E.s]) await x.scan();
+  for (const n of ["A", "B", "E"]) {
+    expect((await state(n)).gen).toBe(`4-${aId}`);
+    expect(Object.keys((await state(n)).pins).sort()).toEqual([aId, bId, E.id].sort());
+  }
+  expect(await keysOf(`4-${aId}`)).toEqual([`${aId}.key`, `${bId}.key`, `${E.id}.key`, m.file].sort());
+});

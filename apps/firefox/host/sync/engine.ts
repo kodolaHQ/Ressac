@@ -704,7 +704,16 @@ export function createSync(o: {
       .map(([item, x]): Pending => recordOf(item, x));
     // No removal is lost: what this device was excluding, and what the generation it leaves for one beside it had excluded, is excluded again from here. Every device that leaves it does so, before it writes: its creator may be away. (Not when that creator is left out here: its removals are not taken up.)
     const lost = parent.gen !== s.gen && c.members[creatorOf(s.gen)] ? Object.keys(c.members).filter((id) => s.known[`device/${id}`]?.del) : [];
-    const exclude = [...new Set([...(s.creating?.exclude ?? []), ...lost])].filter((id) => c.members[id] && id !== self);
+    const out = new Set([...(s.creating?.exclude ?? []), ...lost]);
+    // With them go the devices they brought in where this device no longer read: a member here that the generation left never had, vouched for (or, for a recovered one, confirmed) by a device excluded. A removed device, still trusted by a late one, makes such puppets.
+    if (parent.gen !== s.gen && c.members[creatorOf(s.gen)]) {
+      const voucher = new Map(c.records.filter((r) => r.kind === "device" && plain(r.data)).map((r) => { const d = r.data as { joined?: unknown; by?: unknown; confirmedBy?: unknown }; return [r.id, d.joined === "recovery" ? d.confirmedBy : d.by]; }));
+      for (let n = -1; n !== out.size;) {
+        n = out.size;
+        for (const id of Object.keys(c.members)) if (!s.pins[id] && out.has(voucher.get(id) as string)) out.add(id);
+      }
+    }
+    const exclude = [...out].filter((id) => c.members[id] && id !== self);
     // Applied before the state is saved: a failure re-applies next pass rather than losing records.
     if (fresh.length) o.apply(fresh);
     // A vouch not sent yet stays behind too: its device holds no key for this generation.
