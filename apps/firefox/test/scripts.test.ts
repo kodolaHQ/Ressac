@@ -181,6 +181,16 @@ describe("stage.sh", () => {
   });
 });
 
+describe("package-windows.sh", () => {
+  const sh = script("package-windows.sh");
+  it("builds one installer, the one release:publish sends to GitHub: English wizard, the app inside speaks every language", () => {
+    expect(sh).toContain("installer=$app_dir/dist/Ressac-$version-win64-setup.exe");
+    expect(sh).toContain("make -C $nsis stage_installer AB_CD=en-US");
+    expect(sh).not.toMatch(/for locale in/);
+    expect(sh).toContain("./mach package-multi-locale --locales en-US $locales");
+  });
+});
+
 describe("vm-tools.sh driver_licences", () => {
   const sh = script("vm-tools.sh");
   it("ships Lima's NOTICE and the driver's notice and third-party licences", () => {

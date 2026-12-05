@@ -48,6 +48,10 @@ describe("release notes at startup", () => {
     const notes = githubNotes(top);
     expect(notes).toContain(`Ressac-${top.version}.dmg`);
     expect(notes).toContain(`Ressac-${top.version}-x86_64.AppImage`);
+    // Windows (alpha): one installer, unsigned (SmartScreen), Hyper-V needs a Pro, Enterprise or Education edition.
+    expect(notes.split(`Ressac-${top.version}-win64-setup.exe`).length).toBe(3);
+    expect(notes).toMatch(/SmartScreen[\s\S]*SmartScreen/);
+    expect(notes).toMatch(/Hyper-V[\s\S]*Hyper-V/);
     for (const i of [...top.en!, ...top.items]) expect(notes.split(i).length).toBe(2);
     expect(notes.indexOf(top.en![0]!)).toBeLessThan(notes.indexOf(top.items[0]!));
     expect(() => githubNotes({ ...top, en: undefined })).toThrow(/English/);
