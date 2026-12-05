@@ -866,7 +866,19 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
     }
     case "applySyncedSettings": {
       const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)));
-      d.settings = SettingsSchema.parse({ ...d.settings, ...kept });
+      const parsed = SettingsSchema.safeParse({ ...d.settings, ...kept });
+      if (!parsed.success) return false;
+      const next = parsed.data, prev = d.settings;
+      // The per-action rules, since the settings arrive whole: AI on/off (enableAi, disableAi), workshop needs the lab, custom needs an address.
+      if (prev.aiEnabled !== next.aiEnabled) {
+        d.aiSetup = next.aiEnabled;
+        if (!next.aiEnabled) for (const f of d.windows) f.agentPanelOpen = false;
+      }
+      if (next.agentMode === "workshop" && !labOn(next)) next.agentMode = "browser";
+      if (next.engine === "custom" && !next.customEngine) next.engine = prev.engine;
+      // Key order differs between the schema and the state, so compare field by field.
+      if (Object.keys(next).every((k) => JSON.stringify(next[k as keyof typeof next]) === JSON.stringify(prev[k as keyof typeof prev]))) return false;
+      d.settings = next;
       return true;
     }
     case "setVimMode": {

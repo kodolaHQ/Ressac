@@ -23,7 +23,7 @@ export type Sync = {
   status(): SyncStatus;
   enable(folder: string): Promise<SyncStatus>;
   disable(): Promise<void>;
-  put(changes: Change[]): Promise<void>;
+  put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
   start(): Promise<void>;
   stop(): void;
@@ -163,7 +163,7 @@ export function createSync(o: {
     await o.key.remove();
   });
 
-  const put = (changes: Change[]) => queued(lane, async () => {
+  const put = (changes: Change[], opts?: { ifAbsent?: boolean }) => queued(lane, async () => {
     const s = state;
     if (!s || !key) return;
     status = await headerStatus(s.folder);
@@ -175,6 +175,7 @@ export function createSync(o: {
     for (const ch of changes) {
       const k = `${ch.kind}/${ch.id}`;
       const prev = known[k];
+      if (opts?.ifAbsent && prev) continue;
       // Fields this app version does not know are kept from the record it last had.
       const data = !ch.del && plain(prev?.data) && plain(ch.data) ? { ...prev.data, ...ch.data } : ch.del ? undefined : ch.data;
       if (prev && !!prev.del === !!ch.del && canon(prev.data) === canon(data)) continue;

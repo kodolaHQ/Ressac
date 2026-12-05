@@ -10,11 +10,11 @@ type Options = { request(method: string, params: unknown): Promise<unknown>; dis
 
 /** Carries the synced settings to the host (`sync.put`) and back (`sync.apply`). A failed sync never breaks a settings change. */
 export function createSettingsSync(o: Options) {
-  const put = (state: BrowserState, keys: readonly string[]) => {
+  const put = (state: BrowserState, keys: readonly string[], ifAbsent?: true) => {
     const s = state.settings as Record<string, unknown>;
     if (!keys.length) return;
     // Rejected while sync is off (or no host): ignored, `all` resends everything at the next start.
-    void o.request("sync.put", { changes: keys.map((id) => ({ kind: "setting", id, data: s[id] })) }).catch(() => {});
+    void o.request("sync.put", { changes: keys.map((id) => ({ kind: "setting", id, data: s[id] })), ...(ifAbsent && { ifAbsent }) }).catch(() => {});
   };
   return {
     changed(state: BrowserState, previous: BrowserState, action?: Action) {
@@ -27,7 +27,8 @@ export function createSettingsSync(o: Options) {
       if (Object.keys(settings).length) o.dispatch({ type: "applySyncedSettings", settings });
     },
     all(state: BrowserState) {
-      put(state, SYNCED_SETTINGS);
+      // A start-time resend: never overwrite what the vault already holds (another device's newer choice).
+      put(state, SYNCED_SETTINGS, true);
     },
   };
 }

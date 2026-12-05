@@ -64,6 +64,17 @@ it("one device's change reaches the other, and is never echoed back", async () =
   expect(await chunks((await state("B")).deviceId)).toBe(0);
 });
 
+it("ifAbsent never overwrites a value the vault already holds", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(folder); await B.enable(folder);
+  await A.put([{ kind: "setting", id: "vimMode", data: true }]);
+  await B.scan();
+  await B.put([{ kind: "setting", id: "vimMode", data: false }, { kind: "setting", id: "new", data: 1 }], { ifAbsent: true });
+  await A.scan(); await B.scan();
+  expect((await state("B")).known["setting/vimMode"]!.data).toBe(true);
+  expect((await state("A")).known["setting/new"]!.data).toBe(1);
+});
+
 it("concurrent writes converge on the version newer() picks, whatever B's clock says", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const A = engine("A"), B = engine("B");

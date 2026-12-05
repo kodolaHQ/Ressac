@@ -1666,3 +1666,43 @@ test("applySyncedSettings keeps only synced keys and lets the schema fix bad val
   expect(e.settings.sidebarWidth).toBe(before);
   expect(e.settings.appearance).toBe("system");
 });
+
+test("applySyncedSettings: a bad agentProfile does not throw or lose the batch", () => {
+  expect(() => ag({ type: "applySyncedSettings", settings: { agentProfile: "", vimMode: true } })).not.toThrow();
+  expect(e.settings.vimMode).toBe(true);
+  expect(e.settings.agentProfile).toBe("claude");
+});
+
+test("applySyncedSettings: aiEnabled off closes the agent panels like disableAi", () => {
+  ag({ type: "enableAi" });
+  fen().agentPanelOpen = true;
+  ag({ type: "applySyncedSettings", settings: { aiEnabled: false } });
+  expect(e.settings.aiEnabled).toBe(false);
+  expect(e.aiSetup).toBe(false);
+  expect(fen().agentPanelOpen).toBe(false);
+});
+
+test("applySyncedSettings: aiEnabled on starts the AI setup like enableAi", () => {
+  ag({ type: "disableAi" });
+  ag({ type: "applySyncedSettings", settings: { aiEnabled: true } });
+  expect(e.settings.aiEnabled).toBe(true);
+  expect(e.aiSetup).toBe(true);
+});
+
+test("applySyncedSettings: workshop without the lab stays browser", () => {
+  ag({ type: "disableAi" });
+  ag({ type: "applySyncedSettings", settings: { agentMode: "workshop" } });
+  expect(e.settings.agentMode).toBe("browser");
+});
+
+test("applySyncedSettings: engine custom with no custom engine keeps the previous engine", () => {
+  const before = e.settings.engine;
+  ag({ type: "applySyncedSettings", settings: { engine: "custom" } });
+  expect(e.settings.engine).toBe(before);
+});
+
+test("applySyncedSettings: unchanged settings leave the state as is", () => {
+  const s = e;
+  ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
+  expect(e).toBe(s);
+});

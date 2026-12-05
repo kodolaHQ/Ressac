@@ -46,6 +46,7 @@ it("dispatches arrived settings once, skipping deleted and other kinds", () => {
 it("all sends every synced key, and a rejected request is swallowed", async () => {
   const { sync, request } = setup(true);
   sync.all(base);
+  expect((request.mock.calls[0] as unknown[])[1]).toMatchObject({ ifAbsent: true });
   expect((request.mock.calls[0] as unknown[])[1]).toMatchObject({ changes: expect.arrayContaining([{ kind: "setting", id: "engine", data: base.settings.engine }]) });
   await new Promise((r) => setTimeout(r, 0)); // no unhandled rejection
 });
