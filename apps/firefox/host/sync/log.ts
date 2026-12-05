@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdir, open as openFile, readdir, readFile, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
@@ -23,75 +22,55 @@ export async function writeDurable(path: string, data: string | Buffer): Promise
   await rename(tmp, path);
 }
 
-/** The vault's keys by epoch: usually one, more when two members rotated to the same epoch at once (the first is the one this device writes with). `identity` is this device's X25519 private key, `sign` its Ed25519 one (both PKCS8). */
-export type Keyring = { vaultId: string; keys: Record<number, Buffer[]>; identity?: Buffer; sign?: Buffer };
+/** One generation of a vault: where its chunks live and the key that seals them. */
+export type Gen = { dir: string; vaultId: string; id: string; key: Buffer };
 
-/** The public keys that may have signed a chunk. Called first without its records: a list means "check before opening"; null means the key is inside (a device's first chunk carries its own), and it is called again with the records. */
-export type Signers = (epoch: number, records?: SyncRecord[]) => Buffer[] | null;
+/** The public keys that may have signed a chunk. Called first without its records: a list means "check before opening"; null means the key is inside (a joining device's first chunk carries its own), and it is called again with the records. */
+export type Signers = (records?: SyncRecord[]) => Buffer[] | null;
 
 const SIG = 64;
-const HEAD = 12;
 
-/** What names a key in a chunk header: the first 8 bytes of its SHA-256. */
-export const keyId = (key: Buffer): Buffer => createHash("sha256").update(key).digest().subarray(0, 8);
+const aad = (g: Gen, dev: string, seq: number) => `${g.vaultId}/${g.id}/${dev}/${seq}`;
+const path = (g: Gen, dev: string, seq: number) => join(g.dir, "devices", dev, name(seq));
 
-/** The epoch new chunks are written in: the highest one. */
-export const current = (k: Keyring): number => Math.max(...Object.keys(k.keys).map(Number));
-
-const aad = (vaultId: string, epoch: number, dev: string, seq: number) => `${vaultId}/${epoch}/${dev}/${seq}`;
-
-/** Append one encrypted chunk to this device's folder: the epoch (4 bytes, big-endian) and the key id (8 bytes), the sealed records (the epoch also bound in the aad), then the device's signature over aad ‖ header ‖ sealed. */
-export function writeChunk(folder: string, vaultId: string, deviceId: string, seq: number, keyring: Keyring, records: SyncRecord[]): Promise<void> {
-  if (!keyring.sign) throw new Error("Clé de signature absente");
-  const epoch = current(keyring);
-  const key = keyring.keys[epoch]![0]!;
-  const head = Buffer.alloc(HEAD);
-  head.writeUInt32BE(epoch);
-  keyId(key).copy(head, 4);
-  const a = aad(vaultId, epoch, deviceId, seq);
-  const body = seal(key, Buffer.from(JSON.stringify({ records })), a);
-  return writeDurable(join(folder, "devices", deviceId, name(seq)), Buffer.concat([head, body, signBytes(keyring.sign, Buffer.concat([Buffer.from(a), head, body]))]));
+/** Append one chunk to this device's folder in a generation: the records sealed with the generation key (their place bound in the aad), then the device's signature over aad ‖ sealed. */
+export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, records: SyncRecord[]): Promise<void> {
+  const a = aad(g, deviceId, seq);
+  const body = seal(g.key, Buffer.from(JSON.stringify({ records })), a);
+  return writeDurable(path(g, deviceId, seq), Buffer.concat([body, signBytes(sign, Buffer.concat([Buffer.from(a), body]))]));
 }
 
-/** One chunk's epoch and records, or null when it is missing, its key is unknown, it does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
-export async function readChunk(folder: string, vaultId: string, keyring: Keyring, dev: string, seq: number, signers: Signers): Promise<{ epoch: number; records: SyncRecord[] } | null> {
-  const got = await readFile(join(folder, "devices", dev, name(seq))).catch(() => null);
-  if (!got || got.length < HEAD + SIG) return null;
-  const epoch = got.readUInt32BE(0), id = got.subarray(4, HEAD);
-  const a = aad(vaultId, epoch, dev, seq);
-  const body = got.subarray(HEAD, -SIG);
-  const signed = Buffer.concat([Buffer.from(a), got.subarray(0, HEAD), body]);
-  const ok = (pubs: Buffer[] | null) => !!pubs?.some((p) => verifyBytes(p, signed, got.subarray(-SIG)));
-  const pre = signers(epoch);
+/** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
+export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
+  const got = await readFile(path(g, dev, seq)).catch(() => null);
+  if (!got || got.length < SIG) return null;
+  const a = aad(g, dev, seq), body = got.subarray(0, -SIG);
+  const ok = (pubs: Buffer[] | null) => !!pubs?.some((p) => verifyBytes(p, Buffer.concat([Buffer.from(a), body]), got.subarray(-SIG)));
+  const pre = signers();
   if (pre && !ok(pre)) return null;
-  const key = keyring.keys[epoch]?.find((k) => keyId(k).equals(id));
-  const plain = key && open(key, body, a);
+  const plain = open(g.key, body, a);
   let records: SyncRecord[];
   try { const j = plain && JSON.parse(plain.toString()); if (!Array.isArray(j?.records)) return null; records = j.records; } catch { return null; }
-  return pre || ok(signers(epoch, records)) ? { epoch, records } : null;
+  return pre || ok(signers(records)) ? records : null;
 }
 
-/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open or is not accepted (still syncing, or a placeholder): its cursor stays before it so the next pass retries. A chunk accepted as "skip" moves the cursor past it without its records (one its writer sent again). */
-export async function readNewChunks(folder: string, vaultId: string, keyring: Keyring, cursors: Record<string, number>, self: string, signers: (dev: string, seq: number, epoch: number, records?: SyncRecord[]) => Buffer[] | null, accept: (dev: string, seq: number, epoch: number, records: SyncRecord[]) => boolean | "skip" | Promise<boolean | "skip"> = () => true): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
-  const records: SyncRecord[] = [];
+/** The new chunks of every other device in a generation, in order. A device is read up to its first chunk that is missing or does not open (still syncing, or not signed by it): its cursor stays before it so the next pass retries. */
+export async function readNewChunks(g: Gen, cursors: Record<string, number>, self: string, signers: (dev: string, records?: SyncRecord[]) => Buffer[] | null): Promise<{ chunks: { dev: string; records: SyncRecord[] }[]; cursors: Record<string, number> }> {
+  const chunks: { dev: string; records: SyncRecord[] }[] = [];
   const next = { ...cursors };
-  const devices = await readdir(join(folder, "devices")).catch(() => [] as string[]);
-  for (const dev of devices) {
+  for (const dev of await readdir(join(g.dir, "devices")).catch(() => [] as string[])) {
     if (dev === self || !DEVICE.test(dev)) continue;
-    const seqs = (await readdir(join(folder, "devices", dev)).catch(() => [] as string[]))
+    const seqs = (await readdir(join(g.dir, "devices", dev)).catch(() => [] as string[]))
       .map((f) => CHUNK.exec(f)?.[1]).filter((s): s is string => !!s).map(Number)
       .filter((s) => s > (cursors[dev] ?? 0)).sort((a, b) => a - b);
-    let last = cursors[dev] ?? 0;
     for (const seq of seqs) {
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
-      if (seq !== last + 1) break;
-      const got = await readChunk(folder, vaultId, keyring, dev, seq, (epoch, records) => signers(dev, seq, epoch, records));
-      const ok = got && await accept(dev, seq, got.epoch, got.records);
-      if (!ok) break;
-      if (ok !== "skip") records.push(...got!.records);
-      last = seq;
+      if (seq !== (next[dev] ?? 0) + 1) break;
+      const records = await readChunk(g, dev, seq, (r) => signers(dev, r));
+      if (!records) break;
+      chunks.push({ dev, records });
+      next[dev] = seq;
     }
-    if (last > (cursors[dev] ?? 0)) next[dev] = last;
   }
-  return { records, cursors: next };
+  return { chunks, cursors: next };
 }
