@@ -659,8 +659,8 @@ export function createSync(o: {
     for (let hops = 0; hops < 64; hops++) {
       let s = state!;
       const k = key!;
-      // A removal redone on leaving a generation that lost waits when another member's next generation is there to enter: opened beside it, it would fork the line. It is weighed again from that one.
-      const wait = s.creating?.auto && (await candidates(s, k, levelOf(s.gen) + 1, s.gen, s.pins)).some((c) => c.creator !== s.deviceId);
+      // A removal redone on leaving a generation that lost waits when another member's next generation is there to enter: opened beside it, it would fork the line. It is weighed again from that one. Never for a generation of a device it excludes: that device would put its own removal off for ever.
+      const wait = s.creating?.auto && (await candidates(s, k, levelOf(s.gen) + 1, s.gen, s.pins)).some((c) => c.creator !== s.deviceId && !s.creating!.exclude.includes(c.creator));
       if (s.creating && !wait) { await publish(s, k); s = state!; }
       const behind = await forks(s);
       if (behind === "conflict") { await save({ ...s, conflict: true }); return; }

@@ -836,3 +836,30 @@ it("a device held by a fork it cannot weigh can pair again", async () => {
   expect(B.status().kind).toBe("waiting");
   expect((await B.join(h.folder)).kind).toBe("joining");
 });
+
+it("a removed device that answers the generation that won with a chain of its own keeping everyone does not put off its removal: the redo is opened beside its chain, never after it", async () => {
+  // A chain one pass can follow to its end, then one longer than a pass follows, kept ahead.
+  for (const length of [4, 70]) {
+    await h.fresh();
+    const { A, aId, B, C, D, E } = await five("ba");
+    expect(await A.remove(C.id)).toBe("ok");
+    // B, lagging, removes D: its generation wins, and C is still a member there.
+    expect(await B.s.remove(D.id)).toBe("ok");
+    await C.s.scan();
+    expect((await state("C")).gen).toBe(`2-${B.id}`);
+    const members = [aId, B.id, C.id, E.id];
+    let tip = await forge("C", members);
+    const grow = async () => { for (let i = 1; i < length; i++) tip = await forge("C", members, undefined, tip); };
+    await grow();
+    for (let r = 0; r < 2; r++) {
+      await A.scan();
+      await A.put([setting(`secret-${r}`)]);
+      const a = await state("A");
+      expect(a.gen).toBe(`3-${aId}`);
+      expect(a.pins[C.id]).toBeUndefined();
+      await grow();
+    }
+    for (let r = 0; r < 3; r++) await C.s.scan().catch(() => {});
+    expect(ids("C").filter((x) => x.startsWith("secret"))).toEqual([]);
+  }
+});
