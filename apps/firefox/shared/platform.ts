@@ -32,5 +32,12 @@ export const accelOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boole
 export const terminalCopy = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, p: Platform = platform()): boolean =>
   e.key.toLowerCase() === "c" && accelOnly(e, p) && (p === "mac" ? !e.shiftKey : e.shiftKey);
 
+/**
+ * A paste key that xterm would send to the program as ^V: Ctrl+V on Windows, as in Windows Terminal (Claude Code takes
+ * images on Alt+V there). Linux keeps its terminals' Ctrl+Shift+V, which the browser already pastes.
+ */
+export const terminalPaste = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, p: Platform = platform()): boolean =>
+  p === "windows" && e.key.toLowerCase() === "v" && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+
 /** The computer's processor as Node names it ("x64", "arm64"), read in a page: navigator.oscpu says "Linux x86_64". */
 export const hostArch = (): "x64" | "arm64" => (/x86_64|x64|amd64|Win64|WOW64/i.test((globalThis.navigator as { oscpu?: string } | undefined)?.oscpu ?? "") ? "x64" : "arm64");
