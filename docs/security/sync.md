@@ -6,12 +6,9 @@ Ressac can keep some of your data the same on several devices through a folder y
 
 ## What the folder holds
 
-Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your own files.
+Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your own files: `vault.json` (format, `vaultId`, `minWriter`; no secret) and `devices/<deviceId>/<seq, 8 digits>.chunk`.
 
-- `vault.json`: the format (`1`), the `vaultId` and `minWriter` (the oldest Ressac allowed to write). No secret.
-- `devices/<deviceId>/<seq, 8 digits>.chunk`: one encrypted chunk per batch of changes.
-
-**Each device writes only its own folder** and never edits or deletes a chunk, its own or another's. Two devices therefore never write the same file, and the cloud provider has no conflict to resolve.
+**Each device writes only its own `devices/<id>/` folder**, and never edits or deletes a chunk. The one exception is `vault.json`, written once by the device that creates the vault. Two devices creating a vault in the same empty folder at once is not handled yet: the loser ends on « pairing needed ».
 
 ## How a chunk is sealed
 
@@ -23,13 +20,13 @@ Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your ow
 
 ## The key
 
-- 32 random bytes made when the vault is created.
-- Kept only in the OS key store: the macOS keychain (service `ressac-sync-vault`), or, where there is none, a secret sealed through the OS key store in `<data dir>/secrets`, readable by this user only.
-- Stored as `<vaultId>:<base64>`. A key is used only for the vault whose id prefixes it, so a key can never seal chunks for another vault.
+- 32 random bytes made when the vault is created, stored as `<vaultId>:<base64>`. A key is used only for the vault whose id prefixes it, so it can never seal chunks for another vault.
+- **macOS:** the keychain (service `ressac-sync-vault`).
+- **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager) when there is one. Where there is none, Gecko keeps the sealing key in the profile's NSS database, and protection falls back to file permissions.
 - Never in the folder, never in `state.json`, never in a log.
-- « Désactiver » forgets the key and the local state. The folder is left as it is.
+- « Désactiver » forgets the key and the local state, and leaves the folder as it is.
 
-**A second device cannot join by itself today.** Opening a vault whose key is not in this device's key store gives « pairing needed »: it reads and writes nothing. The only way in for now is to have the same key in that device's key store.
+**There is no way yet for a second device to join.** A device that opens a vault whose key it does not hold shows « pairing needed » and reads and writes nothing. That includes this device after « Désactiver » then re-enabling the same folder. Plan 2 adds pairing.
 
 ## Order without a clock
 
@@ -45,12 +42,11 @@ File names (so the device ids and the number of chunks), sizes, modification tim
 
 ## Other guards
 
-- **No echo.** Records that arrive from another device are applied without being sent back out.
-- **Unknown fields are kept.** If a newer Ressac adds a field to a record, an older one that rewrites it keeps that field.
-- **`minWriter`.** A Ressac older than the vault's `minWriter` neither writes nor sends anything: it shows « update needed ». A `minWriter` that is not a plain dotted number counts as newer.
-- **A resend at start never overwrites** (`ifAbsent`): what the vault already holds, perhaps another device's newer choice, is kept.
-- **An unreadable `vault.json` is never replaced** by a new vault.
-- Changes handed to the host are bounded (at most 1000 per call, short kind and id).
+- Records from another device are applied without being sent back out (no echo).
+- A field this Ressac does not know is kept when it rewrites a record.
+- A Ressac older than `minWriter` neither writes nor sends: « update needed ».
+- A resend at start (`ifAbsent`) never overwrites what this device has already read from the vault, such as another device's newer choice.
+- An unreadable `vault.json` is never replaced by a new vault.
 
 ## What syncs today
 
