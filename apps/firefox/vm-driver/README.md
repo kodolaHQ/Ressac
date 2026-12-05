@@ -91,3 +91,13 @@ without `register.go` and Lima's tests. `main_windows.go` is `main_linux.go`'s, 
   socket's file after its process dies, and the next bind fails).
 - `Stop` closes the compute system handle and the listeners (serial, SSH, host forward); `Idle`; `RunGUI` refuses.
 - `getComputeSystemState` returns the properties (`RuntimeId`, the VM id hvsocket addresses).
+- `main_windows.go` (`leadGroup`): Lima stops an external driver with `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)`
+  but starts it without `CREATE_NEW_PROCESS_GROUP`, so the break reached every process on the console and `limactl
+  create`, `delete --force` and `stop --force` killed themselves (`STATUS_CONTROL_C_EXIT`). The process Lima starts
+  relaunches the driver as a process group leader, writes that pid into `ressac-hcs.drv.pid` once Lima has written its
+  own, and only waits. Drop it once Lima starts external drivers in their own group.
+- `main_windows.go` (`--stop-machine <instance dir> [--force]`): Lima signals its host agent the same way, which reaches
+  only the caller's console, so `limactl stop`, `stop --force` and `delete --force` run from another console than
+  `limactl start`'s stop nothing (Ressac runs each limactl in its own). Ressac stops the machine with this instead: it
+  attaches to the host agent's console and breaks it (the agent leads its own group), waits up to 3 min, and with
+  `--force` or after that terminates the driver and the agent, only when their pids still name limactl and this driver.

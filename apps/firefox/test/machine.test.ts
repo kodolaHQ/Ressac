@@ -48,6 +48,12 @@ function world(o: { instance?: { status: string; disk?: boolean } | null; guestV
   const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
   const run: Runner = async (cmd, args, opts = {}) => {
     s.calls.push({ cmd, args, env: opts.env, input: opts.input });
+    // As the Windows driver's --stop-machine (vm-driver/main_windows.go): the machine stops, forced or not.
+    if (cmd === driver && args[0] === "--stop-machine") {
+      if (s.failStops > 0 && !args.includes("--force")) return s.failStops--, { code: 1, stdout: "", stderr: "stop failed" };
+      if (s.instance) s.instance.status = "Stopped";
+      return ok();
+    }
     const line = args.join(" ");
     if (cmd.endsWith("limactl")) {
       // As Lima: a ressac-vz instance is Broken to a limactl that was not given the driver.
@@ -1270,6 +1276,22 @@ describe("Windows (Hyper-V)", () => {
     await m.close();
     expect(detach.mock.calls.map((c) => [c[0][0], c[0][1]])).toEqual([[QUIT_STOP_PS, "ressac-vm-watch"], [QUIT_STOP_PS, "ressac-vm-stop"]]);
     for (const c of detach.mock.calls) expect(c[1]).toEqual({ LIMA_HOME: w.home, LIMA_DRIVERS_PATH: w.driver });
+    // The script's last argument: the driver, which stops the machine.
+    for (const c of detach.mock.calls) expect(c[0].at(-1)).toBe(w.driver);
+    expect(QUIT_STOP_PS).toContain("& $D --stop-machine (Join-Path $env:LIMA_HOME $N)");
+    expect(QUIT_STOP_PS).not.toMatch(/\$L stop/);
+  });
+
+  it("stops and deletes through the driver: limactl's own stop cannot reach the host agent from another console", async () => {
+    const w = world({ instance: { status: "Running" }, failStops: 1 });
+    const m = windows(w);
+    await m.wake("user");
+    await m.stop();
+    const driverCalls = () => w.s.calls.filter((c) => c.cmd === w.driver).map((c) => c.args);
+    // The gentle stop failed once: forced next.
+    expect(driverCalls()).toEqual([["--stop-machine", w.dir], ["--stop-machine", w.dir, "--force"]]);
+    expect(limactl(w).filter((l) => l.startsWith("stop"))).toEqual([]);
+    expect(w.s.instance?.status).toBe("Stopped");
   });
 
   it("usage: the instance folder's files and the machine's memory size, without du or lsof", async () => {

@@ -148,9 +148,13 @@ export const QUIT_STOP = [
   `mine`,
   `"$L" stop "$N" || "$L" stop --force "$N"`,
 ].join("\n");
-/** QUIT_STOP for Windows (no /bin/sh): the same steps in Windows PowerShell, the same arguments ($args[0] is the tag). */
+/**
+ * QUIT_STOP for Windows (no /bin/sh): the same steps in Windows PowerShell, the same arguments ($args[0] is the tag), then
+ * the driver ($D, always last: the host's pid may be empty). The driver stops the machine: limactl's stop reaches its host
+ * agent only from the console that started it (see limaStop).
+ */
 export const QUIT_STOP_PS = [
-  "$L, $N, $G, $F, $T, $P = $args[1..6]",
+  "$L, $N, $G, $F, $T, $P = $args[1..6]; $D = $args[-1]",
   "if ($P) { $h = Get-Process -Id $P -ErrorAction SilentlyContinue; if ($h) { $h.WaitForExit() } }",
   "Start-Sleep -Seconds $G",
   "function mine { if ((Get-Content -Raw (Join-Path $env:LIMA_HOME 'launch') -ErrorAction SilentlyContinue) -ne $T) { exit 0 } }",
@@ -160,7 +164,7 @@ export const QUIT_STOP_PS = [
   "if ((st) -ne 'Running') { exit 0 }",
   "$i = 0; while ($i -lt 150) { & $L shell --workdir / $N pgrep -x apk *> $null; if ($LASTEXITCODE -ne 0) { break }; Start-Sleep 2; $i++ }",
   "mine",
-  "& $L stop $N; if ($LASTEXITCODE -ne 0) { & $L stop --force $N }",
+  "& $D --stop-machine (Join-Path $env:LIMA_HOME $N)",
 ].join("\n");
 const detached = (args: string[], env: Record<string, string>) =>
   spawn("/bin/sh", ["-c", ...args], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref();
@@ -512,6 +516,20 @@ export function createMachine(o: {
   const env: Record<string, string> = { LIMA_HOME: home, ...((pausable || ch || win) && o.driver && { LIMA_DRIVERS_PATH: o.driver }) };
   const lima = (args: string[], x: { delayMs?: number; input?: string } = {}) => run(limactl, args, { delayMs: 120_000, ...x, env });
   const shell = (args: string[], x: { delayMs?: number; input?: string } = {}) => lima(["shell", "--workdir", "/", NAME, ...args], x);
+  /**
+   * Stops the machine, forced or not. Windows: limactl signals its host agent on its own console only, so a stop from
+   * another limactl (each runs in its own here) reaches nothing: the driver attaches to the agent's console and stops it,
+   * or terminates it (`--stop-machine`, vm-driver/main_windows.go).
+   */
+  const limaStop = (force: boolean) =>
+    win && o.driver
+      ? run(o.driver, ["--stop-machine", dir, ...(force ? ["--force"] : [])], { delayMs: 240_000, env })
+      : lima(force ? ["stop", "--force", NAME] : ["stop", NAME], force ? {} : { delayMs: 60_000 });
+  /** A forced delete: on Windows the machine is stopped first (limactl's own forced stop cannot reach it, see limaStop). */
+  const limaDelete = async () => {
+    if (win) await limaStop(false);
+    return lima(["delete", "--force", NAME]);
+  };
   const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
   const detail = (r: RunResult) => (r.stderr || r.stdout).trim().split("\n").at(-1) ?? "";
   const startFailed = (d: string) => new Error(hostSay("host-machine-start-failed", { detail: d }));
@@ -584,7 +602,7 @@ export function createMachine(o: {
       if (claimed) return claimed.then(() => claim()); // again at each use: another Ressac's quit may have taken it
       return (claimed = claim().then(
         // Should the host die without its quit (crash, kill -9), this stops the machine; a quit or a newer launch takes the token from it.
-        () => detach([quitStop, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid)], env),
+        () => detach([quitStop, "ressac-vm-watch", limactl, NAME, "0", "0", token, String(process.pid), ...(win ? [o.driver ?? ""] : [])], env),
         (e) => {
           claimed = undefined; // tried again at the next change
           throw e;
@@ -837,8 +855,8 @@ export function createMachine(o: {
       const request = join(dir, SAVE_REQUEST);
       await writeFile(request, "");
       try {
-        if ((await lima(["stop", NAME], { delayMs: 60_000 })).code !== 0) {
-          const f = await lima(["stop", "--force", NAME]);
+        if ((await limaStop(false)).code !== 0) {
+          const f = await limaStop(true);
           if (f.code !== 0) throw startFailed(detail(f));
         }
       } finally {
@@ -856,8 +874,8 @@ export function createMachine(o: {
     if ((await instance()) === "Running") {
       for (let i = 0; i < 150 && (await upgrading()); i++) await sleep(2000); // apk is never cut: at most 5 min
       await shell(["sudo", "fstrim", "-a"], { delayMs: 60_000 }); // gives freed blocks back to the Mac's disk
-      if ((await lima(["stop", NAME], { delayMs: 60_000 })).code !== 0) {
-        const f = await lima(["stop", "--force", NAME]);
+      if ((await limaStop(false)).code !== 0) {
+        const f = await limaStop(true);
         if (f.code !== 0) throw startFailed(detail(f));
       }
     }
@@ -873,7 +891,7 @@ export function createMachine(o: {
     if (was === "Running" && (status.kind === "running" || status.kind === "error")) {
       const answers = async () => (await pod(["info"], 10_000)).code === 0;
       if ((await answers()) || (await sleep(1000).then(answers))) return;
-      await lima(["stop", "--force", NAME]);
+      await limaStop(true);
       was = "Stopped";
     }
     await start(was === "Running");
@@ -921,7 +939,7 @@ export function createMachine(o: {
     // « Réessayer » after a failed boot boots it again; an installed machine is otherwise left as it is.
     if (was === "Running" || was === "Stopped") return status.kind === "error" ? boot(reason, was) : undefined;
     if (was === "damaged") throw damaged();
-    if (was === "empty") await lima(["delete", "--force", NAME]);
+    if (was === "empty") await limaDelete();
     await fetchImage();
     const yaml = join(home, `${NAME}.yaml`);
     await writeFile(yaml, await render());
@@ -1066,7 +1084,7 @@ export function createMachine(o: {
           await ownHome();
           await writeFile(removedMark, "");
           if (was !== "absent") {
-            const d = await lima(["delete", "--force", NAME]);
+            const d = await limaDelete();
             if (d.code !== 0) throw new Error(hostSay("host-machine-remove-failed", { detail: detail(d) }));
           }
         } catch (e) {
@@ -1091,7 +1109,7 @@ export function createMachine(o: {
       // The stop duty is this quit's: a script of an older launch, and this launch's crash watcher, stand down.
       const quit = `${token}-quit`;
       await claim(quit).catch(() => {});
-      detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
+      detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit, ...(win ? ["", o.driver ?? ""] : [])], env);
     },
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {
       if (tooLong || (await instance().catch(() => "absent")) === "absent") return null;
