@@ -6,9 +6,9 @@ Ressac can keep some of your data the same on several devices through a folder y
 
 ## What the folder holds
 
-Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your own files: `vault.json` (format, `vaultId`, `minWriter`; no secret) and `devices/<deviceId>/<seq, 8 digits>.chunk`.
+Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your own files: `vault.json` (format, `vaultId`, `minWriter`; no secret; written like a chunk, `fsync`ed then renamed, so a power cut never leaves an empty header) and `devices/<deviceId>/<seq, 8 digits>.chunk`.
 
-**Each device writes only its own `devices/<id>/` folder**, and never edits or deletes a chunk. The one exception is `vault.json`, written once by the device that creates the vault. Two devices creating a vault in the same empty folder at once is not handled yet: the loser ends on « pairing needed ».
+**Each device writes only its own `devices/<id>/` folder**, and never edits or deletes a chunk. The one exception is `vault.json`, written once by the device that creates the vault. Two devices creating a vault in the same empty folder at once is not handled yet: one of them ends on « pairing needed ». The same goes for any device whose `vault.json` was replaced by another vault's (the folder recreated): it writes nothing there, since nobody could open its chunks.
 
 ## How a chunk is sealed
 
@@ -22,7 +22,7 @@ Everything sits in `<chosen folder>/Ressac Sync`, so it never mixes with your ow
 
 - 32 random bytes made when the vault is created, stored as `<vaultId>:<base64>`. A key is used only for the vault whose id prefixes it, so it can never seal chunks for another vault.
 - **macOS:** the keychain (service `ressac-sync-vault`).
-- **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager) when there is one. Where there is none, Gecko keeps the sealing key in the profile's NSS database, and protection falls back to file permissions.
+- **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager) when there is one. Where there is none, Gecko keeps the sealing key in the profile's NSS database, a weaker protection: whoever can read the profile can unseal it.
 - Never in the folder, never in `state.json`, never in a log.
 - « Désactiver » forgets the key and the local state, and leaves the folder as it is.
 
@@ -34,7 +34,7 @@ A record's version is a Lamport counter plus the device id. A higher counter win
 
 ## Local state
 
-`<data dir>/sync/state.json` holds the vault id, this device's id, its counter and next chunk number, a cursor per other device, and the records it knows (their versions and values). It is **plaintext on this device's disk**, with the same trust as the rest of the profile: whoever can read your profile folder can read it. Encryption protects what leaves the device, not the device itself.
+`<data dir>/sync/state.json` holds the vault id, this device's id, its counter and next chunk number, a cursor per other device, the records it knows (their versions and values), and the changes still waiting to be sent. It is **plaintext on this device's disk**, with the same trust as the rest of the profile: whoever can read your profile folder can read it. Encryption protects what leaves the device, not the device itself.
 
 ## What the cloud provider sees
 
@@ -44,7 +44,8 @@ File names (so the device ids and the number of chunks), sizes, modification tim
 
 - Records from another device are applied without being sent back out (no echo).
 - A field this Ressac does not know is kept when it rewrites a record.
-- A Ressac older than `minWriter` neither writes nor sends: « update needed ».
+- `minWriter` is the oldest Ressac that can write this vault format (0.1.40 for format 1), not the creator's version: it moves only when the format changes, so an older but compatible device keeps syncing. A Ressac older than it neither reads nor writes, and moves no cursor: « update needed ».
+- A change the vault refuses (`vault.json` missing, unreadable or replaced, « update needed ») or whose chunk fails to write is kept in `state.json` (`pending`, last change per item wins) and sent on the next pass that finds the vault usable.
 - A resend at start (`ifAbsent`) never overwrites what this device has already read from the vault, such as another device's newer choice.
 - An unreadable `vault.json` is never replaced by a new vault.
 
@@ -52,7 +53,7 @@ File names (so the device ids and the number of chunks), sizes, modification tim
 
 Only the synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, hints, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences.
 
-Never synced: paths, window sizes, shortcuts, the Labo level and its settings. Passwords, the passport and keys are not part of it.
+Never synced: paths, window sizes, shortcuts, and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport and keys are not part of it.
 
 ## Not covered yet
 
