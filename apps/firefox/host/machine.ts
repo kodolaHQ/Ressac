@@ -531,7 +531,8 @@ export function createMachine(o: {
       // Lima lists a lima.yaml it cannot read with no status (0.1.36 wrote one on Macs): write it again, once.
       if (found?.status === "" && hasDisk() && !rewritten) {
         rewritten = true;
-        await writeFile(join(dir, "lima.yaml"), await render());
+        // Unwritable (left by a sudo run): stays damaged, so the forced removal is still offered.
+        await render().then((y) => writeFile(join(dir, "lima.yaml"), y)).catch(() => {});
         continue;
       }
       if (found?.status !== "Broken" || !hasDisk()) break;
