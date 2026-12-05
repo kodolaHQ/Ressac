@@ -13,7 +13,7 @@ require (
 	github.com/lima-vm/go-qcow2reader v0.8.0
 	github.com/lima-vm/lima/v2 v2.3.0
 	github.com/sirupsen/logrus v1.10.2
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 	gotest.tools/v3 v3.5.2
 )
 
