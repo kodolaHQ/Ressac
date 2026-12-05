@@ -72,6 +72,7 @@ See [agent.md](agent.md#two-modes-navigateur-and-atelier).
 - **The group's power** (fundamental). Any member of that group can open, stop or read any Hyper-V VM of the PC, the workshop machine included. On a PC shared with other accounts in the group, they can reach this account's machine and what its shares hold. You can: keep other accounts out of the group, or use « Désactiver l'Atelier ».
 - **One machine per PC** (not yet fixed). Two Windows accounts cannot run their workshop machines at once (one network, one address range); the second is told the first holds it.
 - **A local network on public addresses.** The VM refuses private, shared and link-local addresses. A LAN service reached by a public address, or by an IPv6 global address, is not caught.
+- **Slower project files** (not yet fixed). The Ressac folder reaches the VM through a Plan 9 share: an `npm install` writing 2170 files took 36 s there and 22 s on the VM's own disk *(measured once, test VM)*.
 - **Uninstall without administrator rights.** A per-user uninstall cannot change the group: the memberships Ressac added stay. Use « Désactiver l'Atelier » first.
 
 #### Instruction files: a gate in Navigateur only
