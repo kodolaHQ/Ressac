@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { createZstdDecompress } from "node:zlib";
 import { HashMismatchError, VOLUME_HOME, createRunner, downloadVerified, sha256File, type ContainerEngine, type RunResult, type Runner, type WakeReason } from "../../../packages/kernel/src/index.ts";
 import { hostLocale, hostSay } from "./locale.ts";
+import { folderBytes } from "./data-folder.ts";
 import { isSmallMac, type MachineStatus } from "../shared/settings.ts";
 import { VM_IMAGE_BYTES, guestArch, type GuestArch } from "../shared/downloads.ts";
 
@@ -542,7 +543,9 @@ export function createMachine(o: {
     if (win) await limaStop(false);
     return lima(["delete", "--force", NAME]);
   };
-  const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", `unix://${socket}`, ...args], { delayMs });
+  // Windows: Podman dials the URL's path as is, and Go's dialer takes neither `C:\…` nor `/C:/…`; a device path keeps the drive.
+  const url = win ? `unix:////./${socket.replaceAll("\\", "/")}` : `unix://${socket}`;
+  const pod = (args: string[], delayMs = 60_000) => run(podman, ["--url", url, ...args], { delayMs });
   const detail = (r: RunResult) => (r.stderr || r.stdout).trim().split("\n").at(-1) ?? "";
   const startFailed = (d: string) => new Error(hostSay("host-machine-start-failed", { detail: d }));
   /** Errors after which only a forced removal is left: the status offers it. */
@@ -623,7 +626,7 @@ export function createMachine(o: {
     }
     const why = (await whyNot())!;
     set(whyStatus(why));
-    throw new Error(hostSay(why.id, why.args));
+    throw Object.assign(new Error(hostSay(why.id, why.args)), why.hyperV && { hyperV: why.hyperV });
   }
 
   // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
@@ -974,7 +977,8 @@ export function createMachine(o: {
     try {
       return await f();
     } catch (e) {
-      if (status.kind !== "unsupported") set({ kind: "error", message: (e as Error).message, ...((e as { forceRemovable?: true }).forceRemovable && { forceRemovable: true as const }) });
+      const x = e as Error & { forceRemovable?: true; hyperV?: HyperVFix };
+      if (status.kind !== "unsupported") set({ kind: "error", message: x.message, ...(x.forceRemovable && { forceRemovable: true as const }), ...(x.hyperV && { hyperV: x.hyperV }) });
       throw e;
     }
   };
@@ -1008,7 +1012,7 @@ export function createMachine(o: {
   return {
     kind: "machine" as const,
     binary: () => podman,
-    args: () => ["--url", `unix://${socket}`],
+    args: () => ["--url", url],
     hostAddress: () => HOST_ADDRESS,
     /**
      * The guest's path of a host path in the shared folders: the same path on macOS and Linux; on Windows the data root
@@ -1135,9 +1139,7 @@ export function createMachine(o: {
       // Windows has no du nor lsof: the instance folder's file sizes (the VHDX grows with use), and the VM's own size
       // (HCS gives it its whole memory; vmmem's working set needs an elevated query).
       if (win) {
-        const files = await readdir(dir, { recursive: true, withFileTypes: true });
-        const bytes = (await Promise.all(files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name)).then((s) => s.size, () => 0)))).reduce((a, b) => a + b, 0);
-        return { memoryMB: memoryGiB * 1024, diskMB: Math.round(bytes / 2 ** 20) };
+        return { memoryMB: memoryGiB * 1024, diskMB: Math.round((await folderBytes(dir)) / 2 ** 20) };
       }
       const diskKB = Number((await run("du", ["-sk", dir])).stdout.split(/\s/)[0]) || 0;
       if (ch) return { memoryMB: await linuxMachineMemoryMB(dir, o.proc), diskMB: Math.round(diskKB / 1024) };

@@ -286,7 +286,7 @@ func (l *LimaHcsDriver) Delete(_ context.Context) error {
 	return removeLeft(network, endpoint)
 }
 
-func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
+func (l *LimaHcsDriver) Start(ctx context.Context) (_ chan error, err error) {
 	inst := l.Instance
 	diskPath := filepath.Join(inst.Dir, filenames.Disk) + ".vhdx"
 	isoPath := filepath.Join(inst.Dir, filenames.CIDataISO)
@@ -350,6 +350,18 @@ func (l *LimaHcsDriver) Start(ctx context.Context) (chan error, error) {
 	l.mu.Lock()
 	l.system = system
 	l.mu.Unlock()
+	// Lima's host agent calls no Stop after a failed Start: the system would keep its name (every next start fails on
+	// "already exists") and this driver would never be idle. Ended here, the driver exits and Lima's next start cleans up.
+	defer func() {
+		if err == nil {
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		_ = terminateComputeSystem(context.Background(), l.system)
+		hcsCloseComputeSystem(l.system)
+		l.system = 0
+	}()
 	if err := startComputeSystem(ctx, system); err != nil {
 		return nil, err
 	}

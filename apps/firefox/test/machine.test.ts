@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1237,6 +1237,12 @@ describe("Windows (Hyper-V)", () => {
     expect(yaml).not.toMatch(/^\s*mountPoint:/m);
   });
 
+  it("podman reaches the socket through a device path: Go's dialer refuses `C:\\…` and `/C:/…` on Windows", async () => {
+    const base = mkdtempSync(join(tmpdir(), "win-"));
+    const w = world({ home: join(base, String.raw`C:\Users\Jérôme Dupont\.ressac-vm`), instance: { status: "Running" } });
+    expect(windows(w).args()).toEqual(["--url", `unix:////./${base}/C:/Users/Jérôme Dupont/.ressac-vm/ressac/sock/podman.sock`]);
+  });
+
   it("guestPath: the two shares' paths become the guest's, anything else is refused; identity elsewhere", () => {
     const m = windows(world());
     expect(m.guestPath(String.raw`C:\Users\Jérôme Dupont\Ressac\workspace\mon fichier.txt`)).toBe("/ressac/data/workspace/mon fichier.txt");
@@ -1264,7 +1270,9 @@ describe("Windows (Hyper-V)", () => {
       const w = world();
       const m = windows(w, { supported: undefined, hyperV: async () => state });
       await expect(m.install()).rejects.toThrow(text);
-      await vi.waitFor(() => expect(m.status()).toMatchObject({ kind: "error", message: expect.stringMatching(text) }));
+      await vi.waitFor(() => expect(m.status()).toMatchObject({ kind: "error", message: expect.stringMatching(text), hyperV: state }));
+      // The status keeps what the user can fix (Réglages and Welcome show « Activer » from it) after install's guard.
+      expect(m.status()).toMatchObject({ hyperV: state });
       expect(w.s.calls).toEqual([]);
     }
   });
@@ -1303,7 +1311,8 @@ describe("Windows (Hyper-V)", () => {
 
   it("usage: the instance folder's files and the machine's memory size, without du or lsof", async () => {
     const w = world({ instance: { status: "Running" } });
-    writeFileSync(join(w.dir, "disk.vhdx"), Buffer.alloc(3 * 1024 * 1024));
+    writeFileSync(join(w.dir, "diffdisk"), Buffer.alloc(3 * 1024 * 1024));
+    linkSync(join(w.dir, "diffdisk"), join(w.dir, "diffdisk.vhdx")); // the driver's hard link: one disk, counted once
     const m = windows(w, { totalMemory: 16 * 1024 ** 3 });
     expect(await m.usage()).toEqual({ memoryMB: 3072, diskMB: 3 });
     expect(w.s.calls.some((c) => ["du", "lsof", "footprint"].includes(c.cmd))).toBe(false);

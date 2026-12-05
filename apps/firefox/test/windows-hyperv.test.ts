@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HYPERV_PROBE, hcsNetwork, hyperVState, hyperVStateFrom } from "../host/windows-hyperv";
+import { HYPERV_PROBE, hcsNetwork, hyperVSetupArgs, hyperVState, hyperVStateFrom } from "../host/windows-hyperv";
 
 const SID = "S-1-5-21-1-2-3-1001";
 /** A Windows 11 Pro set up for this user, as the probe prints it; `over` replaces lines. */
@@ -64,5 +64,9 @@ describe("hyperVState", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]![0]).toMatch(/powershell\.exe$/i);
     expect(calls[0]).toContain(HYPERV_PROBE);
+  });
+
+  it("doubles ‘ ’ ‚ ‛ in the script path too: PowerShell ends a single-quoted string on them", () => {
+    expect(hyperVSetupArgs("C:\\Users\\O’Neil\\h.ps1", "Enable").join(" ")).toContain(`'"C:\\Users\\O’’Neil\\h.ps1"'`);
   });
 });

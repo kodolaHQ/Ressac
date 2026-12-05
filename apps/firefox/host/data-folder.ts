@@ -13,6 +13,21 @@ const HISTORY = "history.sqlite";
 // `secrets`: the API keys sealed by the OS key store (host/keychain.ts), as the macOS keychain stays out of the export: they open on this account only.
 export const EXPORT_EXCLUDED = ["workspace", "local-ai", "ollama", "import-tmp", "secrets"];
 
+/** Windows' own tar (bsdtar), else the system's. */
+export const systemTar = (p: NodeJS.Platform = process.platform, root = process.env.SystemRoot ?? "C:\\Windows"): string =>
+  p === "win32" ? join(root, "System32", "tar.exe") : "/usr/bin/tar";
+
+/** The bytes of every file under a folder, a hard-linked file once (the HCS disk has a .vhdx link): Windows has no du. */
+export async function folderBytes(dir: string): Promise<number> {
+  const sizes = new Map<bigint, bigint>();
+  for (const f of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!f.isFile()) continue;
+    const s = await stat(join(f.parentPath, f.name), { bigint: true }).catch(() => null);
+    if (s) sizes.set(s.ino, s.size);
+  }
+  return Number([...sizes.values()].reduce((a, b) => a + b, 0n));
+}
+
 export async function listBackups(dataDir: string): Promise<Backup[]> {
   const parent = dirname(dataDir);
   const found: Backup[] = [];
@@ -20,7 +35,8 @@ export async function listBackups(dataDir: string): Promise<Backup[]> {
     const path = join(parent, name);
     const date = backupDate(dataDir, path);
     if (!date || !(await lstat(path)).isDirectory()) continue;
-    found.push({ path, date, bytes: Number((await run("du", ["-sk", path])).stdout.split(/\s/)[0]) * 1024 });
+    const bytes = process.platform === "win32" ? await folderBytes(path) : Number((await run("du", ["-sk", path])).stdout.split(/\s/)[0]) * 1024;
+    found.push({ path, date, bytes });
   }
   // Same-instant backups carry a -n suffix: path order keeps the listing stable.
   return found.sort((a, b) => b.date.localeCompare(a.date) || b.path.localeCompare(a.path));
@@ -59,8 +75,7 @@ export async function exportData(dataDir: string, toDir: string, now: Date = new
       // No zip there: Windows' own tar (bsdtar) writes one. Top-level names, so the snapshot's history is not excluded with the live one.
       const skipped = new Set([...EXPORT_EXCLUDED, ...history]);
       const members = (await readdir(dataDir)).filter((n) => !skipped.has(n));
-      const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-      await run(tar, ["-a", "-cf", out, "-C", dataDir, ...members, ...(snapshot ? ["-C", snapshot, HISTORY] : [])]);
+      await run(systemTar(), ["-a", "-cf", out, "-C", dataDir, ...members, ...(snapshot ? ["-C", snapshot, HISTORY] : [])]);
       return out;
     }
     await run("/usr/bin/zip", ["-r", "-q", "-y", out, ".", "-x", ...EXPORT_EXCLUDED.flatMap((n) => [`${n}/*`, n]), ...history], { cwd: dataDir });

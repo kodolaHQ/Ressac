@@ -29,8 +29,8 @@ export function relaunchTarget(platform: RelaunchPlatform, exe: string, appImage
   return appImage && appDir && exe.startsWith(appDir + "/") ? appImage : exe;
 }
 
-/** A PowerShell literal: single quotes, a quote inside doubled. */
-const psQuote = (v: string): string => `'${v.replaceAll("'", "''")}'`;
+/** A PowerShell literal: single quotes, a quote inside doubled (PowerShell takes ‘ ’ ‚ ‛ for one too). */
+const psQuote = (v: string): string => `'${v.replace(/['\u2018-\u201B]/g, "$&$&")}'`;
 
 /**
  * Windows has no /bin/sh: PowerShell waits for the app (pid) to be gone, 60 s at most, then starts `exe` with `env`.
@@ -47,7 +47,7 @@ export function windowsRelaunchScript(pid: number, exe: string, env: Record<stri
 
 /** PowerShell's -EncodedCommand: the script in UTF-16LE, base64. No quoting of its own to survive Windows' command line. */
 export const encodedCommand = (script: string): string =>
-  btoa(Array.from(script, (c) => String.fromCharCode(c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8)).join(""));
+  btoa(script.split("").map((c) => String.fromCharCode(c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8)).join("")); // UTF-16 units, an emoji's two included
 
 /** The variables a relaunched process must keep (its profile): `open` passes none of ours otherwise. */
 export const RELAUNCH_ENV = ["XRE_PROFILE_PATH", "XRE_PROFILE_LOCAL_PATH"];

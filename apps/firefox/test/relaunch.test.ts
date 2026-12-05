@@ -51,4 +51,7 @@ test("on Windows PowerShell waits for the app, sets the variables, starts the pr
   );
   // -EncodedCommand is UTF-16LE in base64, accents included.
   expect(Buffer.from(encodedCommand("é$p"), "base64").toString("utf16le")).toBe("é$p");
+  // PowerShell ends a single-quoted string on ‘ ’ ‚ ‛ too (a Windows account named O’Neil); an emoji is two UTF-16 units.
+  expect(windowsRelaunchScript(1, "C:\\Users\\O’Neil\\r.exe")).toContain("'C:\\Users\\O’’Neil\\r.exe'");
+  expect(Buffer.from(encodedCommand("C:\\🌊\\r"), "base64").toString("utf16le")).toBe("C:\\🌊\\r");
 });

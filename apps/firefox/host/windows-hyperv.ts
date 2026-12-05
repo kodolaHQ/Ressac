@@ -77,10 +77,10 @@ const UAC_DECLINED = 1223;
  * Start-Process joins -ArgumentList with spaces: the path goes in double quotes, inside a single-quoted literal.
  */
 export function hyperVSetupArgs(script: string, action: "Enable" | "Disable"): string[] {
-  const path = `'"${script.replaceAll("'", "''")}"'`;
+  const path = `'"${script.replace(/['\u2018-\u201B]/g, "$&$&")}"'`; // PowerShell takes ‘ ’ ‚ ‛ for a quote too
   const command =
     "$s = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
-    `try { $p = Start-Process -FilePath '${powershell().replaceAll("'", "''")}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden ` +
+    `try { $p = Start-Process -FilePath '${powershell().replace(/['\u2018-\u201B]/g, "$&$&")}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden ` +
     `-ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ${path}, '-${action}', '-Sid', $s) } ` +
     `catch { exit ${UAC_DECLINED} }; exit $p.ExitCode`;
   return ["-NoProfile", "-NonInteractive", "-Command", command];
