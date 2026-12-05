@@ -13,7 +13,7 @@ const ids = (r: { records: SyncRecord[] }) => r.records.map((x) => x.id);
 let dir: string;
 const key = newVaultKey();
 const signer = newSigner();
-const ring: Keyring = { vaultId: "v", keys: { 1: key }, sign: signer.priv };
+const ring: Keyring = { vaultId: "v", keys: { 1: [key] }, sign: signer.priv };
 /** Every chunk here is signed by `signer`. */
 const by = () => [signer.pub];
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "ressac-log-")); });
@@ -76,7 +76,7 @@ it("counts a chunk whose JSON is not { records } as not opening", async () => {
   expect(r.cursors.devA ?? 0).toBe(0);
 });
 
-const ring2: Keyring = { vaultId: "v", keys: { 1: key, 2: newVaultKey() }, sign: signer.priv };
+const ring2: Keyring = { vaultId: "v", keys: { 1: [key], 2: [newVaultKey()] }, sign: signer.priv };
 it("writes in the current epoch and opens with a keyring holding it", async () => {
   await writeChunk(dir, "v", "devA", 1, ring2, [rec("a")]);
   expect((await readFile(chunk(dir, "devA", 1))).readUInt32BE(0)).toBe(2);
@@ -110,4 +110,20 @@ it("a chunk not signed by one of the given keys does not open, and stops that de
   const r = await readNewChunks(dir, "v", ring, {}, "devB", by);
   expect(ids(r)).toEqual([]);
   expect(r.cursors.devA ?? 0).toBe(0);
+});
+it("a chunk whose signer is known is checked before any key is looked up", async () => {
+  await writeChunk(dir, "v", "devA", 1, ring, [rec("a")]);
+  let looked = 0;
+  const counting = { ...ring, keys: new Proxy(ring.keys, { get: (t, p) => { looked++; return Reflect.get(t, p); } }) };
+  expect(await readChunk(dir, "v", counting, "devA", 1, () => [newSigner().pub])).toBeNull();
+  expect(looked).toBe(0);
+});
+it("an epoch with two keys (rotations at once) opens a chunk sealed with either", async () => {
+  const other = newVaultKey();
+  await writeChunk(dir, "v", "devA", 1, { ...ring, keys: { 1: [other, key] } }, [rec("a")]);
+  await writeChunk(dir, "v", "devA", 2, ring, [rec("b")]);
+  const both: Keyring = { ...ring, keys: { 1: [key, other] } };
+  expect((await readChunk(dir, "v", both, "devA", 1, by))?.records.map((r) => r.id)).toEqual(["a"]);
+  expect((await readChunk(dir, "v", both, "devA", 2, by))?.records.map((r) => r.id)).toEqual(["b"]);
+  expect(await readChunk(dir, "v", ring, "devA", 1, by)).toBeNull();
 });

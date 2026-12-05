@@ -37,7 +37,7 @@ const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
 /** The raw epoch-1 key: the store holds the keyring JSON. */
 const rawKey = () => Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"], "base64");
 /** The keyring in the store, as log.ts takes it (its signing key included). */
-const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: rawKey() }, sign: Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).sign, "base64") });
+const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: [rawKey()] }, sign: Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).sign, "base64") });
 const stateFile = (name: string) => join(root, name, "sync", "state.json");
 const state = async (name: string): Promise<State> => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8"));
 const chunks = async (deviceId: string) => (await readdir(join(vault, "devices", deviceId)).catch(() => [])).length;
@@ -357,10 +357,10 @@ it("a damaged pending entry in state.json is dropped, the good ones still go out
 });
 
 it("a keyring too long for the key store is refused, never truncated", async () => {
-  const keys: Record<number, Buffer> = {};
-  for (let e = 1; e <= 100; e++) keys[e] = newVaultKey();
+  const keys: Record<number, Buffer[]> = {};
+  for (let e = 1; e <= 100; e++) keys[e] = [newVaultKey()];
   expect(() => encodeKeyring({ vaultId: "v", keys })).toThrow(/trop long/);
-  expect(encodeKeyring({ vaultId: "v", keys: { 1: newVaultKey() } }).length).toBeLessThan(3800);
+  expect(encodeKeyring({ vaultId: "v", keys: { 1: [newVaultKey()] } }).length).toBeLessThan(3800);
 });
 
 it("a key store value that is not a usable keyring means pairing", async () => {

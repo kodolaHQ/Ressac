@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
-import { newJoinCode, normalizeCode, pairInfo, pairSalt } from "./code.ts";
+import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, current, DEVICE, readChunk, type Keyring, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { newer, tick } from "./version.ts";
@@ -25,11 +25,14 @@ type Known = { v: Version; del?: true; data?: unknown; at?: [number, number] };
 type Pin = { sig: string; pub: string; removed?: true };
 /** A change not yet written (vault refused it or the write failed); `ifAbsent` is kept so a start-time resend still never overwrites. `again` writes it even when unchanged: a record the others skipped past a rotation's cut. */
 type Pending = Change & { ifAbsent?: true; again?: true };
-/** `rotations`: the cut of each rotation this device knows, by the epoch it opened (first valid record wins, never replaced). */
-/** `pins`: the members' keys. `approvals`: devices this one approved, by the public key they asked with, until it has vouched for them. `rotating`: a rotation started and not finished (a failed write or a crash), finished by the next scan. */
+/** A device this one approved: the public key it asked with, the key its proof of the code is checked with (never the code), and when (UI clock). */
+type Approval = { pub: string; proof: string; at: number };
+/** A key change started and not finished: the epoch, who gets no key, who is tombstoned first. `fresh`: an exclusion was added after key files may have gone out, so a new key is drawn. */
+type Rotating = { epoch: number; exclude: string[]; tombstone: string[]; fresh?: true };
+/** `rotations`: each rotation's cut, by epoch then rotator (first record of a rotator wins). `pins`: the members' keys. `approvals`: devices this one approved, until it vouches for them. `rotating`: finished by the next scan. */
 type State = {
   folder: string; vaultId: string; deviceId: string; counter: number; seq: number; cursors: Record<string, number>; known: Record<string, Known>; pending?: Pending[];
-  rotations?: Record<string, Record<string, number>>; pins?: Record<string, Pin>; approvals?: Record<string, string>; rotating?: { epoch: number; exclude?: string; remove?: true };
+  rotations?: Record<string, Record<string, Record<string, number>>>; pins?: Record<string, Pin>; approvals?: Record<string, Approval>; rotating?: Rotating;
 };
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
@@ -38,6 +41,9 @@ type Joining = { folder: string; vaultId: string; id: string; identity: Identity
 
 /** A code is replaced after this long, so one seen over a shoulder soon stops working. */
 const CODE_TTL = 10 * 60_000;
+/** An approval whose device has not written its first chunk by then is dropped: it must pair again. */
+const APPROVAL_TTL = 60 * 60_000;
+const CONFLICT = "Conflit entre appareils retirés : rejumelez cet appareil";
 
 export type Sync = {
   status(): SyncStatus;
@@ -59,7 +65,7 @@ export type Sync = {
 export function encodeKeyring(k: Keyring): string {
   const v = Buffer.from(JSON.stringify({
     vaultId: k.vaultId,
-    keys: Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")])),
+    keys: keysJson(k.keys),
     ...(k.identity ? { identity: k.identity.toString("base64") } : {}),
     ...(k.sign ? { sign: k.sign.toString("base64") } : {}),
   })).toString("base64");
@@ -93,15 +99,18 @@ const valid = (r: unknown): r is SyncRecord => {
   return plain(x) && typeof x.kind === "string" && typeof x.id === "string" && plain(x.v) && typeof x.v.c === "number" && typeof x.v.d === "string";
 };
 
-/** Epoch keys from their JSON form `{ "<epoch>": base64 }`; null unless every epoch is a uint32 and every key 32 bytes, and there is at least one. */
-const parseKeys = (j: unknown): Record<number, Buffer> | null => {
+/** Epoch keys in their JSON form: `{ "<epoch>": base64 }`, or a list of base64 when an epoch has more than one key. */
+const keysJson = (keys: Record<number, Buffer[]>) =>
+  Object.fromEntries(Object.entries(keys).map(([e, l]) => [e, l.length === 1 ? l[0]!.toString("base64") : l.map((b) => b.toString("base64"))]));
+
+/** Epoch keys from their JSON form; null unless every epoch is a uint32 with one or more 32-byte keys, and there is at least one. */
+const parseKeys = (j: unknown): Record<number, Buffer[]> | null => {
   if (!plain(j)) return null;
-  const keys: Record<number, Buffer> = {};
+  const keys: Record<number, Buffer[]> = {};
   for (const [e, b] of Object.entries(j)) {
-    if (!/^\d+$/.test(e) || Number(e) > 0xffffffff || typeof b !== "string") return null;
-    const raw = Buffer.from(b, "base64");
-    if (raw.length !== 32) return null;
-    keys[Number(e)] = raw;
+    const list = (Array.isArray(b) ? b : [b]).map((x) => (typeof x === "string" ? Buffer.from(x, "base64") : null));
+    if (!/^\d+$/.test(e) || Number(e) > 0xffffffff || !list.length || list.some((x) => x?.length !== 32)) return null;
+    keys[Number(e)] = list as Buffer[];
   }
   return Object.keys(keys).length ? keys : null;
 };
@@ -141,7 +150,7 @@ const headEpoch = async (path: string): Promise<number | null> => {
 };
 
 /** A pair file's payload `{ keys, pins }`, or null unless both are well formed. */
-const parsePair = (b: Buffer): { keys: Record<number, Buffer>; pins: Record<string, Pin> } | null => {
+const parsePair = (b: Buffer): { keys: Record<number, Buffer[]>; pins: Record<string, Pin> } | null => {
   let j: unknown;
   try { j = JSON.parse(b.toString()); } catch { return null; }
   if (!plain(j) || !plain(j.pins)) return null;
@@ -186,7 +195,10 @@ const readState = async (path: string): Promise<State | null> => {
   // A damaged pending entry would fail every flush: dropped, the rest kept.
   s.pending = Array.isArray(s.pending) ? s.pending.filter((c) => plain(c) && typeof c.kind === "string" && typeof c.id === "string") : [];
   s.pins = plain(s.pins) ? Object.fromEntries(Object.entries(s.pins).filter(([, p]) => plain(p) && b64of(p.sig, 32) && b64of(p.pub, 32))) : {};
-  if (!plain(s.approvals)) s.approvals = {};
+  s.approvals = plain(s.approvals) ? Object.fromEntries(Object.entries(s.approvals).filter(([, a]) => plain(a) && typeof a.pub === "string" && typeof a.proof === "string" && typeof a.at === "number")) : {};
+  s.rotations = plain(s.rotations) ? Object.fromEntries(Object.entries(s.rotations).filter(([, r]) => plain(r) && Object.values(r).every((c) => plain(c)))) : {};
+  const r = s.rotating as Partial<Rotating> | undefined;
+  s.rotating = plain(r) && typeof r.epoch === "number" ? { epoch: r.epoch, exclude: Array.isArray(r.exclude) ? r.exclude.filter((x) => typeof x === "string") : [], tombstone: Array.isArray(r.tombstone) ? r.tombstone.filter((x) => typeof x === "string") : [], ...(r.fresh ? { fresh: true as const } : {}) } : undefined;
   return s;
 };
 
@@ -271,7 +283,7 @@ export function createSync(o: {
         header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
         const id = newIdentity(), signer = newSigner();
         creator = { pub: id.pub.toString("base64"), sig: signer.pub.toString("base64") };
-        await o.key.write(encodeKeyring({ vaultId: header.vaultId, keys: { 1: newVaultKey() }, identity: id.priv, sign: signer.priv }));
+        await o.key.write(encodeKeyring({ vaultId: header.vaultId, keys: { 1: [newVaultKey()] }, identity: id.priv, sign: signer.priv }));
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);
@@ -372,7 +384,7 @@ export function createSync(o: {
       const self: Pin = { pub: j.identity.pub.toString("base64"), sig: j.signer.pub.toString("base64") };
       // Its own record goes out only now, once it has opened the key, in its first chunk: the approver vouches for it on reading that chunk. A wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, seq: 0, cursors: {}, known: {}, pins: { ...got.pins, [j.id]: self },
-        pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev } }] };
+        pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev, proof: vouchProof(vouchKey(salt), j.id, self.pub, self.sig).toString("base64") } }] };
       // State before keyring: a crash between them leaves a state with no key (pairing-needed, join again), never a keyring with no state (a fresh id, no record).
       await save(s);
       await o.key.write(encodeKeyring(k));
@@ -416,14 +428,17 @@ export function createSync(o: {
     // The keys and the member table (removed ones too): the joiner pins it before it reads any chunk.
     const v: View = { known: s.known, pins: s.pins ?? {} };
     const pins = Object.fromEntries(Object.entries(v.pins).map(([id, p]) => [id, { sig: p.sig, pub: p.pub, ...(dead(v, id) ? { removed: true } : {}) }]));
-    const payload = Buffer.from(JSON.stringify({ keys: Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")])), pins }));
+    const payload = Buffer.from(JSON.stringify({ keys: keysJson(k.keys), pins }));
     const info = pairInfo(s.vaultId, s.deviceId, deviceId);
-    const blob = wrap(Buffer.from(req.pub, "base64"), payload, info, await pairSalt(n, s.vaultId, s.deviceId, deviceId));
+    const salt = await pairSalt(n, s.vaultId, s.deviceId, deviceId);
+    const blob = wrap(Buffer.from(req.pub, "base64"), payload, info, salt);
+    // UI-level clock: when the approval expires, never ordering.
+    const approval: Approval = { pub: req.pub, proof: vouchKey(salt).toString("base64"), at: Date.now() };
     // Kept in the state first, so a restart still vouches for it once its first chunk arrives.
     const ok = await queued(lane, async () => {
       const cur = state;
       if (!cur || cur.vaultId !== s.vaultId || cur.deviceId !== s.deviceId) return false;
-      const next = { ...cur, approvals: { ...cur.approvals, [deviceId]: req.pub } };
+      const next = { ...cur, approvals: { ...cur.approvals, [deviceId]: approval } };
       await save(next);
       state = next;
       return true;
@@ -500,81 +515,104 @@ export function createSync(o: {
     else if (changes.length) await keep(s, [...all.values()]);
   });
 
-  /** Take the keys a member wrapped to this device in later epochs (current + 1, then the next…). The file must be signed by that member, and each wrap is salted with the epoch key before it: neither the cloud nor a removed device can hand this device a key of its own. */
-  const pickup = async (s: State, k: Keyring, v: View): Promise<Keyring> => {
+  /** Take the keys members wrapped to this device: extra keys of the current epoch (another member rotated to it at the same time), then later epochs. A file counts only in a member's folder, signed by that member, and salted with a key of the epoch before: neither the cloud nor a removed device can hand this device a key of its own. */
+  const pickup = async (s: State, k: Keyring, pins: Record<string, Pin>, trusted: (id: string) => boolean): Promise<Keyring> => {
     if (!k.identity) return k;
     const vault = vaultOf(s.folder);
-    const writers = (await readdir(join(vault, "devices")).catch(() => [] as string[])).filter((d) => member(v, d));
+    const writers = (await readdir(join(vault, "devices")).catch(() => [] as string[])).filter(trusted).sort();
     let next = k;
-    for (let e = current(k) + 1; ; e++) {
-      let found: Buffer | null = null;
+    const take = async (e: number) => {
       const info = keyInfo(s.vaultId, e, s.deviceId);
       for (const w of writers) {
         const file = await readFile(keyFile(vault, w, e, s.deviceId)).catch(() => null);
-        const blob = file && openSigned(file, info, [sigOf(v.pins[w]!)]);
-        const opened = blob && unwrap(k.identity, blob, info, next.keys[e - 1]);
-        if (opened?.length === 32) { found = opened; break; }
+        const blob = file && openSigned(file, info, [sigOf(pins[w]!)]);
+        const opened = blob && (next.keys[e - 1] ?? []).map((salt) => unwrap(k.identity!, blob, info, salt)).find((x) => x?.length === 32);
+        if (!opened || next.keys[e]?.some((x) => x.equals(opened))) continue;
+        next = { ...next, keys: { ...next.keys, [e]: [...(next.keys[e] ?? []), opened] } };
       }
-      if (!found) break;
-      next = { ...next, keys: { ...next.keys, [e]: found } };
+    };
+    await take(current(k));
+    for (let e = current(k) + 1; ; e++) {
+      await take(e);
+      if (!next.keys[e]) break;
     }
     if (next === k) return k;
     await o.key.write(encodeKeyring(next));
     return (key = next);
   };
 
-  /** Finish the rotation saved in `s.rotating`: the tombstone of a removal, then a key file for every member but the excluded one (this device first), the keyring, and the rotation record as the epoch's first chunk. Its `cut` says which old-epoch chunks of each device still count. Run again until it succeeds. */
+  /** The key this device already wrapped to itself for epoch `e` (its own file goes first), or null. */
+  const ownKey = async (s: State, k: Keyring, e: number): Promise<Buffer | null> => {
+    if (!k.identity || !k.sign) return null;
+    const info = keyInfo(s.vaultId, e, s.deviceId);
+    const file = await readFile(keyFile(vaultOf(s.folder), s.deviceId, e, s.deviceId)).catch(() => null);
+    const blob = file && openSigned(file, info, [signerPub(k.sign)]);
+    return (blob && (k.keys[e - 1] ?? []).map((salt) => unwrap(k.identity!, blob, info, salt)).find((x) => x?.length === 32)) || null;
+  };
+
+  /** Finish the rotation saved in `s.rotating`: the tombstones, then a key file for every member not excluded (this device first), the keyring, and the rotation record as the epoch's first chunk. Its `cut` says which old-epoch chunks of each device still count. Run again until it succeeds. */
   const finishRotation = async (start: State, k: Keyring): Promise<void> => {
     let s = start;
-    const r = s.rotating!, e = r.epoch;
+    const r = s.rotating!, self = s.deviceId, vault = vaultOf(s.folder);
     if (!k.sign) throw new Error("Clé de signature absente");
-    // Done already (the record went out, maybe still pending): only the marker is left.
-    if (s.rotations?.[e] && k.keys[e]) {
-      const next = { ...s, rotating: undefined };
-      await save(next);
-      state = next;
+    const todo = r.tombstone.filter((id) => !s.known[`device/${id}`]?.del);
+    if (todo.length) s = await flush(s, k, [...(s.pending ?? []), ...todo.map((id) => ({ kind: "device", id, del: true as const }))]);
+    // The marked epoch's key if this device already handed it out (a crash after its own file), else a new key for the epoch after the current one.
+    const own = r.fresh ? null : await ownKey(s, k, r.epoch);
+    const e = own ? r.epoch : current(k) + 1;
+    if (own && s.rotations?.[e]?.[self]) {
+      // Done already (the record went out, maybe still pending): only the marker is left.
+      const done = { ...s, rotating: undefined };
+      await save(done);
+      state = done;
       return;
     }
-    if (r.remove && r.exclude && !s.known[`device/${r.exclude}`]?.del) s = await flush(s, k, [...(s.pending ?? []), { kind: "device", id: r.exclude, del: true }]);
-    const vault = vaultOf(s.folder), self = s.deviceId;
-    // The key: the stored one, else the one this device already wrapped to itself (its file goes first), else a new one (no member got any yet).
-    const ownFile = k.identity && await readFile(keyFile(vault, self, e, self)).catch(() => null);
-    const ownBlob = ownFile && openSigned(ownFile, keyInfo(s.vaultId, e, self), [signerPub(k.sign)]);
-    const own = ownBlob && unwrap(k.identity!, ownBlob, keyInfo(s.vaultId, e, self), k.keys[e - 1]);
-    const newKey = k.keys[e] ?? (own?.length === 32 ? own : newVaultKey());
-    const next: Keyring = { ...k, keys: { ...k.keys, [e]: newKey } };
+    const newKey = own ?? newVaultKey();
+    const next: Keyring = { ...k, keys: { ...k.keys, [e]: [newKey, ...(k.keys[e] ?? []).filter((x) => !x.equals(newKey))] } };
     // Throws before any key file when the key store could not hold it.
     const encoded = encodeKeyring(next);
     const v: View = { known: s.known, pins: s.pins ?? {} };
     if (!member(v, self)) throw new Error("Cet appareil n'est pas encore dans la liste des appareils");
-    const ids = Object.keys(v.pins).filter((id) => id !== r.exclude && member(v, id));
+    // A new key replaces whatever an attempt cut short left for this epoch.
+    if (!own) await rm(join(vault, "devices", self, "keys", String(e)), { recursive: true, force: true });
+    const ids = Object.keys(v.pins).filter((id) => !r.exclude.includes(id) && member(v, id));
     for (const id of [self, ...ids.filter((x) => x !== self)]) {
       const info = keyInfo(s.vaultId, e, id);
-      await writeDurable(keyFile(vault, self, e, id), signFile(k.sign, info, wrap(Buffer.from(v.pins[id]!.pub, "base64"), newKey, info, k.keys[e - 1])));
+      await writeDurable(keyFile(vault, self, e, id), signFile(k.sign, info, wrap(Buffer.from(v.pins[id]!.pub, "base64"), newKey, info, k.keys[e - 1]![0])));
     }
-    if (k.keys[e] !== newKey) {
+    if (canon(keysJson(next.keys)) !== canon(keysJson(k.keys))) {
       await o.key.write(encoded);
       key = next;
     }
     const cut = { ...s.cursors, [self]: s.seq };
-    const after = await flush({ ...s, rotations: { ...s.rotations, [e]: cut } }, next, [{ kind: "rotation", id: String(e), data: { cut } }, ...(s.pending ?? [])]);
-    const done = { ...after, rotating: undefined };
+    const marked = { ...s, rotating: { ...r, epoch: e }, rotations: { ...s.rotations, [e]: { ...s.rotations?.[e], [self]: cut } } };
+    const after = await flush(marked, next, [{ kind: "rotation", id: String(e), data: { cut } }, ...(s.pending ?? [])]);
+    // Approvals made before the key changed are dropped with it.
+    const done = { ...after, rotating: undefined, approvals: {} };
     await save(done);
     state = done;
   };
 
-  /** Start a key change on a vault that is "on": the rotation is saved in the state before anything is written, so a failure is finished by the next scan. A failure also shows as the status, then throws. */
-  const rotating = <T>(plan: (s: State, k: Keyring) => State["rotating"] | T, idle: T) => queued(lane, async (): Promise<T | undefined> => {
+  /** Start a key change on a vault that is "on". The rotation is saved in the state before anything is written, so a failure is finished by the next scan; a change started while one is pending adds its exclusion to it. A failure also shows as the status, then throws. */
+  const startRotation = (plan: (s: State) => { exclude?: string; tombstone?: true } | "refused") => queued(lane, async (): Promise<"ok" | "refused"> => {
     const s = state, k = key;
-    if (!s || !k) return idle;
+    if (!s || !k) return "refused";
     status = await headerStatus(s.folder, s.vaultId);
-    if (status.kind !== "on") return idle;
-    const r = plan(s, k);
-    if (!plain(r)) return r as T;
+    if (status.kind !== "on") return "refused";
+    const p = plan(s);
+    if (p === "refused") return p;
     try {
       // Refused before anything is written when the key store could not take one more epoch.
-      encodeKeyring({ ...k, keys: { ...k.keys, [r.epoch as number]: Buffer.alloc(32) } });
-      const marked = { ...s, rotating: r as State["rotating"] };
+      encodeKeyring({ ...k, keys: { ...k.keys, [current(k) + 1]: [Buffer.alloc(32)] } });
+      const prev = s.rotating, add = p.exclude ? [p.exclude] : [];
+      const r: Rotating = {
+        epoch: prev?.epoch ?? current(k) + 1,
+        exclude: [...new Set([...(prev?.exclude ?? []), ...add])],
+        tombstone: [...new Set([...(prev?.tombstone ?? []), ...(p.tombstone ? add : [])])],
+        // Key files of the pending attempt may have reached the newly excluded device.
+        ...(prev && add.some((x) => !prev.exclude.includes(x)) ? { fresh: true as const } : prev?.fresh ? { fresh: true as const } : {}),
+      };
+      const marked = { ...s, rotating: r };
       await save(marked);
       state = marked;
       await finishRotation(marked, k);
@@ -582,17 +620,14 @@ export function createSync(o: {
       status = { kind: "error", message: String(e) };
       throw e;
     }
-    return undefined;
+    return "ok";
   });
 
   /** A new vault key that every member but `exclude` gets: what is written from now on is closed to the others. */
-  const rotate = async (exclude?: string) => { await rotating((_s, k) => ({ epoch: current(k) + 1, ...(exclude ? { exclude } : {}) }), undefined); };
+  const rotate = async (exclude?: string) => { await startRotation(() => (exclude ? { exclude } : {})); };
 
   /** Drop a device from the list and rotate the key, so it reads nothing written after and its later chunks are ignored. A removed one may be removed again. */
-  const remove = async (deviceId: string): Promise<"ok" | "refused"> => {
-    const r = await rotating<"refused">((s, k) => deviceId === s.deviceId || (!s.known[`device/${deviceId}`] && !s.pins?.[deviceId]) ? "refused" : { epoch: current(k) + 1, exclude: deviceId, remove: true }, "refused");
-    return r ?? "ok";
-  };
+  const remove = (deviceId: string) => startRotation((s) => deviceId === s.deviceId || (!s.known[`device/${deviceId}`] && !s.pins?.[deviceId]) ? "refused" : { exclude: deviceId, tombstone: true });
 
   const scan = () => queued(lane, async () => {
     let s = state;
@@ -607,49 +642,67 @@ export function createSync(o: {
     const st = s;
     let k = key;
     const vault = vaultOf(st.folder);
-    // Updated chunk by chunk, so a tombstone or a vouch read counts for the next chunk.
+    // Updated as chunks are taken: a tombstone or a vouch read counts for what follows.
     const w = { known: { ...st.known }, pins: { ...st.pins }, rotations: { ...st.rotations } };
-    const approvals = { ...st.approvals };
+    // UI-level clock: an approval older than an hour is dropped, never used for ordering.
+    let approvals = Object.fromEntries(Object.entries(st.approvals ?? {}).filter(([, a]) => Date.now() - a.at < APPROVAL_TTL));
+    // Members tombstoned by what this pass read, before any of it is applied.
+    const gone = new Set<string>();
+    let conflict = new Set<string>();
+    const isDead = (id: string) => dead(w, id) || gone.has(id);
+    const isMember = (id: string) => !!w.pins[id] && !isDead(id);
     const collected: SyncRecord[] = [];
     const vouch: Pending[] = [];
     const selfRecord = (dev: string, records: SyncRecord[]) => records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev)?.data;
-    /** Who may have signed a chunk of `dev`. */
-    const signers = (dev: string, seq: number, epoch: number, records: SyncRecord[]): Buffer[] => {
+    /** A device this one approved, by its first chunk: its record has the public key it asked with, names this device, and proves it holds the code. */
+    const vouched = (dev: string, records: SyncRecord[]): Pin | null => {
+      const a = approvals[dev], d = selfRecord(dev, records), pin = pinOf({ data: d });
+      if (!a || !pin || !plain(d) || pin.pub !== a.pub || d.by !== st.deviceId) return null;
+      return vouchOk(Buffer.from(a.proof, "base64"), dev, pin.pub, pin.sig, d.proof) ? pin : null;
+    };
+    /** The vault's first device vouches for itself, in its first chunk, to a device that knows no member yet. */
+    const creatorPin = (dev: string, seq: number, records: SyncRecord[]): Pin | null => {
+      const d = selfRecord(dev, records);
+      return !Object.keys(w.pins).length && seq === 1 && plain(d) && d.joined === "creator" ? pinOf({ data: d }) : null;
+    };
+    /** Who may have signed a chunk of `dev`: its pin, checked before opening; otherwise found inside. */
+    const signers = (dev: string, seq: number, epoch: number, records?: SyncRecord[]): Buffer[] | null => {
       const p = w.pins[dev];
       if (p) return [sigOf(p)];
-      // A device this one approved: its first chunk, in the current epoch, carries its record with the public key it asked with.
-      const d = selfRecord(dev, records);
-      if (approvals[dev] && epoch === current(k) && plain(d) && d.pub === approvals[dev] && d.by === st.deviceId && b64of(d.sig, 32)) return [Buffer.from(d.sig, "base64")];
-      // The vault's first device vouches for itself, in its first chunk, to a device that knows no member yet.
-      if (!Object.keys(w.pins).length && seq === 1 && plain(d) && d.joined === "creator" && b64of(d.sig, 32)) return [Buffer.from(d.sig, "base64")];
+      if (!records) return null;
+      // A device this one approved: its first chunk, in the current epoch, carries its own key.
+      const pin = epoch === current(k) ? vouched(dev, records) : null;
+      if (pin) return [sigOf(pin)];
+      const creator = creatorPin(dev, seq, records);
+      if (creator) return [sigOf(creator)];
       // A folder no record pins, signed by a member's key: the same key store under a new id (its state was lost). It vouches for no one.
-      return Object.keys(w.pins).filter((id) => member(w, id)).map((id) => sigOf(w.pins[id]!));
+      return Object.keys(w.pins).filter(isMember).map((id) => sigOf(w.pins[id]!));
     };
-    /** Keep the rotation to `epoch` if this chunk, sealed in that epoch by a member, holds its record. First one wins. */
+    /** Keep a member's rotation to `epoch` if this chunk, sealed in that epoch, holds its record. */
     const note = (dev: string, epoch: number, records: SyncRecord[]) => {
-      if (w.rotations[epoch] || !member(w, dev)) return;
+      if (w.rotations[epoch]?.[dev] || !isMember(dev)) return;
       for (const r of records) {
         const cut = valid(r) && r.kind === "rotation" && r.id === String(epoch) && r.v.d === dev ? readCut(r.data) : null;
-        if (cut) { w.rotations[epoch] = cut; return; }
+        if (cut) { w.rotations[epoch] = { ...w.rotations[epoch], [dev]: cut }; return; }
       }
     };
     /** Take a chunk's records: each only from the device that wrote it, device records only from a member (pins never change). */
     const take = (dev: string, seq: number, epoch: number, records: SyncRecord[]) => {
       if (!w.pins[dev]) {
-        const pin = pinOf({ data: selfRecord(dev, records) });
-        if (pin && approvals[dev] === pin.pub) {
-          // Its first chunk opened with its own key: vouch for it, so the others accept it too.
+        const pin = vouched(dev, records), creator = creatorPin(dev, seq, records);
+        if (pin) {
+          // Its first chunk opened with its own key and proved the code: vouch for it, so the others accept it too. `again`: the same data, but written by a member.
           w.pins[dev] = pin;
-          // `again`: the same data as its own record, but written by a member, which is what the others accept.
-          vouch.push({ kind: "device", id: dev, again: true, data: { ...(selfRecord(dev, records) as object), by: st.deviceId, joined: "pairing" } });
+          const { proof: _, ...data } = selfRecord(dev, records) as Record<string, unknown>;
+          vouch.push({ kind: "device", id: dev, again: true, data: { ...data, by: st.deviceId, joined: "pairing" } });
           delete approvals[dev];
-        } else if (pin && !Object.keys(w.pins).length && seq === 1) w.pins[dev] = pin;
+        } else if (creator) w.pins[dev] = creator;
       }
       note(dev, epoch, records);
       for (const r of records) {
         if (!valid(r) || r.v.d !== dev) continue;
         if (r.kind === "device") {
-          if (!member(w, dev)) continue;
+          if (!isMember(dev)) continue;
           const pin = pinOf(r), old = w.pins[r.id];
           if (old && pin && (old.sig !== pin.sig || old.pub !== pin.pub)) continue;
           if (!old && pin) w.pins[r.id] = pin;
@@ -660,11 +713,11 @@ export function createSync(o: {
         collected.push(r);
       }
     };
-    /** The cut of the rotation to `e`; when not read yet, looked up in the first chunks of epoch `e` of the members that left key files for it. */
+    /** The cut for chunks below epoch `e`: the highest seq any rotator to `e` had read of each device (what one of them took, every device takes). When no rotation to `e` is read yet, looked up in the first chunks of epoch `e` of the members that left key files for it. */
     const cutOf = async (e: number) => {
       if (!w.rotations[e]) {
         for (const dev of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
-          if (!member(w, dev) || !(await stat(join(vault, "devices", dev, "keys", String(e))).catch(() => null))) continue;
+          if (!isMember(dev) || !(await stat(join(vault, "devices", dev, "keys", String(e))).catch(() => null))) continue;
           const seqs = (await readdir(join(vault, "devices", dev)).catch(() => [] as string[])).map((f) => CHUNK.exec(f)?.[1]).filter((x): x is string => !!x).map(Number).sort((a, b) => a - b);
           for (const seq of seqs) {
             const ep = await headEpoch(join(vault, "devices", dev, `${String(seq).padStart(8, "0")}.chunk`));
@@ -672,36 +725,63 @@ export function createSync(o: {
             if (ep > e) break;
             const c = await readChunk(vault, st.vaultId, k, dev, seq, () => [sigOf(w.pins[dev]!)]);
             if (c) note(dev, c.epoch, c.records);
-            if (w.rotations[e]) return w.rotations[e];
+            if (w.rotations[e]) break;
           }
+          if (w.rotations[e]) break;
         }
       }
-      return w.rotations[e] ?? null;
+      const all = Object.values(w.rotations[e] ?? {});
+      if (!all.length) return null;
+      const cut: Record<string, number> = {};
+      for (const c of all) for (const [d, n] of Object.entries(c)) cut[d] = Math.max(cut[d] ?? 0, n);
+      return cut;
     };
-    // An old-epoch chunk counts only up to the cut of the rotation that closed its epoch (it waits until that rotation is known). Past it, a removed device's stops it; a live one's is skipped: chunks are signed, so only that device made it, and it sends those records again in the new epoch.
-    const accept = async (dev: string, seq: number, epoch: number, records: SyncRecord[]) => {
-      if (epoch < current(k)) {
-        const cut = await cutOf(epoch + 1);
-        if (!cut) return false;
-        if (seq > (cut[dev] ?? 0)) return dead(w, dev) ? false : "skip";
-      } else if (dead(w, dev)) return false;
-      take(dev, seq, epoch, records);
-      return true;
+    /** Member tombstones in this pass, resolved before anything else is applied: one counts when its writer is not tombstoned too. Members whose tombstones cancel out (each removed by the other) are refused both, and the device stalls rather than pick a side. */
+    const resolve = (batch: { dev: string; records: SyncRecord[] }[]) => {
+      const ts: [string, string][] = [];
+      for (const c of batch) {
+        if (!isMember(c.dev)) continue;
+        for (const r of c.records) if (valid(r) && r.kind === "device" && r.del && r.v.d === c.dev && r.id !== c.dev && isMember(r.id)) ts.push([c.dev, r.id]);
+      }
+      const targeted = new Set(ts.map(([, y]) => y));
+      for (const [x, y] of ts) if (!targeted.has(x)) gone.add(y);
+      const out = new Set<string>();
+      for (const [x, y] of ts) if (targeted.has(x) && !gone.has(x)) { out.add(x); out.add(y); }
+      return out;
     };
-    // Chunks first, so tombstones are known before key files are trusted; then keys; again while either brings something new.
-    let cursors = st.cursors;
+    // Each round reads every folder's new chunks, resolves member tombstones, then takes the chunks in order under the cut rules, then picks up keys; again while it brings something new.
+    let cursors = { ...st.cursors };
     for (let round = 0; round < 8; round++) {
-      const got = await readNewChunks(vault, st.vaultId, k, cursors, st.deviceId, signers, accept);
-      const moved = canon(got.cursors) !== canon(cursors);
-      cursors = got.cursors;
-      const k2 = await pickup(st, k, w);
-      if (!moved && k2 === k) break;
+      const batch: { dev: string; seq: number; epoch: number; records: SyncRecord[] }[] = [];
+      await readNewChunks(vault, st.vaultId, k, cursors, st.deviceId, signers, (dev, seq, epoch, records) => { batch.push({ dev, seq, epoch, records }); return true; });
+      conflict = resolve(batch);
+      const before = canon([cursors, w.pins, w.rotations]);
+      const stopped = new Set<string>();
+      for (const c of batch) {
+        if (conflict.has(c.dev) || stopped.has(c.dev)) continue;
+        // A removed device's chunk counts only in an epoch closed by a known rotation, up to its cut (else it waits there). A live device's counts whatever its epoch: it is signed, so that device wrote it, and with rotations at once one rotator's cut is no bound on the others.
+        let ok = true;
+        if (isDead(c.dev)) {
+          const cut = c.epoch < current(k) ? await cutOf(c.epoch + 1) : null;
+          ok = !!cut && c.seq <= (cut[c.dev] ?? 0);
+        }
+        // A folder no record pins was opened with any member's key: once tombstones are resolved, it must still verify with a live member's.
+        if (ok && !w.pins[c.dev] && !vouched(c.dev, c.records) && !creatorPin(c.dev, c.seq, c.records) && !(await readChunk(vault, st.vaultId, k, c.dev, c.seq, () => Object.keys(w.pins).filter(isMember).map((id) => sigOf(w.pins[id]!))))) ok = false;
+        if (!ok) { stopped.add(c.dev); continue; }
+        take(c.dev, c.seq, c.epoch, c.records);
+        cursors[c.dev] = c.seq;
+      }
+      const k2 = await pickup(st, k, w.pins, (id) => isMember(id) && !conflict.has(id));
+      if (k2 !== k) approvals = {};
+      const moved = k2 !== k || canon([cursors, w.pins, w.rotations]) !== before;
       k = k2;
+      if (!moved) break;
     }
     // A rotation learned whose cut is below this device's own old-epoch records: the others skip those, so what is still ours goes out again, from the local state.
     const again = new Map<string, Pending>();
     for (const e of Object.keys(w.rotations).filter((x) => !st.rotations?.[x]).map(Number)) {
-      const cut = w.rotations[e]![st.deviceId] ?? 0;
+      approvals = {};
+      const cut = (await cutOf(e))?.[st.deviceId] ?? 0;
       for (const [kk, x] of Object.entries(w.known)) {
         if (x.v.d !== st.deviceId || !x.at || x.at[0] <= cut || x.at[1] >= e) continue;
         // Kinds never hold a "/": the id is the rest.
@@ -718,11 +798,21 @@ export function createSync(o: {
       state = next;
       if (next.pending.length) await flush(next, k, next.pending).catch((e) => { failed ??= e; });
     }
+    // Two members rotated to the current epoch at once: each one's key reached the device the other removed. The live rotator whose id sorts highest rotates again, every removed device left out.
+    const cur = current(k), rotators = Object.keys(w.rotations[cur] ?? {});
+    const lead = rotators.filter(isMember).sort().at(-1);
+    if (rotators.length > 1 && lead === st.deviceId && !w.rotations[cur + 1] && state && !state.rotating && !conflict.size) {
+      const marked = { ...state, rotating: { epoch: cur + 1, exclude: [], tombstone: [] } };
+      await save(marked);
+      state = marked;
+      await finishRotation(marked, k).catch((e) => { failed ??= e; });
+    }
     // A pair file is dropped once its device has written a chunk we read: it has joined.
     const pairDir = join(vault, "devices", st.deviceId, "keys", "pair");
     for (const f of await readdir(pairDir).catch(() => [] as string[])) {
       if (f.endsWith(".key") && (cursors[f.slice(0, -4)] ?? 0) > 0) await rm(join(pairDir, f), { force: true }).catch(() => {});
     }
+    if (conflict.size) status = { kind: "error", message: CONFLICT };
     if (failed) throw failed;
   });
 

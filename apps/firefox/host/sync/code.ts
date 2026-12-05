@@ -1,4 +1,4 @@
-import { randomBytes, scrypt } from "node:crypto";
+import { createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 
 /** Crockford base32: no I, L, O or U, so a code read aloud or retyped is not misread. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -31,4 +31,17 @@ export const pairInfo = (vaultId: string, approverId: string, joinerId: string) 
 export function pairSalt(code: string, vaultId: string, approverId: string, joinerId: string): Promise<Buffer> {
   const pass = codeSalt(code);
   return new Promise((ok, ko) => scrypt(pass, pairInfo(vaultId, approverId, joinerId), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (e, k) => (e ? ko(e) : ok(k))));
+}
+
+/** The key a joiner proves it holds the code with (from the pair salt, never the code): the approver keeps it to check the joiner's first record. */
+export const vouchKey = (salt: Buffer): Buffer => Buffer.from(hkdfSync("sha256", salt, Buffer.alloc(0), "ressac-vouch", 32));
+
+/** The proof a joiner's own record carries: binds its id and both its public keys to the code. */
+export const vouchProof = (key: Buffer, id: string, pub: string, sig: string): Buffer => createHmac("sha256", key).update(`${id}\n${pub}\n${sig}`).digest();
+
+/** True when `proof` (base64) is the proof for these keys. */
+export function vouchOk(key: Buffer, id: string, pub: string, sig: string, proof: unknown): boolean {
+  if (typeof proof !== "string") return false;
+  const want = vouchProof(key, id, pub, sig), got = Buffer.from(proof, "base64");
+  return got.length === want.length && timingSafeEqual(got, want);
 }
