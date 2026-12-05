@@ -611,7 +611,8 @@ export function createSync(o: {
 
   /** Move with the vault, one generation at a time: finish the one this device is opening, then go where every device goes, first among the generations opened beside the current one (same parent), then among those opened from it. */
   const follow = async (): Promise<void> => {
-    for (;;) {
+    // Bounded: a longer chain goes on at the next pass.
+    for (let hops = 0; hops < 64; hops++) {
       let s = state!;
       const k = key!;
       if (s.creating && !s.creating.out && published !== s.creating.gen) { await publish(s, k); s = state!; }
