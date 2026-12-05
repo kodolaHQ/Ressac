@@ -10,6 +10,16 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.39",
+    date: "décembre 2026",
+    items: [
+      "Correction : sous Linux, l'AppImage repartait d'un profil vide à chaque lancement (connexions et réglages perdus, la question sur les rapports d'erreurs revenait). Elle garde maintenant le même profil. Reconnectez-vous une dernière fois après cette mise à jour.",
+    ],
+    en: [
+      "Fix: on Linux, the AppImage started from an empty profile at each launch (sign-ins and settings lost, the crash-report question came back). It now keeps the same profile. Sign in one last time after this update.",
+    ],
+  },
+  {
     version: "0.1.38",
     date: "décembre 2026",
     items: [
