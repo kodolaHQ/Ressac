@@ -299,7 +299,9 @@ export function createSync(o: {
       if (!keys) { j.refused = true; continue; }
       const k: Keyring = { vaultId: j.vaultId, keys, identity: j.identity.priv };
       await o.key.write(encodeKeyring(k));
-      const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, seq: 0, cursors: {}, known: {} };
+      // Its own record goes out only now, once it has opened the key: a wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
+      const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, seq: 0, cursors: {}, known: {},
+        pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, pub: j.identity.pub.toString("base64"), joined: "pairing", by: dev } }] };
       await save(s);
       await rm(join(vault, "devices", j.id, "join.json"), { force: true });
       joining = null;
@@ -311,7 +313,7 @@ export function createSync(o: {
     status = joinStatus(j);
   });
 
-  /** Devices asking to join: a valid join.json from a device not in the list. */
+  /** Devices asking to join: a valid join.json from a device not in the list. A request stays listed until its device has joined, so a wrong code can be corrected. */
   const requests = async () => {
     const s = state;
     if (!s) return [];
@@ -326,7 +328,7 @@ export function createSync(o: {
     return out;
   };
 
-  /** Hand the vault keys to a requesting device, wrapped to its public key and salted with the code it shows: the cloud, which sees the request but not the code, can open nothing, and a swapped public key gets nothing either. */
+  /** Hand the vault keys to a requesting device, wrapped to its public key and salted with the code it shows: the cloud, which sees the request but not the code, can open nothing, and a swapped public key gets nothing either. It does not make the device a member. */
   const approve = async (deviceId: string, code: string): Promise<"ok" | "bad-code" | "unknown"> => {
     const n = normalizeCode(code);
     if (!n) return "bad-code";
@@ -335,12 +337,11 @@ export function createSync(o: {
     const vault = vaultOf(s.folder);
     const req = await readRequest(vault, deviceId);
     if (!req) return "unknown";
-    // A member is never re-keyed by a join.json (one could be planted for it), except a retry of this device's own approval of that same key.
-    const m = s.known[`device/${deviceId}`];
-    if (m && !m.del && !(plain(m.data) && m.data.joined === "pairing" && m.data.by === s.deviceId && m.data.pub === req.pub)) return "unknown";
+    // A member is never re-keyed by a join.json: one could be planted for it.
+    if ((await devices()).some((d) => d.id === deviceId)) return "unknown";
     const payload = Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(k.keys).map(([e, b]) => [e, b.toString("base64")]))));
+    // Only the pair file: the joiner records itself once it has opened it. A second approve overwrites it.
     await writeDurable(join(vault, "devices", s.deviceId, "keys", "pair", `${deviceId}.key`), wrap(Buffer.from(req.pub, "base64"), payload, pairInfo(s.vaultId, deviceId), codeSalt(n)));
-    await put([{ kind: "device", id: deviceId, data: { name: req.name, platform: req.platform, pub: req.pub, joined: "pairing", by: s.deviceId } }]);
     return "ok";
   };
 

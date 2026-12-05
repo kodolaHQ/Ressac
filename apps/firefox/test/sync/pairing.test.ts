@@ -34,6 +34,8 @@ const files = async (dir: string): Promise<string[]> =>
   (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
 /** The joiner's id, from the one join.json in the vault. */
 const requestId = async () => (await files(join(vault, "devices"))).find((f) => f.endsWith("join.json"))!.split("/").at(-2)!;
+/** The `by` field of a device's record, as engine `name` stored it. */
+const byOf = async (name: string, id: string) => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8")).known[`device/${id}`]?.data?.by;
 const codeOf = (s: Sync) => { const st = s.status(); if (st.kind !== "joining") throw new Error(st.kind); return st.code; };
 /** A code that differs from `code` in its first character. */
 const wrongCode = (code: string) => (code[0] === "A" ? "B" : "A") + code.slice(1);
@@ -55,24 +57,26 @@ it("a device joins once one in the vault approves its code, then both sync", asy
   expect(stores.B!.v).toBeNull();
   const id = await requestId();
   expect(await A.requests()).toEqual([{ id, name: "B", platform: "linux" }]);
-  await B.start();
   expect(await A.approve(id, code.toLowerCase())).toBe("ok");
+  const pair = join(vault, "devices", await selfId(A), "keys", "pair", `${id}.key`);
+  await expect(readFile(pair)).resolves.toBeTruthy();
+  await B.start();
   await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
   expect(ring("B").keys).toEqual(ring("A").keys);
   expect(typeof ring("B").identity).toBe("string");
   await expect.poll(async () => (await B.devices()).length, { timeout: 10_000 }).toBe(2);
-  expect((await A.devices()).map((d) => d.joined).sort()).toEqual(["creator", "pairing"]);
+  // The joiner writes its own record, once it has opened the key: the approver learns of it by reading.
+  await expect.poll(async () => { await A.scan(); return (await A.devices()).map((d) => d.joined).sort(); }, { timeout: 10_000 }).toEqual(["creator", "pairing"]);
+  expect(await byOf("A", id)).toBe(await selfId(A));
   expect((await B.devices()).find((d) => d.self)).toMatchObject({ id, name: "B", joined: "pairing" });
   expect(await A.requests()).toEqual([]);
   await expect(readdir(join(vault, "devices", id))).resolves.not.toContain("join.json");
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await expect.poll(() => got.B!.map((r) => r.id), { timeout: 10_000 }).toContain("vimMode");
-  // The approver drops its pair file once it has read a chunk from the new device.
-  const pair = join(vault, "devices", await selfId(A), "keys", "pair", `${id}.key`);
-  await expect(readFile(pair)).resolves.toBeTruthy();
+  // The approver dropped its pair file once it read a chunk from the new device (its own record).
+  await expect(readFile(pair)).rejects.toThrow();
   await B.put([{ kind: "setting", id: "x", data: 1 }]);
   await A.scan();
-  await expect(readFile(pair)).rejects.toThrow();
   expect(got.A!.map((r) => r.id)).toContain("x");
 });
 
@@ -87,8 +91,14 @@ it("a wrong code is refused and the device keeps waiting for the right one", asy
   expect(await A.approve(id, wrongCode(code))).toBe("ok");
   await expect.poll(() => B.status(), { timeout: 10_000 }).toEqual({ kind: "joining", folder, code, refused: true });
   expect(stores.B!.v).toBeNull();
+  // A refused key makes no member: the request stays, so the right code can still be given.
+  await A.scan();
+  expect((await A.devices()).map((d) => d.id)).not.toContain(id);
+  expect(await A.requests()).toEqual([{ id, name: "B", platform: "linux" }]);
   expect(await A.approve(id, code)).toBe("ok");
   await expect.poll(() => B.status().kind, { timeout: 10_000 }).toBe("on");
+  await expect.poll(async () => { await A.scan(); return byOf("A", id); }, { timeout: 10_000 }).toBe(await selfId(A));
+  expect(await A.requests()).toEqual([]);
 });
 
 it("a public key swapped in join.json gets nothing: the attacker cannot open the wrap and the joiner never joins", async () => {
@@ -108,6 +118,8 @@ it("a public key swapped in join.json gets nothing: the attacker cannot open the
   await expect.poll(() => B.status(), { timeout: 10_000 }).toMatchObject({ refused: true });
   expect(B.status().kind).toBe("joining");
   expect(stores.B!.v).toBeNull();
+  await A.scan();
+  expect((await A.devices()).map((d) => d.id)).not.toContain(id);
   // No key byte in the clear anywhere in the folder.
   const secrets = [...Object.values(ring("A").keys), ring("A").identity] as string[];
   for (const f of await files(folder)) {
