@@ -285,6 +285,8 @@ remoting=$(sed -n 's/^RemotingName=//p' $app/application.ini)
 [[ -n $remoting ]] || fail "no RemotingName in application.ini"
 cat > $appdir/AppRun <<'APPRUN'
 #!/bin/sh
+# One profile: Gecko keys a profile to its install folder, and the AppImage mounts in a new one at each launch.
+export MOZ_LEGACY_PROFILES=1
 exec "${APPDIR:-$(dirname "$(readlink -f "$0")")}/usr/lib/ressac/ressac" "$@"
 APPRUN
 chmod +x $appdir/AppRun
