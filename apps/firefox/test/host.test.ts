@@ -61,6 +61,7 @@ function startHost(env: Record<string, string> = {}, prepare?: (dataDir: string)
       RESSAC_EMBED_URL: "http://127.0.0.1:9/embed.gguf",
       // The fake tools stand in for the agents' CLIs: never downloaded here.
       RESSAC_TEST_CLI_PRESENT: "1",
+      RESSAC_VERSION: "1.0.0",
       ...env,
     },
   });
@@ -1473,5 +1474,22 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
     expect(await h.rpc.request("settings.ownCheck", undefined)).toEqual({ ok: false, error: "127.0.0.1:9 ne répond pas. Vérifiez l'adresse et que le serveur est lancé." });
     h.rpc.notify("ai.enabled", { on: false });
     await expect.poll(() => h.rpc.request("settings.ownCheck", undefined).then(() => "", (e: Error) => e.message)).toContain("ai-off");
+  });
+});
+
+describe("sync", { timeout: 30_000 }, () => {
+  it("a setting put on one host reaches the other through the shared folder", async () => {
+    const keyFile = join(mkdtempSync(join(tmpdir(), "ressac-key-")), "key");
+    const folder = mkdtempSync(join(tmpdir(), "ressac-sync-"));
+    const got: unknown[] = [];
+    const a = startHost({ RESSAC_TEST_KEYCHAIN: keyFile });
+    const b = startHost({ RESSAC_TEST_KEYCHAIN: keyFile }, undefined, { handlers: { "sync.apply": (r: unknown) => void got.push(...(r as unknown[])) } });
+    expect(await a.rpc.request("sync.enable", { folder })).toMatchObject({ kind: "on" });
+    await a.rpc.request("sync.put", { changes: [{ kind: "setting", id: "theme", data: "dark" }] });
+    expect(await b.rpc.request("sync.enable", { folder })).toMatchObject({ kind: "on" });
+    await until(() => got.some((r) => (r as { id?: string }).id === "theme"));
+    expect(got).toContainEqual(expect.objectContaining({ kind: "setting", id: "theme", data: "dark" }));
+    expect(await b.rpc.request("sync.status", {})).toMatchObject({ kind: "on" });
+    expect(await a.rpc.request("sync.put", { changes: [{ kind: "x".repeat(65), id: "a" }] })).toMatchObject({ ok: false });
   });
 });

@@ -71,7 +71,7 @@ const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
 const { removeAgentExtensions } = await import("./extensions-removal.ts");
-const { CLAUDE_KEY, OWN_KEY, keychain } = await import("./keychain.ts");
+const { CLAUDE_KEY, OWN_KEY, SYNC_KEY, keychain } = await import("./keychain.ts");
 const { startRelay } = await import("./relay.ts");
 const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
@@ -375,6 +375,16 @@ let chatModels = { claude: "", codex: "" };
 // Outside macOS the keys are sealed by the OS key store, which the chrome holds (chrome/store/sealed-secrets.ts).
 const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) => rpc.request("secrets.seal", [plain]) as Promise<string>, open: (s: string) => rpc.request("secrets.open", [s]) as Promise<string> } };
 const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
+const syncKey = keychain({ ...SYNC_KEY, sealed });
+const { createSync } = await import("./sync/engine.ts");
+const { SyncChangesSchema } = await import("../shared/sync.ts");
+// A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
+const sync = createSync({
+  dataDir,
+  appVersion: process.env.RESSAC_VERSION || "0.0.0",
+  key: syncKey,
+  apply: (records) => rpc.notify("sync.apply", records),
+});
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */
 let keysChanged = 0;
@@ -639,6 +649,7 @@ const relay = await startRelay({ readKey });
 let stopping: Promise<void> | undefined;
 const stop = () =>
   (stopping ??= (async () => {
+    sync.stop();
     // First: nothing else needs them, and a slow stop below must not leave them running when Firefox kills the host.
     void ai.stopServers().catch(() => {});
     // Detached, after a short grace for the sessions and apps in it: the machine's stop outlives Firefox's kill.
@@ -1768,6 +1779,18 @@ const rpc = createRpc({
       // (the same value gets the same label in the session's table).
       sessions.prefill(win, handOffText(question, shown, hostSay("host-ask-shown-pages")), () => kernel?.outflow.typed(win, maskForAgent(win, question) + "\r"), true);
     }),
+    "sync.status": () => sync.status(),
+    "sync.enable": (p: { folder?: unknown }) => (typeof p?.folder === "string" && p.folder ? sync.enable(p.folder) : INVALID_ARGUMENT()),
+    "sync.disable": async () => {
+      await sync.disable();
+      return null;
+    },
+    "sync.put": async (p: { changes?: unknown }) => {
+      const r = SyncChangesSchema.safeParse(p?.changes);
+      if (!r.success) return INVALID_ARGUMENT();
+      await sync.put(r.data);
+      return null;
+    },
     stop: async () => {
       try {
         await stop();
@@ -2286,6 +2309,7 @@ const settings = createSettingsHandlers({
 // The chrome may not answer yet (its handlers come up later): it calls "sites.ready" once it does.
 void sites.resync().catch(() => {});
 
+void sync.start().catch((e) => console.error("[ressac] sync did not start:", e));
 createInterface({ input: process.stdin, crlfDelay: Infinity })
   .on("line", (l) => rpc.receive(l))
   .on("close", () => {

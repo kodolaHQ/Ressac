@@ -9,6 +9,7 @@ const run = promisify(execFile);
 export const CODEX_KEY = { service: "ressac-codex-api", account: "default" };
 export const CLAUDE_KEY = { service: "ressac-claude-api", account: "default" };
 export const OWN_KEY = { service: "ressac-own-api", account: "default" };
+export const SYNC_KEY = { service: "ressac-sync-vault", account: "default" };
 /** `security`'s exit code for an item not found. */
 const ABSENT = 44;
 /** How long a `security` call may take (a locked keychain asks for the password). */
@@ -57,7 +58,7 @@ export function keychain(o: KeychainOptions = {}): Keychain {
   const service = o.service ?? CODEX_KEY.service;
   const account = o.account ?? CODEX_KEY.account;
   const testFile = (o.env ?? process.env).RESSAC_TEST_KEYCHAIN;
-  const file = testFile && (service === CLAUDE_KEY.service ? `${testFile}.claude` : service === OWN_KEY.service ? `${testFile}.own` : testFile);
+  const file = testFile && (service === CLAUDE_KEY.service ? `${testFile}.claude` : service === OWN_KEY.service ? `${testFile}.own` : service === SYNC_KEY.service ? `${testFile}.sync` : testFile);
   if (!file && (o.platform ?? process.platform) !== "darwin") {
     if (!o.sealed) throw new Error("keychain: no sealed store outside macOS");
     return sealedKeychain({ ...o.sealed, service, account });
