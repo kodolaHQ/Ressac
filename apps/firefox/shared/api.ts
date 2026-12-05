@@ -677,6 +677,8 @@ export interface SettingsApi {
   machineRemove(force: boolean): Promise<SettingsResult>;
   /** The machine takes over now, cutting the agent sessions still open in Docker's workshop. */
   machineSwitchNow(): Promise<SettingsResult>;
+  /** Windows: Hyper-V set up for this user (« Activer l'Atelier »), or taken back with the machine (« Désactiver l'Atelier »). UAC asks. */
+  machineHyperV(action: "enable" | "disable"): Promise<SettingsResult>;
   /** Refused while another restart or rebuild runs (from any page or window). */
   restartWorkshop(fresh: boolean): Promise<SettingsResult>;
   workshopOperation(): Promise<WorkshopOperation>;

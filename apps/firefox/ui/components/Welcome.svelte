@@ -84,6 +84,16 @@
     machine = m && m.kind !== "unsupported" ? m : null;
   };
   $effect(() => void loadMachine());
+  /** Windows: « Activer l'Atelier » (UAC), then the status says what is left (a restart). A declined prompt says so. */
+  let enablingHyperV = $state(false);
+  let hyperVError = $state<string | null>(null);
+  async function enableHyperV() {
+    enablingHyperV = true;
+    const r = await api.settings.machineHyperV("enable");
+    enablingHyperV = false;
+    hyperVError = r.ok ? null : r.error;
+    await loadMachine();
+  }
   // Followed while the agent or AI page shows it on its way.
   $effect(() => {
     if ((page !== 5 && page !== 6) || !machine || machine.kind === "running" || machine.kind === "stopped" || machine.kind === "error") return;
@@ -165,7 +175,10 @@
 {#snippet machineLine(m: MachineStatus)}
   {@const ready = m.kind === "running" || m.kind === "stopped"}
   <!-- One element whose text follows the status: it rises in once and fades out when the page stops showing it. -->
-  <p class="status appear" data-testid="welcome-machine" data-tone={ready ? "ok" : "warn"} role="status" out:fade={{ duration: 150 }}>{m.kind === "error" ? m.message : ready ? t("home-welcome-machine-ready") : m.kind === "downloading" && m.percent !== null ? t("home-welcome-machine-downloading", { percent: m.percent }) : t("home-welcome-machine-preparing")}</p>
+  <p class="status appear" data-testid="welcome-machine" data-tone={ready ? "ok" : "warn"} role="status" out:fade={{ duration: 150 }}>{m.kind === "error" ? (hyperVError ?? m.message) : ready ? t("home-welcome-machine-ready") : m.kind === "downloading" && m.percent !== null ? t("home-welcome-machine-downloading", { percent: m.percent }) : t("home-welcome-machine-preparing")}</p>
+  {#if m.kind === "error" && m.hyperV === "setup-needed"}
+    <button type="button" data-testid="welcome-hyperv-enable" disabled={enablingHyperV} onclick={() => void enableHyperV()}>{t("home-welcome-hyperv-enable")}</button>
+  {/if}
 {/snippet}
 
 <div class="welcome" style={Object.entries(auraVariables(aura)).map(([k, v]) => `${k}:${v}`).join(";")}>

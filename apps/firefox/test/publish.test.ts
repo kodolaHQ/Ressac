@@ -132,6 +132,27 @@ describe("publish.sh", () => {
     expect(stdout).toContain(`gh release v1.2.3 Ressac-1.2.3-${ARCH}.AppImage`);
   });
 
+  it("on Windows (SURFER_PLATFORM=win32, built on Linux): only the installer, on the GitHub release; nothing on R2, no update key", async () => {
+    const root = fixture();
+    writeFileSync(path.join(root, "dist/Ressac-1.2.3-win64-setup.exe"), "setup");
+    const { code, stdout, stderr } = await publish(root, { SURFER_PLATFORM: "win32", RESSAC_PUBLISH_PLATFORM: "Linux", RESSAC_UPDATE_KEY: undefined });
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(stdout).not.toContain("wrangler");
+    expect(stdout).toContain("gh release v1.2.3 Ressac-1.2.3-win64-setup.exe");
+  });
+
+  it("on Windows: refuses without the installer, or with release notes for another version", async () => {
+    const missing = await publish(fixture(), { SURFER_PLATFORM: "win32", RESSAC_UPDATE_KEY: undefined });
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toMatch(/Ressac-1\.2\.3-win64-setup\.exe is missing/);
+    const root = fixture({ notes: "1.2.2" });
+    writeFileSync(path.join(root, "dist/Ressac-1.2.3-win64-setup.exe"), "setup");
+    const notes = await publish(root, { SURFER_PLATFORM: "win32", RESSAC_UPDATE_KEY: undefined });
+    expect(notes.code).not.toBe(0);
+    expect(notes.stderr).toMatch(/top entry/);
+  });
+
   it("on Linux: refuses an AppImage packaged with another key, or older than the live one", async () => {
     const other = await publish(linuxFixture({ key: "another0another0another0" }), { RESSAC_PUBLISH_PLATFORM: "Linux" });
     expect(other.code).not.toBe(0);

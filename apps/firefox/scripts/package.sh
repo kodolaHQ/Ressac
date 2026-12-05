@@ -4,8 +4,11 @@
 # and stage the app), sign.sh (sign, DMG, notarization), mar.sh (update archive).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Linux builds an AppImage instead (the release's Linux runner runs stage.sh, sign.sh and mar.sh itself).
-[[ $(uname -s) == Linux ]] && exec zsh scripts/package-appimage.sh "$@"
+# By the system built for (SURFER_PLATFORM, else this machine's): Linux builds an AppImage, Windows (cross-built on
+# Linux) a zip of the app. The release's Linux runner that builds the Mac app runs stage.sh, sign.sh and mar.sh itself.
+source scripts/platform.sh
+[[ $RESSAC_SYSTEM == Linux ]] && exec zsh scripts/package-appimage.sh "$@"
+[[ $RESSAC_SYSTEM == Windows ]] && exec zsh scripts/package-windows.sh "$@"
 source scripts/package-env.sh
 # Checked before the build, not after it: a bad key must not cost a 40-minute build.
 read_update_key

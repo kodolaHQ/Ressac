@@ -4,6 +4,7 @@ import type { AgentHost } from "../../agent/host";
 import { showAlert } from "../notifications";
 import type { Store } from "../store";
 import { parseArcSidebar, parseZenSpaces, planSpaceImport, planTabImport } from "./spaces";
+import { filePath } from "../../../shared/platform";
 import { chromiumMigrator, chromiumProfiles, appIcon, detectSources, firefoxMigrator, sourceApp, firefoxProfiles, safariMigrator, sourceRoot, type SourceDef } from "./sources";
 import { testEnv } from "../../test-env";
 
@@ -148,12 +149,12 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
 
   async function profilesOf(def: SourceDef): Promise<{ id: string; name: string }[]> {
     const root = sourceRoot(home, def);
-    const existing = async (list: { id: string; name: string }[]) => (await Promise.all(list.map((p) => IOUtils.exists(def.kind === "chromium" ? `${root}/${p.id}` : p.id)))).flatMap((ok, i) => (ok ? [list[i]!] : []));
+    const existing = async (list: { id: string; name: string }[]) => (await Promise.all(list.map((p) => IOUtils.exists(def.kind === "chromium" ? filePath(`${root}/${p.id}`) : p.id)))).flatMap((ok, i) => (ok ? [list[i]!] : []));
     if (def.kind === "chromium") {
-      const listed = chromiumProfiles(await IOUtils.readUTF8(`${root}/Local State`).then(JSON.parse, () => null));
+      const listed = chromiumProfiles(await IOUtils.readUTF8(filePath(`${root}/Local State`)).then(JSON.parse, () => null));
       return existing(listed ?? [{ id: "Default", name: "Default" }]);
     }
-    if (def.kind === "firefox") return existing(firefoxProfiles(await IOUtils.readUTF8(`${root}/profiles.ini`).catch(() => ""), root));
+    if (def.kind === "firefox") return existing(firefoxProfiles(await IOUtils.readUTF8(filePath(`${root}/profiles.ini`)).catch(() => ""), root));
     return [];
   }
 
@@ -161,7 +162,7 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
   async function unreadable(def: SourceDef, folder: string, type: ImportType): Promise<boolean> {
     if (def.kind === "safari") return true;
     for (const name of def.kind === "chromium" ? (CHROMIUM_FILES[type] ?? []) : []) {
-      const path = `${folder}/${name}`;
+      const path = filePath(`${folder}/${name}`);
       if (!(await IOUtils.exists(path))) continue;
       try {
         if (type === "bookmarks") JSON.parse(await IOUtils.readUTF8(path));
@@ -175,12 +176,12 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
 
   /** The profile's files, for a source that keeps them locked (open in that browser). */
   async function copyChromium(root: string, profile: string, to: string): Promise<void> {
-    await IOUtils.makeDirectory(`${to}/${profile}`, { createAncestors: true, ignoreExisting: true });
-    if (await IOUtils.exists(`${root}/Local State`)) await IOUtils.copy(`${root}/Local State`, `${to}/Local State`);
+    await IOUtils.makeDirectory(filePath(`${to}/${profile}`), { createAncestors: true, ignoreExisting: true });
+    if (await IOUtils.exists(filePath(`${root}/Local State`))) await IOUtils.copy(filePath(`${root}/Local State`), filePath(`${to}/Local State`));
     for (const name of ["Bookmarks", "AccountBookmarks", "History", "Login Data", "Favicons"])
       for (const suffix of ["", "-journal", "-wal"]) {
-        const from = `${root}/${profile}/${name}${suffix}`;
-        if (await IOUtils.exists(from)) await IOUtils.copy(from, `${to}/${profile}/${name}${suffix}`);
+        const from = filePath(`${root}/${profile}/${name}${suffix}`);
+        if (await IOUtils.exists(from)) await IOUtils.copy(from, filePath(`${to}/${profile}/${name}${suffix}`));
       }
   }
 
@@ -192,7 +193,7 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
     const arc = def.id === "arc";
     // Arc keeps its sidebar next to its Chromium data folder; Zen, in the profile's session file (written whole, never locked).
     if (!arc && !profile) throw new Error(say("chrome-import-no-zen-profile"));
-    const path = arc ? sourceRoot(home, def).replace(/\/User Data$/, "/StorableSidebar.json") : `${profile!.id}/zen-sessions.jsonlz4`;
+    const path = arc ? sourceRoot(home, def).replace(/\/User Data$/, "/StorableSidebar.json") : filePath(`${profile!.id}/zen-sessions.jsonlz4`);
     if (!(await IOUtils.exists(path))) throw new Error(say("chrome-import-no-space"));
     let json: unknown;
     try {
@@ -318,7 +319,7 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
       // The engine's Safari migrator reads the real ~/Library whatever the home: under a test home it never runs, and
       // every type fails as without Full Disk Access.
       if (!(testHome && def.kind === "safari")) await migrate(make(root), asked);
-      let failed = await bad(asked, `${root}/${profile?.id}`);
+      let failed = await bad(asked, filePath(`${root}/${profile?.id}`));
       // A browser that is open may lock its files: one more try on a copy. Not for passwords that read but failed:
       // that is the keychain refused, and a retry would ask again.
       const retry = failed.filter((t) => !(t === "passwords" && reported.get(t) === false));
@@ -342,7 +343,7 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
             delete counts[t];
           }
           await migrate(make(copy), retry);
-          failed = [...failed.filter((t) => !retry.includes(t)), ...(await bad(retry, `${copy}/${profile.id}`))];
+          failed = [...failed.filter((t) => !retry.includes(t)), ...(await bad(retry, filePath(`${copy}/${profile.id}`)))];
         }
       }
       for (const t of asked) {
@@ -390,7 +391,7 @@ export function createBrowserImporter(dataDir: string, host: Pick<AgentHost, "re
       if (!def || !asks(def)) return { ok: true };
       if (!(await pickFolder(accessFolder(def)))) return { ok: false, error: say("chrome-import-access-cancelled", { name: def.name }), denied: false };
       // The engine's check: one byte of `Local State`, and Arc's sidebar next to `User Data` (an absent file is no refusal).
-      const files = [`${sourceRoot(home, def)}/Local State`, ...(def.id === "arc" ? [`${accessFolder(def)}/StorableSidebar.json`] : [])];
+      const files = [filePath(`${sourceRoot(home, def)}/Local State`), ...(def.id === "arc" ? [filePath(`${accessFolder(def)}/StorableSidebar.json`)] : [])];
       for (const file of files)
         try {
           await IOUtils.read(file, { maxBytes: 1 });

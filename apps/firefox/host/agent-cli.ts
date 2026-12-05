@@ -4,6 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "n
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { HashMismatchError, downloadVerified } from "../../../packages/kernel/src/index.ts";
+import { systemTar } from "./data-folder.ts";
 import { hostSay } from "./locale.ts";
 import { AGENT_CLI_PINS, guestArch, type Agent } from "../shared/downloads.ts";
 
@@ -73,7 +74,7 @@ export function createAgentCli(o: { internal: string; download?: typeof download
     }
     // Named members only (bsdtar), flattened: each binary lands at <work>/<binary>.
     const files = [{ member: pin.member, binary: pin.binary }, ...(pin.extras ?? [])];
-    for (const f of files) await tar("/usr/bin/tar", ["-xzf", archive, "-C", work, "--strip-components", String(f.member.split("/").length - 1), f.member]);
+    for (const f of files) await tar(systemTar(), ["-xzf", archive, "-C", work, "--strip-components", String(f.member.split("/").length - 1), f.member]);
     await rm(archive);
     for (const x of pin.extras ?? []) {
       if (createHash("sha256").update(await readFile(join(work, x.binary))).digest("hex") === x.sha256) continue;

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { RELAUNCH_SCRIPT, RELAUNCH_SCRIPT_PC, relaunchArgs, relaunchTarget } from "../chrome/store/relaunch";
+import { encodedCommand, RELAUNCH_SCRIPT, RELAUNCH_SCRIPT_PC, relaunchArgs, relaunchTarget, windowsRelaunchScript } from "../chrome/store/relaunch";
 
 test("the relaunch waits for the app to be gone, then opens the bundle with the variables", () => {
   expect(relaunchArgs(42, "/A b/Ressac.app", { K: "v w" })).toEqual(["-c", RELAUNCH_SCRIPT, "sh", "42", "--env", "K=v w", "/A b/Ressac.app"]);
@@ -41,4 +41,17 @@ test("the target: the bundle on macOS, the AppImage file when there is one", () 
   expect(relaunchTarget("linux", "/opt/ressac/ressac", undefined)).toBe("/opt/ressac/ressac");
   // Started from a terminal inside another AppImage: its APPIMAGE and APPDIR are not this program's.
   expect(relaunchTarget("linux", "/opt/ressac/ressac", "/home/a/Editor.AppImage", "/tmp/.mount_EditorY")).toBe("/opt/ressac/ressac");
+});
+
+test("on Windows PowerShell waits for the app, sets the variables, starts the program; quotes survive", () => {
+  const script = windowsRelaunchScript(42, "C:\\Program Files\\Res'sac\\ressac.exe", { XRE_PROFILE_PATH: "C:\\Users\\a b\\p" });
+  expect(script).toBe(
+    "$p = Get-Process -Id 42 -ErrorAction SilentlyContinue; if ($p -and -not $p.WaitForExit(60000)) { exit 1 }; " +
+      "[Environment]::SetEnvironmentVariable('XRE_PROFILE_PATH', 'C:\\Users\\a b\\p'); Start-Process -FilePath 'C:\\Program Files\\Res''sac\\ressac.exe'",
+  );
+  // -EncodedCommand is UTF-16LE in base64, accents included.
+  expect(Buffer.from(encodedCommand("é$p"), "base64").toString("utf16le")).toBe("é$p");
+  // PowerShell ends a single-quoted string on ‘ ’ ‚ ‛ too (a Windows account named O’Neil); an emoji is two UTF-16 units.
+  expect(windowsRelaunchScript(1, "C:\\Users\\O’Neil\\r.exe")).toContain("'C:\\Users\\O’’Neil\\r.exe'");
+  expect(Buffer.from(encodedCommand("C:\\🌊\\r"), "base64").toString("utf16le")).toBe("C:\\🌊\\r");
 });

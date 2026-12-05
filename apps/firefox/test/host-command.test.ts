@@ -20,6 +20,15 @@ describe("hostCommand", () => {
     });
   });
 
+  it("Windows: the .exe programs, in Windows paths", async () => {
+    const c = await hostCommand("C:\\Ressac", async () => true, "windows");
+    expect(c).toEqual({
+      command: "C:\\Ressac\\ressac-host\\node.exe",
+      arguments: ["C:\\Ressac\\ressac-host\\host.mjs"],
+      environment: { RESSAC_KERNEL_RESOURCES: "C:\\Ressac\\ressac-host\\kernel", RESSAC_LLAMA_SERVER: "C:\\Ressac\\ressac-host\\llama\\llama-server.exe" },
+    });
+  });
+
   it("dev: falls back to the build constants", async () => {
     expect(await hostCommand("/App/Resources", async () => false)).toEqual({
       command: "/dev/node",

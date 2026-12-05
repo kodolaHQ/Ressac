@@ -44,10 +44,19 @@ host-engine-url-invalid = Invalid address (https://…)
 host-review-unknown-project = unknown project
 host-review-file-absent = file absent from the review
 host-ask-shown-pages = Ressac already suggested these history pages, it was none of them:
-host-machine-unsupported = This { -computer } cannot run the workshop machine (virtualization unavailable).
+host-machine-unsupported = { PLATFORM() ->
+    [windows] The Workshop needs Windows 11 Pro, Enterprise or Education.
+   *[other] This { -computer } cannot run the workshop machine (virtualization unavailable).
+}
 host-machine-kvm-absent = Virtualization is turned off on this { -computer }: turn it on in the firmware settings (BIOS or UEFI, "SVM" on AMD, "VT-x" on Intel) to run the workshop machine.
 host-machine-kvm-denied = Ressac has no access to /dev/kvm: add your account to the kvm group (sudo usermod -aG kvm $USER), then log in again.
 host-machine-driver-absent = The workshop machine's driver is missing: { $path }
+host-machine-windows-setup = The Workshop needs Hyper-V. Turn it on to use it (Windows will ask for your permission, then a restart).
+host-machine-windows-restart-pending = To finish turning on the Workshop, restart Windows.
+host-machine-windows-group-pending = To finish turning on the Workshop, sign out of Windows and sign back in.
+host-machine-windows-in-use = The Workshop is already used by another Windows account on this PC.
+host-machine-windows-refused = Windows did not get your permission: nothing changed.
+host-machine-windows-failed = Hyper-V could not be set up for the Workshop. Try again; if it happens again, restart Windows.
 host-machine-tools-copy = The workshop machine's tools could not be copied to { $path } (disk full?).
 host-machine-socket-too-long = The workshop machine's folder has too long a path: { $path }
 host-machine-path-invalid = This path cannot be mounted in the workshop machine: { $path }

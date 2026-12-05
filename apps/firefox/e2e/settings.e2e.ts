@@ -270,6 +270,41 @@ describe("Settings page", () => {
       await waitFor(m, "return true", () => calls().includes("remove --force"), 10_000);
     });
 
+    it("Windows without Hyper-V: « Activer l'Atelier » elevates, then the row says to restart", async () => {
+      await launch({ RESSAC_TEST_MACHINE: "error:setup-needed" });
+      await openPage();
+      await go("workshop");
+      await shows("machine", "L'Atelier a besoin d'Hyper-V.");
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="machine-retry"]') || !!doc.querySelector('[data-testid="machine-hyperv-disable"]')`)).toBe(false);
+      await click(m, '[data-testid="machine-hyperv-enable"]');
+      await waitFor(m, "return true", () => calls().includes("hyperv Enable"), 10_000);
+      await shows("machine", "Pour finir d'activer l'Atelier, redémarrez Windows.");
+      await waitUi(m, `return !doc.querySelector('[data-testid="machine-hyperv-enable"]')`);
+    });
+
+    it("a UAC prompt declined: nothing changes, the row says so", async () => {
+      await launch({ RESSAC_TEST_MACHINE: "error:setup-needed", RESSAC_TEST_HYPERV: "refused" });
+      await openPage();
+      await go("workshop");
+      await click(m, '[data-testid="machine-hyperv-enable"]');
+      await shows("settings-workshop", "Windows n'a pas eu votre autorisation : rien n'a changé.");
+    });
+
+    it("waiting for a new session: the sign-out text, no retry; « Désactiver l'Atelier » behind its confirmation", async () => {
+      await launch({ RESSAC_TEST_MACHINE: "error:group-pending" });
+      await openPage();
+      await go("workshop");
+      await shows("machine", "Pour finir d'activer l'Atelier, déconnectez-vous de Windows puis reconnectez-vous.");
+      expect(await inUi(m, `return !!doc.querySelector('[data-testid="machine-retry"]')`)).toBe(false);
+      await shows("settings-workshop", "Retire aussi les droits Hyper-V donnés à votre compte.");
+      await click(m, '[data-testid="machine-hyperv-disable"]');
+      await shows("settings-workshop", "Les agents et les applis en cours s'arrêtent et la machine est supprimée.");
+      expect(calls()).not.toContain("hyperv Disable");
+      await click(m, '[data-testid="confirm-machine-hyperv-disable"]');
+      await waitFor(m, "return true", () => calls().includes("hyperv Disable"), 10_000);
+      await waitUi(m, `return !!doc.querySelector('[data-testid="machine-hyperv-enable"]') && !doc.querySelector('[data-testid="machine-hyperv-disable"]')`, [], 10_000);
+    });
+
     it("while « Réessayer » runs, the row's buttons are disabled; they come back once it answers", async () => {
       await launch({ RESSAC_TEST_MACHINE: "error:damaged", RESSAC_TEST_MACHINE_DELAY_MS: "3000" });
       await openPage();

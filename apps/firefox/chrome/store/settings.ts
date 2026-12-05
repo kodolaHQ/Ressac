@@ -2,6 +2,7 @@ import { backupDate, RESET_FILE } from "../../core/state/format";
 import { updateDownloadUrl } from "../../core/update";
 import { relaunchAfterQuit } from "./relaunch";
 import { testEnv } from "../test-env";
+import { filePath, platform, type Platform } from "../../shared/platform";
 import { NOTICE_SEEN } from "./telemetry";
 import { setSpellcheck, spellcheck, type Dictionary } from "./spellcheck";
 
@@ -56,12 +57,13 @@ export interface SettingsChrome {
  * What « Afficher dans le Finder » may show: the data folder, the agent's browsing notes, a backup, a file a lift put in
  * quarantine, or an export file directly in the export folder.
  */
-export function revealable(dataDir: string, exportFolder: string, path: string): boolean {
+export function revealable(dataDir: string, exportFolder: string, path: string, p: Platform = platform()): boolean {
   if (typeof path !== "string" || path.includes("\0")) return false;
-  if (path === dataDir || path === `${dataDir}/workspace/.ressac/browsing-notes.md` || backupDate(dataDir, path) !== null) return true;
-  const quarantine = `${dataDir}/masking/quarantine/`;
-  if (path.startsWith(quarantine)) return path.slice(quarantine.length).split("/").every((p) => p !== "" && p !== "." && p !== "..");
-  if (!exportFolder || !path.startsWith(exportFolder + "/")) return false;
+  const sep = filePath("/", p);
+  if (path === dataDir || path === filePath(`${dataDir}/workspace/.ressac/browsing-notes.md`, p) || backupDate(dataDir, path) !== null) return true;
+  const quarantine = filePath(`${dataDir}/masking/quarantine/`, p);
+  if (path.startsWith(quarantine)) return path.slice(quarantine.length).split(sep).every((part) => part !== "" && part !== "." && part !== "..");
+  if (!exportFolder || !path.startsWith(exportFolder + sep)) return false;
   return EXPORT_NAME.test(path.slice(exportFolder.length + 1));
 }
 
@@ -106,11 +108,18 @@ export function createSettingsChrome(dataDir: string, telemetryActive: boolean, 
     restartToUpdate: () => updates.restart(),
     // The packaged app's feed is its AppUpdateURL policy (scripts/sign.sh), as for Firefox's own check.
     updateDownloadUrl: () => updateDownloadUrl(String(Services.policies?.getActivePolicies()?.AppUpdateURL ?? Services.appinfo.updateURL)),
-    reveal(path) {
+    async reveal(given) {
+      // The UI writes paths under the data folder with "/": the system's form, before the check and the engine.
+      const path = typeof given === "string" ? filePath(given) : given;
       if (!revealable(dataDir, lastExportFolder, path)) return;
       const test = testEnv("RESSAC_TEST_REVEAL");
       if (test) return void IOUtils.writeUTF8(test, path + "\n", { mode: "appendOrCreate" }).catch((e: unknown) => console.warn("[settings] reveal not noted:", e));
       try {
+        // The notebook only exists once the agent wrote a lesson: an empty one to show, rather than nothing.
+        if (path === filePath(`${dataDir}/workspace/.ressac/browsing-notes.md`) && !(await IOUtils.exists(path))) {
+          await IOUtils.makeDirectory(PathUtils.parent(path)!, { createAncestors: true, ignoreExisting: true });
+          await IOUtils.writeUTF8(path, "", { mode: "create" });
+        }
         const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
         f.initWithPath(path);
         f.reveal();

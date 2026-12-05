@@ -72,7 +72,8 @@
     void bi.progress().then((p) => g === generation && then(p), () => {});
   };
   $effect(() => {
-    void bi.sources().then((list) => (sources = list));
+    // A failed look (a path the system refuses) shows « none found », never « Vérification… » for good.
+    void bi.sources().then((list) => (sources = list), () => (sources = []));
     readProgress((p) => {
       if (p && !p.done) [progress, watching] = [p, true];
     });

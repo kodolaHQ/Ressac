@@ -233,8 +233,11 @@ export type MachineStatus =
   /** `removed`: the user removed it; nothing installs it again before their « Installer la machine ». */
   | { kind: "absent"; removed?: true }
   | { kind: "downloading"; percent: number | null }
-  /** `forceRemovable`: a damaged instance, or one whose logins cannot be exported: only a forced removal (logins lost) clears it. */
-  | { kind: "error"; message: string; forceRemovable?: true };
+  /**
+   * `forceRemovable`: a damaged instance, or one whose logins cannot be exported: only a forced removal (logins lost)
+   * clears it. `hyperV`: Windows, what the user must still do for Hyper-V (host/windows-hyperv.ts HyperVFix).
+   */
+  | { kind: "error"; message: string; forceRemovable?: true; hyperV?: "setup-needed" | "restart-pending" | "group-pending" | "in-use" };
 /** What Réglages shows: `waiting` while the machine is ready but Docker's workshop still has sessions (it takes over after); `pausable` where it pauses, so there is no idle delay to choose. */
 export type MachineShown = MachineStatus & { waiting?: true; pausable?: true };
 /** The name the search model's download (EmbeddingGemma, run by llama-server for ⌘T Demander) goes under. */
