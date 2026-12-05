@@ -34,7 +34,7 @@ const engine = (name: string, appVersion = "1.0.0", pollMs?: number) => {
   return createSync({ dataDir: join(root, name), appVersion, key: keyStore, apply: (r) => got[name]!.push(...r), pollMs });
 };
 /** The raw epoch-1 key: the store holds the keyring JSON. */
-const rawKey = () => Buffer.from(JSON.parse(keyStore.v!).keys["1"], "base64");
+const rawKey = () => Buffer.from(JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"], "base64");
 const ringOf = (vaultId: string) => ({ vaultId, keys: { 1: rawKey() } });
 const stateFile = (name: string) => join(root, name, "sync", "state.json");
 const state = async (name: string): Promise<State> => JSON.parse(await readFile(join(root, name, "sync", "state.json"), "utf8"));
@@ -256,9 +256,9 @@ it("a poll that fails shows an error, and the next good one restores the status"
 it("new chunks are written in the highest epoch of the keyring", async () => {
   const A = engine("A");
   await A.enable(folder);
-  const ring = JSON.parse(keyStore.v!);
+  const ring = JSON.parse(Buffer.from(keyStore.v!, "base64").toString());
   ring.keys["2"] = newVaultKey().toString("base64");
-  await keyStore.write(JSON.stringify(ring));
+  await keyStore.write(Buffer.from(JSON.stringify(ring)).toString("base64"));
   const A2 = engine("A");
   await A2.start(); A2.stop();
   await A2.put([{ kind: "setting", id: "vimMode", data: true }]);
@@ -292,7 +292,7 @@ it("no byte of the key lands in the sync folder", async () => {
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);
   await B.put([{ kind: "setting", id: "x", data: { a: 1 } }]);
   const raw = rawKey();
-  const b64 = JSON.parse(keyStore.v!).keys["1"] as string;
+  const b64 = JSON.parse(Buffer.from(keyStore.v!, "base64").toString()).keys["1"] as string;
   expect(raw.length).toBe(newVaultKey().length);
   for (const f of await files(folder)) {
     const bytes = await readFile(f);

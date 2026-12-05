@@ -15,6 +15,8 @@ const ABSENT = 44;
 /** How long a `security` call may take (a locked keychain asks for the password). */
 export const KEYCHAIN_DELAY_MS = 10_000;
 export const KEY_PATTERN = /^[A-Za-z0-9._~+/=:-]{1,512}$/;
+/** The sync keyring (base64 of JSON: epochs and the device identity) outgrows an API key's 512 characters. */
+const SYNC_KEY_PATTERN = /^[A-Za-z0-9+/=]{1,8192}$/;
 export const INVALID_KEY = () => hostSay("host-invalid-key");
 
 export interface Keychain {
@@ -86,7 +88,7 @@ export function keychain(o: KeychainOptions = {}): Keychain {
       return found !== "absent" && found !== null;
     },
     async write(key, origin) {
-      if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      if (!(service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       if (file) {
         await writeFile(file, key, { mode: 0o600 });
         return origin === undefined ? rm(`${file}.origin`, { force: true }) : writeFile(`${file}.origin`, origin);
@@ -146,7 +148,7 @@ export function sealedKeychain(o: { dir: string; sealer: Sealer; service: string
       return (await this.read()) !== null;
     },
     async write(key, origin) {
-      if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      if (!(service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       let sealed: string;
       try {
         sealed = await o.sealer.seal(key);

@@ -118,12 +118,12 @@ export function createSync(o: {
 
   const save = (s: State) => writeAtomic(stateFile, JSON.stringify(s));
 
-  /** The keyring, kept as JSON; null when absent, damaged or of another vault, so a key is never used on another vault. */
+  /** The keyring, kept as base64 of JSON (the key stores only take plain characters); null when absent, damaged or of another vault, so a key is never used on another vault. */
   const loadKey = async (vaultId: string): Promise<Keyring | null> => {
     const v = await o.key.read();
     if (!v) return null;
     try {
-      const j = JSON.parse(v);
+      const j = JSON.parse(Buffer.from(v, "base64").toString());
       if (!plain(j) || j.vaultId !== vaultId || !plain(j.keys)) return null;
       const keys: Record<number, Buffer> = {};
       for (const [e, b] of Object.entries(j.keys)) {
@@ -155,7 +155,7 @@ export function createSync(o: {
       let header = await readHeader(folder);
       if (!header) {
         header = { format: 1, vaultId: randomUUID(), minWriter: MIN_WRITER };
-        await o.key.write(JSON.stringify({ vaultId: header.vaultId, keys: { "1": newVaultKey().toString("base64") } }));
+        await o.key.write(Buffer.from(JSON.stringify({ vaultId: header.vaultId, keys: { "1": newVaultKey().toString("base64") } })).toString("base64"));
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       const k = await loadKey(header.vaultId);
