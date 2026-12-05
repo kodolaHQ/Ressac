@@ -187,8 +187,8 @@ describe("Claude in Settings", () => {
     await fill("api-url", "https://api.example.com");
     await fill("api-model", "glm-5");
     await engineSaved((e) => e.kind === "api" && e.apiUrl === "https://api.example.com" && e.apiModel === "glm-5");
+    // Saved as the field is left: no button to press.
     await fill("api-key", SECRET);
-    await click(m, inCard("api-key-save"));
     await waitUi(m, "return !!doc.querySelector(arguments[0])", [inCard("api-key-saved")]);
     expect(read(`${keyFile}.claude`)).toBe(SECRET);
     expect(read(keyFile)).not.toContain(SECRET);

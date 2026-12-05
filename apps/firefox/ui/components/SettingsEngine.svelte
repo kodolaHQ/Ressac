@@ -123,7 +123,7 @@
                 <span class="pill" data-tone="ok" data-testid="api-key-saved">{t("agent-engine-key-saved")}</span>
                 <button data-testid="api-key-delete" onclick={() => void deleteKey()}>{t("agent-engine-key-delete")}</button>
               {/if}
-              <input id="{agent}-api-key" data-testid="api-key" type="password" autocomplete="off" spellcheck="false" bind:value={key} />
+              <input id="{agent}-api-key" data-testid="api-key" type="password" autocomplete="off" spellcheck="false" bind:value={key} onchange={() => key.trim() && void saveKey()} />
               <button data-testid="api-key-save" disabled={!key.trim()} onclick={() => void saveKey()}>{t("agent-engine-key-save")}</button>
             </div>
             {#if keyError}<span class="alert" role="status">{keyError}</span>{/if}

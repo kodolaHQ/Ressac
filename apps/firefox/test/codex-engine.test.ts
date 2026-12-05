@@ -55,7 +55,8 @@ describe("codexEngineArgs", () => {
     expect(apiUrlProblem("https://openrouter.ai/api/v1")).toBeNull();
     expect(apiUrlProblem("http://127.0.0.1:1234/v1")).toBeNull();
     expect(apiUrlProblem("http://[::1]:1234/v1")).toBeNull();
+    for (const u of ["http://192.168.1.20:8000/v1", "http://10.0.0.5:1234/v1", "http://studio.local:1234/v1"]) expect(apiUrlProblem(u)).toBeNull();
     for (const u of ["https://x.test/v1?a=b", "https://x.test/v1#f"]) expect(apiUrlProblem(u)).toBe("Adresse invalide (https://…)");
-    for (const u of ["http://example.com", "ftp://x", "pas une url"]) expect(apiUrlProblem(u)).toBe("Adresse invalide (https://…)");
+    for (const u of ["http://example.com", "http://8.8.8.8/v1", "ftp://x", "pas une url"]) expect(apiUrlProblem(u)).toBe("Adresse invalide (https://…)");
   });
 });
