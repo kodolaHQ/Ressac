@@ -1478,18 +1478,21 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
 });
 
 describe("sync", { timeout: 30_000 }, () => {
-  it("a setting put on one host reaches the other through the shared folder", async () => {
+  it("a setting put on a host lands sealed in the folder; a second host with the same key store but no state must pair", async () => {
     const keyFile = join(mkdtempSync(join(tmpdir(), "ressac-key-")), "key");
     const folder = mkdtempSync(join(tmpdir(), "ressac-sync-"));
-    const got: unknown[] = [];
     const a = startHost({ RESSAC_TEST_KEYCHAIN: keyFile });
-    const b = startHost({ RESSAC_TEST_KEYCHAIN: keyFile }, undefined, { handlers: { "sync.apply": (r: unknown) => void got.push(...(r as unknown[])) } });
+    const b = startHost({ RESSAC_TEST_KEYCHAIN: keyFile });
     expect(await a.rpc.request("sync.enable", { folder })).toMatchObject({ kind: "on" });
-    await a.rpc.request("sync.put", { changes: [{ kind: "setting", id: "theme", data: "dark" }] });
-    expect(await b.rpc.request("sync.enable", { folder })).toMatchObject({ kind: "on" });
-    await until(() => got.some((r) => (r as { id?: string }).id === "theme"));
-    expect(got).toContainEqual(expect.objectContaining({ kind: "setting", id: "theme", data: "dark" }));
-    expect(await b.rpc.request("sync.status", {})).toMatchObject({ kind: "on" });
+    await a.rpc.request("sync.put", { changes: [{ kind: "setting", id: "theme", data: "dark-secret-value" }] });
+    const chunks = (readdirSync(join(folder, "Ressac Sync", "gens"), { recursive: true }) as string[]).filter((f) => f.endsWith(".chunk"));
+    // The device record, then the setting.
+    expect(chunks).toHaveLength(2);
+    for (const f of chunks) expect(readFileSync(join(folder, "Ressac Sync", "gens", f)).includes("dark-secret-value")).toBe(false);
+    // A keyring alone makes no member (pairing over RPC comes with sync.join / sync.approve).
+    expect(await b.rpc.request("sync.enable", { folder })).toEqual({ kind: "pairing-needed", folder });
+    expect(await b.rpc.request("sync.status", {})).toMatchObject({ kind: "pairing-needed" });
+    expect(await a.rpc.request("sync.status", {})).toMatchObject({ kind: "on" });
     expect(await a.rpc.request("sync.put", { changes: [{ kind: "x".repeat(65), id: "a" }] })).toMatchObject({ ok: false });
   });
 });
