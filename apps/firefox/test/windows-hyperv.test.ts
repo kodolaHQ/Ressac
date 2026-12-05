@@ -12,6 +12,7 @@ describe("hyperVStateFrom", () => {
   it("is ok on a set-up Pro, its own left network included", () => {
     expect(hyperVStateFrom(probe())).toBe("ok");
     expect(hyperVStateFrom(probe({ networks: hcsNetwork(SID) }))).toBe("ok");
+    expect(hyperVStateFrom(probe({ networks: hcsNetwork(SID, "t3") }))).toBe("ok");
   });
 
   it("names the network as ressac-hcs does (vm-driver/hcs/names_windows.go)", () => {

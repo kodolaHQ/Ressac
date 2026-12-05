@@ -54,8 +54,9 @@ export function hyperVStateFrom(out: string): HyperVState {
   // Out of the group (« Désactiver l'Atelier »): the token keeps it until the user signs out, the machine does not.
   if (v.member !== "1") return "setup-needed";
   if (v.token !== "1") return "group-pending";
-  const own = v.sid ? hcsNetwork(v.sid) : "";
-  if ((v.networks ?? "").split(",").some((n) => n && n !== own)) return "in-use";
+  // Another account's: its names carry another `ressac-<rid>-<hash>-` (any instance of this account's is its own).
+  const own = v.sid ? hcsNetwork(v.sid, "").slice(0, -"-net".length) : "";
+  if ((v.networks ?? "").split(",").some((n) => n && !(own && n.startsWith(own)))) return "in-use";
   return "ok";
 }
 

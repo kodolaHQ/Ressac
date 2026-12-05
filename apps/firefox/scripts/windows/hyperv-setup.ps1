@@ -44,7 +44,8 @@ if ($Enable) {
   if ((Get-Recorded) -contains $Sid) { Remove-Member $Sid }
 } else {
   # A VM still running holds the driver's files: Ressac's compute systems (Owner "Ressac") are stopped first.
-  hcsdiag list 2>$null | Select-String '^\s*([0-9a-fA-F-]{36})\s*$' -Context 0, 1 |
+  # hcsdiag list: the system's id alone on a line, then « VM, Running, <runtime id>, <owner> ».
+  hcsdiag list 2>$null | Select-String '^(\S+)\s*$' -Context 0, 1 |
     Where-Object { $_.Context.PostContext -match ',\s*Ressac\s*$' } |
     ForEach-Object { hcsdiag kill $_.Matches[0].Groups[1].Value 2>$null | Out-Null }
   foreach ($s in Get-Recorded) { Remove-Member $s }
