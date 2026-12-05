@@ -47,8 +47,8 @@ export async function readChunk(folder: string, vaultId: string, keyring: Keyrin
   try { const j = plain && JSON.parse(plain.toString()); return Array.isArray(j?.records) ? { epoch, records: j.records } : null; } catch { return null; }
 }
 
-/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open or is not accepted (still syncing, or a placeholder): its cursor stays before it so the next pass retries. */
-export async function readNewChunks(folder: string, vaultId: string, keyring: Keyring, cursors: Record<string, number>, self: string, accept: (dev: string, seq: number, epoch: number) => boolean = () => true): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
+/** New records from every other device, in chunk order. A device is read up to its first chunk that does not open or is not accepted (still syncing, or a placeholder): its cursor stays before it so the next pass retries. A chunk accepted as "skip" moves the cursor past it without its records (one its writer sent again). */
+export async function readNewChunks(folder: string, vaultId: string, keyring: Keyring, cursors: Record<string, number>, self: string, accept: (dev: string, seq: number, epoch: number, records: SyncRecord[]) => boolean | "skip" | Promise<boolean | "skip"> = () => true): Promise<{ records: SyncRecord[]; cursors: Record<string, number> }> {
   const records: SyncRecord[] = [];
   const next = { ...cursors };
   const devices = await readdir(join(folder, "devices")).catch(() => [] as string[]);
@@ -62,8 +62,9 @@ export async function readNewChunks(folder: string, vaultId: string, keyring: Ke
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
       if (seq !== last + 1) break;
       const got = await readChunk(folder, vaultId, keyring, dev, seq);
-      if (!got || !accept(dev, seq, got.epoch)) break;
-      records.push(...got.records);
+      const ok = got && await accept(dev, seq, got.epoch, got.records);
+      if (!ok) break;
+      if (ok !== "skip") records.push(...got!.records);
       last = seq;
     }
     if (last > (cursors[dev] ?? 0)) next[dev] = last;
