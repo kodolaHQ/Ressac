@@ -10,6 +10,7 @@ workshop image (`packages/kernel/docker/workshop.Dockerfile`) already loaded, so
 | `guest-setup.sh` | Runs as root in the throwaway bake machine (`setup`, then `seal`). |
 | `publish-image.sh` | Uploads the three files to R2 under `vm/` (where the app downloads from), then mirrors them in a GitHub release `vm-<version>` tagged on the commit that built the image (`dist/vm/commit.txt`; it must be clean and pushed). |
 | `security-check.sh` | Proves the workshop's protections on a throwaway machine (see below). |
+| `security-check.ps1` | The same for Windows' machine (Hyper-V, `lima-driver-ressac-hcs`), run in Windows (see below). |
 | `../vm-tools.sh` | Pinned Lima and Podman remote client for the Mac (SHA-256 checked, cached in `dist/cache/vm-tools/`). |
 
 ## Build
@@ -103,3 +104,18 @@ The machine never gives memory back while it runs: what a build touched stays he
 
 Cold start (machine stopped) → `Workshop.ensureStarted()` + `exec true` answers (rules applied again): 6.1 s, 6.3 s,
 6.1 s. First start from the image (create + boot + Podman answers): 10.9 s.
+
+
+### On Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File security-check.ps1 -Vm <the vm folder> -Image <ressac-vm-*.raw> [-LanTarget host:port]
+```
+
+Run in Windows as the account that runs Ressac (not elevated, in Hyper-V Administrators), with no other machine of that
+account running (one HCN subnet). It renders `lima.yaml` as `machine.ts` does on win32, creates `rsc-check` in a
+throwaway `LIMA_HOME` under `%TEMP%`, and checks: only `/ressac/data` and `/ressac/engine` mounted and no other Plan 9
+share mountable; the engine share read-only even after a guest remount; a junction in the data folder neither shown nor
+written through; 192.168.5.2 reaching the host's 127.0.0.1; the host's HCN adapter closed on 135, 139, 445, 3389, 5985;
+`-LanTarget` (checked open from Windows first) refused; the internet and DNS open; 127.0.0.1:5300 forwarded, 5400 not,
+the Podman socket forwarded; only Lima's key in the guest's `authorized_keys`. Exits 1 on any FAIL.
