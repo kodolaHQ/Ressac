@@ -33,6 +33,8 @@ describe("hyperVStateFrom", () => {
     expect(hyperVStateFrom(probe({ services: "0" }))).toBe("setup-needed");
     expect(hyperVStateFrom(probe({ services: "1" }))).toBe("setup-needed");
     expect(hyperVStateFrom(probe({ token: "0", member: "0" }))).toBe("setup-needed");
+    // Taken out by « Désactiver l'Atelier »: the session's token still has the group.
+    expect(hyperVStateFrom(probe({ token: "1", member: "0" }))).toBe("setup-needed");
   });
 
   it("waits for a restart once the features are enabled, and for a new session once the user is in the group", () => {

@@ -1578,6 +1578,7 @@ describe("shippedVmTools", () => {
       template: String.raw`C:\Program Files\Ressac\ressac-host\vm\lima.yaml`,
       storageConf: String.raw`C:\Program Files\Ressac\ressac-host\vm\podman-storage.conf`,
       driver: String.raw`C:\Program Files\Ressac\ressac-host\vm\libexec\lima\lima-driver-ressac-hcs.exe`,
+      hyperVScript: String.raw`C:\Program Files\Ressac\ressac-host\vm\hyperv-setup.ps1`,
     });
   });
 

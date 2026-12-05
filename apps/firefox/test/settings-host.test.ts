@@ -40,6 +40,7 @@ function setup(over: { state?: string; started?: string; exec?: (argv: string[])
       pausable: vi.fn(() => false),
       waiting: vi.fn(() => false),
       switchNow: vi.fn(async () => void calls.push("machine.switchNow")),
+      hyperV: vi.fn(async (a: "Enable" | "Disable"): Promise<"ok" | "refused" | "failed"> => (calls.push(`machine.hyperV ${a}`), "ok")),
     },
     stopApps: vi.fn(async () => void calls.push("stopApps")),
     relaunchSessions: vi.fn(async () => void calls.push("relaunch")),
@@ -95,6 +96,17 @@ describe("settings host", () => {
     expect(await h["settings.machineRemove"]!({})).toEqual({ ok: false, error: "kept" });
     o.machine.install.mockRejectedValueOnce(new Error("no download"));
     expect(await h["settings.machineInstall"]!({})).toEqual({ ok: false, error: "no download" });
+  });
+
+  it("Windows' Hyper-V: enable only elevates; disable stops the apps and removes an installed machine first; UAC declined is an error", async () => {
+    const { h, o, calls } = setup();
+    expect(await h["settings.machineHyperV"]!({ action: "enable" })).toEqual({ ok: true });
+    expect(await h["settings.machineHyperV"]!({ action: "disable" })).toEqual({ ok: true });
+    o.machine.status.mockReturnValue({ kind: "absent", removed: true });
+    expect(await h["settings.machineHyperV"]!({ action: "disable" })).toEqual({ ok: true });
+    expect(calls).toEqual(["machine.hyperV Enable", "stopApps", "machine.remove", "machine.hyperV Disable", "stopApps", "machine.hyperV Disable"]);
+    o.machine.hyperV.mockResolvedValueOnce("refused");
+    expect(await h["settings.machineHyperV"]!({ action: "enable" })).toEqual({ ok: false, error: expect.stringMatching(/autorisation|permission/) });
   });
 
   it("a hand-over waiting for Docker's sessions shows, and « Passer maintenant » stops the apps, switches, relaunches the sessions", async () => {

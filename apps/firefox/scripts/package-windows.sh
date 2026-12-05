@@ -155,6 +155,7 @@ cp -R $lima_src/share/lima/templates $host/vm/share/lima/
 cp $vm_cache/podman-$podman_version/podman.exe $host/vm/podman.exe
 cp $app_dir/scripts/vm/lima.yaml $host/vm/lima.yaml
 cp $app_dir/scripts/vm/podman-storage.conf $host/vm/podman-storage.conf
+cp $app_dir/scripts/windows/hyperv-setup.ps1 $host/vm/hyperv-setup.ps1
 cp $vm_cache/ressac-hcs/lima-driver-ressac-hcs.exe $vm_cache/ressac-hcs/ressac-9p-mount $host/vm/libexec/lima/
 cp $lima_src/share/doc/lima/LICENSE $host/LICENSES/lima-LICENSE
 driver_licences $host/LICENSES $vm_cache hcs || fail "could not write the VM driver's licences"

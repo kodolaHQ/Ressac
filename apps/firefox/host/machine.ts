@@ -4,7 +4,7 @@ import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileS
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, totalmem } from "node:os";
 import { basename, dirname, join, posix, win32 } from "node:path";
-import { hyperVState, powershell, type HyperVState } from "./windows-hyperv.ts";
+import { hyperVSetup, hyperVState, powershell, type HyperVFix, type HyperVState } from "./windows-hyperv.ts";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -243,6 +243,7 @@ export function shippedVmTools(vm: string, platform: NodeJS.Platform = process.p
     template: p.join(vm, "lima.yaml"),
     storageConf: p.join(vm, "podman-storage.conf"),
     driver: driver && p.join(vm, "libexec", "lima", `lima-driver-${driver}${exe}`),
+    ...(platform === "win32" && { hyperVScript: p.join(vm, "hyperv-setup.ps1") }),
   };
 }
 
@@ -457,6 +458,8 @@ export function createMachine(o: {
   platform?: NodeJS.Platform;
   /** Windows: whether Hyper-V can run the machine for this user (windows-hyperv.ts hyperVState by default). */
   hyperV?: () => Promise<HyperVState>;
+  /** Windows: scripts/windows/hyperv-setup.ps1, run elevated by `hyperV()`. */
+  hyperVScript?: string;
   /** Linux: where the machine's processes are read for `usage` (/proc by default). */
   proc?: string;
   darwinMajor?: number;
@@ -531,15 +534,18 @@ export function createMachine(o: {
   };
 
   /**
-   * Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once. `fixable`: the
-   * user can change it (Windows: set up Hyper-V, restart, sign in again): an error the status shows, not "unsupported".
+   * Why the machine cannot run here (a host text and its arguments), undefined when it can. Asked once, unless the user
+   * can change it (`hyperV`: Windows' setup, restart, new session, another account's machine): an error the status
+   * shows, not "unsupported", asked again at the next try.
    */
-  type WhyNot = { id: string; args?: Record<string, string>; fixable?: true } | undefined;
+  type WhyNot = { id: string; args?: Record<string, string>; hyperV?: HyperVFix } | undefined;
   const windowsWhy = (s: HyperVState): WhyNot =>
-    s === "ok" ? undefined : s === "home" || s === "old-build" ? { id: "host-machine-unsupported" } : { id: `host-machine-windows-${s === "setup-needed" ? "setup" : s}`, fixable: true };
+    s === "ok" ? undefined : s === "home" || s === "old-build" ? { id: "host-machine-unsupported" } : { id: `host-machine-windows-${s === "setup-needed" ? "setup" : s}`, hyperV: s };
+  const whyStatus = (why: NonNullable<WhyNot>): MachineStatus =>
+    why.hyperV ? hyperVError(why.hyperV) : { kind: "unsupported" };
   let hv: Promise<WhyNot> | undefined;
   const whyNot = (): Promise<WhyNot> =>
-    (hv ??= o.unusable
+    (hv ??= (o.unusable
       ? Promise.resolve(o.unusable)
       : o.supported
       ? o.supported().then((ok) => (ok ? undefined : { id: "host-machine-unsupported" }))
@@ -547,7 +553,11 @@ export function createMachine(o: {
         ? linuxSupport(o.driver).then((r) => (r === "ok" ? undefined : { id: `host-machine-${r}`, args: { path: o.driver ?? "" } }))
         : win
           ? (o.hyperV ?? (() => hyperVState(run)))().then(windowsWhy)
-          : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" })));
+          : run("sysctl", ["-n", "kern.hv_support"]).then((r) => (r.stdout.trim() === "1" ? undefined : { id: "host-machine-unsupported" }))
+    ).then((w: WhyNot) => {
+      if (w?.hyperV) hv = undefined;
+      return w;
+    }));
   const supported = async () => (await whyNot()) === undefined;
   let closed = false;
   const token = randomUUID();
@@ -579,9 +589,8 @@ export function createMachine(o: {
       ));
     }
     const why = (await whyNot())!;
-    const message = hostSay(why.id, why.args);
-    set(why.fixable ? { kind: "error", message } : { kind: "unsupported" });
-    throw new Error(message);
+    set(whyStatus(why));
+    throw new Error(hostSay(why.id, why.args));
   }
 
   // Lima 2.3 renames the image to `disk` at the first start; the older names count too, should that change again.
@@ -942,15 +951,16 @@ export function createMachine(o: {
     });
 
   // The status at launch; a machine left running (crash) gets the idle rule.
+  const look = async () => {
+    const why = await whyNot();
+    if (why) return set(whyStatus(why));
+    const was = await instance();
+    if (was === "Running") watch("user");
+    set(was === "damaged" ? { kind: "error", message: damaged().message, forceRemovable: true } : was === "Running" ? { kind: "running" } : was === "Stopped" ? { kind: "stopped" } : absent());
+  };
   const known = tooLong
     ? Promise.resolve()
-    : serial(async () => {
-      const why = await whyNot();
-      if (why) return set(why.fixable ? { kind: "error", message: hostSay(why.id, why.args) } : { kind: "unsupported" });
-      const was = await instance();
-      if (was === "Running") watch("user");
-      set(was === "damaged" ? { kind: "error", message: damaged().message, forceRemovable: true } : was === "Running" ? { kind: "running" } : was === "Stopped" ? { kind: "stopped" } : absent());
-    }).catch(() => {
+    : serial(look).catch(() => {
       // Lima did not answer: an installed machine must not vanish from the harvests (the wake tells the real state).
       if (status.kind === "absent" && !existsSync(removedMark) && existsSync(dir)) set({ kind: "stopped" });
     });
@@ -985,6 +995,15 @@ export function createMachine(o: {
     },
     /** False when a harvest's wake would be refused (the machine removed, or failing): the background work then waits. */
     harvestable: async () => (await known, harvestable()),
+    /**
+     * Windows: hyperv-setup.ps1 elevated (UAC) for this user, then the status asked again. "Enable": Hyper-V on, the
+     * user in Hyper-V Administrators; "Disable": out of it, if Ressac put them there (the machine removed first by the caller).
+     */
+    async hyperV(action: "Enable" | "Disable"): Promise<"ok" | "refused" | "failed"> {
+      const r = o.hyperVScript ? await hyperVSetup(run, o.hyperVScript, action) : "failed";
+      if (!tooLong) await serial(look).catch(() => {});
+      return r;
+    },
     status: () => status,
     /** Paused instead of stopped when idle (Réglages hides the idle delay then). */
     pausable: () => pausable,
@@ -1092,8 +1111,11 @@ export function createMachine(o: {
   } satisfies ContainerEngine & Record<string, unknown>;
 }
 
+const HYPERV_FIXES: readonly HyperVFix[] = ["setup-needed", "restart-pending", "group-pending", "in-use"];
+const hyperVError = (s: HyperVFix): MachineStatus => ({ kind: "error", message: hostSay(`host-machine-windows-${s === "setup-needed" ? "setup" : s}`), hyperV: s });
+
 /**
- * e2e (RESSAC_TEST_MACHINE): a fixed status, `<kind>[:<percent>|damaged|<detail>]`; its actions only note themselves in
+ * e2e (RESSAC_TEST_MACHINE): a fixed status, `<kind>[:<percent>|damaged|<HyperVFix>|<detail>]`; its actions only note themselves in
  * `log`, and answer after `delayMs` (RESSAC_TEST_MACHINE_DELAY_MS). `absent:auto` installs at AI start (running after
  * `delayMs`); a retry on an error fails with its message, as the real one does. A removal leaves `<log>.removed`, as the real one
  * leaves its mark: absent and removed from then on (later launches included) until « Installer », which shows a download.
@@ -1112,7 +1134,7 @@ export function fakeMachine(
   let status = (
     existsSync(removedMark) ? { kind: "absent", removed: true }
     : kind === "downloading" ? { kind, percent: extra ? Number(extra) : null }
-    : kind === "error" ? (extra === "damaged" ? { kind, message: hostSay("host-machine-damaged"), forceRemovable: true } : { kind, message: hostSay("host-machine-start-failed", { detail: extra ?? "test" }) })
+    : kind === "error" ? (extra === "damaged" ? { kind, message: hostSay("host-machine-damaged"), forceRemovable: true } : extra && HYPERV_FIXES.includes(extra as HyperVFix) ? hyperVError(extra as HyperVFix) : { kind, message: hostSay("host-machine-start-failed", { detail: extra ?? "test" }) })
     : { kind }
   ) as MachineStatus;
   const note = async (line: string) => {
@@ -1165,6 +1187,14 @@ export function fakeMachine(
     },
     harvestable: async () => status.kind !== "absent",
     status: () => status,
+    // As the real one after the elevated script: Windows waits for a restart, or the user is out of the group.
+    // RESSAC_TEST_HYPERV=refused: the UAC prompt declined.
+    hyperV: async (action: "Enable" | "Disable") => {
+      await note(`hyperv ${action}`);
+      if (process.env.RESSAC_TEST_HYPERV === "refused") return "refused" as const;
+      status = hyperVError(action === "Enable" ? "restart-pending" : "setup-needed");
+      return "ok" as const;
+    },
     pausable: () => process.env.RESSAC_TEST_MACHINE_PAUSABLE === "1",
     onStatus: () => () => {},
     install: async (r = {}) => {

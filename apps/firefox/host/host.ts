@@ -271,6 +271,7 @@ const vmTools = (() => {
     template: join(app, "scripts", "vm", "lima.yaml"),
     storageConf: join(app, "scripts", "vm", "podman-storage.conf"),
     driver: driverName && join(cache, driverName, `lima-driver-${driverName}`),
+    hyperVScript: join(app, "scripts", "windows", "hyperv-setup.ps1"),
   };
 })();
 // Ressac's Podman reads Ressac's storage.conf where the host's own names no driver (scripts/vm/podman-storage.conf), and
@@ -678,6 +679,7 @@ const AI_SETTINGS = new Set<string>([
   "settings.machineInstall",
   "settings.machineRemove",
   "settings.machineSwitchNow",
+  "settings.machineHyperV",
   "ai.state",
   "ai.writer",
   "settings.pullModel",
@@ -2246,6 +2248,7 @@ const settings = createSettingsHandlers({
     usage: machine.usage,
     remove: machine.remove,
     pausable: machine.pausable,
+    hyperV: machine.hyperV,
     // A retry from Réglages: once installed, the workshop moves over as at AI start (in the background, it waits for Docker's to idle).
     install: async () => {
       await machine.install();

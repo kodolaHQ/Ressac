@@ -225,6 +225,7 @@ export function createSettingsApi(o: {
     machineUsage: () => ask<{ memoryMB: number; diskMB: number } | null>("settings.machineUsage", undefined, null),
     machineInstall: () => ask<SettingsResult>("settings.machineInstall", undefined, silent()),
     machineRemove: (force) => ask<SettingsResult>("settings.machineRemove", { force }, silent()),
+    machineHyperV: (action) => ask<SettingsResult>("settings.machineHyperV", { action }, silent()),
     machineSwitchNow: () => ask<SettingsResult>("settings.machineSwitchNow", undefined, silent()),
     writer: () => ask<WriterView>("ai.writer", undefined, { agent: null }),
     pullInBackground: (names) => ask<SettingsResult>("settings.pullInBackground", { names }, silent()),

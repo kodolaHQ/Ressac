@@ -1,0 +1,18 @@
+diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
+--- a/browser/installer/windows/nsis/uninstaller.nsi
++++ b/browser/installer/windows/nsis/uninstaller.nsi
+@@ -424,6 +424,14 @@ Section "Uninstall"
+   Var /GLOBAL UnusedExecCatchReturn
+   ExecWait '"$INSTDIR\${FileMainEXE}" --backgroundtask uninstall' $UnusedExecCatchReturn
+ 
++  ; Ressac: the Hyper-V Administrators memberships Ressac gave for its workshop machine are taken back, and its
++  ; running VMs stopped (ressac-host/vm/hyperv-setup.ps1 -RemoveAll). The 64-bit PowerShell: this uninstaller is
++  ; 32-bit, and the 32-bit one sees another HKLM\SOFTWARE.
++  ${If} ${FileExists} "$INSTDIR\ressac-host\vm\hyperv-setup.ps1"
++  ${AndIf} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
++    ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$INSTDIR\ressac-host\vm\hyperv-setup.ps1" -RemoveAll' $UnusedExecCatchReturn
++  ${EndIf}
++
+   ; Uninstall the default browser agent scheduled task and all other scheduled
+   ; tasks registered by Firefox.
+   ; This also removes the registry entries that the WDBA creates.

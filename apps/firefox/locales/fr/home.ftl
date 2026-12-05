@@ -59,6 +59,7 @@ home-welcome-agent-intro-machine = Claude Code et Codex travaillent dans un atel
 home-welcome-machine-downloading = Préparation de l'atelier… { $percent } %
 home-welcome-machine-preparing = Préparation de l'atelier…
 home-welcome-machine-ready = L'atelier est prêt : Ressac le démarre quand l'agent en a besoin.
+home-welcome-hyperv-enable = Activer l'Atelier
 home-welcome-agent-group = Agent
 home-welcome-agent-login = Vous vous connecterez la première fois que vous ouvrirez l'agent ({ $key }).
 home-welcome-ai-title = La recherche par le sens
