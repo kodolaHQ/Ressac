@@ -179,12 +179,69 @@ it("a conversation older than 30 days in the vault is not installed", async () =
 });
 
 it("swept conversations go out as tombstones", async () => {
-  fromOther(chat("old", [msg("a")], { updatedAt: NOW - 29 * DAY }));
+  fromOther(chat("old", [msg("a")], { updatedAt: NOW - 31 * DAY }));
   bridge.swept(["old"]); // at start, before the gate: held
   expect(puts).toEqual([]);
   await open();
   expect(putKeys().sort()).toEqual(["chat-item/old:other:a del", "chat/old del"]);
   expect(installed).toEqual([]);
+});
+
+it("a swept conversation still live in the vault is installed, not deleted", async () => {
+  fromOther(chat("c", [msg("a")], { updatedAt: NOW - 2 * DAY }));
+  bridge.swept(["c"]); // this device was off for weeks: its own copy was old
+  await open();
+  expect(puts.flat().some((c) => c.del)).toBe(false);
+  expect(installed.map((r) => r.id)).toEqual(["c"]);
+  // Swept once the gate is open: the same.
+  installed = [];
+  fromOther(chat("c2", [msg("z")], { updatedAt: NOW - 2 * DAY }));
+  await bridge.swept(["c2"]);
+  expect(puts.flat().some((c) => c.del)).toBe(false);
+  expect(installed.map((r) => r.id)).toEqual(["c2"]);
+});
+
+it("a malformed item from another device is skipped, the rest installs", async () => {
+  await open();
+  fromOther(chat("c", [msg("a"), msg("b")]));
+  write([{ kind: "chat-item", id: "c:other:bad", data: { order: "a5", item: null } }, { kind: "chat-item", id: "c:other:odd", data: { order: "a6", item: { kind: "agent", id: "odd", text: 3 } } }], "other");
+  await bridge.arrived(vault);
+  expect(installed).toHaveLength(1);
+  expect(installed[0]!.items.map((i) => i.id)).toEqual(["a", "b"]);
+});
+
+it("a bad header skips only that conversation", async () => {
+  await open();
+  fromOther(chat("bad", [msg("a")]));
+  write([{ kind: "chat", id: "bad", data: { ...(vault.find((r) => r.id === "bad")!.data as object), engine: "evil" } }], "other");
+  fromOther(chat("good", [msg("b")]));
+  await bridge.arrived(vault);
+  expect(installed.map((r) => r.id)).toEqual(["good"]);
+});
+
+it("a space made private tombstones its conversations, keeps the local copies", async () => {
+  await store.write(chat("c", [msg("a")]));
+  await open();
+  expect(putKeys()).toContain("chat/c");
+  await bridge.gate({ vaultId: "V1", spaces: [] });
+  expect(vault.find((r) => r.kind === "chat" && r.id === "c")?.del).toBe(true);
+  expect(vault.find((r) => r.id === "c:me:a")?.del).toBe(true);
+  expect(await store.read("c")).not.toBeNull();
+  expect(dropped).toEqual([]);
+});
+
+it("made public again, they go back out", async () => {
+  await store.write(chat("c", [msg("a")]));
+  await open();
+  await bridge.gate({ vaultId: "V1", spaces: [] });
+  puts = [];
+  await open();
+  expect(vault.find((r) => r.kind === "chat" && r.id === "c")?.del).toBeUndefined();
+  expect(vault.find((r) => r.id === "c:me:a")?.data).toBeTruthy();
+  // A later save goes out too: the tombstone written here is not final.
+  bridge.saved(chat("c", [msg("a"), msg("b")]), true);
+  await settled();
+  expect(vault.find((r) => r.id === "c:me:b")?.data).toBeTruthy();
 });
 
 it("arrivals from another device carry its name as syncedFrom", async () => {

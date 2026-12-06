@@ -26,8 +26,12 @@ export function createChatsSync(o: {
   let gate: { vaultId: string | null; spaces: Set<string> } = { vaultId: null, spaces: new Set() };
   /** Saves not put yet, the latest per conversation. */
   const pending = new Map<string, ChatRecord>();
-  /** Removed or swept here, tombstones not put yet (held while the gate is shut). */
+  /** Removed here, tombstones not put yet (held while the gate is shut). */
   const toDelete = new Set<string>();
+  /** Removed for age here: a tombstone only if the vault's copy is as old, else the vault's newer copy comes back. */
+  const toSweep = new Set<string>();
+  /** Conversations of a space made private: out of the vault, local copies kept (public again, they go back out). */
+  const toHide = new Set<string>();
   /** Deleted here or anywhere: final, never installed nor put again. */
   const deleted = new Set<string>();
   /** Per conversation, the other devices' record versions last installed: an unchanged vault installs nothing again. */
@@ -42,25 +46,51 @@ export function createChatsSync(o: {
     const r = await o.sync.records([...CHAT_KINDS]);
     if (!r || r === "unready" || !gate.vaultId || r.vaultId !== gate.vaultId) return null;
     const vault: Vault = new Map(r.records.map((x) => [`${x.kind}/${x.id}`, x.del ? { del: true as const } : { data: x.data as Record<string, unknown> }]));
-    return { self: r.self, records: r.records, vault };
+    // Headers this device tombstoned: a deletion here leaves no local copy, so one still here was hidden (its space made private).
+    const hidden = new Set(r.records.filter((x) => x.kind === "chat" && x.del && x.v.d === r.self).map((x) => x.id));
+    return { self: r.self, records: r.records, vault, hidden };
   };
+  const oldest = () => now() - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  /** The vault without a chat's tombstones: a hidden conversation goes back out as fresh records. */
+  const unhidden = (vault: Vault, id: string): Vault =>
+    new Map([...vault].filter(([key, r]) => !r.del || (key !== `chat/${id}` && !(key.startsWith("chat-item/") && parseItemRecordId(key.slice(10))?.chatId === id))));
 
   /** Puts `recs` (public, not deleted) and the held tombstones, in one put. */
   const push = async (l: NonNullable<Awaited<ReturnType<typeof linked>>>, recs: Iterable<ChatRecord>) => {
     const changes: Change[] = [];
     for (const id of toDelete) changes.push(...chatTombstones(id, l.vault));
-    for (const rec of recs) if (!deleted.has(rec.id) && gate.spaces.has(rec.spaceId)) changes.push(...chatChanges(rec, l.self, l.vault));
+    const out = [...recs].filter((rec) => !deleted.has(rec.id) && gate.spaces.has(rec.spaceId));
+    const going = new Set(out.map((rec) => rec.id));
+    // Hidden then public again before the put: it simply stays.
+    for (const id of toHide) if (!deleted.has(id) && !going.has(id)) changes.push(...chatTombstones(id, l.vault));
+    for (const id of toSweep) {
+      const h = l.vault.get(`chat/${id}`);
+      // Still live elsewhere (this device was off for a long time): not deleted, the pull installs the vault's copy.
+      if (h?.data && Number(h.data.updatedAt ?? 0) >= oldest()) continue;
+      deleted.add(id);
+      changes.push(...chatTombstones(id, l.vault));
+    }
+    for (const rec of out) {
+      if (deleted.has(rec.id)) continue; // swept just above
+      changes.push(...chatChanges(rec, l.self, l.hidden.has(rec.id) ? unhidden(l.vault, rec.id) : l.vault));
+    }
     toDelete.clear();
+    toHide.clear();
+    toSweep.clear();
     if (changes.length) await o.sync.put(changes);
   };
 
   const flush = async () => {
-    if (!pending.size && !toDelete.size) return;
+    if (!pending.size && !toDelete.size && !toSweep.size) return;
     const l = await linked();
     if (!l) return; // kept: the gate's opening puts them
     const recs = [...pending.values()];
+    const swept = new Set(toSweep);
     pending.clear();
     await push(l, recs);
+    // A swept conversation still live in the vault comes back now.
+    const kept = new Set([...swept].filter((id) => !deleted.has(id)));
+    if (kept.size) await pull(l, kept);
   };
 
   /** Installs the vault's conversations (`only`: these ids) of public spaces; a tombstone drops the local copy. Never deletes otherwise. */
@@ -70,12 +100,13 @@ export function createChatsSync(o: {
       const id = chatIdOf(r);
       if (id && r.v.d !== l.self) theirs.set(id, [...(theirs.get(id) ?? []), `${r.kind}/${r.id}@${r.v.c}.${r.v.d}`]);
     }
-    const oldest = now() - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const limit = oldest();
     for (const r of l.records) {
       // An id the store would refuse (another device's data is not trusted that far) would stop the whole pull.
       if (r.kind !== "chat" || !CHAT_ID.test(r.id) || (only && !only.has(r.id)) || deleted.has(r.id)) continue;
       const id = r.id;
       if (r.del) {
+        if (r.v.d === l.self) continue; // deleted here (no copy left) or hidden here (the copy stays)
         deleted.add(id);
         pending.delete(id);
         if (await o.store.read(id)) await o.chats.dropRemote(id);
@@ -83,18 +114,23 @@ export function createChatsSync(o: {
       }
       const d = (r.data ?? {}) as Record<string, unknown>;
       // Held: a space this device does not have (yet) or keeps private; a later gate listing it installs it.
-      if (!gate.spaces.has(String(d.spaceId)) || Number(d.updatedAt ?? 0) < oldest) continue;
+      if (!gate.spaces.has(String(d.spaceId)) || Number(d.updatedAt ?? 0) < limit) continue;
       const sig = (theirs.get(id) ?? []).sort().join(" ");
       if (!sig || seen.get(id) === sig) continue;
-      const rec = chatFromRecords(id, l.vault, await o.store.read(id), l.self);
-      if (!rec) continue;
-      delete rec.syncedFrom;
-      if (typeof d.device === "string" && d.device !== l.self) {
-        const name = await o.deviceName(d.device);
-        if (name) rec.syncedFrom = name;
+      // One conversation failing (bad data, a disk error) skips only that one; it is tried again at its next change.
+      try {
+        const rec = chatFromRecords(id, l.vault, await o.store.read(id), l.self);
+        if (!rec) continue;
+        delete rec.syncedFrom;
+        if (typeof d.device === "string" && d.device !== l.self) {
+          const name = await o.deviceName(d.device);
+          if (name) rec.syncedFrom = name;
+        }
+        await o.chats.install(rec);
+        seen.set(id, sig);
+      } catch (e) {
+        console.error("[sync] conversation not installed:", e);
       }
-      await o.chats.install(rec);
-      seen.set(id, sig);
     }
   };
 
@@ -110,20 +146,24 @@ export function createChatsSync(o: {
     await push(l, recs.values());
   };
 
-  const forget = (ids: string[]) => {
-    for (const id of ids) {
-      deleted.add(id);
-      pending.delete(id);
-      toDelete.add(id);
-    }
+  const forget = (id: string) => {
+    deleted.add(id);
+    pending.delete(id);
+    toDelete.add(id);
     return run(flush);
   };
 
   return {
     /** From the chrome: the vault this device is linked to (null: not linked, or the merge choice not made) and its public spaces. */
     gate(g: { vaultId: string | null; spaces: string[] }) {
+      const before = gate;
       gate = { vaultId: g.vaultId, spaces: new Set(g.spaces) };
-      return run(refresh);
+      // shortcut: a space made private while the host was not running is not seen here; its conversations stay in the vault.
+      const left = before.vaultId && before.vaultId === g.vaultId ? [...before.spaces].filter((s) => !gate.spaces.has(s)) : [];
+      return run(async () => {
+        for (const space of left) for (const rec of await o.store.list(space)) toHide.add(rec.id);
+        await refresh();
+      });
     },
     /** A conversation was saved here (never an installed one). */
     saved(rec: ChatRecord, turnEnded: boolean) {
@@ -138,9 +178,12 @@ export function createChatsSync(o: {
       }, CHATS_EVERY_MS);
     },
     /** Deleted by the user here. */
-    removed: (chatId: string) => forget([chatId]),
+    removed: (chatId: string) => forget(chatId),
     /** Removed for age at start. */
-    swept: (ids: string[]) => forget(ids),
+    swept(ids: string[]) {
+      for (const id of ids) toSweep.add(id);
+      return run(flush);
+    },
     /** Records another device wrote, as they come in. */
     arrived(records: SyncRecord[]) {
       const ids = new Set(records.map(chatIdOf).filter((x): x is string => x !== null));

@@ -93,11 +93,35 @@ export function chatTombstones(chatId: string, vault: Vault): Change[] {
   return out;
 }
 
+const ENGINES = new Set(["claude", "codex", "own"]);
+const MODES = new Set(["browser", "workshop"]);
+const TOOL_STATUS = new Set(["pending", "in_progress", "completed", "failed"]);
+const isStr = (v: unknown): v is string => typeof v === "string";
+const optStr = (v: unknown) => v === undefined || isStr(v);
+
+/** Another device's item, checked before it is installed: null when its shape is not one this version shows. */
+function validItem(v: unknown): ChatItem | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const i = v as Record<string, unknown>;
+  if (!isStr(i.id)) return null;
+  const ok =
+    i.kind === "user" ? isStr(i.text) && optStr(i.display) && (i.pages === undefined || Array.isArray(i.pages))
+    : i.kind === "agent" || i.kind === "notice" ? isStr(i.text)
+    : i.kind === "tool" ? isStr(i.title) && isStr(i.toolKind) && TOOL_STATUS.has(i.status as string) && optStr(i.tab)
+    : i.kind === "question" ? Array.isArray(i.questions)
+    : false;
+  return ok ? forSync(i as ChatItem) : null;
+}
+
 export function chatFromRecords(chatId: string, vault: Vault, local: ChatRecord | null, self: string): ChatRecord | null {
   const h = vault.get(`chat/${chatId}`);
   if (!h || h.del || !h.data) return null;
   const d = h.data;
-  const stored = storedItems(chatId, vault).sort(byOrder);
+  if (!ENGINES.has(d.engine as string) || !MODES.has(d.mode as string)) return null;
+  const stored = storedItems(chatId, vault)
+    .map((s) => ({ ...s, item: validItem(s.item) }))
+    .filter((s): s is Stored => s.item !== null)
+    .sort(byOrder);
   const items = stored.map((s) => s.item);
   const rec: ChatRecord = {
     id: chatId,
