@@ -1,0 +1,118 @@
+// Agent conversations as sync records: one header per chat and one record per item, with an order key. Pure: the chrome bridge does the I/O.
+import type { ChatRecord } from "../agent/chat-store";
+import type { ChatItem } from "../../shared/chat";
+import { between, byOrder } from "./order";
+import type { Change, Vault } from "./spaces";
+
+export const CHAT_KINDS = ["chat", "chat-item"] as const;
+export const CHAT_ITEM_MAX = 64 * 1024;
+const CUT = " … [coupé à la synchronisation]";
+/** The engine's schema caps a record id. */
+const ID_MAX = 256;
+
+/** A chat read back from the vault: `remote` lists the items another device wrote. */
+export type SyncedChat = ChatRecord & { remote?: string[] };
+
+export const itemRecordId = (chatId: string, writer: string, itemId: string): string => `${chatId}:${writer}:${itemId}`;
+
+export function parseItemRecordId(id: string): { chatId: string; writer: string; itemId: string } | null {
+  const m = /^([\w-]+):([^:]+):(.+)$/.exec(id);
+  return m ? { chatId: m[1]!, writer: m[2]!, itemId: m[3]! } : null;
+}
+
+const cut = (s: string): string => (s.length > CHAT_ITEM_MAX ? s.slice(0, CHAT_ITEM_MAX) + CUT : s);
+
+function forSync(item: ChatItem): ChatItem {
+  const out = { ...item } as Record<string, unknown>;
+  if (typeof out.text === "string") out.text = cut(out.text);
+  if (item.kind === "user" && typeof out.display === "string") out.display = cut(out.display);
+  return out as ChatItem;
+}
+
+/** JSON with sorted keys, so a vault round trip does not look like a change. */
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().filter((k) => o[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+type Stored = { key: string; id: string; writer: string; itemId: string; order: string; item: ChatItem };
+
+/** The live item records of a chat, in no particular order. */
+function storedItems(chatId: string, vault: Vault): Stored[] {
+  const out: Stored[] = [];
+  for (const [key, r] of vault) {
+    if (r.del || !r.data || !key.startsWith("chat-item/")) continue;
+    const id = key.slice("chat-item/".length);
+    const p = parseItemRecordId(id);
+    if (!p || p.chatId !== chatId || typeof r.data.order !== "string") continue;
+    out.push({ key, id, writer: p.writer, itemId: p.itemId, order: r.data.order, item: r.data.item as ChatItem });
+  }
+  return out;
+}
+
+export function chatChanges(rec: ChatRecord, writer: string, vault: Vault): Change[] {
+  const changes: Change[] = [];
+  const head = { spaceId: rec.spaceId, title: rec.title, engine: rec.engine, profile: rec.profile, mode: rec.mode, updatedAt: rec.updatedAt };
+  const old = vault.get(`chat/${rec.id}`);
+  if (old?.del || !old?.data || canon(head) !== canon({ ...old.data, device: undefined })) {
+    changes.push({ kind: "chat", id: rec.id, data: { ...head, device: writer } });
+  }
+  const known = storedItems(rec.id, vault);
+  const byItem = new Map(known.map((s) => [s.itemId, s]));
+  let last = known.reduce<string | null>((m, s) => (m === null || s.order > m ? s.order : m), null);
+  for (const raw of rec.items) {
+    const item = forSync(raw);
+    const have = byItem.get(item.id);
+    if (have) {
+      if (have.writer === writer && canon(have.item) !== canon(item)) {
+        changes.push({ kind: "chat-item", id: have.id, data: { order: have.order, item } });
+      }
+      continue;
+    }
+    const id = itemRecordId(rec.id, writer, item.id);
+    if (id.length > ID_MAX) continue;
+    last = between(last, null);
+    changes.push({ kind: "chat-item", id, data: { order: last, item } });
+  }
+  return changes;
+}
+
+export function chatTombstones(chatId: string, vault: Vault): Change[] {
+  const out: Change[] = [];
+  const head = vault.get(`chat/${chatId}`);
+  if (head && !head.del) out.push({ kind: "chat", id: chatId, del: true });
+  for (const s of storedItems(chatId, vault)) out.push({ kind: "chat-item", id: s.id, del: true });
+  return out;
+}
+
+export function chatFromRecords(chatId: string, vault: Vault, local: ChatRecord | null, self: string): SyncedChat | null {
+  const h = vault.get(`chat/${chatId}`);
+  if (!h || h.del || !h.data) return null;
+  const d = h.data;
+  const stored = storedItems(chatId, vault).sort(byOrder);
+  const items = stored.map((s) => s.item);
+  const rec: SyncedChat = {
+    id: chatId,
+    title: String(d.title ?? ""),
+    engine: d.engine as ChatRecord["engine"],
+    profile: String(d.profile ?? ""),
+    mode: d.mode as ChatRecord["mode"],
+    updatedAt: Number(d.updatedAt ?? 0),
+    spaceId: String(d.spaceId ?? ""),
+    state: local?.state ?? "paused",
+    messages: items.filter((i) => i.kind === "user" || i.kind === "agent").length,
+    windowId: local?.windowId ?? null,
+    items,
+  };
+  if (local?.engineSessionId !== undefined) rec.engineSessionId = local.engineSessionId;
+  if (local?.historyIds !== undefined) rec.historyIds = local.historyIds;
+  if (local?.model !== undefined) rec.model = local.model;
+  if (local?.engineHistory) rec.engineHistory = true;
+  const remote = stored.filter((s) => s.writer !== self).map((s) => s.itemId);
+  if (remote.length) rec.remote = remote;
+  return rec;
+}
