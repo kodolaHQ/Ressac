@@ -348,6 +348,8 @@ export interface BrowserState {
   aiSetup: boolean;
   /** The welcome showing is a replay (« Revoir l'accueil »), not a first launch. Volatile, never saved. */
   welcomeReplay: boolean;
+  /** Synced settings from another device were applied since the start (the welcome skips what they answered). Volatile, never saved. */
+  syncedSettingsArrived: boolean;
 }
 
 /**

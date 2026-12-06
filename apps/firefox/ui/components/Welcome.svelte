@@ -17,7 +17,7 @@
   import AuraDot from "./AuraDot.svelte";
   import BrowserImport from "./BrowserImport.svelte";
   import SidebarSketch from "./SidebarSketch.svelte";
-  import { welcomeStep as step } from "./welcome-step.svelte";
+  import { welcomePages, welcomeStep as step } from "./welcome-step.svelte";
 
   /**
    * The first-launch welcome: nine pages on the aura, then the browser. Nothing is saved before « Ouvrir le navigateur »,
@@ -30,11 +30,7 @@
 
   // Only a replay: a first welcome left after « IA » (AI on, nothing finished) asks again at the next launch.
   if (step.aiAtStart === undefined) step.aiAtStart = !!appState.value?.welcomeReplay && aiOn();
-  /**
-   * Page numbers shown, in order (8 the search engine and 9 the appearance were added after the others): « Navigateur » on page 4, or AI
-   * already on at a replay, skips the AI pages 5-6.
-   */
-  const pages = $derived(mode === "ai" ? [5, 6] : step.aiAtStart ? [1, 2, 3, 8, 9, 7] : aiOn() ? [1, 2, 3, 8, 9, 4, 5, 6, 7] : [1, 2, 3, 8, 9, 4, 7]);
+  const pages = $derived(welcomePages({ mode, aiAtStart: !!step.aiAtStart, aiOn: aiOn(), synced: !!step.synced }));
   // A first launch proposes DuckDuckGo; a replay starts on the engine in use.
   step.engine ??= untrack(() => (appState.value?.welcomeReplay ? appState.value.settings.engine : "duckduckgo"));
   const ENGINES = Object.entries(SEARCH_ENGINES) as [Exclude<SearchEngine, "custom">, { label: string }][];

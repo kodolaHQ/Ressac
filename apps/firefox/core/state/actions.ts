@@ -877,8 +877,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       }
       if (next.agentMode === "workshop" && !labOn(next)) next.agentMode = "browser";
       if (next.engine === "custom" && !next.customEngine) next.engine = prev.engine;
+      // Arrived even when they equal ours: the welcome waits on the arrival, not on a change.
+      const first = Object.keys(kept).length > 0 && !d.syncedSettingsArrived;
+      if (first) d.syncedSettingsArrived = true;
       // Key order differs between the schema and the state, so compare field by field.
-      if (Object.keys(next).every((k) => JSON.stringify(next[k as keyof typeof next]) === JSON.stringify(prev[k as keyof typeof prev]))) return false;
+      if (Object.keys(next).every((k) => JSON.stringify(next[k as keyof typeof next]) === JSON.stringify(prev[k as keyof typeof prev]))) return first;
       d.settings = next;
       return true;
     }

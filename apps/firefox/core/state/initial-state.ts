@@ -30,5 +30,6 @@ export function initialState(genId: () => string = randomUUID): BrowserState {
     locale: "en",
     aiSetup: false,
     welcomeReplay: false,
+    syncedSettingsArrived: false,
   };
 }

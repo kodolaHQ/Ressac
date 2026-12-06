@@ -1678,6 +1678,14 @@ test("applySyncedSettings keeps only synced keys and lets the schema fix bad val
   expect(e.settings.appearance).toBe("system");
 });
 
+test("applySyncedSettings says synced settings arrived only when it applied one", () => {
+  expect(e.syncedSettingsArrived).toBe(false);
+  ag({ type: "applySyncedSettings", settings: { unknownKey: 1 } });
+  expect(e.syncedSettingsArrived).toBe(false);
+  ag({ type: "applySyncedSettings", settings: { engine: "google" } });
+  expect(e.syncedSettingsArrived).toBe(true);
+});
+
 test("applySyncedSettings: a bad agentProfile does not throw or lose the batch", () => {
   expect(() => ag({ type: "applySyncedSettings", settings: { agentProfile: "", vimMode: true } })).not.toThrow();
   expect(e.settings.vimMode).toBe(true);
@@ -1712,7 +1720,9 @@ test("applySyncedSettings: engine custom with no custom engine keeps the previou
   expect(e.settings.engine).toBe(before);
 });
 
-test("applySyncedSettings: unchanged settings leave the state as is", () => {
+test("applySyncedSettings: unchanged settings leave the state as is, once their first arrival is noted", () => {
+  ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
+  expect(e.syncedSettingsArrived).toBe(true);
   const s = e;
   ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
   expect(e).toBe(s);
