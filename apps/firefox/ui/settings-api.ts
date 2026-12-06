@@ -107,6 +107,7 @@ export function createSettingsApi(o: {
         regenerateRecovery: () => copy(sync.regenerateRecovery()),
         disable: () => sync.disable(),
         refuse: (deviceId) => sync.refuse(String(deviceId)),
+        chooseSpaces: (choice) => sync.chooseSpaces(choice === "merge" ? "merge" : "replace"),
         onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
       },
     }),

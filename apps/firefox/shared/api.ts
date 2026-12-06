@@ -821,6 +821,8 @@ export interface SyncSettingsApi {
   disable(): Promise<null | "cancelled">;
   /** « Refuser » in the join dialog: that request is not raised again on this device until restart. */
   refuse(deviceId: string): void;
+  /** « Fusionner » or « Remplacer » when this device's spaces meet a vault's (`syncSpacesChoice`). */
+  chooseSpaces(choice: "merge" | "replace"): Promise<void>;
   /** Each change the engine announces (status, devices, requests). */
   onChanged(callback: () => void): () => void;
 }

@@ -12,7 +12,7 @@ const setup = (o: { allow?: boolean; devices?: SyncDevice[] } = {}) => {
   const reauth = vi.fn(async () => o.allow ?? true);
   const dispatch = vi.fn();
   const resend = vi.fn();
-  const sync = createSyncSettings({ request, reauth, dispatch, resend, pick: async () => null, suggestions: async () => [] });
+  const sync = createSyncSettings({ request, reauth, dispatch, resend, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [] });
   return { request, reauth, dispatch, resend, sync, setDevices: (d: SyncDevice[]) => (devices = d), setRequests: (r: Req[]) => (requests = r) };
 };
 

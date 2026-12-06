@@ -1,0 +1,246 @@
+import { beforeEach, expect, it } from "vitest";
+import { createSpacesSync } from "../../chrome/store/sync-spaces";
+import { createStore, type Store } from "../../chrome/store/store";
+import { initialState } from "../../core/state/initial-state";
+import { FAVICON_MAX, type BrowserState } from "../../shared/model";
+import type { Action } from "../../shared/api";
+import type { SyncRecord } from "../../shared/sync";
+
+type Change = { kind: string; id: string; del?: true; data?: Record<string, unknown> };
+const v = { c: 1, d: "other" };
+const rec = (kind: string, id: string, data: Record<string, unknown>): SyncRecord => ({ kind, id, v, data });
+const spaceRec = (id: string, name: string, extra: Record<string, unknown> = {}) => rec("space", id, { name, icon: "🌊", aura: "lagon", profile: "default", order: "a1", ...extra });
+
+let store: Store;
+let host: { on: boolean; fail: boolean; vault: SyncRecord[]; puts: Change[]; actions: Action[]; gate?: Promise<void> };
+let sync: ReturnType<typeof createSpacesSync>;
+let n = 0;
+
+function setup(state: BrowserState) {
+  store = createStore(state);
+  host = { on: true, fail: false, vault: [], puts: [], actions: [] };
+  const request = async (method: string, params?: unknown): Promise<unknown> => {
+    if (host.fail) throw new Error("host gone");
+    if (method === "sync.records") {
+      const [gate, answer] = [host.gate, host.on ? { vaultId: "V1", self: "me", records: structuredClone(host.vault) } : null];
+      await gate;
+      return answer;
+    }
+    if (method === "sync.put") {
+      const changes = (params as { changes: Change[] }).changes;
+      host.puts.push(...changes);
+      for (const c of changes) host.vault = [...host.vault.filter((r) => r.kind !== c.kind || r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
+      return null;
+    }
+    throw new Error(method);
+  };
+  sync = createSpacesSync({
+    request,
+    dispatch: (a) => {
+      host.actions.push(a);
+      store.dispatch(a, () => `g${++n}`);
+    },
+    state: () => store.state,
+  });
+  store.subscribe(sync.changed);
+}
+
+const fresh = () => initialState(() => `g${++n}`);
+/** A device with a space of its own: renamed, so no longer a fresh install's. */
+const owned = () => {
+  const s = fresh();
+  s.spaces[0]!.name = "Maison";
+  return s;
+};
+const applied = () => host.actions.filter((a) => a.type === "applySyncedSpaces");
+const rename = (id: string, name: string) => store.dispatch({ type: "updateSpace", id, name, icon: "🌊", private: false, profile: "default" });
+const names = () => store.state.spaces.map((s) => s.name);
+
+beforeEach(() => (n = 0));
+
+it("an empty vault: links, and puts each local public item once", async () => {
+  const s = owned();
+  s.spaces.push({ ...s.spaces[0]!, id: "priv", name: "Secret", private: true });
+  s.essentials = [{ id: "e1", url: "https://e.example/", title: "E", favicon: null }];
+  setup(s);
+  await sync.refresh();
+  expect(store.state.syncLinked).toBe("V1");
+  expect(host.puts.map((c) => `${c.kind}/${c.id}`).sort()).toEqual(["essential/e1", `space/${s.spaces[0]!.id}`]);
+  expect(applied()).toEqual([]);
+});
+
+it("an untouched device takes the vault's spaces without asking, and puts nothing", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  expect(names()).toEqual(["Travail"]);
+  expect(store.state.syncLinked).toBe("V1");
+  expect(host.puts).toEqual([]);
+});
+
+it("a device with its own spaces is asked, and nothing is sent or changed", async () => {
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  expect(store.state.syncSpacesChoice).toEqual({ spaces: 1, essentials: 0 });
+  expect(store.state.syncLinked).toBe(null);
+  expect(host.puts).toEqual([]);
+  expect(applied()).toEqual([]);
+});
+
+it("records arrived before the link are held, and replace includes them", async () => {
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  expect(applied()).toEqual([]);
+  await sync.choose("replace");
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+  expect(store.state.syncLinked).toBe("V1");
+  expect(store.state.syncSpacesChoice).toBe(null);
+  expect(host.puts).toEqual([]);
+});
+
+it("merge keeps both sets and sends this device's space", async () => {
+  setup(owned());
+  const mine = store.state.spaces[0]!.id;
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(names().sort()).toEqual(["Maison", "Travail"]);
+  expect(host.puts.map((c) => `${c.kind}/${c.id}`)).toEqual([`space/${mine}`]);
+  expect(store.state.syncLinked).toBe("V1");
+  expect(store.state.syncSpacesChoice).toBe(null);
+});
+
+it("once linked, a pin puts one pinned record, and an applied change puts nothing", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  const w = store.state.windows[0]!.id;
+  store.dispatch({ type: "openTab", windowId: w, url: "https://a.example/" }, () => "t1");
+  host.puts = [];
+  store.dispatch({ type: "pinTab", id: "t1" }, () => "pin1");
+  expect(host.puts).toEqual([{ kind: "pinned", id: "pin1", data: expect.objectContaining({ space: "s1", url: "https://a.example/", folder: null }) }]);
+  host.puts = [];
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+  expect(host.puts).toEqual([]);
+});
+
+it("a linked refresh applies the vault and never deletes from it", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  // Another device adds a space this one never heard of (its sync.apply was missed).
+  host.vault.push(spaceRec("s2", "Loisirs", { order: "a2" }));
+  host.puts = [];
+  await sync.refresh();
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+  expect(host.puts).toEqual([]);
+});
+
+it("sync off clears the link", async () => {
+  setup({ ...fresh(), syncLinked: "V1" });
+  host.on = false;
+  await sync.refresh();
+  expect(store.state.syncLinked).toBe(null);
+});
+
+it("a failing host is never thrown out, keeps the link, and a failed put is sent again with the next change", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  host.fail = true;
+  await sync.refresh();
+  expect(store.state.syncLinked).toBe("V1");
+  await sync.choose("merge");
+  rename("s1", "Atelier");
+  await new Promise((r) => setTimeout(r));
+  host.fail = false;
+  host.puts = [];
+  const w = store.state.windows[0]!.id;
+  store.dispatch({ type: "openTab", windowId: w, url: "https://a.example/" }, () => "t1");
+  store.dispatch({ type: "pinTab", id: "t1" }, () => "pin1");
+  expect(host.puts.map((c) => `${c.kind}/${c.id}`).sort()).toEqual(["pinned/pin1", "space/s1"]);
+  expect(host.puts.find((c) => c.kind === "space")?.data?.name).toBe("Atelier");
+});
+
+it("a failed put is sent again by the next refresh instead of being undone", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  host.fail = true;
+  rename("s1", "Atelier");
+  await new Promise((r) => setTimeout(r));
+  host.fail = false;
+  await sync.refresh();
+  expect(names()).toEqual(["Atelier"]);
+  expect(host.vault.find((r) => r.id === "s1")?.data).toMatchObject({ name: "Atelier" });
+});
+
+it("a pinned tab whose space has not arrived is not deleted from the vault", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  sync.arrived([rec("pinned", "p9", { space: "s9", url: "https://p.example/", title: "P", favicon: null, folder: null, order: "a1" })]);
+  rename("s1", "Atelier");
+  expect(host.puts.filter((c) => c.del)).toEqual([]);
+});
+
+it("a local item put but not yet in the vault survives an arrival", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  const w = store.state.windows[0]!.id;
+  store.dispatch({ type: "openTab", windowId: w, url: "https://a.example/" }, () => "t1");
+  store.dispatch({ type: "pinTab", id: "t1" }, () => "pin1");
+  // The put is still on its way when another device's change arrives.
+  host.vault = [spaceRec("s1", "Travail")];
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  expect(store.state.spaces[0]!.pinned.map((p) => p.id)).toEqual(["pin1"]);
+});
+
+it("another device's bad favicon, site, aura or profile is cleaned, and the other records still apply", async () => {
+  setup(fresh());
+  host.vault = [
+    spaceRec("s1", "Travail", { aura: "rouge", profile: "agent" }),
+    rec("pinned", "p1", { space: "s1", url: "https://p.example/", title: "P", favicon: "x".repeat(FAVICON_MAX + 1), folder: null, order: "a1" }),
+    rec("essential", "e1", { url: "https://e.example/", title: "E", favicon: null, site: "../../etc", order: "a1" }),
+    rec("essential", "e2", { url: "https://f.example/", title: "F", favicon: "data:x", site: null, order: "a2" }),
+  ];
+  await sync.refresh();
+  const s = store.state.spaces[0]!;
+  expect(s).toMatchObject({ id: "s1", aura: "aube", profile: "default" });
+  expect(s.pinned[0]).toMatchObject({ id: "p1", favicon: null });
+  expect(store.state.essentials).toEqual([{ id: "e1", url: "https://e.example/", title: "E", favicon: null }, { id: "e2", url: "https://f.example/", title: "F", favicon: "data:x" }]);
+});
+
+it("an overtaken refresh answer is dropped", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  let release!: () => void;
+  host.gate = new Promise((r) => (release = r));
+  const first = sync.refresh();
+  host.gate = undefined;
+  host.vault = [spaceRec("s1", "Travail"), spaceRec("s2", "Loisirs", { order: "a2" })];
+  await sync.refresh();
+  release();
+  await first;
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+});
+
+it("an arrival during a refresh is kept over the refresh's older answer", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  let release!: () => void;
+  host.gate = new Promise((r) => (release = r));
+  const reading = sync.refresh();
+  host.gate = undefined;
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  release();
+  await reading;
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+});

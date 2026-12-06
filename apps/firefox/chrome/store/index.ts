@@ -50,6 +50,7 @@ import { bindSites, relabelSiteWindows, sites, type SiteApps } from "./sites";
 import { labOn } from "../../shared/tiers";
 import type { SyncRecord } from "../../shared/sync";
 import { createSettingsSync } from "./sync";
+import { createSpacesSync } from "./sync-spaces";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -731,12 +732,20 @@ async function start(): Promise<RessacStore> {
       unloading = false;
     }
   });
-  // Synced settings: before agent.ensure() spawns the host, so a sync.apply sent at its start finds its listener (events with none are dropped).
+  // Synced settings and spaces: before agent.ensure() spawns the host, so a sync.apply sent at its start finds its listener (events with none are dropped).
   const settingsSync = createSettingsSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch });
   store.subscribe(settingsSync.changed);
-  agent.on("sync.apply", (records: SyncRecord[]) => settingsSync.arrived(records));
-  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state) });
-  agent.on("sync.changed", () => void sync.changed());
+  const spacesSync = createSpacesSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch, state: () => store.state });
+  store.subscribe(spacesSync.changed);
+  agent.on("sync.apply", (records: SyncRecord[]) => {
+    settingsSync.arrived(records);
+    spacesSync.arrived(records);
+  });
+  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c) });
+  agent.on("sync.changed", () => {
+    void sync.changed();
+    void spacesSync.refresh();
+  });
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
   agent.on("telemetryError", (e: ReportedError) => telemetry.report({ ...e, source: "host" }));
@@ -748,7 +757,7 @@ async function start(): Promise<RessacStore> {
   });
   // After the `access` listener above: it reads the access just received.
   const agentView = createAgentView({ store, host: agent, access: () => access, windows });
-  agent.ensure().catch((e) => console.error("[agent] the kernel did not start:", e));
+  agent.ensure().then(() => spacesSync.refresh(), (e) => console.error("[agent] the kernel did not start:", e));
   // No `node … host.ts` may outlive the app: its sessions and MCP server stop with it.
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: stop the agent host", () => agent.stop());
   // The process's one passport instance: Réglages' pages and « Cacher pour l'agent » share its tokens and writes.
