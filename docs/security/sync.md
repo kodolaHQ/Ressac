@@ -184,7 +184,7 @@ A device in conflict shows « Conflit entre appareils retirés : rejumelez cet a
 - **gets no key of a generation another device opens.** It is left out like a removed device. If it was really you, recover again (or confirm it first). This also stops a removed device that kept `S` from planting a fake "recovered" device in an old generation and having a late device carry it into the new one.
 - **cannot remove a device, nor make new words, nor approve a pairing**, while any other member has written in the last 7 days.
 - **can never confirm another device**, whatever the dates.
-- **vouches for nobody in the eyes of the other members.** If it approves a pairing all the same (after 7 silent days, or because it runs a patched Ressac), the other members ignore its vouch: the device it brought in is no member for them, its confirmation of anything counts for nothing, and it gets no key of a generation they open. Once the recovered device is confirmed, that device must pair again.
+- **vouches for nobody in the eyes of the other members.** If it approves a pairing all the same (after 7 silent days, or because it runs a patched Ressac), the other members set its vouch aside: until a member confirms the recovered device, the device it brought in is no member for them, its confirmation of anything counts for nothing, and it gets no key of a generation they open. Once a member confirms the recovered device, each member takes the vouches it set aside, so a confirmation read later than the vouch (cloud lag) loses no honest pairing. If the recovered device is removed first, its vouches go with it.
 
 So someone holding the words and the stock app cannot bring in a second device of their own, have it confirm the first, and then remove yours.
 

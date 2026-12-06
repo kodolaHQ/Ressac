@@ -37,6 +37,8 @@ type State = {
   creating?: { gen: string; exclude: string[]; redraw?: true; auto?: true };
   /** Not vouched for yet. */
   waiting?: true;
+  /** Vouches by a recovered device nobody had confirmed yet, by voucher, in generation `gen`: taken once a member confirms it, dropped if it is removed. */
+  parked?: { gen: string; by: Record<string, SyncRecord[]> };
   /** Set when two generations left out each other's creator: nothing is read or written until the device is paired again. */
   conflict?: true;
   /** The public key (base64) of the recovery member whose words this device handed to its user: opened again if the generation that carried it loses to one beside it. */
@@ -774,6 +776,7 @@ export function createSync(o: {
     const approvals = Object.fromEntries(Object.entries(st.approvals ?? {}).filter(([, a]) => Date.now() - a.at < APPROVAL_TTL));
     const fresh: SyncRecord[] = [], vouches: Pending[] = [];
     let waiting = st.waiting;
+    const parked: Record<string, SyncRecord[]> = st.parked?.gen === st.gen ? { ...st.parked.by } : {};
     /** A device this one approved, by its first chunk: its own record has the public key it asked with, names this device, and proves it holds the code. */
     const approved = (dev: string, records: SyncRecord[]): { pin: Pin; data: Record<string, unknown> } | null => {
       const a = approvals[dev], data = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev)?.data, pin = pinOf({ data });
@@ -826,7 +829,11 @@ export function createSync(o: {
           const vouch = pin && r.id !== dev && (r.data as { by?: unknown }).by === dev;
           // A recovered device nobody confirmed vouches for nobody (a patched one approves at any time): the device it brought in pairs again once it is confirmed. That device itself aside: its user typed the code there.
           const by = known[`device/${dev}`]?.data;
-          if (vouch && !has && r.id !== st.deviceId && plain(by) && by.joined === "recovery" && !by.confirmedBy) continue;
+          // Kept, not dropped: its confirmation may simply be read later than the vouch (another folder, cloud lag).
+          if (vouch && !has && r.id !== st.deviceId && plain(by) && by.joined === "recovery" && !by.confirmedBy) {
+            parked[dev] = [...(parked[dev] ?? []).filter((x) => x.id !== r.id), r];
+            continue;
+          }
           if (vouch && !has) pins[r.id] = pin;
           if (vouch && r.id === st.deviceId) waiting = undefined;
         }
@@ -837,18 +844,28 @@ export function createSync(o: {
       }
     };
     // Again while a vouch pinned a device: its folder may come before its voucher's.
+    /** Parked vouches whose voucher a member has confirmed since are taken now; those of a removed voucher go. */
+    const release = () => {
+      for (const [v, rs] of Object.entries(parked)) {
+        const k = known[`device/${v}`];
+        if (k?.del) delete parked[v];
+        else if (pins[v] && !unconfirmed(k)) { delete parked[v]; take(v, rs); }
+      }
+    };
     let cursors = st.cursors;
     for (let n = -1; n !== Object.keys(pins).length;) {
       n = Object.keys(pins).length;
       const got = await readNewChunks(g, cursors, st.deviceId, signers);
       for (const c of got.chunks) take(c.dev, c.records);
       cursors = got.cursors;
+      release();
     }
-    if (canon([cursors, pins, approvals, !!waiting]) !== canon([st.cursors, st.pins, st.approvals ?? {}, !!st.waiting])) {
+    const park = Object.keys(parked).length ? { gen: st.gen, by: parked } : undefined;
+    if (canon([cursors, pins, approvals, !!waiting, park ?? null]) !== canon([st.cursors, st.pins, st.approvals ?? {}, !!st.waiting, st.parked?.gen === st.gen ? st.parked : null])) {
       // Applied before the state is saved: a failure re-applies next pass rather than losing records.
       if (fresh.length) o.apply(fresh);
       // Vouches go pending in the same save, so a crash or a failed write still sends them later.
-      await save({ ...st, cursors, known, pins, approvals, waiting, pending: [...(st.pending ?? []), ...vouches] });
+      await save({ ...st, cursors, known, pins, approvals, waiting, parked: park, pending: [...(st.pending ?? []), ...vouches] });
     }
     // A pair file is dropped once its device has written a chunk we read: it has joined.
     const pairDir = join(vaultOf(st.folder), "devices", st.deviceId, "keys", "pair");

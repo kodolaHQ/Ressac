@@ -17,7 +17,7 @@ export type Store = { v: string | null; read(): Promise<string | null>; write(x:
 type Pin = { sig: string; pub: string };
 type State = {
   vaultId: string; deviceId: string; gen: string; seq: number; cursors: Record<string, number>; pins: Record<string, Pin>; pending?: unknown[];
-  known: Record<string, { v: { c: number; d: string }; del?: true; data?: any }>; creating?: { gen: string; exclude: string[] }; conflict?: true; waiting?: true;
+  known: Record<string, { v: { c: number; d: string }; del?: true; data?: any }>; creating?: { gen: string; exclude: string[] }; conflict?: true; waiting?: true; parked?: { gen: string; by: Record<string, { id: string }[]> };
 };
 
 export const newStore = (): Store => {

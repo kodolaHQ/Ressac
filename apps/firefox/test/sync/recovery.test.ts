@@ -310,6 +310,46 @@ it("a device approved by an unconfirmed recovered device is no member for the ot
   expect(ids("J")).not.toContain("after");
 });
 
+it("a member that reads a confirmed recovered device's vouch before the confirmation takes it once the confirmation comes", async () => {
+  const { A, aId, words } = await withWords();
+  const C = (await pair(A, "C")).s;
+  await C.scan();
+  const R = await recovered("R", words);
+  for (const s of [A, R.s, C]) await s.scan();
+  expect(await A.confirm(R.id)).toBe("ok");
+  for (const s of [R.s, A]) await s.scan();
+  const J = await pair(R.s, "J");
+  for (const s of [R.s, J.s, A]) await s.scan();
+  // A's folder (its confirmation) reaches C after R's vouch: cloud lag.
+  const aDir = join(h.vault, "gens", (await state("C")).gen, "devices", aId);
+  await rename(aDir, `${aDir}.lag`);
+  await C.scan();
+  expect((await state("C")).pins[J.id]).toBeUndefined();
+  await rename(`${aDir}.lag`, aDir);
+  await J.s.put([setting("from-j")]);
+  await J.s.scan();
+  await C.scan();
+  expect((await state("C")).pins[J.id]).toBeDefined();
+  expect((await C.devices()).some((d) => d.id === J.id)).toBe(true);
+  expect(ids("C")).toContain("from-j");
+});
+
+it("a parked vouch goes with its voucher: the recovered device removed before anyone confirmed it brings nobody in", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  await age(aId, 8);
+  const J = await pair(R.s, "J");
+  for (const s of [R.s, J.s, A]) await s.scan();
+  expect((await state("A")).parked?.by[R.id]?.map((r) => r.id)).toEqual([J.id]);
+  expect(await A.remove(R.id)).toBe("ok");
+  for (const s of [A, R.s, J.s, A]) await s.scan().catch(() => {});
+  // A moved to a new generation: what was parked in the old one counts no more.
+  const st = await state("A");
+  expect(st.parked?.gen).not.toBe(st.gen);
+  expect(st.pins[J.id]).toBeUndefined();
+});
+
 it.each(["confirmedBy", "foreign-version", "member-record-first"] as const)("someone with the words cannot join as anything but an unconfirmed recovery (%s), and gets no later key", async (variant) => {
   const { A, aId, words } = await withWords();
   const m = member(words), J = await pair(A, "J"), K = await pair(A, "K");
