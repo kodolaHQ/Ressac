@@ -1024,16 +1024,23 @@ describe("synced visits", () => {
       { id: "d1:in", data: sv("https://synced-in.fr/", "In", "2026-10-03T00:00:00.000Z", 1) },
       { id: "d1:out", data: sv("https://synced-out.fr/", "Out", "2026-10-05T00:00:00.000Z", 1) },
     ]);
-    expect(h.applyClear({ id: "c1", from: T1, at: T2 })).toEqual([{ url: "https://dedans.fr/", spaceId: "s1" }]);
+    const now = date("2026-10-06T00:00:00Z");
+    expect(h.applyClear({ id: "c1", from: T1, at: T2 }, now)).toEqual([{ url: "https://dedans.fr/", spaceId: "s1" }]);
     expect(h.recents().map((v) => v.url).sort()).toEqual(["https://apres.fr/", "https://avant.fr/", "https://synced-out.fr/"]);
     expect(h.keptText("https://dedans.fr/")).toBeNull();
     expect(h.searchForAgent({ query: "secret" })).toEqual([]);
     own("https://revenu.fr/", "Revenu", "2026-10-03T12:00:00Z");
-    expect(h.applyClear({ id: "c1", from: T1, at: T2 })).toBeNull();
+    expect(h.applyClear({ id: "c1", from: T1, at: T2 }, now)).toBeNull();
     expect(h.recents().map((v) => v.url)).toContain("https://revenu.fr/");
     // from null: everything up to `at`.
-    expect(h.applyClear({ id: "c2", from: null, at: T2 })!.map((r) => r.url).sort()).toEqual(["https://avant.fr/", "https://revenu.fr/"]);
+    expect(h.applyClear({ id: "c2", from: null, at: T2 }, now)!.map((r) => r.url).sort()).toEqual(["https://avant.fr/", "https://revenu.fr/"]);
     expect(h.recents().map((v) => v.url).sort()).toEqual(["https://apres.fr/", "https://synced-out.fr/"]);
+  });
+
+  test("applyClear skips a clear older than the retention: its applied mark may be purged already", () => {
+    own("https://vieux.fr/", "Vieux", "2026-01-01T00:00:00Z");
+    expect(h.applyClear({ id: "old", from: null, at: "2026-02-01T00:00:00.000Z" }, date("2026-10-06T00:00:00Z"))).toBeNull();
+    expect(h.recents().map((v) => v.url)).toEqual(["https://vieux.fr/"]);
   });
 
   test("erase(from) and purge() reach the synced rows", () => {

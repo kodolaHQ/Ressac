@@ -730,10 +730,11 @@ export class History {
   /**
    * A history clear (from another device, or this one's own record): erases this device's visits and the synced ones
    * last seen in [from, at] (`from` null: up to `at`), with the texts kept then, as erase() does. Applied once per id:
-   * null when it already was. Returns this device's rows erased.
+   * null when it already was, or when older than RETENTION_DAYS (its applied mark may be purged: never run again).
+   * Returns this device's rows erased.
    */
-  applyClear(c: { id: string; from: string | null; at: string }): { url: string; spaceId: string }[] | null {
-    if (!this.db.isOpen) return null;
+  applyClear(c: { id: string; from: string | null; at: string }, now = new Date()): { url: string; spaceId: string }[] | null {
+    if (!this.db.isOpen || Date.parse(c.at) < now.getTime() - RETENTION_DAYS * 86_400_000) return null;
     const iso = (d: string) => new Date(d).toISOString();
     const period = { from: c.from === null ? "" : iso(c.from), at: iso(c.at) };
     let rows: { url: string; spaceId: string }[] | null = null;
@@ -785,6 +786,11 @@ export class History {
       this.db.exec("ROLLBACK");
       throw e;
     }
+  }
+
+  /** Closed (the host is quitting): an empty answer then is not an empty history. */
+  get closed(): boolean {
+    return !this.db.isOpen;
   }
 
   close(): void {

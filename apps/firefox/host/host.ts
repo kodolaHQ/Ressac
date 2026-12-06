@@ -169,7 +169,10 @@ const hist = (() => {
     return undefined;
   }
 })();
-const purge = setInterval(() => hist?.purge(), 6 * 60 * 60 * 1000);
+const purge = setInterval(() => {
+  hist?.purge();
+  void historySync.refresh();
+}, 6 * 60 * 60 * 1000);
 purge.unref();
 const duckduckgo = process.env.RESSAC_TEST_DUCKDUCKGO_URL;
 // Shown when the widgets service has no kernel.
@@ -384,6 +387,10 @@ const { createChatsSync } = await import("./sync-chats.ts");
 const { CHAT_KINDS } = await import("../core/sync/chats.ts");
 /** Conversations through the vault: made once the chat store and the chats exist; until the chrome's gate, it does nothing. */
 let chatsSync: ReturnType<typeof createChatsSync> | null = null;
+const { createHistorySync } = await import("./sync-history.ts");
+const { HISTORY_KINDS } = await import("../core/sync/history.ts");
+/** Visits through the vault; until the chrome's gate, it does nothing. Made after `sync` (below): `apply` only runs once the host is up. */
+let historySync: ReturnType<typeof createHistorySync>;
 // A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
 const sync = createSync({
   dataDir,
@@ -391,10 +398,13 @@ const sync = createSync({
   key: syncKey,
   apply: (records) => {
     const isChat = (r: (typeof records)[number]) => (CHAT_KINDS as readonly string[]).includes(r.kind);
+    const isVisit = (r: (typeof records)[number]) => (HISTORY_KINDS as readonly string[]).includes(r.kind);
     const chat = records.filter(isChat);
-    const rest = records.filter((r) => !isChat(r));
+    const visits = records.filter(isVisit);
+    const rest = records.filter((r) => !isChat(r) && !isVisit(r));
     // Before the bridge exists nothing is linked yet: the gate's refresh installs what came meanwhile.
     if (chat.length) void chatsSync?.arrived(chat);
+    if (visits.length) void historySync?.arrived(visits);
     if (rest.length) rpc.notify("sync.apply", rest);
   },
   // RESSAC_TEST_DEVICE_NAME: two test devices on one machine would both show its hostname.
@@ -403,6 +413,13 @@ const sync = createSync({
     rpc.notify("sync.changed");
     void chatsSync?.refresh();
   },
+});
+// RESSAC_TEST_VISITS_EVERY_MS (e2e): a shorter batch window.
+historySync = createHistorySync({
+  sync,
+  history: () => hist ?? null,
+  clearsFile: join(dataDir, "history-sync", "clears.json"),
+  ...(Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) > 0 ? { everyMs: Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) } : {}),
 });
 /** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
 const syncRpc = <S extends z.ZodType, R>(schema: S, f: (p: z.infer<S>) => Promise<R>) => (p: unknown) => {
@@ -1814,7 +1831,10 @@ const rpc = createRpc({
     "sites.closed": (p: { id?: unknown }) => {
       if (typeof p?.id === "string") sites.closed(p.id);
     },
-    "history.record": (p: Parameters<InstanceType<typeof History>["note"]>[0]) => hist?.note(p),
+    "history.record": (p: Parameters<InstanceType<typeof History>["note"]>[0]) => {
+      hist?.note(p);
+      if (!p.private && p.byAgent === false) historySync.touched(p.url, p.spaceId);
+    },
     "history.import": (p: { visits?: unknown }) => {
       // No history (unreadable database): a failure, so the importer says the history did not come in.
       if (!hist) throw new Error("history.import: no history");
@@ -1828,15 +1848,25 @@ const rpc = createRpc({
       }
       return { count: hist.importVisits(visits) };
     },
-    "history.title": (p: { url: string; spaceId: string; title: string }) => hist?.updateTitle(p.url, p.spaceId, p.title),
+    "history.title": (p: { url: string; spaceId: string; title: string }) => {
+      hist?.updateTitle(p.url, p.spaceId, p.title);
+      historySync.touched(p.url, p.spaceId);
+    },
     "history.icon": (p: { url: string; spaceId: string; icon: string }) => hist?.noteIcon(p.url, p.spaceId, p.icon),
     "history.keep": (p: { url: string; spaceId: string; title: string; text: string; byAgent: boolean }) => {
       if (keepable(p.url)) hist?.keep({ ...p, text: String(p.text) });
     },
-    "history.makePrivate": (p: { spaceId: string }) => hist?.makePrivate(p.spaceId),
+    "history.makePrivate": (p: { spaceId: string }) => {
+      hist?.makePrivate(p.spaceId);
+      void historySync.refresh();
+    },
     "history.search": (p: { text: string; limit?: number; distinct?: boolean }) => hist?.search(p.text, p.limit, p.distinct) ?? [],
     "history.recent": () => hist?.recents() ?? [],
-    "history.clear": (p: { since?: string }) => hist?.erase(p.since ? new Date(p.since) : undefined),
+    "history.clear": (p: { since?: string }) => {
+      const since = p.since ? new Date(p.since) : null;
+      hist?.erase(since ?? undefined);
+      void historySync.cleared(since);
+    },
     "history.forgetText": (p: { url: string; spaceId: string }) => hist?.forgetText(p.url, p.spaceId),
     "ask.usable": () => aiOn && ask.usable(),
     "ask.warm": () => void (aiOn && ask.warm()),
@@ -1993,7 +2023,11 @@ const rpc = createRpc({
       gateTurn = gateTurn
         .then(() => moveSpaces(remap))
         .catch((e) => console.error("[ressac] merged space not moved:", e))
-        .then(() => chatsSync?.gate({ vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces }));
+        .then(() => {
+          const g = { vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces };
+          void historySync.gate(g);
+          return chatsSync?.gate(g);
+        });
     },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },
     "policy.closed": (p: { id: string }) => { kernel?.policy.tabClosed(p.id); kernel?.search.tabClosed(p.id); },
