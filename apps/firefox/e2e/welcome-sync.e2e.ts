@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,12 +15,15 @@ import { click, inUi, missingApi, waitUi } from "./ui";
 
 let w: LaunchedRessac | undefined;
 let m: Marionette;
+// The other devices' folders, removed once the app that used them is closed.
+const roots: string[] = [];
 afterEach(async () => {
   try {
     if (w) expect(await missingApi(m)).toEqual([]);
   } finally {
     await w?.close();
     w = undefined;
+    for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
   }
 });
 
@@ -39,6 +42,7 @@ const pageAfter = (not = "") => waitUi<string>(m, "const id = doc.querySelector(
 /** A vault in a new folder, made by another device with these settings; its recovery words. `keep` leaves that device running (to approve). */
 async function otherDevice(settings: Record<string, unknown>, keep = false) {
   const root = mkdtempSync(join(tmpdir(), "ressac-welcome-sync-"));
+  roots.push(root);
   const folder = join(root, "cloud");
   mkdirSync(folder);
   const other = createSync({ dataDir: join(root, "other"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: keep ? 500 : 60_000, device: { name: "Mac", platform: "darwin" } });
