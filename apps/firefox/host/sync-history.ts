@@ -1,8 +1,8 @@
 // Browsing visits through the sync vault: this device's visits go out in batches, the other devices' come in, and a
 // history clear made on one device erases the same period everywhere. Only public spaces, nothing before the gate opens.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RETENTION_DAYS, type History } from "../core/history.ts";
 import { HISTORY_KINDS, sameVisit, validClear, validVisit, visitData, visitRecordId, type ClearData, type VisitData } from "../core/sync/history.ts";
@@ -14,6 +14,8 @@ import type { Sync } from "./sync/engine.ts";
 export const VISITS_EVERY_MS = 60_000;
 /** While the engine's state loads, a clear's vault is asked again this often. */
 const RETRY_MS = 1_000;
+/** Then the clear stays local: a state that long unready is not a load (a device to pair again, an error). */
+const RETRIES = 120;
 const DAY_MS = 86_400_000;
 
 type Clear = ClearData & { id: string };
@@ -50,41 +52,52 @@ export function createHistorySync(o: {
   // Writes one after the other: a clear saved at once and a step's save never cross.
   let saving: Promise<void> = Promise.resolve();
   const saveClears = () => save(clearsFile, () => JSON.stringify(pendingClears));
-  const loaded = Promise.all([
-    readFile(clearsFile, "utf8")
-      .then((t) => {
-        const list: unknown = JSON.parse(t);
-        if (!Array.isArray(list)) return;
-        for (const x of list) {
-          const c = validClear(x);
-          // No vault id: made just before a quit, resolved below.
-          // Skipped when already held: a clear made during this read was written before it.
-          if (c && typeof x.id === "string" && !pendingClears.some((p) => p.id === x.id)) pendingClears.push({ id: x.id, ...c, ...(typeof x.vaultId === "string" ? { vaultId: x.vaultId } : {}) });
-        }
-      })
-      .catch(() => {}), // none yet
-    readFile(vaultFile, "utf8").then((t) => void (lastVault = t || null), () => {}),
-  ]).then(() => {
-    if (pendingClears.some((c) => c.vaultId === undefined)) void run(async () => void (await linked()));
-  });
+  // Read at once (two small files): a clear made right after never writes the file before its older clears are held.
+  const readText = (file: string) => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return null; // none yet
+    }
+  };
+  lastVault = readText(vaultFile) || null;
+  try {
+    const list: unknown = JSON.parse(readText(clearsFile) ?? "[]");
+    for (const x of Array.isArray(list) ? list : []) {
+      const c = validClear(x);
+      // No vault id: made just before a quit, resolved by the first step.
+      if (c && typeof x.id === "string") pendingClears.push({ id: x.id, ...c, ...(typeof x.vaultId === "string" ? { vaultId: x.vaultId } : {}) });
+    }
+  } catch (e) {
+    console.error("[sync] history clears not read:", e);
+  }
   // One step at a time: a refresh, a flush and an arrival never interleave their reads and writes.
-  let chain: Promise<void> = loaded;
+  let chain: Promise<void> = Promise.resolve();
   const run = (f: () => Promise<void>): Promise<void> => (chain = chain.then(f).catch((e) => console.error("[sync] history:", e)));
+  if (pendingClears.some((c) => c.vaultId === undefined)) void run(async () => void (await linked()));
 
   let retrying = false;
-  /** Gives the clears made here their vault: the one linked once the engine's state is known (none: they stay local). */
+  let retries = 0;
+  /**
+   * Gives the clears made here their vault: the one this device was already linked to, once the engine's state is known.
+   * Any other (none, or a vault first joined after the clear) keeps them local, as a first link does the vault's own clears.
+   */
   const resolveClears = async (r: Awaited<ReturnType<Sync["records"]>>) => {
     if (!pendingClears.some((c) => c.vaultId === undefined)) return;
-    if (r === "unready") {
+    // Unready with a known vault: the state is loading, asked again. With none, the clear can only stay local.
+    if (r === "unready" && lastVault && retries < RETRIES) {
       if (retrying) return;
       retrying = true;
+      retries++;
       setTimer(() => {
         retrying = false;
         void run(async () => void (await linked()));
       }, RETRY_MS);
       return;
     }
-    for (const c of pendingClears) if (c.vaultId === undefined) c.vaultId = r ? r.vaultId : null;
+    retries = 0;
+    const v = r && r !== "unready" && r.vaultId === lastVault ? r.vaultId : null;
+    for (const c of pendingClears) if (c.vaultId === undefined) c.vaultId = v;
     pendingClears = pendingClears.filter((c) => c.vaultId !== null);
     await saveClears();
   };
@@ -259,6 +272,7 @@ export function createHistorySync(o: {
       pendingClears.push(c);
       // On disk before the answer, its vault not known yet: a quit right after still sends it at the next launch.
       // (A queued async save writes the list as it is then: this one is never overwritten by an older one.)
+      // The older clears are already held (read at construction): the list written is whole.
       try {
         mkdirSync(o.dir, { recursive: true });
         writeFileSync(clearsFile, JSON.stringify(pendingClears));

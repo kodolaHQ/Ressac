@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -177,6 +178,8 @@ it("a clear made while not linked to any vault stays local: never put on a later
 });
 
 it("a clear made while linked but with the gate shut (a merge choice pending) goes out when it opens, once", async () => {
+  await open();
+  await bridge.gate({ vaultId: null, spaces: [] });
   await bridge.cleared(null);
   expect(puts).toEqual([]);
   await open();
@@ -234,6 +237,9 @@ it("a refresh after the history closed (quitting) tombstones nothing", async () 
 });
 
 it("a clear made right after launch, while the engine's state loads, still goes out", async () => {
+  await open();
+  bridge = make(); // launched again
+  timers = [];
   unready = true;
   await bridge.cleared(null);
   unready = false;
@@ -244,8 +250,7 @@ it("a clear made right after launch, while the engine's state loads, still goes 
 
 it("a clear made just before a quit goes out at the next launch, and the period's synced visits never come back", async () => {
   fromOther(visit("https://theirs.fr/"));
-  // The first bridge's start-up read done: read late, it would save the file again while the second one reads it.
-  await settled();
+  await open();
   unready = true;
   await bridge.cleared(null);
   bridge = make(); // restarted before the vault was known
@@ -271,4 +276,41 @@ it("ignores dates more than a day ahead: a visit is not installed, a clear neith
 it("touches nothing while no vault is linked: no batch timer", () => {
   bridge.touched("https://a.fr/", "pub");
   expect(timers).toEqual([]);
+});
+
+it("a clear made before this device ever linked, the engine unready, never goes to a vault joined later; no retry left", async () => {
+  unready = true;
+  await bridge.cleared(null);
+  expect(timers).toEqual([]);
+  unready = false;
+  syncVault = "V2";
+  await bridge.gate({ vaultId: "V2", spaces: ["pub"] });
+  expect(clearPuts()).toEqual([]);
+  expect(timers).toEqual([]);
+});
+
+it("a clear made while unready on a linked device stays local if the state comes back on another vault", async () => {
+  await open();
+  await bridge.gate({ vaultId: null, spaces: [] });
+  unready = true;
+  await bridge.cleared(null);
+  unready = false;
+  syncVault = "V2";
+  await tick();
+  await bridge.gate({ vaultId: "V2", spaces: ["pub"] });
+  expect(clearPuts()).toEqual([]);
+  expect(timers).toEqual([]);
+});
+
+it("a clear made at once after launch keeps the older clears on disk", async () => {
+  const sub = join(dir, "history-sync");
+  await mkdir(sub, { recursive: true });
+  await writeFile(join(sub, "clears.json"), JSON.stringify([{ id: "older", from: null, at: iso(NOW - MIN), vaultId: "V1" }]));
+  bridge = make();
+  const done = bridge.cleared(null);
+  // What is on disk when cleared() returns (its queued step may then rewrite the file).
+  const ids = (JSON.parse(readFileSync(join(sub, "clears.json"), "utf8")) as { id: string }[]).map((c) => c.id);
+  await done;
+  expect(ids).toHaveLength(2);
+  expect(ids).toContain("older");
 });
