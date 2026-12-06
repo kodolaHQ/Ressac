@@ -103,6 +103,19 @@ chrome-sync-request-title = Nouvel appareil
 chrome-sync-request = « { $name } » veut rejoindre votre synchronisation. Tapez le code affiché sur cet appareil.
 chrome-sync-request-refuse = Refuser
 chrome-sync-request-close = Fermer
+chrome-sync-spaces-title = Vos espaces
+chrome-sync-spaces = Cet appareil a déjà { $spaces ->
+    [one] { $spaces } espace
+   *[other] { $spaces } espaces
+} et { $essentials ->
+    [one] { $essentials } essentiel
+   *[other] { $essentials } essentiels
+}. Les fusionner avec ceux de votre synchronisation, ou les remplacer ?
+chrome-sync-spaces-merge = Fusionner
+chrome-sync-spaces-replace = Remplacer
+chrome-sync-spaces-replace-confirm = Les espaces et essentiels de cet appareil seront supprimés, définitivement. Ses onglets ouverts restent, dans le premier espace.
+chrome-sync-spaces-cancel = Annuler
+chrome-sync-spaces-failed = Le choix n'a pas pu être appliqué. Réessayez.
 chrome-sync-confirm = C'est moi
 chrome-sync-remove = Retirer
 chrome-leave-title = Quitter ce site ?

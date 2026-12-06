@@ -15,6 +15,7 @@
   import ContextMenu from "./components/ContextMenu.svelte";
   import RequestModal from "./components/RequestModal.svelte";
   import SyncApproveDialog from "./components/SyncApproveDialog.svelte";
+  import SyncSpacesDialog from "./components/SyncSpacesDialog.svelte";
   import SpaceModal from "./components/SpaceModal.svelte";
   import EmptyPage from "./components/EmptyPage.svelte";
   import Downloads from "./components/Downloads.svelte";
@@ -197,7 +198,9 @@
   // Overlays cover the agent panel too; the empty page and internal pages only fill the space left of it.
   // A device asking to join this sync: after an agent's question, never over the welcome (it waits in the state until then).
   const syncRequest = $derived(!agentRequest && !welcome ? appState.value?.syncRequest : undefined);
-  const modalOpen = $derived(welcomeLayer || !!agentRequest || !!syncRequest || !!spaceSettings.draft || !!menu.open || !!command.open || !!tabPanel);
+  // A device with its own spaces linking to a sync: same rank, never together with a join request.
+  const syncSpacesChoice = $derived(!agentRequest && !welcome && !syncRequest ? appState.value?.syncSpacesChoice : undefined);
+  const modalOpen = $derived(welcomeLayer || !!agentRequest || !!syncRequest || !!syncSpacesChoice || !!spaceSettings.draft || !!menu.open || !!command.open || !!tabPanel);
   // The one-time notes of design mode (over the page: a frozen background, the whole window) and of the Actions page; never over another modal.
   const designNoteDue = $derived(!modalOpen && !agentNoteShowing() && !!design.state?.active && firstTimePending("design"));
   /** The note's layer stays (and keeps the whole window) for the note's fade out. */
@@ -292,7 +295,7 @@
      focuses this window first, with the body active: read after the click's own focus, not before. -->
 <svelte:window onfocus={() => setTimeout(() => document.activeElement === document.body && focusEmptyPage.n++)} />
 
-<div class="window" inert={welcome || !!agentRequest || !!syncRequest || !!spaceSettings.draft || !!command.open} class:compact class:covered={overlay} class:right={sidebarRight} style:--bar-w="{barWidth}px">
+<div class="window" inert={welcome || !!agentRequest || !!syncRequest || !!syncSpacesChoice || !!spaceSettings.draft || !!command.open} class:compact class:covered={overlay} class:right={sidebarRight} style:--bar-w="{barWidth}px">
   <div class="column" class:folded-up={!barVisible} class:resume={unfinished && welcomeStep.aside} inert={!barVisible}>
     {#if winState}
       <!-- ✦ on a builder tab: the controller opens the panel and sends "agent", handled above. -->
@@ -376,6 +379,8 @@
 {:else if syncRequest}
   <!-- Keyed: a new request starts with an empty code and no message. -->
   {#key syncRequest.id}<SyncApproveDialog request={syncRequest} />{/key}
+{:else if syncSpacesChoice}
+  <SyncSpacesDialog choice={syncSpacesChoice} />
 {:else if spaceSettings.draft && winState}
   <SpaceModal windowId={winState.id} tabId={null} />
 {/if}
