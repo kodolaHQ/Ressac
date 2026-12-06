@@ -7,7 +7,8 @@ import type { SyncRecord } from "../../shared/sync";
 
 type Put = { kind: string; id: string; data: { tabs: { url: string; title: string; space: string }[] } };
 
-const base = initialState(() => "x");
+// Linked to the vault the fake host answers with: nothing is published before.
+const base = { ...initialState(() => "x"), syncLinked: "V" };
 const PUBLIC = base.spaces[0]!.id;
 const tab = (id: string, url: string, spaceId = PUBLIC) => ({ id, url, title: `T ${id}`, spaceId }) as Tab;
 const withTabs = (...tabs: Tab[]): BrowserState => ({
@@ -55,6 +56,18 @@ it("publishes only the web tabs of public spaces, under this device's id", async
   expect(puts).toEqual([
     { kind: "tabs", id: "me", data: { tabs: [{ url: "https://exemple.fr/", title: "T a", space: "Perso" }, { url: "http://x.fr/", title: "T d", space: "Perso" }] } },
   ]);
+});
+
+it("nothing is published before the device is linked to this vault, nor while the merge or replace choice waits; at once after the link", async () => {
+  const tabs = withTabs(tab("a", "https://a.fr/"));
+  await change({ ...tabs, syncLinked: null, syncSpacesChoice: { spaces: 1, essentials: 0 } });
+  await change({ ...tabs, syncLinked: "OTHER", syncSpacesChoice: null });
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(puts).toEqual([]);
+  // Only the link changes.
+  await change(tabs);
+  expect(puts.map((p) => p.data.tabs.map((t) => t.url))).toEqual([["https://a.fr/"]]);
 });
 
 it("the agent's tabs and site apps' tabs are not published, a tab the agent only visited is", async () => {

@@ -38,8 +38,11 @@ export function createTabsSync(o: { request(method: string, params?: unknown): P
     if (!recheck && JSON.stringify(published(o.state())) === written?.json) return;
     busy = true;
     try {
-      const r = (await o.request("sync.records", { kinds: ["tabs"] })) as { self: string } | null | "unready";
+      const r = (await o.request("sync.records", { kinds: ["tabs"] })) as { vaultId: string; self: string } | null | "unready";
       if (!r || r === "unready") return;
+      // Nothing of this device goes out before it is linked to this vault (the merge or replace choice made): the link sends it.
+      const st = o.state();
+      if (st.syncSpacesChoice || st.syncLinked !== r.vaultId) return;
       const tabs = published(o.state());
       const json = JSON.stringify(tabs);
       if (written?.self === r.self && written.json === json) return void (recheck = false);
@@ -59,9 +62,9 @@ export function createTabsSync(o: { request(method: string, params?: unknown): P
   };
 
   return {
-    /** A store listener: the tabs or spaces changed. */
+    /** A store listener: the tabs, spaces or link changed. */
     changed(state: BrowserState, previous: BrowserState) {
-      if ((state.tabs === previous.tabs && state.spaces === previous.spaces) || timer) return;
+      if ((state.tabs === previous.tabs && state.spaces === previous.spaces && state.syncLinked === previous.syncLinked) || timer) return;
       void write();
     },
     /** At start and on each `sync.changed`: the list goes out under this device's id if it is not there yet. */
