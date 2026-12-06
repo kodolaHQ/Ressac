@@ -3,6 +3,7 @@ import { RELEASE_NOTES } from "../../shared/release-notes";
 import { customEngineError } from "../../shared/search";
 import { SYNCED_SETTINGS, cleanAgentDomains } from "../../shared/settings";
 import { SettingsSchema } from "./persistence";
+import { initialState } from "./initial-state";
 import { labOn } from "../../shared/tiers";
 import { randomUUID } from "node:crypto";
 import type { Action } from "../../shared/api";
@@ -863,6 +864,56 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
     case "chooseMachineIdle": {
       if (d.settings.machineIdleMinutes === a.minutes) return false;
       d.settings.machineIdleMinutes = a.minutes;
+      return true;
+    }
+    case "setSyncLinked": {
+      if (d.syncLinked === a.vaultId) return false;
+      d.syncLinked = a.vaultId;
+      return true;
+    }
+    case "setSyncSpacesChoice": {
+      if (JSON.stringify(d.syncSpacesChoice) === JSON.stringify(a.choice)) return false;
+      d.syncSpacesChoice = a.choice;
+      return true;
+    }
+    case "applySyncedSpaces": {
+      const remap = a.remap ?? {};
+      const spaces = a.spaces.length ? a.spaces : [initialState(genId).spaces[0]!];
+      const first = spaces[0]!.id;
+      d.spaces = spaces;
+      d.essentials = a.essentials;
+      // Every profile a space uses stays listed, and none is dropped: a space gone elsewhere may come back with its logins.
+      for (const e of spaces) if (!d.profiles.some((p) => p.id === e.profile)) d.profiles.push({ id: e.profile });
+      const target = (id: SpaceId) => remap[id] ?? id;
+      const listed = (id: SpaceId) => spaces.some((e) => e.id === id);
+      for (const o of Object.values(d.tabs)) {
+        const to = target(o.spaceId);
+        o.spaceId = listed(to) ? to : first;
+        if (o.link && remap[o.link.id]) o.link = { ...o.link, id: remap[o.link.id]! };
+      }
+      const favorites = new Set([...a.essentials, ...spaces.flatMap((e) => e.pinned)].map((x) => x.id));
+      for (const o of Object.values(d.tabs)) if (o.link && !favorites.has(o.link.id)) o.link = null;
+      for (const f of d.windows) {
+        const activeSpace = target(f.activeSpace);
+        f.activeSpace = listed(activeSpace) ? activeSpace : first;
+        const order: WindowState["order"] = Object.fromEntries(spaces.map((e) => [e.id, []]));
+        const active: WindowState["active"] = Object.fromEntries(spaces.map((e) => [e.id, null]));
+        // Each tab goes to the list of its space (its place within the old list kept), a linked one stays out of the lists.
+        for (const ids of Object.values(f.order))
+          for (const id of ids) {
+            const o = d.tabs[id];
+            if (o && o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(id)) order[o.spaceId]!.push(id);
+          }
+        for (const o of Object.values(d.tabs)) if (o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(o.id)) order[o.spaceId]!.push(o.id);
+        for (const [space, id] of Object.entries(f.active)) {
+          const to = listed(target(space)) ? target(space) : first;
+          const o = id ? d.tabs[id] : undefined;
+          if (o && (o.spaceId === to || o.link || spaceKey(d, o.spaceId) === spaceKey(d, to))) active[to] = id;
+        }
+        f.order = order;
+        f.active = active;
+        f.recentlyClosed = f.recentlyClosed.map((x) => ({ ...x, spaceId: listed(target(x.spaceId)) ? target(x.spaceId) : first }));
+      }
       return true;
     }
     case "setSyncRequest": {

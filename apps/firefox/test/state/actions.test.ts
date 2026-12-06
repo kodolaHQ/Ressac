@@ -1735,3 +1735,97 @@ test("applySyncedSettings: unchanged settings leave the state as is, once their 
   ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
   expect(e).toBe(s);
 });
+
+describe("applySyncedSpaces", () => {
+  const space = (id: string, extra: Partial<BrowserState["spaces"][number]> = {}) => ({ ...initialState(genId).spaces[0]!, id, ...extra });
+  const fav = (id: string) => ({ id, url: `https://${id}.test/`, title: id, favicon: null });
+  const spaceOf = (id: string) => e.spaces.find((s) => s.id === id)!;
+
+  test("replaces both lists and leaves the open tabs alone", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { name: "Renamed" }), space("S2")], essentials: [fav("E1")] });
+    expect(e.spaces.map((s) => s.id)).toEqual([P, "S2"]);
+    expect(spaceOf(P).name).toBe("Renamed");
+    expect(e.essentials.map((x) => x.id)).toEqual(["E1"]);
+    expect(e.tabs[t]).toBeDefined();
+  });
+
+  test("a tab in a space no longer listed moves to the first space instead of closing", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    const t = open("https://a.test/", { spaceId: B });
+    ag({ type: "applySyncedSpaces", spaces: [space("S2"), space(P)], essentials: [] });
+    expect(e.tabs[t]!.spaceId).toBe("S2");
+    expect(fen().order[B]).toBeUndefined();
+    expect(order("S2")).toContain(t);
+  });
+
+  test("a window showing a removed space shows the first space", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space("S2")], essentials: [] });
+    expect(fen().activeSpace).toBe("S2");
+  });
+
+  test("a tab linked to a favorite no longer listed keeps its page, unlinked", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] })], essentials: [fav("E1")] });
+    const t = open("https://p.test/");
+    const u = open("https://e.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    e.tabs[u]!.link = { type: "essential", id: "E1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(e.tabs[t]!.link).toBeNull();
+    expect(e.tabs[u]!.link).toBeNull();
+    expect(e.tabs[t]!.url).toBe("https://p.test/");
+    expect(order()).toContain(t);
+    expect(order()).toContain(u);
+  });
+
+  test("remap rewrites tab spaces, links and windows' active space", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space("S2"), space("S3")], essentials: [], remap: { [P]: "S3" } });
+    expect(e.tabs[t]!.spaceId).toBe("S3");
+    expect(fen().activeSpace).toBe("S3");
+    expect(order("S3")).toContain(t);
+  });
+
+  test("remap carries a favorite link to the favorite's new id", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] })], essentials: [] });
+    const t = open("https://p.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F2")] })], essentials: [], remap: { F1: "F2" } });
+    expect(e.tabs[t]!.link).toEqual({ type: "pinned", id: "F2" });
+  });
+
+  test("no space listed leaves one fresh default space", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [], essentials: [] });
+    expect(e.spaces).toHaveLength(1);
+    expect(e.spaces[0]!.id).not.toBe(P);
+    expect(e.spaces[0]!.name).toBe(initialState(genId).spaces[0]!.name);
+    expect(e.tabs[t]!.spaceId).toBe(e.spaces[0]!.id);
+    expect(fen().activeSpace).toBe(e.spaces[0]!.id);
+  });
+
+  test("never drops a login profile", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { profile: "work" })], essentials: [] });
+    expect(profilesInUse(e)).toContain("default");
+    expect(profilesInUse(e)).toContain("work");
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(e.profiles.map((p) => p.id)).toEqual(expect.arrayContaining(["default", "work"]));
+  });
+
+  test("the action schema accepts it", () => {
+    expect(SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [fav("E")], remap: { a: "b" } }).success).toBe(true);
+    expect(SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [{ id: 1 }], essentials: [] }).success).toBe(false);
+  });
+});
+
+test("setSyncLinked and setSyncSpacesChoice set their fields", () => {
+  ag({ type: "setSyncLinked", vaultId: "v1" });
+  expect(e.syncLinked).toBe("v1");
+  ag({ type: "setSyncLinked", vaultId: null });
+  expect(e.syncLinked).toBeNull();
+  ag({ type: "setSyncSpacesChoice", choice: { spaces: 2, essentials: 1 } });
+  expect(e.syncSpacesChoice).toEqual({ spaces: 2, essentials: 1 });
+  ag({ type: "setSyncSpacesChoice", choice: null });
+  expect(e.syncSpacesChoice).toBeNull();
+});

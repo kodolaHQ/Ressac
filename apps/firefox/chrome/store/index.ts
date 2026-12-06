@@ -344,7 +344,8 @@ async function start(): Promise<RessacStore> {
     // A deleted app's permissions go with it (sites.erase dispatches this before it wipes the container).
     if (action?.type === "forgetSite") void sitePermissions.removeProfile(siteProfile(action.id));
     const used = profilesInUse(state);
-    for (const id of profilesInUse(previous)) if (!used.has(id)) {
+    // A profile left by sync keeps its logins: the space may come back.
+    if (action?.type !== "applySyncedSpaces") for (const id of profilesInUse(previous)) if (!used.has(id)) {
         try {
           void sitePermissions.removeProfile(id);
           removeContainer(id);

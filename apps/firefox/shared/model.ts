@@ -352,6 +352,10 @@ export interface BrowserState {
   syncedSettingsArrived: boolean;
   /** A device asking to join this device's sync, for the approval dialog (chrome/sync/settings.ts). Volatile, never saved. */
   syncRequest: { id: string; name: string; platform: string } | null;
+  /** The vault this device's spaces and essentials are linked to; null until the first sync of spaces. Saved. */
+  syncLinked: string | null;
+  /** How many spaces and essentials each side holds, for the dialog asking which to keep. Volatile, never saved. */
+  syncSpacesChoice: { spaces: number; essentials: number } | null;
 }
 
 /**

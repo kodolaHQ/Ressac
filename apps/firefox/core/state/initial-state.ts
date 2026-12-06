@@ -32,5 +32,7 @@ export function initialState(genId: () => string = randomUUID): BrowserState {
     welcomeReplay: false,
     syncedSettingsArrived: false,
     syncRequest: null,
+    syncLinked: null,
+    syncSpacesChoice: null,
   };
 }

@@ -22,6 +22,18 @@ const engine = z.enum(SEARCH_ENGINE_IDS);
 /** A favorite given by its address (an import), not by an open tab. */
 const favoriteLink = z.object({ url: z.string().regex(/^https?:\/\//), title: z.string() });
 
+const syncedFavorite = z.object({ id, url: z.string(), title: z.string(), favicon: z.string().nullable(), folder: z.string().optional(), site: z.string().optional(), keepLoaded: z.boolean().optional() });
+const syncedSpace = z.object({
+  id,
+  name: z.string(),
+  icon: z.string(),
+  pinned: z.array(syncedFavorite),
+  folders: z.array(z.object({ id, name: z.string(), collapsed: z.boolean() })),
+  private: z.boolean(),
+  profile: id,
+  aura: z.enum(AURA_IDS),
+});
+
 const SchemaOpenTab = z.object({
   type: z.literal("openTab"),
   windowId: id,
@@ -222,6 +234,10 @@ export const SchemaAction = z.discriminatedUnion("type", [
   /** Settings that arrived from another device: only the synced keys are kept, then the schema fixes bad values. */
   z.object({ type: z.literal("applySyncedSettings"), settings: z.record(z.string(), z.unknown()) }),
   z.object({ type: z.literal("setSyncRequest"), request: z.object({ id: z.string(), name: z.string(), platform: z.string() }).nullable() }),
+  z.object({ type: z.literal("setSyncLinked"), vaultId: z.string().nullable() }),
+  z.object({ type: z.literal("setSyncSpacesChoice"), choice: z.object({ spaces: z.number().int(), essentials: z.number().int() }).nullable() }),
+  /** The spaces and essentials computed from the sync vault (core/sync/spaces.ts); remap sends an old space or favorite id to its new one. */
+  z.object({ type: z.literal("applySyncedSpaces"), spaces: z.array(syncedSpace), essentials: z.array(syncedFavorite), remap: z.record(z.string(), z.string()).optional() }),
   z.object({ type: z.literal("setVimMode"), enabled: z.boolean() }),
   z.object({ type: z.literal("setExtensionQuarantine"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
