@@ -77,8 +77,8 @@ export type Sync = {
   disable(): Promise<void>;
   put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
-  /** What this device knows of the kinds (tombstones as `del`), its own pending changes laid over; null unless sync is on or waiting. */
-  records(kinds: string[]): Promise<{ vaultId: string; self: string; records: SyncRecord[] } | null>;
+  /** What this device knows of the kinds (tombstones as `del`), its own pending changes laid over. null only when sync is off; "unready" while it is not on or waiting, or before this device has read the vault once since it loaded or joined (an empty `known` is not an empty vault). */
+  records(kinds: string[]): Promise<{ vaultId: string; self: string; records: SyncRecord[] } | null | "unready">;
   devices(): Promise<SyncDevice[]>;
   join(folder: string): Promise<SyncStatus>;
   requests(): Promise<{ id: string; name: string; platform: string }[]>;
@@ -339,6 +339,10 @@ export function createSync(o: {
   };
   /** Neither below minWriter, on another vault nor in conflict. A device not vouched for yet still writes: its first chunk is what its approver vouches on. */
   const live = () => status.kind === "on" || status.kind === "waiting";
+  /** The saved state is loaded (or sync was turned off): an `off` status before that only means not started yet. */
+  let settled = false;
+  /** The device whose state last read the vault in full: a joiner's `known` is empty until its first read. */
+  let readBy: string | null = null;
 
   /** Take up the saved state with the key store's keyring. A keyring whose state is gone (or is another vault's) is no member any more: its pins and cursors cannot be rebuilt from a folder anyone may write to, so it pairs again. */
   const resume = async (want?: { folder: string; vaultId: string }): Promise<void> => {
@@ -410,7 +414,8 @@ export function createSync(o: {
 
   const records = (kinds: string[]) => queued(lane, async () => {
     const s = state;
-    if (!s || !live()) return null;
+    if (!s) return settled && status.kind === "off" ? null : "unready";
+    if (!live() || readBy !== s.deviceId) return "unready";
     const all = new Map(Object.entries(s.known).map(([k, x]) => [k, recordOf(k, x)]));
     // As flush will write it; pending holds one change per key (put merges by item), so order does not matter. A carried change (`v` set) goes as it is.
     // The version of a new change is a display guess (carried, else previous, else next counter): never use it for ordering.
@@ -549,6 +554,7 @@ export function createSync(o: {
     const j = joining;
     forget();
     status = { kind: "off" };
+    settled = true;
     await rm(stateFile, { force: true });
     await o.key.remove();
     // A join given up takes its request back: the members would list it for ever.
@@ -911,7 +917,11 @@ export function createSync(o: {
     const step = (f: () => Promise<void>) => f().catch((e) => { failed ??= e; });
     await step(follow);
     if (!state.conflict) {
-      await step(read);
+      const by = state.deviceId;
+      await step(async () => {
+        await read();
+        readBy = by;
+      });
       if (!held) await step(() => send(state!, key!));
     }
     status = await statusOf(state);
@@ -1057,6 +1067,7 @@ export function createSync(o: {
   const load = () => queued(lane, async () => {
     loadFailed = false;
     await resume();
+    settled = true;
   }).catch((e) => { loadFailed = true; status = { kind: "error", message: String(e) }; });
 
   const poll = async () => {

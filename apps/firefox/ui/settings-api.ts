@@ -107,7 +107,8 @@ export function createSettingsApi(o: {
         regenerateRecovery: () => copy(sync.regenerateRecovery()),
         disable: () => sync.disable(),
         refuse: (deviceId) => sync.refuse(String(deviceId)),
-        chooseSpaces: (choice) => sync.chooseSpaces(choice === "merge" ? "merge" : "replace"),
+        // Exactly one of the two: anything else must not fall to a destructive default.
+        chooseSpaces: (choice) => (choice === "merge" || choice === "replace" ? sync.chooseSpaces(choice) : Promise.reject(new Error("chooseSpaces: merge or replace"))),
         onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
       },
     }),

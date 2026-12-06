@@ -12,7 +12,7 @@ const rec = (kind: string, id: string, data: Record<string, unknown>): SyncRecor
 const spaceRec = (id: string, name: string, extra: Record<string, unknown> = {}) => rec("space", id, { name, icon: "🌊", aura: "lagon", profile: "default", order: "a1", ...extra });
 
 let store: Store;
-let host: { on: boolean; fail: boolean; vault: SyncRecord[]; puts: Change[]; actions: Action[]; gate?: Promise<void> };
+let host: { on: boolean; unready?: boolean; failPut?: boolean; fail: boolean; vault: SyncRecord[]; puts: Change[]; actions: Action[]; gate?: Promise<void> };
 let sync: ReturnType<typeof createSpacesSync>;
 let n = 0;
 
@@ -21,12 +21,14 @@ function setup(state: BrowserState) {
   host = { on: true, fail: false, vault: [], puts: [], actions: [] };
   const request = async (method: string, params?: unknown): Promise<unknown> => {
     if (host.fail) throw new Error("host gone");
+    if (method === "sync.records" && host.unready) return "unready";
     if (method === "sync.records") {
       const [gate, answer] = [host.gate, host.on ? { vaultId: "V1", self: "me", records: structuredClone(host.vault) } : null];
       await gate;
       return answer;
     }
     if (method === "sync.put") {
+      if (host.failPut) throw new Error("vault away");
       const changes = (params as { changes: Change[] }).changes;
       host.puts.push(...changes);
       for (const c of changes) host.vault = [...host.vault.filter((r) => r.kind !== c.kind || r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
@@ -243,4 +245,87 @@ it("an arrival during a refresh is kept over the refresh's older answer", async 
   release();
   await reading;
   expect(names()).toEqual(["Travail", "Loisirs"]);
+});
+
+const settle = () => new Promise((r) => setTimeout(r));
+const pinned = (id: string, space: string, extra: Record<string, unknown> = {}) => rec("pinned", id, { space, url: `https://${id}.example/`, title: id, favicon: null, folder: null, order: "a1", ...extra });
+
+it("a failed put is not undone by the next arrival: it is sent again first", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  host.fail = true;
+  rename("s1", "Atelier");
+  await settle();
+  host.fail = false;
+  host.puts = [];
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  expect(names()).toEqual(["Atelier", "Loisirs"]);
+  // Only the field changed here.
+  expect(host.puts).toEqual([{ kind: "space", id: "s1", data: { name: "Atelier" } }]);
+});
+
+it("a vault not readable now (not on, not read yet) keeps the link and asks nothing", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  host.unready = true;
+  await sync.refresh();
+  expect(store.state.syncLinked).toBe("V1");
+  expect(store.state.syncSpacesChoice).toBe(null);
+  expect(names()).toEqual(["Travail"]);
+  // Still following: the map was kept.
+  sync.arrived([spaceRec("s2", "Loisirs", { order: "a2" })]);
+  expect(names()).toEqual(["Travail", "Loisirs"]);
+});
+
+it("a change made before the vault is read is sent by the first refresh, not undone", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  // A restart: same saved state, a new bridge with nothing read yet.
+  const saved = store.state;
+  setup(saved);
+  host.vault = [spaceRec("s1", "Travail"), spaceRec("s2", "Loisirs", { order: "a2" })];
+  rename("s1", "Atelier");
+  expect(host.puts).toEqual([]);
+  await sync.refresh();
+  expect(host.puts).toEqual([{ kind: "space", id: "s1", data: { name: "Atelier" } }]);
+  expect(names()).toEqual(["Atelier", "Loisirs"]);
+});
+
+it("what the sanitizer rewrote is never written back over the vault", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail", { aura: "rouge" }), pinned("p1", "s1", { folder: "f-later" })];
+  await sync.refresh();
+  expect(store.state.spaces[0]).toMatchObject({ aura: "aube" });
+  rename("s1", "Atelier");
+  const w = store.state.windows[0]!.id;
+  store.dispatch({ type: "openTab", windowId: w, url: "https://a.example/" }, () => "t1");
+  store.dispatch({ type: "pinTab", id: "t1" }, () => "pin1");
+  expect(host.puts.find((c) => c.id === "s1")).toEqual({ kind: "space", id: "s1", data: { name: "Atelier" } });
+  expect(host.puts.some((c) => c.id === "p1")).toBe(false);
+});
+
+it("a failed first push is sent again, and the vault's emptiness never wipes this device", async () => {
+  setup(owned());
+  const mine = store.state.spaces[0]!.id;
+  host.failPut = true;
+  await sync.refresh();
+  expect(store.state.syncLinked).toBe("V1");
+  await settle();
+  host.failPut = false;
+  host.puts = [];
+  await sync.refresh();
+  expect(names()).toEqual(["Maison"]);
+  expect(host.puts.map((c) => `${c.kind}/${c.id}`)).toEqual([`space/${mine}`]);
+});
+
+it("choose refuses anything but merge or replace", async () => {
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  await expect(sync.choose("Replace" as never)).rejects.toThrow();
+  expect(store.state.syncLinked).toBe(null);
+  expect(names()).toEqual(["Maison"]);
 });

@@ -11,6 +11,9 @@ const keyOf = (r: { kind: string; id: string }) => `${r.kind}/${r.id}`;
 const entryOf = (r: { del?: true; data?: unknown }): Entry =>
   r.del ? { del: true } : { data: r.data && typeof r.data === "object" && !Array.isArray(r.data) ? (r.data as Record<string, unknown>) : {} };
 const isSpaceKind = (kind: string) => (SPACE_KINDS as readonly string[]).includes(kind);
+const splitKey = (key: string) => ({ kind: key.slice(0, key.indexOf("/")), id: key.slice(key.indexOf("/") + 1) });
+// Records and items are plain JSON.
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const favorite = (f: Favorite): Favorite => {
   const out = { ...f, favicon: f.favicon && f.favicon.length > FAVICON_MAX ? null : f.favicon };
@@ -43,8 +46,12 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
   let vault: Vault = new Map();
   /** What changed the map since the latest refresh asked (undefined: removed), laid over its answer. */
   let recent = new Map<string, Entry | undefined>();
-  /** Keys whose put failed: sent again at the next linked refresh, which would otherwise undo them here. */
-  let failed = new Set<string>();
+  /**
+   * Local changes not in the vault yet: spaces and essentials as they were before the first of them (`at` orders bases,
+   * the oldest covers the most). Sent before anything from the vault is installed, which would undo them otherwise.
+   */
+  let base: { view: Synced; at: number } | null = null;
+  let tick = 0;
   /** Counts refreshes: an answer overtaken by a newer one is dropped. */
   let asked = 0;
 
@@ -55,33 +62,66 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
   };
   const linked = (state: BrowserState) => vaultId !== null && state.syncLinked === vaultId;
   const link = () => {
+    base = null;
     o.dispatch({ type: "setSyncLinked", vaultId });
     o.dispatch({ type: "setSyncSpacesChoice", choice: null });
   };
 
-  const put = (changes: Change[]) => {
-    // A pinned tab or folder whose space has not arrived yet is only missing here, not deleted.
-    changes = changes.filter((c) => !c.del || c.kind === "space" || c.kind === "essential" || vault.has(`space/${vault.get(keyOf(c))?.data?.space}`));
+  /** Sends `changes`; on failure the map forgets them and `from` becomes the base again, so the next flush resends them. */
+  const put = (changes: Change[], from: { view: Synced; at: number }) => {
     if (!changes.length) return;
     const sent = changes.map((c) => {
-      const key = keyOf(c), before = vault.get(key), e = entryOf(c);
+      const key = keyOf(c), before = vault.get(key);
+      // The engine merges a put's fields over the record it has.
+      const e: Entry = c.del ? { del: true } : { data: { ...(before?.del ? {} : before?.data), ...(c.data as Record<string, unknown>) } };
       set(key, e);
       return { key, before, e };
     });
     void o.request("sync.put", { changes }).catch(() => {
-      for (const s of sent) {
-        failed.add(s.key);
-        // Unless something newer took its place meanwhile.
-        if (vault.get(s.key) === s.e) set(s.key, s.before);
-      }
+      // Unless something newer took its place meanwhile.
+      for (const s of sent) if (vault.get(s.key) === s.e) set(s.key, s.before);
+      if (!base || from.at < base.at) base = from;
     });
+  };
+  /** Nothing of this device's own yet in the vault: everything it has is its change. */
+  const none = () => ({ view: { spaces: [], essentials: [] }, at: -1 });
+
+  /**
+   * This device's changes since `base`, field by field: what changed here and differs from the vault, deletions of what
+   * was here and was removed here. Never what only the vault changed, nor a field the sanitizer rewrote.
+   */
+  const flush = () => {
+    const state = o.state();
+    if (!base || !linked(state)) return;
+    const from = base;
+    base = null;
+    const was = toRecords({ ...state, ...from.view }, vault), now = toRecords(state, vault);
+    const changes: Change[] = [];
+    for (const [key, data] of now) {
+      const old = was.get(key), v = vault.get(key);
+      const fields = Object.keys(data).filter((f) => !old || !same(old[f], data[f]));
+      if (!fields.length) continue;
+      // Absent or deleted in the vault: the whole item, a partial one would be all it holds.
+      if (!v?.data || v.del) changes.push({ ...splitKey(key), data });
+      else {
+        const out = fields.filter((f) => !same(v.data![f], data[f]));
+        if (out.length) changes.push({ ...splitKey(key), data: Object.fromEntries(out.map((f) => [f, data[f]])) });
+      }
+    }
+    for (const key of was.keys()) if (!now.has(key) && vault.get(key)?.data && !vault.get(key)!.del) changes.push({ ...splitKey(key), del: true });
+    put(changes, from);
   };
 
   const install = (s: Synced, remap?: Record<string, string>) => {
     const { spaces, essentials } = clean(s);
     const state = o.state();
-    if (!remap && JSON.stringify(spaces) === JSON.stringify(state.spaces) && JSON.stringify(essentials) === JSON.stringify(state.essentials)) return;
+    if (!remap && same(spaces, state.spaces) && same(essentials, state.essentials)) return;
     o.dispatch({ type: "applySyncedSpaces", spaces, essentials, ...(remap && { remap }) });
+  };
+  /** The vault into the store, this device's unsent changes first (they are in the map from then on). */
+  const follow = () => {
+    flush();
+    install(fromRecords(o.state(), vault));
   };
 
   return {
@@ -89,14 +129,14 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
     async refresh() {
       const n = ++asked;
       recent = new Map();
-      const r = (await o.request("sync.records", { kinds: SPACE_KINDS }).catch(() => undefined)) as { vaultId: string; records: SyncRecord[] } | null | undefined;
-      // A failed read says nothing: the host may be restarting.
-      if (r === undefined || n !== asked) return;
+      const r = (await o.request("sync.records", { kinds: SPACE_KINDS }).catch(() => "unready")) as { vaultId: string; records: SyncRecord[] } | null | "unready";
+      // Not readable now (host restarting, folder away, not read yet): nothing is known, nothing changes.
+      if (r === "unready" || n !== asked) return;
       if (!r) {
-        // Sync off: the next vault links again.
+        // Sync turned off: the next vault links again.
         vaultId = null;
         vault = new Map();
-        failed = new Set();
+        base = null;
         if (o.state().syncLinked !== null) o.dispatch({ type: "setSyncLinked", vaultId: null });
         o.dispatch({ type: "setSyncSpacesChoice", choice: null });
         return;
@@ -108,43 +148,39 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
         else vault.delete(key);
       }
       const state = o.state();
-      if (linked(state)) {
-        if (failed.size) {
-          const retry = failed;
-          failed = new Set();
-          put(diff(toRecords(state, vault), vault).filter((c) => retry.has(keyOf(c))));
-        }
-        // The vault is the truth: never a diff from here, it would delete what this device missed.
-        install(fromRecords(o.state(), vault));
-      } else if (![...vault.values()].some((e) => !e.del)) {
+      // The vault is the truth: never a whole diff from here, it would delete what this device missed.
+      if (linked(state)) follow();
+      else if (![...vault.values()].some((e) => !e.del)) {
         link();
-        put(diff(toRecords(o.state(), vault), vault));
+        put(diff(toRecords(o.state(), vault), vault), none());
       } else if (untouched(state)) {
         install(fromRecords(state, vault));
         link();
       } else o.dispatch({ type: "setSyncSpacesChoice", choice: { spaces: state.spaces.filter((s) => !s.private).length, essentials: state.essentials.length } });
     },
-    /** A store listener: a local change to spaces or essentials goes to the vault, once linked. */
+    /** A store listener: a local change to spaces or essentials goes to the vault, once linked (kept until the vault is read). */
     changed(state: BrowserState, previous: BrowserState, action?: Action) {
-      if (action?.type === "applySyncedSpaces" || (state.spaces === previous.spaces && state.essentials === previous.essentials) || !linked(state)) return;
-      put(diff(toRecords(state, vault), vault));
+      if (action?.type === "applySyncedSpaces" || (state.spaces === previous.spaces && state.essentials === previous.essentials) || state.syncLinked === null) return;
+      base ??= { view: { spaces: previous.spaces, essentials: previous.essentials }, at: ++tick };
+      flush();
     },
     /** The host's `sync.apply`: followed once linked, held until the link otherwise. */
     arrived(records: SyncRecord[]) {
       const mine = records.filter((r) => isSpaceKind(r.kind));
       if (!mine.length) return;
       for (const r of mine) set(keyOf(r), entryOf(r));
-      if (linked(o.state())) install(fromRecords(o.state(), vault));
+      if (linked(o.state())) follow();
     },
     /** The user's answer to « Fusionner » or « Remplacer ». */
     async choose(c: "merge" | "replace") {
+      if (c !== "merge" && c !== "replace") throw new Error("chooseSpaces: merge or replace");
       const state = o.state();
       if (vaultId === null || linked(state)) return void o.dispatch({ type: "setSyncSpacesChoice", choice: null });
       if (c === "merge") {
         const m = mergeLocal(state, vault);
         install(m, Object.keys(m.remap).length ? m.remap : undefined);
         link();
-        put(diff(toRecords(o.state(), vault), vault));
+        put(diff(toRecords(o.state(), vault), vault), none());
       } else {
         // The vault alone, with this device's private spaces: its public spaces and essentials are gone.
         install(fromRecords(state, vault));

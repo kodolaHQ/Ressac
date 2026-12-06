@@ -2,6 +2,7 @@ import { chmod, mkdir, readdir, readFile, rename, stat, writeFile } from "node:f
 import { join } from "node:path";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import type { Sync } from "../../host/sync/engine.ts";
 import { writeChunk } from "../../host/sync/log.ts";
 import { newer } from "../../host/sync/version.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
@@ -435,16 +436,37 @@ it("the identity survives a restart and still matches the device record", async 
   expect((await A2.devices()).map((d) => d.self)).toEqual([true]);
 });
 
+/** The space records a device can give, or null when it gives none (off, unready). */
+const spaces = async (s: Sync) => {
+  const r = await s.records(["space"]);
+  return r && r !== "unready" ? r : null;
+};
+
 it("records lists what this device knows of the kinds asked, tombstones included, and null while off", async () => {
-  expect(await engine("off").records(["space"])).toBeNull();
+  const off = engine("off");
+  // Not loaded yet: off says nothing.
+  expect(await off.records(["space"])).toBe("unready");
+  await off.start();
+  off.stop();
+  expect(await off.records(["space"])).toBeNull();
   const { A, B, bId } = await two();
   await A.put([{ kind: "space", id: "s1", data: { name: "Perso" } }, vim()]);
-  await expect.poll(async () => { await B.scan(); return (await B.records(["space"]))?.records.length; }, { timeout: 10_000 }).toBe(1);
-  const got = (await B.records(["space"]))!;
+  await expect.poll(async () => { await B.scan(); return (await spaces(B))?.records.length; }, { timeout: 10_000 }).toBe(1);
+  const got = (await spaces(B))!;
   expect(got).toMatchObject({ self: bId, records: [{ kind: "space", id: "s1", data: { name: "Perso" } }] });
   expect(got.vaultId).toBe((await header()).vaultId);
   await A.put([{ kind: "space", id: "s1", del: true }]);
-  await expect.poll(async () => { await B.scan(); return (await B.records(["space"]))?.records[0]?.del; }, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => { await B.scan(); return (await spaces(B))?.records[0]?.del; }, { timeout: 10_000 }).toBe(true);
+});
+
+it("records is unready until a restarted device has read the vault", async () => {
+  const { B } = await two();
+  B.stop();
+  const B2 = engine("B");
+  expect(await B2.records(["space"])).toBe("unready");
+  await B2.start();
+  B2.stop();
+  expect(await B2.records(["space"])).toMatchObject({ records: [] });
 });
 
 it("a pending change shows in records as it will be written", async () => {
@@ -456,7 +478,7 @@ it("a pending change shows in records as it will be written", async () => {
   try {
     await expect(A.put([{ kind: "space", id: "s1", data: { name: "Neuf" } }])).rejects.toThrow();
     await A.put([{ kind: "space", id: "s2", data: { name: "New" } }], { ifAbsent: true }).catch(() => {});
-    const by = Object.fromEntries((await A.records(["space"]))!.records.map((r) => [r.id, r.data]));
+    const by = Object.fromEntries((await spaces(A))!.records.map((r) => [r.id, r.data]));
     expect(by).toEqual({ s1: { name: "Neuf", icon: "x" }, s2: { name: "Old" } });
   } finally { await chmod(dir, 0o700); }
 });
