@@ -434,3 +434,15 @@ it("the identity survives a restart and still matches the device record", async 
   expect((s.known[`device/${s.deviceId}`]!.data as { pub: string }).pub).toBe(pubOf(ring("A").identity));
   expect((await A2.devices()).map((d) => d.self)).toEqual([true]);
 });
+
+it("records lists what this device knows of the kinds asked, tombstones included, and null while off", async () => {
+  expect(await engine("off").records(["space"])).toBeNull();
+  const { A, B, bId } = await two();
+  await A.put([{ kind: "space", id: "s1", data: { name: "Perso" } }, vim()]);
+  await expect.poll(async () => { await B.scan(); return (await B.records(["space"]))?.records.length; }, { timeout: 10_000 }).toBe(1);
+  const got = (await B.records(["space"]))!;
+  expect(got).toMatchObject({ self: bId, records: [{ kind: "space", id: "s1", data: { name: "Perso" } }] });
+  expect(got.vaultId).toBe((await header()).vaultId);
+  await A.put([{ kind: "space", id: "s1", del: true }]);
+  await expect.poll(async () => { await B.scan(); return (await B.records(["space"]))?.records[0]?.del; }, { timeout: 10_000 }).toBe(true);
+});

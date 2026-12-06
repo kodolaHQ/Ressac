@@ -9,6 +9,9 @@ export type SyncRecord = { kind: string; id: string; v: Version; del?: true; dat
 /** What the chrome hands `sync.put`: bounded, so a bad caller cannot grow the log without limit. */
 export const SyncChangesSchema = z.array(z.object({ kind: z.string().max(64).regex(/^[^/]*$/), id: z.string().max(256), del: z.literal(true).optional(), data: z.unknown().optional() })).max(1000);
 
+/** `sync.records` params: the kinds to list. */
+export const SyncRecordsSchema = z.object({ kinds: z.array(SyncChangesSchema.element.shape.kind).min(1).max(8) });
+
 /** `sync.put` params: with `ifAbsent`, a change whose item the vault already holds is skipped (a start-time resend must not overwrite). */
 export const SyncPutSchema = z.object({ changes: SyncChangesSchema, ifAbsent: z.boolean().optional() });
 

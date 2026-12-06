@@ -77,6 +77,8 @@ export type Sync = {
   disable(): Promise<void>;
   put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
+  /** What this device knows of the kinds (tombstones as `del`), its own pending changes laid over; null unless sync is on or waiting. */
+  records(kinds: string[]): Promise<{ vaultId: string; self: string; records: SyncRecord[] } | null>;
   devices(): Promise<SyncDevice[]>;
   join(folder: string): Promise<SyncStatus>;
   requests(): Promise<{ id: string; name: string; platform: string }[]>;
@@ -404,6 +406,18 @@ export function createSync(o: {
       });
     }
     return out;
+  });
+
+  const records = (kinds: string[]) => queued(lane, async () => {
+    const s = state;
+    if (!s || !live()) return null;
+    const all = new Map(Object.entries(s.known).map(([k, x]) => [k, recordOf(k, x)]));
+    // A pending change has no version yet: it shows with the previous one, or the next counter value if new.
+    for (const ch of s.pending ?? []) {
+      const key = `${ch.kind}/${ch.id}`;
+      all.set(key, recordOf(key, { v: ch.v ?? all.get(key)?.v ?? { c: s.counter + 1, d: s.deviceId }, ...(ch.del ? { del: true as const } : { data: ch.data }) }));
+    }
+    return { vaultId: s.vaultId, self: s.deviceId, records: [...all.values()].filter((r) => kinds.includes(r.kind)) };
   });
 
   const joinStatus = (j: Joining): SyncStatus => ({ kind: "joining", folder: j.folder, code: j.code, ...(j.refused ? { refused: true as const } : {}) });
@@ -1078,7 +1092,7 @@ export function createSync(o: {
 
   return {
     // Read at each call: the keyring gains or keeps the recovery member as generations are entered.
-    status: (): SyncStatus => (status.kind === "on" && key?.recovery ? { ...status, recovery: true } : status), enable: watched(enable), disable: watched(disable), put, scan: watched(scan), devices, join: watched(joinVault), requests, approve: watched(approve), remove: watched(remove),
+    status: (): SyncStatus => (status.kind === "on" && key?.recovery ? { ...status, recovery: true } : status), enable: watched(enable), disable: watched(disable), put, scan: watched(scan), records, devices, join: watched(joinVault), requests, approve: watched(approve), remove: watched(remove),
     createRecovery: watched(newRecovery), regenerateRecovery: watched(newRecovery), recover: watched(recoverVault), confirm: watched(confirm), start, stop,
   };
 }

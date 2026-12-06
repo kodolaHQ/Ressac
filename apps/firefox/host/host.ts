@@ -379,7 +379,7 @@ const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) 
 const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
 const syncKey = keychain({ ...SYNC_KEY, sealed });
 const { createSync, inspectFolder } = await import("./sync/engine.ts");
-const { SyncPutSchema, SyncFolderSchema, SyncDeviceSchema, SyncApproveSchema, SyncRecoverSchema } = await import("../shared/sync.ts");
+const { SyncPutSchema, SyncRecordsSchema, SyncFolderSchema, SyncDeviceSchema, SyncApproveSchema, SyncRecoverSchema } = await import("../shared/sync.ts");
 // A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
 const sync = createSync({
   dataDir,
@@ -1797,6 +1797,7 @@ const rpc = createRpc({
     },
     "sync.devices": () => sync.devices(),
     "sync.requests": () => sync.requests(),
+    "sync.records": syncRpc(SyncRecordsSchema, (p) => sync.records(p.kinds)),
     "sync.inspect": syncRpc(SyncFolderSchema, (p) => inspectFolder(p.folder)),
     "sync.join": syncRpc(SyncFolderSchema, (p) => sync.join(p.folder)),
     "sync.approve": syncRpc(SyncApproveSchema, (p) => sync.approve(p.deviceId, p.code)),
