@@ -47,6 +47,8 @@ const RECENT = { url: "https://example.org/recent", title: "Synchro Mac récent"
 // Outside « Dernière heure »: what stays after a clear, and the row the checks wait on before reading what left.
 const OLD = { url: "https://example.org/ancien", title: "Synchro Mac ancien", ago: 2 * 3600_000 };
 const HERE = "Synchro ici";
+/** The rows of the last hour gone, the older one kept. */
+const cleared = (titles: string[], gone = [HERE, RECENT.title]) => titles.includes(OLD.title) && !gone.some((t) => titles.includes(t));
 
 let got: SyncRecord[] = [];
 
@@ -156,14 +158,15 @@ describe("sync: history", () => {
     const at = Date.now();
     await other!.put([{ kind: "history-clear", id: crypto.randomUUID(), data: { from: new Date(at - 3600_000).toISOString(), at: new Date(at).toISOString() } }]);
 
-    await expect.poll(recentTitles, { timeout: 60_000 }).toEqual([OLD.title]);
+    // Only the cleared rows are checked: other rows (a new tab's page) may come and go.
+    await expect.poll(async () => cleared(await recentTitles()), { timeout: 60_000 }).toBe(true);
     // This device's own row left the vault too.
     await macGot("visit", (r) => r.id === mine.id && !!r.del);
     const found = await commandHistory("Synchro", OLD.title);
     expect(found.filter((t) => t.includes(HERE) || t.includes(RECENT.title))).toEqual([]);
     await pressKeys(m, "Meta+y");
     await has(PANEL);
-    await expect.poll(panelTitles, { timeout: 10_000 }).toEqual([OLD.title]);
+    await expect.poll(async () => cleared(await panelTitles()), { timeout: 10_000 }).toBe(true);
   });
 
   it("« Effacer l'historique › Dernière heure » here goes to the other device", { timeout: 240_000 }, async () => {
@@ -175,7 +178,7 @@ describe("sync: history", () => {
     await has(PANEL);
     await click(m, `${PANEL} button`, { text: "Effacer l'historique" });
     await click(m, `${PANEL} button`, { text: "Dernière heure" });
-    await expect.poll(panelTitles, { timeout: 30_000 }).toEqual([OLD.title]);
+    await expect.poll(async () => cleared(await panelTitles(), [RECENT.title]), { timeout: 30_000 }).toBe(true);
     await macGot("history-clear", (r) => {
       const d = dataOf(r);
       // « Dernière heure » is an hour before the press; `at` is the host's clock a moment later.

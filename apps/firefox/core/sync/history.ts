@@ -18,7 +18,8 @@ export function parseVisitRecordId(id: string): { device: string; hash: string }
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string";
-const isDate = (v: unknown): v is string => isStr(v) && !Number.isNaN(Date.parse(v));
+// UTC ISO only, as toISOString() writes them: another device's dates are compared as strings here.
+const isDate = (v: unknown): v is string => isStr(v) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) && !Number.isNaN(Date.parse(v));
 const isWeb = (u: string) => /^https?:\/\//i.test(u);
 
 /** The row as a record, or null when it must not leave this device. */

@@ -1,6 +1,7 @@
 // Browsing visits through the sync vault: this device's visits go out in batches, the other devices' come in, and a
 // history clear made on one device erases the same period everywhere. Only public spaces, nothing before the gate opens.
 import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RETENTION_DAYS, type History } from "../core/history.ts";
@@ -11,6 +12,9 @@ import type { Sync } from "./sync/engine.ts";
 
 /** Every put is a chunk in the vault: visits go at most once per window; a clear goes at once. */
 export const VISITS_EVERY_MS = 60_000;
+/** While the engine's state loads, a clear's vault is asked again this often. */
+const RETRY_MS = 1_000;
+const DAY_MS = 86_400_000;
 
 type Clear = ClearData & { id: string };
 /** A clear made here, with the vault this device was linked to then (null: none; undefined: not known yet): it only ever goes to that vault. */
@@ -37,11 +41,15 @@ export function createHistorySync(o: {
   let timer = false;
   const clearsFile = join(o.dir, "clears.json");
   const vaultFile = join(o.dir, "vault.id");
-  const save = (file: string, text: string) =>
-    mkdir(o.dir, { recursive: true })
-      .then(() => writeFile(file, text))
-      .catch((e) => console.error("[sync] history sync state not saved:", e));
-  const saveClears = () => save(clearsFile, JSON.stringify(pendingClears));
+  const save = (file: string, text: () => string) =>
+    (saving = saving.then(() =>
+      mkdir(o.dir, { recursive: true })
+        .then(() => writeFile(file, text()))
+        .catch((e) => console.error(`[sync] ${file} not saved:`, e)),
+    ));
+  // Writes one after the other: a clear saved at once and a step's save never cross.
+  let saving: Promise<void> = Promise.resolve();
+  const saveClears = () => save(clearsFile, () => JSON.stringify(pendingClears));
   const loaded = Promise.all([
     readFile(clearsFile, "utf8")
       .then((t) => {
@@ -49,19 +57,44 @@ export function createHistorySync(o: {
         if (!Array.isArray(list)) return;
         for (const x of list) {
           const c = validClear(x);
-          if (c && typeof x.id === "string" && typeof x.vaultId === "string") pendingClears.push({ id: x.id, vaultId: x.vaultId, ...c });
+          // No vault id: made just before a quit, resolved below.
+          // Skipped when already held: a clear made during this read was written before it.
+          if (c && typeof x.id === "string" && !pendingClears.some((p) => p.id === x.id)) pendingClears.push({ id: x.id, ...c, ...(typeof x.vaultId === "string" ? { vaultId: x.vaultId } : {}) });
         }
       })
       .catch(() => {}), // none yet
     readFile(vaultFile, "utf8").then((t) => void (lastVault = t || null), () => {}),
-  ]).then(() => {});
+  ]).then(() => {
+    if (pendingClears.some((c) => c.vaultId === undefined)) void run(async () => void (await linked()));
+  });
   // One step at a time: a refresh, a flush and an arrival never interleave their reads and writes.
   let chain: Promise<void> = loaded;
   const run = (f: () => Promise<void>): Promise<void> => (chain = chain.then(f).catch((e) => console.error("[sync] history:", e)));
 
+  let retrying = false;
+  /** Gives the clears made here their vault: the one linked once the engine's state is known (none: they stay local). */
+  const resolveClears = async (r: Awaited<ReturnType<Sync["records"]>>) => {
+    if (!pendingClears.some((c) => c.vaultId === undefined)) return;
+    if (r === "unready") {
+      if (retrying) return;
+      retrying = true;
+      setTimer(() => {
+        retrying = false;
+        void run(async () => void (await linked()));
+      }, RETRY_MS);
+      return;
+    }
+    for (const c of pendingClears) if (c.vaultId === undefined) c.vaultId = r ? r.vaultId : null;
+    pendingClears = pendingClears.filter((c) => c.vaultId !== null);
+    await saveClears();
+  };
+  /** A date from another device's clock more than a day ahead: ignored, or it would hide visits until then. */
+  const ahead = (d: string) => Date.parse(d) > now() + DAY_MS;
+
   /** The vault when this device is linked to it, else null. */
   const linked = async () => {
     const r = await o.sync.records([...HISTORY_KINDS]);
+    await resolveClears(r);
     const h = o.history();
     // Closed at quit, ownRows() is empty: a refresh then would tombstone every visit of this device.
     if (!h || h.closed || !r || r === "unready" || !gate.vaultId || r.vaultId !== gate.vaultId) return null;
@@ -71,7 +104,7 @@ export function createHistorySync(o: {
       if (x.kind === "visit") visits.set(x.id, x);
       else if (x.kind === "history-clear" && !x.del) {
         const c = validClear(x.data);
-        if (c) clears.push({ id: x.id, ...c });
+        if (c && !ahead(c.at)) clears.push({ id: x.id, ...c });
       }
     }
     return { h, vaultId: r.vaultId, self: r.self, records: r.records, visits, clears };
@@ -84,7 +117,7 @@ export function createHistorySync(o: {
     const d = validVisit(data);
     if (!d || !gate.spaces.has(d.spaceId)) return null;
     const t = Date.parse(d.lastVisit);
-    if (t < now() - RETENTION_DAYS * 86_400_000) return null;
+    if (t < now() - RETENTION_DAYS * DAY_MS || ahead(d.lastVisit)) return null;
     // The visit's and the clear's dates come from two devices' clocks: compared as they are, as applyClear does.
     // A device that was offline still holds a cleared visit in the vault until it applies the clear.
     const cleared = l.clears.some((c) => t <= Date.parse(c.at) && (c.from === null || t >= Date.parse(c.from)));
@@ -104,6 +137,7 @@ export function createHistorySync(o: {
       if (changes.length) await o.sync.put(changes);
     } catch (e) {
       for (const k of keys) marks.add(k);
+      if (marks.size) arm();
       throw e;
     }
     if (clears.length) {
@@ -111,6 +145,14 @@ export function createHistorySync(o: {
       pendingClears = pendingClears.filter((c) => !clears.includes(c));
       await saveClears();
     }
+  };
+  const arm = () => {
+    if (timer) return;
+    timer = true;
+    setTimer(() => {
+      timer = false;
+      void run(flush);
+    }, o.everyMs ?? VISITS_EVERY_MS);
   };
   const takeMarks = () => {
     const keys = [...marks];
@@ -130,11 +172,12 @@ export function createHistorySync(o: {
     }
     if (first) {
       lastVault = l.vaultId;
-      await save(vaultFile, l.vaultId);
+      await save(vaultFile, () => l.vaultId);
+      if (l.h.closed) return; // quitting meanwhile: ownRows() would read empty
     }
     const keys = takeMarks();
     const changes: Change[] = [];
-    // Clears made while linked to another vault or to none stay local (their applied mark stays).
+    // Clears made while linked to another vault or to none stay local (their applied mark stays); unknown yet ones wait.
     const clears = pendingClears.filter((c) => c.vaultId !== undefined);
     for (const c of clears) if (c.vaultId === l.vaultId) changes.push({ kind: "history-clear", id: c.id, data: { from: c.from, at: c.at } });
     const desired = new Set<string>();
@@ -181,7 +224,7 @@ export function createHistorySync(o: {
     for (const r of records) {
       if (r.kind !== "history-clear" || r.del) continue;
       const c = validClear(r.data);
-      const rows = c && l.h.applyClear({ id: r.id, ...c }, at);
+      const rows = c && !ahead(c.at) ? l.h.applyClear({ id: r.id, ...c }, at) : null;
       for (const row of rows ?? []) {
         const ch = ownChange(l, visitRecordId(l.self, row.spaceId, row.url), null);
         if (ch) changes.push(ch);
@@ -204,29 +247,28 @@ export function createHistorySync(o: {
     },
     /** A user visit or a title change here. */
     touched(url: string, spaceId: string) {
+      // Not linked: nothing to batch, the refresh at link puts every row.
+      if (!gate.vaultId) return;
       marks.add(`${spaceId}\n${url}`);
-      if (timer) return;
-      timer = true;
-      setTimer(() => {
-        timer = false;
-        void run(flush);
-      }, o.everyMs ?? VISITS_EVERY_MS);
+      arm();
     },
     /** After a local erase since `from` (null: everything): the other devices erase the same period. */
     cleared(from: Date | null) {
-      // The vault linked now, asked before any queued step: a later first link must not receive it.
-      const linkedNow = o.sync.records([...HISTORY_KINDS]).then((r) => (r && r !== "unready" ? r.vaultId : null), () => null);
       const c: OwnClear = { id: randomUUID(), from: from && from.toISOString(), at: new Date(now()).toISOString() };
       // Held before any step runs: a refresh meanwhile must not install again the synced rows this erased.
       pendingClears.push(c);
+      // On disk before the answer, its vault not known yet: a quit right after still sends it at the next launch.
+      // (A queued async save writes the list as it is then: this one is never overwritten by an older one.)
+      try {
+        mkdirSync(o.dir, { recursive: true });
+        writeFileSync(clearsFile, JSON.stringify(pendingClears));
+      } catch (e) {
+        console.error("[sync] history clear not saved:", e);
+      }
       // Already erased here: this only marks it applied, so the vault's copy never runs it again.
       o.history()?.applyClear(c, new Date(now()));
-      return run(async () => {
-        c.vaultId = await linkedNow;
-        if (c.vaultId) await saveClears();
-        else pendingClears = pendingClears.filter((x) => x !== c);
-        await refresh();
-      });
+      // The refresh's first read gives it the vault linked now (or none: it stays local), asked again while the engine loads.
+      return run(refresh);
     },
     /** Visits and clears another device wrote, as they come in. */
     arrived: (records: SyncRecord[]) => run(() => arrive(records)),

@@ -22,6 +22,8 @@ let bridge: ReturnType<typeof createHistorySync>;
 /** The vault sync is on with (null: sync off). */
 let syncVault: string | null;
 let failPut: boolean;
+/** The engine's state is still loading. */
+let unready: boolean;
 
 function write(changes: Change[], device: string) {
   for (const c of changes) {
@@ -55,9 +57,15 @@ beforeEach(async () => {
   n = 0;
   syncVault = "V1";
   failPut = false;
-  bridge = createHistorySync({
+  unready = false;
+  bridge = make();
+});
+/** A bridge over this test's fake vault and history; a second call is the host started again. */
+function make() {
+  return createHistorySync({
     sync: {
-      records: async (kinds) => (syncVault ? { vaultId: syncVault, self: "me", records: vault.filter((r) => kinds.includes(r.kind)) } : null),
+      records: async (kinds) =>
+        unready ? "unready" : syncVault ? { vaultId: syncVault, self: "me", records: vault.filter((r) => kinds.includes(r.kind)) } : null,
       put: async (changes) => {
         if (failPut) throw new Error("disk full");
         puts.push(changes);
@@ -69,7 +77,7 @@ beforeEach(async () => {
     now: () => NOW,
     setTimer: ((f: () => void, ms: number) => timers.push({ f, ms })) as unknown as typeof setTimeout,
   });
-});
+}
 afterEach(async () => {
   h.close();
   await rm(dir, { recursive: true, force: true });
@@ -202,10 +210,9 @@ it("a failed put keeps its marks for the next window", async () => {
   failPut = true;
   await tick();
   failPut = false;
-  note("https://b.fr/");
-  bridge.touched("https://b.fr/", "pub");
+  expect(timers).toHaveLength(1); // armed again for the restored marks
   await tick();
-  expect(putKeys().sort()).toEqual([`visit/${visitRecordId("me", "pub", "https://a.fr/")}`, `visit/${visitRecordId("me", "pub", "https://b.fr/")}`].sort());
+  expect(putKeys()).toEqual([`visit/${visitRecordId("me", "pub", "https://a.fr/")}`]);
 });
 
 it("skips another device's malformed visit and installs the valid one beside it", async () => {
@@ -224,4 +231,44 @@ it("a refresh after the history closed (quitting) tombstones nothing", async () 
   h.close();
   await bridge.refresh();
   expect(puts).toHaveLength(1);
+});
+
+it("a clear made right after launch, while the engine's state loads, still goes out", async () => {
+  unready = true;
+  await bridge.cleared(null);
+  unready = false;
+  await tick(); // the retry asks the vault again
+  await open();
+  expect(clearPuts()).toHaveLength(1);
+});
+
+it("a clear made just before a quit goes out at the next launch, and the period's synced visits never come back", async () => {
+  fromOther(visit("https://theirs.fr/"));
+  // The first bridge's start-up read done: read late, it would save the file again while the second one reads it.
+  await settled();
+  unready = true;
+  await bridge.cleared(null);
+  bridge = make(); // restarted before the vault was known
+  unready = false;
+  await settled();
+  await open();
+  expect(clearPuts()).toHaveLength(1);
+  expect(urls()).toEqual([]);
+});
+
+it("ignores dates more than a day ahead: a visit is not installed, a clear neither erases nor hides", async () => {
+  const later = iso(NOW + 2 * 24 * 60 * MIN);
+  note("https://mine.fr/");
+  await open();
+  const ok = fromOther(visit("https://ok.fr/"));
+  write([{ kind: "history-clear", id: "c2099", data: { from: null, at: later } }], "other");
+  await bridge.arrived([ok, ...vault.filter((r) => r.kind === "history-clear"), fromOther(visit("https://future.fr/", "pub", { lastVisit: later }))]);
+  expect(urls()).toEqual(["https://mine.fr/", "https://ok.fr/"]);
+  await bridge.refresh();
+  expect(urls()).toEqual(["https://mine.fr/", "https://ok.fr/"]);
+});
+
+it("touches nothing while no vault is linked: no batch timer", () => {
+  bridge.touched("https://a.fr/", "pub");
+  expect(timers).toEqual([]);
 });

@@ -33,7 +33,7 @@ describe("visitData", () => {
 describe("validVisit", () => {
   test("rejects", () => {
     const { url: _u, ...noUrl } = good;
-    for (const d of [null, noUrl, { ...good, visits: 0 }, { ...good, visits: 1.5 }, { ...good, lastVisit: "x" },
+    for (const d of [null, noUrl, { ...good, visits: 0 }, { ...good, visits: 1.5 }, { ...good, lastVisit: "x" }, { ...good, lastVisit: "2026-01-01" }, { ...good, lastVisit: "2026-01-01T00:00:00+02:00" },
       { ...good, url: "javascript:alert(1)" }, { ...good, title: "t".repeat(TITLE_MAX + 1) }]) expect(validVisit(d)).toBeNull();
   });
   test("accepts", () => expect(validVisit(good)).toEqual(good));
@@ -49,6 +49,7 @@ describe("validClear", () => {
     expect(validClear({ from: "2026-03-01T00:00:00.000Z", at })).toBeNull();
     expect(validClear({ from: "x", at })).toBeNull();
     expect(validClear({ from: null, at: "x" })).toBeNull();
+    expect(validClear({ from: null, at: "Sun, 01 Feb 2026 00:00:00 GMT" })).toBeNull();
   });
 });
 

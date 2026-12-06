@@ -1043,6 +1043,13 @@ describe("synced visits", () => {
     expect(h.recents().map((v) => v.url)).toEqual(["https://vieux.fr/"]);
   });
 
+  test("search in distinct mode: a URL synced in another space than its local row comes out once", () => {
+    own("https://a.fr/", "page", "2026-10-01T00:00:00Z", "s1");
+    h.setSynced([{ id: "d1:a", data: sv("https://a.fr/", "page", "2026-10-02T00:00:00.000Z", 1, "s2") }]);
+    expect(h.search("page")).toHaveLength(2);
+    expect(h.search("page", 10, true).map((v) => v.url)).toEqual(["https://a.fr/"]);
+  });
+
   test("erase(from) and purge() reach the synced rows", () => {
     h.setSynced([
       { id: "old", data: sv("https://vieux.fr/", "V", "2026-01-01T00:00:00.000Z", 1) },
