@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,12 +14,20 @@ import { click, inUi, missingApi, waitUi } from "./ui";
 
 let w: LaunchedRessac | undefined;
 let m: Marionette;
+/** The folders a test made (cloud folder, keychain, other devices' data): removed once Ressac has closed. */
+const temps: string[] = [];
+const tempDir = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(d);
+  return d;
+};
 afterEach(async () => {
   try {
     if (w) expect(await missingApi(m)).toEqual([]);
   } finally {
     await w?.close();
     w = undefined;
+    for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
   }
 });
 
@@ -34,11 +42,10 @@ const fill = (sel: string, value: string, index = 0) =>
   inUi(m, "const el = doc.querySelectorAll(arguments[0])[arguments[2]]; el.focus(); el.value = arguments[1]; el.dispatchEvent(new ui.Event('input', { bubbles: true }));", [sel, value, index]);
 
 async function openSync() {
-  const temp = mkdtempSync(join(tmpdir(), "ressac-sync-e2e-"));
+  const temp = tempDir("ressac-sync-e2e-");
   const folder = join(temp, "cloud");
   mkdirSync(folder);
   w = await launchRessac({
-    profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")),
     env: { RESSAC_TEST_REAUTH: "pass", RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(temp, "keychain") },
   });
   m = w.marionette;
@@ -158,7 +165,7 @@ describe("Réglages › Synchronisation", () => {
       const folder = await openSync();
       await click(m, tid("sync-setup-pick"));
       await has(tid("sync-recovery-offer"), 30_000);
-      joiner = createSync({ dataDir: mkdtempSync(join(tmpdir(), "ressac-joiner-")), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "PC de bureau", platform: "linux" } });
+      joiner = createSync({ dataDir: tempDir("ressac-joiner-"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "PC de bureau", platform: "linux" } });
       const st = await joiner.join(folder);
       if (st.kind !== "joining") throw new Error(st.kind);
       return { code: st.code, folder };
@@ -186,7 +193,7 @@ describe("Réglages › Synchronisation", () => {
       await click(m, inDialog("sync-request-refuse"));
       await gone(tid("sync-request-dialog"));
       // A second device asks: the engine announces the change, and the dialog shows that one, not the refused one.
-      const other = createSync({ dataDir: mkdtempSync(join(tmpdir(), "ressac-joiner-")), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "Portable", platform: "linux" } });
+      const other = createSync({ dataDir: tempDir("ressac-joiner-"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "Portable", platform: "linux" } });
       try {
         expect((await other.join(folder)).kind).toBe("joining");
         await shows(tid("sync-request-dialog"), "« Portable »", 30_000);
