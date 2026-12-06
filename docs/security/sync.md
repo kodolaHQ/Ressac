@@ -2,7 +2,7 @@
 
 Part of [Ressac's security documentation](README.md).
 
-Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is only the [synced settings](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
+Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs and agent conversations: see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
 
 ## Who this protects against
 
@@ -231,6 +231,16 @@ Another device's pinned tabs and essentials hold only http or https addresses, o
 
 Open tabs, one `tabs` record per device under its device id (`apps/firefox/chrome/store/sync-tabs.ts`): the address, title and space name of each web (http or https) tab of a public space, at most once a minute, and only once this device is linked to the vault: nothing goes out while the merge or replace choice waits. Tabs of private spaces, the agent's tabs and site apps' tabs are not published. Another device's list is read as untrusted: only http and https addresses, at most 200 entries, an address longer than 2,048 characters dropped (never cut), title and space name cut to 300 characters, and only from current members, before the command bar shows it under « Sur { device } ».
 
+Agent conversations (`apps/firefox/core/sync/chats.ts`, `apps/firefox/host/sync-chats.ts`), only those of public spaces and only once this device is linked to the vault:
+- `chat`: one header per conversation, record id = the conversation id. It holds the space, title, engine, profile, mode, last update and the device that wrote it.
+- `chat-item`: one record per message, tool step or question card, record id `<conversation id>:<writer device id>:<item id>`, each with an `order` key. A device writes only its own items; it puts what changed, in batches of at most one every 5 seconds, and at once when a turn ends.
+- What never goes: conversations of private spaces, the engine's memory and session ids, the window a conversation is open in, and the model. The text goes as the chat store holds it, already masked: the agent's text is the masked text, never the original.
+- An item's text is cut at 64 KB, with a marker saying so. The cut copy is what the vault holds.
+- A deletion is final: deleting a conversation puts a tombstone for it and for its items, and no device installs or puts it again.
+- The 30-day rule: a conversation older than 30 days is removed from a device when it starts. That removal writes a tombstone only when the vault's copy is also older than 30 days; a newer copy in the vault comes back instead.
+- A space made private: its conversations are tombstoned in the vault, and the local copies stay. If the space turns public again, they go back out as fresh records. A tombstone this device wrote for that reason does not delete the local copy. The list of such conversations is kept in `<data dir>/chats/sync-hidden.ids`.
+- A conversation whose last item came from another device is read-only here, with « Reprendre ici »: the next message goes to this device's engine with the transcript ahead of it, as one masked prefix. « En cours » on it is an estimate (the last item is recent or a tool step is unfinished), not a lock.
+
 Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history and the open tabs' content (pages, cookies, form data) are not part of it.
 
 ## Known limits
@@ -248,6 +258,14 @@ What is open, its effect, and what you can do.
 - **Three or more generations opened at the same time** are covered by the rules above but tested only in part.
 - A device you remove and pair again comes back under a new id; its old entry stays in the list until you remove it (one more generation).
 - Changes made on a device while it is joining are lost if the app restarts before the approval.
+
+**Conversations**
+
+- A conversation deleted on another device while it is hidden here (its space is private here) comes back when the space is public again: the delete is not seen. Delete it here too before that.
+- Another device picks up a conversation this device put again after a hide only when that device restarts the app.
+- « En cours » is an estimate from the last item and its age: a conversation that stopped on the other device can show it for a few minutes.
+- A space made private while the app was not running is not noticed: its conversations stay in the vault.
+- Text is masked before it is stored, so the vault holds what the chat store holds. The 64 KB cut drops the rest of a very long item for good.
 
 **Pairing**
 
