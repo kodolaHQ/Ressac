@@ -105,7 +105,7 @@ interface Prefix {
  * written), and is masked once `flush` finds the session. The host calls `flush` on every view the discussion pushes.
  */
 export function createChatSend(o: {
-  chats: Pick<Chats, "sessionIdOf" | "prompt" | "select" | "active"> & Partial<Pick<Chats, "carryOf">>;
+  chats: Pick<Chats, "sessionIdOf" | "prompt" | "select" | "active"> & Partial<Pick<Chats, "carryOf" | "readOnly">>;
   masker: () => SendMasker | null;
   outflow: () => Pick<Outflow, "typed"> | null;
   /** The user talked from this window (refused rights are askable again; no tab is given). */
@@ -132,7 +132,8 @@ export function createChatSend(o: {
     const session = o.chats.sessionIdOf(chatId);
     const masker = o.masker();
     const outflow = o.outflow();
-    if (!queue?.length || !session || !masker || !outflow) return;
+    // Another device's turn landed since the send: the drafts wait for « Reprendre ici » (its view flushes them).
+    if (!queue?.length || !session || !masker || !outflow || o.chats.readOnly?.(chatId)) return;
     // Taken first: prompt() pushes a view, which flushes again.
     waiting.delete(chatId);
     for (const [i, w] of queue.entries()) {
@@ -156,6 +157,8 @@ export function createChatSend(o: {
   }
 
   async function send(win: string, chatId: string, draft: ChatDraft, extra: { before?: string; after?: string; written?: () => void; pages?: Page[] } = {}): Promise<{ ok: true } | { ok: false; error: string }> {
+    // Every path (the composer, ⌘T, a submitted prefill): read-only until « Reprendre ici ».
+    if (o.chats.readOnly?.(chatId)) return { ok: false, error: say("host-chat-elsewhere") };
     // A @ tab must be a real tab the agent can see now: its title and address are the host's, never the composer's.
     const refs = draft.refs ?? [];
     const listed = refs.some((r) => "tab" in r) ? ((await o.tabs?.()) ?? []) : [];

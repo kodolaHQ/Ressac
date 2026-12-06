@@ -176,6 +176,12 @@ export class Chats {
     return lines.length ? `Conversation reprise depuis ${e.rec.syncedFrom ?? "un autre appareil"} :\n${lines.join("\n")}\n\n` : undefined;
   }
 
+  /** Last written by another device and not resumed here: a message waits for « Reprendre ici ». */
+  readOnly(chatId: string): boolean {
+    const e = this.entries.get(chatId);
+    return !!e && !!this.elsewhere(e);
+  }
+
   /**
    * `sentText` goes to the engine; `userItemText` (masked) is what the transcript keeps and Votre modèle reloads. `own`: the
    * bubble's text, the title's (the user's words only) and the pages that went with it.

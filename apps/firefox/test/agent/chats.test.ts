@@ -1029,3 +1029,43 @@ test("a transcript never nests a previous transcript", async () => {
   expect(carry).toBe("Conversation reprise depuis Mac :\nVous : nouveau\nAgent : ok\n\n");
   expect(carry).not.toContain("iMac");
 });
+
+test("a ⌘T hand-off to a conversation shown elsewhere is refused, not lost", async () => {
+  const { chats, opens } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  await chats.select("w1", "c-mac");
+  const typed: string[] = [];
+  const send = createChatSend({ chats, masker: () => new Masker(), outflow: () => ({ typed: (_w: string, d: string) => void typed.push(d) }), interacted: () => {}, create: async () => chats.active("w1")!, say: (id) => id });
+  await expect(send.handOff("w1", "une question", "")).rejects.toThrow("host-chat-elsewhere");
+  await expect(send.prefill("w1", "remarque", { submit: true })).rejects.toThrow("host-chat-elsewhere");
+  expect(await send.send("w1", "c-mac", { text: "encore", pasted: [], clear: [] })).toEqual({ ok: false, error: "host-chat-elsewhere" });
+  expect(send.waiting("c-mac")).toBe(0);
+  expect(typed).toEqual([]);
+  expect(opens).toEqual([]);
+});
+
+test("a draft queued before a remote item lands is kept", async () => {
+  const { chats, opens, store } = prepare(false);
+  const a = await chats.create("w1", opts);
+  const id = a.summary.id;
+  const m = new Masker();
+  m.open("kernel-1", "w1");
+  const typed: string[] = [];
+  const send = createChatSend({ chats, masker: () => m, outflow: () => ({ typed: (_w: string, d: string) => void typed.push(d) }), interacted: () => {}, create: async () => chats.active("w1")! });
+  // Sent while the engine opens: it waits for the session.
+  expect(await send.send("w1", id, { text: "ma question", pasted: [], clear: [] })).toEqual({ ok: true });
+  // Meanwhile the Mac wrote to this conversation.
+  const rec = (await store.read(id))!;
+  await chats.install({ ...rec, items: [{ kind: "agent", id: "far", text: "Vu sur le Mac" }], remote: ["far"], syncedFrom: "Mac", updatedAt: -200_000 });
+  opens[0]!.resolve();
+  await tick();
+  send.flush(id);
+  // Kept, never typed nor sent: it waits for « Reprendre ici ».
+  expect(opens[0]!.conv.prompts).toEqual([]);
+  expect(typed).toEqual([]);
+  expect(send.waiting(id)).toBe(1);
+  await chats.resume("w1", id);
+  send.flush(id);
+  expect(opens[0]!.conv.prompts).toEqual(["Conversation reprise depuis Mac :\nAgent : Vu sur le Mac\n\nma question"]);
+  expect(send.waiting(id)).toBe(0);
+});

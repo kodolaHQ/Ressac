@@ -67,7 +67,7 @@
       <button data-testid="chat-resume" disabled={resuming} onclick={resume}>{t("chat-resume")}</button>
     </div>
   {:else}
-    <div class="composer-slot" in:fade={{ duration: chat.visible ? 150 : 0 }}>
+    <div class="composer-slot" in:fade={{ duration: chat.visible ? 150 : 0 }} out:fade={{ duration: chat.visible ? 150 : 0 }}>
       <ChatComposer bind:this={composer} {profiles} {onAdvanced} />
     </div>
   {/if}

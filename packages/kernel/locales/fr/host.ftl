@@ -94,6 +94,7 @@ host-chat-command-tabs = Listez mes onglets ouverts avec list_tabs.
 host-chat-command-history = Cherchez dans mon historique avec search_history :
 host-chat-command-bookmarks = Cherchez dans mes favoris avec search_bookmarks :
 host-chat-reference-gone = Un onglet cité n'est plus ouvert, ou l'agent ne peut pas le lire (onglet d'un espace privé). Retirez-le du message.
+host-chat-elsewhere = Cette discussion continue sur un autre appareil : « Reprendre ici » d'abord.
 
 # Agenda: why a connected calendar was not read. Only its host, never its address (a secret).
 host-connections-calendar-address = Adresse d'agenda refusée ({ $host }) : elle doit commencer par https://.

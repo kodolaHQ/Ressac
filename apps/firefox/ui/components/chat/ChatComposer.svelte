@@ -1,5 +1,10 @@
+<script module lang="ts">
+  /** The text being written while the composer is away (a conversation shown elsewhere): it comes back with it. */
+  let kept: { text: string; pasted: [number, number][] } | null = null;
+</script>
+
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { LABELS } from "../../../../../packages/kernel/src/mask/table";
   import { CHAT_COMMANDS, COMMAND_WITH_TEXT, type ChatCommand, type ChatRef } from "../../../shared/chat";
@@ -22,10 +27,15 @@
   let { profiles = [], onAdvanced }: { profiles?: { id: string; name: string }[]; onAdvanced?: () => void } = $props();
   let picker = $state<ReturnType<typeof ChatModelPicker>>();
   let box = $state<HTMLTextAreaElement>();
-  let text = $state("");
-  let pasted: [number, number][] = [];
+  // shortcut: only the text and its pasted ranges come back, not the @ references nor the « en clair » choices.
+  let text = $state(kept?.text ?? "");
+  let pasted: [number, number][] = kept?.pasted ?? [];
+  kept = null;
   /** The text as the ranges last knew it: an edit is found against it. */
-  let known = "";
+  let known = text;
+  // Only a kept text: on an empty box, a mount in a hidden panel would measure no height and leave it unclickable.
+  onMount(() => void (text && fit()));
+  onDestroy(() => void (text && (kept = { text, pasted })));
   let clear = $state<string[]>([]);
   let chips = $state<{ label: string; type: string }[]>([]);
   let menuFor = $state<string | null>(null);

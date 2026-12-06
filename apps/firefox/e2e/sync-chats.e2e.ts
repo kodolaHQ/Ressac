@@ -139,7 +139,8 @@ describe("sync: agent conversations", () => {
     await click(m, tid("chat-row"), { frame: "agent", text: "Sur le Mac" });
     // Read-only here: the Mac's bubbles, the banner in place of the composer.
     await waitAgent("return doc.querySelector('[data-testid=\"chat-elsewhere\"]')?.textContent.includes('Démarrée sur Mac')");
-    expect(await inUi(m, "return !doc.querySelector('[data-testid=\"chat-input\"]')", [], "agent")).toBe(true);
+    // The composer fades out (it was there for the conversation the panel opened with).
+    await waitAgent("return !doc.querySelector('[data-testid=\"chat-input\"]')");
     await agentSays("Réponse sur le Mac");
 
     await click(m, tid("chat-resume"), { frame: "agent" });
@@ -152,6 +153,23 @@ describe("sync: agent conversations", () => {
     // The new turn is in the same conversation on the Mac: this device's message (its words as the bubble) and the answer.
     await macGot("chat-item", (r, d) => r.id.startsWith(`${CHAT}:`) && !r.id.includes(macId) && (d.item as { display?: string }).display === "et ensuite ?");
     await macGot("chat-item", (r, d) => r.id.startsWith(`${CHAT}:`) && (d.item as { text?: string }).text === "Bien reçu.");
+
+    // Words being written here when the Mac carries on: the banner comes back, and so do the words after « Reprendre ici ».
+    await click(m, tid("chat-input"), { frame: "agent" });
+    await waitAgent("return doc.activeElement?.dataset.testid === 'chat-input'");
+    await typeText(m, "brouillon");
+    await waitAgent("return doc.querySelector('[data-testid=\"chat-input\"]')?.value === 'brouillon'");
+    const now = await other!.records(["chat-item"]);
+    if (!now || now === "unready") throw new Error("the vault is not readable");
+    const last = now.records.map((r) => String((r.data as { order?: unknown } | undefined)?.order ?? "")).sort().at(-1)!;
+    await other!.put([
+      { kind: "chat", id: CHAT, data: { spaceId: SPACE, title: "Sur le Mac", engine: "claude", profile: "claude", mode: "browser", updatedAt: Date.now() - 10 * 60_000, device: macId } },
+      { kind: "chat-item", id: `${CHAT}:${macId}:a2`, data: { order: between(last, null), item: { kind: "agent", id: "a2", text: "Suite sur le Mac" } } },
+    ]);
+    await waitAgent("return doc.querySelector('[data-testid=\"chat-elsewhere\"]')?.textContent.includes('Démarrée sur Mac')", [], 60_000);
+    await agentSays("Suite sur le Mac");
+    await click(m, tid("chat-resume"), { frame: "agent" });
+    await waitAgent("return doc.querySelector('[data-testid=\"chat-input\"]')?.value === 'brouillon'");
   });
 
   it("a conversation deleted on the other device disappears here", { timeout: 240_000 }, async () => {
