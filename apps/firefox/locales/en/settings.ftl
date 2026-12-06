@@ -344,11 +344,6 @@ settings-passport-move-unread = This passport holds unreadable items: delete it 
 
 settings-section-passwords = Passwords
 settings-passwords-touchid = manage your passwords
-settings-sync-reauth-approve = add a device to sync
-settings-sync-reauth-remove = remove a device from sync
-settings-sync-reauth-confirm = confirm a device that joined with the recovery key
-settings-sync-reauth-recovery = create a recovery key
-settings-sync-reauth-disable = turn off sync
 settings-passwords-shared = Your passwords are shared by all your spaces.
 settings-passwords-unlock = Unlock
 settings-passwords-lock = Lock
@@ -475,3 +470,11 @@ settings-connections-show-on-home = Show on the home page
 settings-connections-agenda = Calendar
 settings-connections-mails = Mails
 settings-connections-not-on-home = Not on the home page
+
+## Réglages › Synchronisation: reauth reasons (chrome/sync/settings.ts).
+
+settings-sync-reauth-approve = add a device to sync
+settings-sync-reauth-remove = remove a device from sync
+settings-sync-reauth-confirm = confirm a device that joined with the recovery key
+settings-sync-reauth-recovery = create a recovery key
+settings-sync-reauth-disable = turn off sync

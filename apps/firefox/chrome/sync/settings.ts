@@ -44,6 +44,8 @@ export function createSyncSettings(o: {
   const listeners = new Set<() => void>();
   /** The device the notice is shown for, null when none. */
   let flagged: string | null = null;
+  /** Counts the devices reads: an answer overtaken by a newer read is dropped (it could bring back a dismissed notice). */
+  let asked = 0;
 
   return {
     status: () => call<SyncStatus>("sync.status"),
@@ -74,8 +76,9 @@ export function createSyncSettings(o: {
           // A page gone without unsubscribing (dead object): forgotten.
           listeners.delete(cb);
         }
+      const n = ++asked;
       const devices = await call<SyncDevice[]>("sync.devices").catch(() => null);
-      if (!devices) return;
+      if (!devices || n !== asked) return;
       const joined = devices.find((d) => !d.self && d.joined === "recovery" && !d.confirmed);
       if ((joined?.id ?? null) === flagged) return;
       if (flagged) o.dispatch({ type: "dismissNotice", id: "sync-recovery-joined" });

@@ -1,4 +1,3 @@
-import { hostname } from "node:os";
 import type { BuildProgress, HostLaunch, InstructionChange, Kernel, LaunchSpec, TabInfo } from "../../../packages/kernel/src/index.ts";
 import type { OpenOptions } from "../core/agent/chats.ts";
 import type { AskReply, ChatModel, ChatView } from "../shared/chat.ts";
@@ -34,6 +33,7 @@ if (typeof __RESSAC_PACKAGED__ !== "undefined" && __RESSAC_PACKAGED__)
   for (const k of Object.keys(process.env)) if (k.startsWith("RESSAC_TEST_") || DEV_OVERRIDES.includes(k)) delete process.env[k];
 
 const { join } = await import("node:path");
+const { hostname } = await import("node:os");
 const { createInterface } = await import("node:readline");
 const { appendFileSync, existsSync, readFileSync } = await import("node:fs");
 const { mkdir, rm, stat, writeFile } = await import("node:fs/promises");

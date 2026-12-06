@@ -62,6 +62,38 @@ it("a sync.changed showing an unconfirmed recovery device dispatches the notice 
   expect(dispatch).toHaveBeenCalledTimes(2);
 });
 
+const recovered = (id: string, name = "PC") => device({ id, name, joined: "recovery", confirmed: false });
+const me = device({ id: "me", self: true });
+
+it("removing the recovered device dismisses the notice", async () => {
+  const { sync, dispatch, request, setDevices } = setup({ devices: [me, recovered("r")] });
+  await sync.changed();
+  expect(await sync.remove("r")).toBe("ok");
+  expect(request).toHaveBeenCalledWith("sync.remove", { deviceId: "r" });
+  setDevices([me]);
+  await sync.changed();
+  expect(dispatch.mock.calls.map((c) => c[0].type)).toEqual(["showNotice", "dismissNotice"]);
+});
+
+it("a newer unconfirmed recovery device replaces the notice", async () => {
+  const { sync, dispatch, setDevices } = setup({ devices: [me, recovered("r1", "PC")] });
+  await sync.changed();
+  setDevices([me, recovered("r2", "Mac")]);
+  await sync.changed();
+  expect(dispatch).toHaveBeenLastCalledWith({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r2", name: "Mac" });
+});
+
+it("an overtaken devices answer cannot bring back a dismissed notice", async () => {
+  const { sync, dispatch, request } = setup();
+  let slow!: (d: SyncDevice[]) => void;
+  request.mockImplementationOnce(() => new Promise((done) => (slow = done as (d: SyncDevice[]) => void)));
+  const first = sync.changed();
+  await sync.changed(); // newer answer: no recovered device
+  slow([me, recovered("r")]); // the older answer arrives last
+  await first;
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
 it("this device's own unconfirmed recovery join shows no notice", async () => {
   const { sync, dispatch } = setup({ devices: [device({ id: "me", self: true, joined: "recovery", confirmed: false })] });
   await sync.changed();
