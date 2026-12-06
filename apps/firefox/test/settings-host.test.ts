@@ -332,14 +332,14 @@ describe("settings host", () => {
     expect(results).toEqual([false, { ok: true }, true]);
     expect(readFileSync(join(o.dataDir, "kc.own"), "utf8")).toBe("sk-own");
     expect(readFileSync(join(o.dataDir, "kc.own.origin"), "utf8")).toBe("https://api.example.com");
-    expect(await h["settings.ownKey"]!({ key: "sk-x", url: "http://192.168.1.4/v1" })).toEqual({ ok: false, error: "Adresse invalide (https://…)" });
+    expect(await h["settings.ownKey"]!({ key: "sk-x", url: "http://api.example.com/v1" })).toEqual({ ok: false, error: "Adresse invalide (https://…)" });
     expect(o.forgetKey).toHaveBeenLastCalledWith("own");
     expect(await h["settings.ownKey"]!({ key: 42 })).toMatchObject({ ok: false, error: expect.stringContaining("Clé invalide") });
     const seen: RequestInit[] = [];
     vi.stubGlobal("fetch", async (_u: string, i: RequestInit) => (seen.push(i), new Response(JSON.stringify({ data: [{ id: "m" }] }))));
     try {
       results.push(await h["settings.ownModels"]!({ url: "https://api.example.com/v1" }));
-      results.push(await h["settings.ownModels"]!({ url: "http://192.168.1.4/v1" }));
+      results.push(await h["settings.ownModels"]!({ url: "http://api.example.com/v1" }));
       results.push(await h["settings.ownModels"]!({ url: "https://typo.example.com/v1" }));
     } finally {
       vi.unstubAllGlobals();

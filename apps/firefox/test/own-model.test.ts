@@ -257,7 +257,7 @@ describe("openAiClient", () => {
 
   it("refuses a bad address without fetching; an aborted step is an abort", async () => {
     const f = capture(async () => reply("{}"));
-    await expect(run(f, "k", api({ apiUrl: "http://192.168.1.4:8080/v1" }))).rejects.toThrow("Adresse invalide");
+    await expect(run(f, "k", api({ apiUrl: "http://api.example.com:8080/v1" }))).rejects.toThrow("Adresse invalide");
     expect(f.calls).toEqual([]);
     const c = new AbortController();
     const g = (() => (c.abort(), Promise.reject(new TypeError("fetch failed")))) as unknown as typeof fetch;
