@@ -66,7 +66,8 @@ describe("Réglages › Synchronisation", () => {
 
     await click(m, tid("sync-recovery-noted"));
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 3", [tid("sync-recovery-answer")]);
-    expect(await inUi(m, "return doc.querySelectorAll(arguments[0]).length", [tid("sync-word")])).toBe(0);
+    // The words step fades out (150 ms) while the check step comes in: wait for it to leave.
+    await gone(tid("sync-word"));
     const asked = (await inUi<string[]>(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.dataset.position)", [tid("sync-recovery-answer")])).map(Number);
     // One wrong word: refused, the screen stays.
     const wrong = words.find((x) => x !== words[asked[0]! - 1])!;
