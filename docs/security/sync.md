@@ -235,8 +235,8 @@ Agent conversations (`apps/firefox/core/sync/chats.ts`, `apps/firefox/host/sync-
 - `chat`: one header per conversation, record id = the conversation id. It holds the space, title, engine, profile, mode, last update and the device that wrote it.
 - `chat-item`: one record per message, tool step or question card, record id `<conversation id>:<writer device id>:<item id>`, each with an `order` key. A device writes only its own items; it puts what changed, in batches of at most one every 5 seconds, and at once when a turn ends.
 - What never goes: conversations of private spaces, the engine's memory and session ids, the window a conversation is open in, and the model. The text goes as the chat store holds it, already masked: the agent's text is the masked text, never the original.
-- An item's text is cut at 64 KB, with a marker saying so. The cut copy is what the vault holds.
-- A deletion is final: deleting a conversation puts a tombstone for it and for its items, and no device installs or puts it again.
+- An item's text is cut at 64 Ki characters, with a marker saying so. The cut copy is what the vault holds. An item whose record id would exceed 256 characters is not synced.
+- A deletion is final: deleting a conversation puts a tombstone for it and for its items, and no device installs or puts it again. A deletion made while this device is not linked waits in `<data dir>/chats/sync-deletes.ids` and goes out once it is, across restarts.
 - The 30-day rule: a conversation older than 30 days is removed from a device when it starts. That removal writes a tombstone only when the vault's copy is also older than 30 days; a newer copy in the vault comes back instead.
 - A space made private: its conversations are tombstoned in the vault, and the local copies stay. If the space turns public again, they go back out as fresh records. A tombstone this device wrote for that reason does not delete the local copy. The list of such conversations is kept in `<data dir>/chats/sync-hidden.ids`.
 - A conversation whose last item came from another device is read-only here, with « Reprendre ici »: the next message goes to this device's engine with the transcript ahead of it, as one masked prefix. « En cours » on it is an estimate (the last item is recent or a tool step is unfinished), not a lock.
@@ -265,7 +265,9 @@ What is open, its effect, and what you can do.
 - Another device picks up a conversation this device put again after a hide only when that device restarts the app.
 - « En cours » is an estimate from the last item and its age: a conversation that stopped on the other device can show it for a few minutes.
 - A space made private while the app was not running is not noticed: its conversations stay in the vault.
-- Text is masked before it is stored, so the vault holds what the chat store holds. The 64 KB cut drops the rest of a very long item for good.
+- Text is masked before it is stored, so the vault holds what the chat store holds. The 64 Ki-character cut drops the rest of a very long item for good.
+- A batch already being written when a space turns private can reach the vault briefly before its tombstones follow.
+- A transcript from another device can contain that device's masked labels. This device's masking table may map the same label to a different value, so revealing one here can show the wrong value.
 
 **Pairing**
 
