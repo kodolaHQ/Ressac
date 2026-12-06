@@ -1,6 +1,6 @@
 import type { Action } from "../../shared/api";
 import { filePath, platform, type Platform } from "../../shared/platform";
-import type { SyncDevice, SyncStatus } from "../../shared/sync";
+import type { SyncDevice, SyncRecord, SyncStatus } from "../../shared/sync";
 import { testEnv } from "../test-env";
 
 /** What reauth is asked for: each names its own prompt reason (settings-sync-reauth-*). */
@@ -90,6 +90,22 @@ export function createSyncSettings(o: {
       raise();
     },
     chooseSpaces: (choice: "merge" | "replace") => o.chooseSpaces(choice),
+    /** The open tabs the other current members publish (sync-tabs.ts), named by their device; none when sync is off or not read yet. */
+    async otherTabs(): Promise<{ device: string; url: string; title: string; space: string }[]> {
+      const [r, devices] = await Promise.all([o.request("sync.records", { kinds: ["tabs"] }).catch(() => null), o.request("sync.devices").catch(() => null)]);
+      if (!r || r === "unready" || !Array.isArray(devices)) return [];
+      const { self, records } = r as { self: string; records: SyncRecord[] };
+      const names = new Map((devices as SyncDevice[]).filter((d) => !d.self && d.id !== self).map((d) => [d.id, d.name]));
+      const text = (x: unknown) => (typeof x === "string" ? x : "");
+      // Written by another device: only the shape and web addresses are kept.
+      return records.flatMap((rec) => {
+        const device = names.get(rec.id), tabs = (rec.data as { tabs?: unknown } | undefined)?.tabs;
+        if (rec.kind !== "tabs" || rec.del || device === undefined || !Array.isArray(tabs)) return [];
+        return tabs.flatMap((t: { url?: unknown; title?: unknown; space?: unknown } | null) =>
+          t && typeof t.url === "string" && /^https?:\/\//i.test(t.url) ? [{ device, url: t.url, title: text(t.title), space: text(t.space) }] : [],
+        );
+      });
+    },
     onChanged(cb: () => void): () => void {
       listeners.add(cb);
       return () => void listeners.delete(cb);

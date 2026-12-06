@@ -104,6 +104,7 @@ sidebar-ask-days-ago = il y a { $days } jours
 sidebar-section-actions = Actions
 sidebar-section-commands = Commandes
 sidebar-section-tabs = Onglets ouverts
+sidebar-section-remote = Sur { $device }
 sidebar-section-apps = Applis
 sidebar-section-history = Historique
 sidebar-section-bookmarks = Favoris

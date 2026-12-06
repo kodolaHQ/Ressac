@@ -17,6 +17,7 @@
     type SiteApp,
     type CommandLine,
     type SourceTab,
+    type RemoteTab,
     type CommandSources,
   } from "./command";
   import { commandBarCommands } from "../../shared/commands";
@@ -54,6 +55,8 @@
   let sites = $state.raw<SiteApp[]>([]);
   let hist = $state.raw<Visit[]>([]);
   let marks = $state.raw<{ url: string; title: string }[]>([]);
+  /** The other devices' open tabs, read once per opening. */
+  let remote = $state.raw<RemoteTab[]>([]);
 
   /** Re-reads a source at startup and on each of its changes; only the last reply counts. */
   function follow<T>(read: () => Promise<T>, ask: (v: T) => void, onChange: (callback: () => void) => () => void): () => void {
@@ -105,7 +108,7 @@
   // The browser's own features, typed by name: its shortcuts, its settings, Réglages' sections.
   const commands = $derived(appState.value ? commandBarCommands(appState.value) : []);
 
-  const sources: CommandSources = $derived({ actions, commands, tabs: tabs, siteApps: [...projects, ...sites], history: hist, bookmarks: marks });
+  const sources: CommandSources = $derived({ actions, commands, tabs: tabs, siteApps: [...projects, ...sites], history: hist, bookmarks: marks, remote });
 
   let text = $state("");
   let denial = $state("");
@@ -257,6 +260,11 @@
     text = o.text;
     rawChosen = 0;
     denial = "";
+    remote = [];
+    api.settings.sync?.otherTabs().then(
+      (v) => o === command.open && (remote = v),
+      () => {},
+    );
     void tick().then(() => {
       field?.focus();
       if (o.mode === "active") field?.select();
@@ -293,7 +301,7 @@
       return;
     }
     if (l.type === "default") api.navigate(target, l.text);
-    else if (l.type === "history" || l.type === "bookmark") api.navigate(target, l.url);
+    else if (l.type === "history" || l.type === "bookmark" || l.type === "remote") api.navigate(target, l.url);
     else if (l.type === "tab") activate(l.tab.id);
     else if (l.app.kind === "project") api.apps.act(l.app.id, l.app.action);
     else openSite(l.app.id, win.id);
@@ -424,13 +432,13 @@
   const favicon = (l: CommandLine): string | null =>
     l.type === "tab" ? l.tab.favicon : l.type === "app" ? l.app.favicon : l.type === "history" ? visitFavicon(l.url) : null;
   const badgeText = (l: CommandLine): string =>
-    l.type === "default" ? "" : t(`sidebar-badge-${l.type}`);
+    l.type === "default" ? "" : l.type === "remote" ? l.space : t(`sidebar-badge-${l.type}`);
   const detail = (l: CommandLine): string =>
     l.type === "command"
       ? l.command.keys
       : l.type === "tab"
       ? l.tab.url
-      : l.type === "history" || l.type === "bookmark"
+      : l.type === "history" || l.type === "bookmark" || l.type === "remote"
         ? l.url
         : l.type === "action"
           ? l.input !== null
@@ -448,7 +456,7 @@
         ? "actions"
         : l.type === "command"
           ? "keyboard"
-        : l.type === "tab"
+        : l.type === "tab" || l.type === "remote"
           ? "tab"
           : l.type === "app"
             ? "apps"

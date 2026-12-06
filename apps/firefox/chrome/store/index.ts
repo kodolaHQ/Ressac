@@ -51,6 +51,7 @@ import { labOn } from "../../shared/tiers";
 import type { SyncRecord } from "../../shared/sync";
 import { createSettingsSync } from "./sync";
 import { createSpacesSync } from "./sync-spaces";
+import { createTabsSync } from "./sync-tabs";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -737,6 +738,7 @@ async function start(): Promise<RessacStore> {
   store.subscribe(settingsSync.changed);
   const spacesSync = createSpacesSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch, state: () => store.state });
   store.subscribe(spacesSync.changed);
+  store.subscribe(createTabsSync({ request: (m, p) => agent.request(m, p), state: () => store.state }).changed);
   agent.on("sync.apply", (records: SyncRecord[]) => {
     settingsSync.arrived(records);
     spacesSync.arrived(records);
