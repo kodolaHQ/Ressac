@@ -133,7 +133,8 @@ export class Chats {
     let e = this.entries.get(chatId);
     if (!e) {
       const rec = await this.inTurn(chatId, () => this.o.store.read(chatId));
-      if (!rec) return null;
+      // Removed while it read: an entry would bring the file back at its next save.
+      if (!rec || this.gone.has(chatId)) return null;
       // A card saved unanswered belongs to a turn that is over: it never takes an answer again (unless it runs elsewhere).
       if (!elsewhereOf(rec, this.now())) endQuestions(rec);
       e = this.entries.get(chatId) ?? this.entry(rec, "paused");
@@ -358,6 +359,8 @@ export class Chats {
     const e = this.entries.get(rec.id);
     if (!e) {
       await this.inTurn(rec.id, async () => {
+        // In memory (select's turn came first): the entry's own saves write the file, the hand-off below merges into it.
+        if (this.gone.has(rec.id) || this.entries.has(rec.id)) return;
         const local = await this.o.store.read(rec.id);
         if (!this.gone.has(rec.id)) await this.o.store.write(merged(local));
       });

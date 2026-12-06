@@ -1047,6 +1047,51 @@ test("an install landing while select reads the file reaches the memory copy", a
   expect((await read("c-mac"))!.items.map((i) => i.id).slice(0, 2)).toEqual(["u1", "a1"]);
 });
 
+test("an install queued behind select leaves the file to the memory copy's own saves", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const write = store.write.bind(store);
+  let writes = 0;
+  store.write = (rec) => (writes++, write(rec));
+  const selecting = chats.select("w1", "c-mac");
+  const installing = chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  release();
+  await Promise.all([selecting, installing]);
+  // One writer: the entry's quiet save, never the install's file write beside it.
+  expect(writes).toBe(1);
+  expect((await read("c-mac"))!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+});
+
+test("a select racing a removal builds nothing, so no later save brings the file back", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const selecting = chats.select("w1", "c-mac");
+  const removing = chats.remove("c-mac");
+  release();
+  const [view] = await Promise.all([selecting, removing]);
+  expect(view).toBeNull();
+  await chats.notice("c-mac", "tard");
+  expect(await read("c-mac")).toBeNull();
+});
+
 test("an install racing a removal never brings the file back", async () => {
   const { chats, store } = prepare();
   const rec: ChatRecord = { id: "c-race", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 0, windowId: null, items: [] };
@@ -1056,15 +1101,20 @@ test("an install racing a removal never brings the file back", async () => {
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   let reads = 0;
+  let installRead!: () => void;
+  const installReading = new Promise<void>((r) => (installRead = r));
   let removalRead!: () => void;
   const removalReading = new Promise<void>((r) => (removalRead = r));
   store.read = async (id) => {
+    const first = ++reads === 1;
+    if (first) installRead();
     const r = await read(id);
-    if (++reads === 1) await held;
+    if (first) await held;
     else removalRead();
     return r;
   };
   const installing = chats.install({ ...rec, title: "d'ailleurs", updatedAt: 9 });
+  await installReading;
   const removing = chats.remove("c-race");
   await removalReading;
   release();
