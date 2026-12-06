@@ -1223,8 +1223,21 @@ const chatSend = createChatSend({
   say: (id) => hostSay(id),
 });
 
+/**
+ * A new discussion's engine when none is asked: the window's agent, unless it was never set up (on its subscription with
+ * its CLI never downloaded) while another is: Claude Code, Codex, then « Votre modèle ».
+ */
+async function defaultChatProfile(win: string): Promise<string> {
+  const profile = sessions.profileOf(win);
+  const ready = async (a: "claude" | "codex") => !onSubscription(a) || (await cli.downloaded(a));
+  if ((profile !== "claude" && profile !== "codex") || (await ready(profile))) return profile;
+  const other = profile === "claude" ? "codex" : "claude";
+  if (await ready(other)) return other;
+  return ownModelOf(ownSetting) ? "own" : profile;
+}
+
 async function createChat(win: string, c: { profile?: unknown; mode?: unknown; space?: unknown }): Promise<ChatView> {
-  const profile = typeof c.profile === "string" ? c.profile : sessions.profileOf(win);
+  const profile = typeof c.profile === "string" ? c.profile : await defaultChatProfile(win);
   if (profile !== "claude" && profile !== "codex" && profile !== "own") throw new Error(CHAT_CUSTOM_PROFILE);
   if (profile === "own" && c.mode === "workshop") throw new Error(hostSay("own-workshop-off"));
   const mode = profile === "own" ? "browser" : c.mode === "workshop" || c.mode === "browser" ? c.mode : agentMode;

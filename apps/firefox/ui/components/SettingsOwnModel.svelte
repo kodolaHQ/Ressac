@@ -34,7 +34,11 @@
   }
   /** The last save from this page: « Enregistrer la clé » waits for it, so the key binds to the address really saved. */
   let saving: Promise<OwnEngine | null | undefined> = Promise.resolve(undefined);
-  const save = (next: OwnEngine, field: Field) => void (saving = choose(next, field));
+  const save = (next: OwnEngine, field: Field) => {
+    saving = choose(next, field);
+    // A key typed before its address goes with that address once saved.
+    if (field === "apiUrl") void saving.then((r) => r && key.trim() && saveKey());
+  };
   const change = (field: Field, value: string) => save({ ...engine, [field]: value.trim() }, field);
   // The saved setting, asked again once loaded: one the host refused at start (an address it no longer accepts) shows its refusal here.
   let rechecked = false;
@@ -72,6 +76,11 @@
     keyError = r.ok ? null : r.error;
     if (r.ok) keySaved = true;
     void readModels();
+  }
+  /** Leaving the key field saves it, unless for the address field: the key then waits for that address (`save`). */
+  function keyLeft(e: FocusEvent) {
+    if (!key.trim() || !engine.apiUrl || (e.relatedTarget as HTMLElement | null)?.dataset?.testid === "api-url") return;
+    void saveKey();
   }
   async function deleteKey() {
     const r = await s.deleteOwnKey();
@@ -140,7 +149,7 @@
                 <span class="pill" data-tone="ok" data-testid="api-key-saved">{t("own-api-key-saved")}</span>
                 <button data-testid="api-key-delete" onclick={() => void deleteKey()}>{t("own-api-key-delete")}</button>
               {/if}
-              <input id="own-api-key" data-testid="api-key" type="password" autocomplete="off" spellcheck="false" bind:value={key} />
+              <input id="own-api-key" data-testid="api-key" type="password" autocomplete="off" spellcheck="false" bind:value={key} onfocusout={keyLeft} onkeydown={(e) => e.key === "Enter" && key.trim() && engine.apiUrl && void saveKey()} />
               <button data-testid="api-key-save" disabled={!key.trim() || !engine.apiUrl} onclick={() => void saveKey()}>{t("agent-engine-key-save")}</button>
             </div>
             {#if keyError}<span class="alert" role="status">{keyError}</span>{/if}

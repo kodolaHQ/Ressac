@@ -60,7 +60,7 @@ export function ollamaClient(e: OwnEngine, o: { fetch?: typeof fetch } = {}): Mo
   };
 }
 
-/** The API base as typed (https, or http on this Mac), without a trailing slash. */
+/** The API base as typed (https, or http on this Mac or the local network), without a trailing slash. */
 function apiBase(url: string): string {
   if (apiUrlProblem(url)) throw new Error(hostSay("host-engine-url-invalid"));
   return url.replace(/\/+$/, "");

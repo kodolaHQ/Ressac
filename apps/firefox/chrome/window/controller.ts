@@ -26,6 +26,9 @@ import { FIREFOX_COMMANDS, FIREFOX_KEYS, shortcutFor, type Shortcut } from "./ke
 import { TabSync } from "./tabs";
 import { trackVisits } from "./visits";
 
+/** How long the aura drifts after the shown tab, its page or the aura changes. */
+export const AURA_DRIFT_MS = 10_000;
+
 export interface WindowController {
   readonly windowId: WindowId;
   readonly store: RessacStore;
@@ -233,12 +236,24 @@ export function createController(
     const tab = id ? state.tabs[id] : undefined;
     return !!tab && hasView(tab.url) && !tab.crashed && !tab.error;
   };
+  // While it drifts the whole window recomposites (~60% GPU on an M5 Pro, 100% on smaller Macs): it drifts for a while after
+  // the shown tab, its page or the aura changes, then stays still.
+  let drifted = "";
+  let driftEnd: ReturnType<typeof setTimeout> | undefined;
   const markWebPage = (state: BrowserState) => {
-    document.documentElement.toggleAttribute("ressac-web-page", showsWebPage(state));
-    document.documentElement.toggleAttribute("ressac-aura-still", !state.settings.auraMotion);
+    const root = document.documentElement;
+    root.toggleAttribute("ressac-web-page", showsWebPage(state));
+    root.toggleAttribute("ressac-aura-still", !state.settings.auraMotion);
+    const f = state.windows.find((x) => x.id === windowId);
+    const key = `${f?.active[f.activeSpace]}|${state.tabs[f?.active[f.activeSpace] ?? ""]?.url}|${auraOf(state)}`;
+    if (key === drifted) return;
+    drifted = key;
+    root.setAttribute("ressac-aura-drift", "");
+    clearTimeout(driftEnd);
+    driftEnd = setTimeout(() => root.removeAttribute("ressac-aura-drift"), AURA_DRIFT_MS);
   };
   markWebPage(store.state);
-  unsubscribe.push(store.subscribe(markWebPage));
+  unsubscribe.push(store.subscribe(markWebPage), () => clearTimeout(driftEnd));
   // The agent's halo: lit while one of its tools runs on the displayed tab (a tab or space switch is a state change).
   // Under it, what the agent receives masked from that tab (hide-layer.ts mountMarks), on and off with it; also while
   // « Cacher pour l'agent » picks on the shown tab, so the user sees what is already hidden before hiding more.

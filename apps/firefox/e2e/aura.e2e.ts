@@ -150,7 +150,7 @@ describe("the window's aura", () => {
     expect(await m.execute(`return getComputedStyle(document.getElementById("tabbrowser-tabbox"), "::after").animationName;`)).toBe("none");
   });
 
-  it("the aura drifts behind Ressac pages only, still behind a web page", async () => {
+  it("the aura drifts a while behind Ressac pages only, still behind a web page", { timeout: 90_000 }, async () => {
     server = await startServer({ routes: { "/": (_, res) => res.writeHead(200, { "Content-Type": "text/html" }).end("<p>web</p>") } });
     const m = await launch();
     const windowId = (await state(m)).windows[0]!.id;
@@ -163,10 +163,24 @@ describe("the window's aura", () => {
     await dispatch(m, { type: "openTab", windowId, url: "ressac://settings" });
     await waitFor(m, web, (v) => v === false);
     await waitFor(m, drift, (v: string[]) => v.every((x) => x === "running"));
+    // Only for a while (AURA_DRIFT_MS, 10 s): then still until the next change.
+    const drifting = `return document.documentElement.hasAttribute("ressac-aura-drift");`;
+    await waitFor(m, drifting, (v) => v === false, 20_000);
+    expect(await m.execute(drift)).toEqual(["paused", "paused", "paused"]);
+    // Back from the web tab: a change, it drifts again.
+    const s = await state(m);
+    const settingsTab = s.windows[0]!.active[s.windows[0]!.activeSpace]!;
+    await dispatch(m, { type: "activateTab", id: Object.values(s.tabs).find((t) => t.url.startsWith(server!.url))!.id });
+    await waitFor(m, web, (v) => v === true);
+    await dispatch(m, { type: "activateTab", id: settingsTab });
+    await waitFor(m, drift, (v: string[]) => v.every((x) => x === "running"));
     // « Aura animée » off: still behind Ressac's pages too.
     await waitUi(m, "doc.querySelector('[data-testid=\"settings-nav-general\"]')?.click(); return !!doc.querySelector('[data-testid=\"settings-aura-motion\"]')");
     await waitUi(m, "doc.querySelector('[data-testid=\"settings-aura-motion\"]').click(); return true");
-    await waitFor(m, drift, (v: string[]) => v.every((x) => x === "paused"));
+    // Paused by the setting itself, while the drift window is still open.
+    await waitFor(m, `return document.documentElement.hasAttribute("ressac-aura-still");`, (v) => v === true);
+    expect(await m.execute(drifting)).toBe(true);
+    expect(await m.execute(drift)).toEqual(["paused", "paused", "paused"]);
   });
 
   it("the halo shows while the agent works on the displayed tab", async () => {

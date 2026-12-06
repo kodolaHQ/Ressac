@@ -207,11 +207,14 @@ export function ollamaCloudHost(m: { remote_host?: unknown; remote_model?: unkno
   return m?.remote_model ? "ollama.com" : null;
 }
 
-/** null when the address is https://, or http:// to this Mac (loopback, as `isOnMac`): the key must not travel in clear over the network. */
+/**
+ * null when the address is https://, or http:// to this Mac or the local network (as `onLan`: a model server at home or
+ * at the office rarely has a certificate): the key must not travel in clear over the Internet.
+ */
 export function apiUrlProblem(url: string): string | null {
   try {
     const u = new URL(url);
-    if (!u.search && !u.hash && (u.protocol === "https:" || (u.protocol === "http:" && LOOPBACK.has(u.hostname)))) return null;
+    if (!u.search && !u.hash && (u.protocol === "https:" || (u.protocol === "http:" && onLan(u.host)))) return null;
   } catch {
     // falls through to the message
   }
