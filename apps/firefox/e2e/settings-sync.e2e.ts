@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createSync, type Sync } from "../host/sync/engine";
+import { newStore } from "../test/sync/harness";
 import { waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
@@ -141,5 +143,53 @@ describe("Réglages › Synchronisation", () => {
     await click(m, tid("sync-join-pick"));
     await shows(tid("sync-no-vault"), "Aucune synchronisation ici", 30_000);
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  describe("a device asking to join", () => {
+    let joiner: Sync | undefined;
+    afterEach(() => {
+      joiner?.stop();
+      joiner = undefined;
+    });
+    /** Sync on here, then another device (this test process) asks to join: its pairing code. */
+    async function ask(): Promise<{ code: string; folder: string }> {
+      const folder = await openSync();
+      await click(m, tid("sync-setup-pick"));
+      await has(tid("sync-recovery-offer"), 30_000);
+      joiner = createSync({ dataDir: mkdtempSync(join(tmpdir(), "ressac-joiner-")), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "PC de bureau", platform: "linux" } });
+      const st = await joiner.join(folder);
+      if (st.kind !== "joining") throw new Error(st.kind);
+      return { code: st.code, folder };
+    }
+
+    it("opens a dialog in the window; a malformed code is said, the right one pairs and the dialog goes", { timeout: 180_000 }, async () => {
+      const { code } = await ask();
+      await shows(tid("sync-request-dialog"), "« PC de bureau » veut rejoindre votre synchronisation", 30_000);
+      await fill(tid("sync-request-code"), "1234");
+      await click(m, tid("sync-request-approve"));
+      await has(tid("sync-request-wrong"));
+      await fill(tid("sync-request-code"), code);
+      await click(m, tid("sync-request-approve"));
+      await has(tid("sync-request-ok"), 30_000);
+      await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);
+      // Joined: the request is gone from the host, the dialog with it.
+      await gone(tid("sync-request-dialog"), 60_000);
+    });
+
+    it("« Refuser » hides it here; a new request from another device opens it again, never the refused one", { timeout: 180_000 }, async () => {
+      const { folder } = await ask();
+      await has(tid("sync-request-dialog"), 30_000);
+      await click(m, tid("sync-request-refuse"));
+      await gone(tid("sync-request-dialog"));
+      // A second device asks: the engine announces the change, and the dialog shows that one, not the refused one.
+      const other = createSync({ dataDir: mkdtempSync(join(tmpdir(), "ressac-joiner-")), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "Portable", platform: "linux" } });
+      try {
+        expect((await other.join(folder)).kind).toBe("joining");
+        await shows(tid("sync-request-dialog"), "« Portable »", 30_000);
+        expect(await inUi(m, "return doc.querySelector(arguments[0]).textContent.includes('PC de bureau')", [tid("sync-request-dialog")])).toBe(false);
+      } finally {
+        other.stop();
+      }
+    });
   });
 });

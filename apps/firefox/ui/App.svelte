@@ -14,6 +14,7 @@
   import History from "./components/History.svelte";
   import ContextMenu from "./components/ContextMenu.svelte";
   import RequestModal from "./components/RequestModal.svelte";
+  import SyncApproveDialog from "./components/SyncApproveDialog.svelte";
   import SpaceModal from "./components/SpaceModal.svelte";
   import EmptyPage from "./components/EmptyPage.svelte";
   import Downloads from "./components/Downloads.svelte";
@@ -370,6 +371,9 @@
      the space settings, which come back with their draft. -->
 {#if agentRequest}
   <RequestModal request={agentRequest} tabId={null} />
+{:else if appState.value?.syncRequest && !welcome}
+  <!-- Keyed: a new request starts with an empty code and no message. -->
+  {#key appState.value.syncRequest.id}<SyncApproveDialog request={appState.value.syncRequest} />{/key}
 {:else if spaceSettings.draft && winState}
   <SpaceModal windowId={winState.id} tabId={null} />
 {/if}
