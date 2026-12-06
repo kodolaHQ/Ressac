@@ -417,6 +417,7 @@ const sync = createSync({
   onChange: () => {
     rpc.notify("sync.changed");
     void chatsSync?.refresh();
+    void homeSourcesSync?.retry();
   },
 });
 // RESSAC_TEST_VISITS_EVERY_MS (e2e): a shorter batch window.
@@ -430,9 +431,8 @@ homeSourcesSync = createHomeSourcesSync({
   sync,
   local: (id) => sourceSettings(connectionsFolder, id),
   apply: async (id, s) => {
+    // Only the settings file: where the widgets sit on the home is each device's own.
     await writeSynced(connectionsFolder, id, s);
-    // Feeds from another device bring the Flux widget, as a first feed added here does (hidden under the tile).
-    if ("feeds" in s && s.feeds.length) await copyBuiltinWidget(paths, "flux", hostLocale());
     rpc.notify("home.change");
     // Not started yet (before sites.ready): its first run reads the new choice.
     void homeSources?.refetch(id);
@@ -1624,18 +1624,17 @@ const rpc = createRpc({
     "home.builtin.add": (p: { id?: unknown }) => addBuiltin(p?.id),
     // Météo and Flux's settings: no kernel, no AI.
     "home.meteo.search": (p: { query?: unknown }) => homeSourcesNow().searchCity(p?.query),
-    "home.meteo.place": (p: { place?: unknown }) => homeChange("meteo", homeSourcesNow().setPlace(p?.place).then(() => void homeSourcesSync.changed("meteo-ressac"))),
+    "home.meteo.place": (p: { place?: unknown }) => homeChange("meteo", homeSourcesNow().setPlace(p?.place)),
     "home.flux.add": async (p: { address?: unknown }) => {
       const r = await homeSourcesNow().addFeed(p?.address);
       if (!r.ok) return r;
-      void homeSourcesSync.changed("flux");
       // The first feed brings the widget, hidden under the tile by the default rule.
       homeChange("flux", copyBuiltinWidget(paths, "flux", hostLocale()));
       return r;
     },
     // « Ajouter un flux »'s known sources; an e2e gives its own (local fake feeds, never the real web).
     "home.flux.catalogue": () => (process.env.RESSAC_TEST_FEED_CATALOGUE ? JSON.parse(process.env.RESSAC_TEST_FEED_CATALOGUE) : FEED_CATALOGUE),
-    "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url).then(() => void homeSourcesSync.changed("flux"))),
+    "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url)),
     // The « nouveau style » card: the request names the widgets still without the kit at the click; AI off, the UI only opens the panel.
     "home.migrate": async (p: { window?: unknown }) => {
       if (typeof p?.window !== "string") return;
@@ -2285,6 +2284,7 @@ const homeSourcesNow = () =>
     say: hostSay,
     clock: homeNow,
     onChange: () => rpc.notify("home.change"),
+    chose: (id, how) => void homeSourcesSync.changed(id, how),
     shown: async (id) => (await builtinShown(paths, widgetsFolder, id)) && !(id === "meteo-ressac" && aiOn && (await meteoLeftOut(paths, widgetsFolder))),
   }));
 /** « Ajouter … » a built-in: copied and shown, then read at once (it was not read without its widget). */

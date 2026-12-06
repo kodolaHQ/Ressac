@@ -45,9 +45,10 @@ function fakeFetch(answers: Record<string, Answer>) {
 function sources(answers: Record<string, Answer>, shown: (id: SourceId) => boolean = () => true) {
   const f = fakeFetch(answers);
   const onChange = vi.fn();
+  const chose = vi.fn();
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const s = startHomeSources({ folder, widgetsFolder, space: c, fetch: f.fetch, openMeteo: BASE, locale: () => "fr", say, clock: () => NOW, onChange, shown: async (id) => shown(id) });
-  return { ...f, s, onChange };
+  const s = startHomeSources({ folder, widgetsFolder, space: c, fetch: f.fetch, openMeteo: BASE, locale: () => "fr", say, clock: () => NOW, onChange, chose, shown: async (id) => shown(id) });
+  return { ...f, s, onChange, chose };
 }
 const file = async (name: string) => JSON.parse(await readFile(join(folder, name), "utf8"));
 
@@ -427,5 +428,30 @@ it("an article dated in the future is dated now, so it never holds the top", asy
   await s.started;
   await s.addFeed(one);
   expect((await file("flux.json")).data.articles.map((a: { title: string; date: string }) => [a.title, a.date])).toEqual([["Futur", NOW.toISOString()], ["Hier", "2026-11-30T08:00:00.000Z"]]);
+  s.stop();
+});
+
+it("a choice made here is told once written, a city before its forecast is read; a no-op tells nothing", async () => {
+  let release!: () => void;
+  const slow = new Promise<void>((r) => (release = r));
+  const feed = "https://one.test/feed";
+  const { s, chose, asked } = sources({ [FORECAST_URL]: () => slow.then(() => FORECAST), [feed]: rss("Un", [item("A", "https://one.test/a")]) });
+  await s.started;
+  const placed = s.setPlace(BORDEAUX);
+  await vi.waitFor(() => expect(asked).toContain(FORECAST_URL));
+  expect(chose.mock.calls).toEqual([["meteo-ressac", "changed"]]);
+  release();
+  await placed;
+  chose.mockClear();
+  await s.addFeed(feed);
+  await s.addFeed(feed); // already there
+  await s.removeFeed("https://none.test/feed"); // not there
+  await s.removeFeed(feed);
+  await s.forgetFeeds();
+  expect(chose.mock.calls).toEqual([
+    ["flux", "added"],
+    ["flux", "changed"],
+    ["flux", "removed"],
+  ]);
   s.stop();
 });

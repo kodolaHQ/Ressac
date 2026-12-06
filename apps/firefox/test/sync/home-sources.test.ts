@@ -37,7 +37,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-it("writeSynced replaces the place or feeds and keeps the data until the refetch; no feed left drops the articles", async () => {
+it("writeSynced replaces the place (its old forecast goes) or the feeds (articles kept until the refetch, none when no feed is left)", async () => {
   expect(await sourceSettings(dir, "meteo-ressac")).toEqual({ place: null });
   expect(await sourceSettings(dir, "flux")).toEqual({ feeds: [] });
   await mkdir(dir, { recursive: true });
@@ -45,7 +45,8 @@ it("writeSynced replaces the place or feeds and keeps the data until the refetch
   await writeFile(join(dir, "flux.json"), JSON.stringify({ feeds: [feed(1)], data: { articles: [{ title: "a" }] } }));
   await writeSynced(dir, "meteo-ressac", { place: PARIS });
   await writeSynced(dir, "flux", { feeds: [feed(1), feed(2)] });
-  expect(JSON.parse(await readFile(join(dir, "meteo.json"), "utf8"))).toEqual({ place: PARIS, data: { city: "Lyon" }, at: "t" });
+  // The old city's forecast goes, as setPlace drops it.
+  expect(JSON.parse(await readFile(join(dir, "meteo.json"), "utf8"))).toEqual({ place: PARIS, data: null, at: "t" });
   expect(JSON.parse(await readFile(join(dir, "flux.json"), "utf8"))).toEqual({ feeds: [feed(1), feed(2)], data: { articles: [{ title: "a" }] } });
   expect(await sourceSettings(dir, "meteo-ressac")).toEqual({ place: PARIS });
   await writeSynced(dir, "flux", { feeds: [] });
