@@ -968,3 +968,105 @@ test("moveSpace merges a page both spaces saw: visits summed, the latest visit's
   h.moveSpace("p", "q");
   expect(h.recents().find((v) => v.url === "https://d.fr/")).toMatchObject({ spaceId: "q", private: false });
 });
+
+describe("synced visits", () => {
+  const sv = (url: string, title: string, lastVisit: string, visits: number, spaceId = "") => ({ url, spaceId, title, lastVisit, visits });
+  const own = (url: string, title: string, iso: string, spaceId = "") =>
+    h.note({ byAgent: false, spaceId, private: false, url, title, date: date(iso) });
+
+  test("a page seen here and on two devices reads as one row: visits summed, the newest visit's date and title", () => {
+    own("https://a.fr/", "page A", "2026-10-01T00:00:00Z");
+    own("https://a.fr/", "page A", "2026-10-02T00:00:00Z");
+    h.setSynced([
+      { id: "d1:x", data: sv("https://a.fr/", "B", "2026-10-05T00:00:00.000Z", 3) },
+      { id: "d2:x", data: sv("https://a.fr/", "page A", "2026-10-03T00:00:00.000Z", 1) },
+    ]);
+    const row = { url: "https://a.fr/", title: "B", lastVisit: "2026-10-05T00:00:00.000Z", visits: 6, spaceId: "", private: false, kept: false, favicon: null };
+    expect(h.search("page")).toEqual([row]);
+    expect(h.search("page", 50, true)).toEqual([row]);
+    expect(h.recents()).toEqual([row]);
+  });
+
+  test("a synced-only page is found by search, recents and the agent's search (the user's, no text)", () => {
+    own("https://local.fr/", "Local", "2026-10-01T00:00:00Z");
+    h.putSynced("d1:y", sv("https://ailleurs.fr/", "Été ailleurs", "2026-10-02T00:00:00.000Z", 2, "s1"));
+    expect(h.search("ete")).toMatchObject([{ url: "https://ailleurs.fr/", spaceId: "s1", private: false, kept: false, visits: 2 }]);
+    expect(h.recents().map((v) => v.url)).toEqual(["https://ailleurs.fr/", "https://local.fr/"]);
+    expect(h.searchForAgent({ query: "ailleurs" })).toEqual([
+      { url: "https://ailleurs.fr/", title: "Été ailleurs", lastVisit: "2026-10-02T00:00:00.000Z", visits: 2, excerpt: "", byUser: true },
+    ]);
+    expect(h.searchForAgent({ query: "" }).map((r) => r.url)).toEqual(["https://ailleurs.fr/", "https://local.fr/"]);
+  });
+
+  test("a page private here keeps its synced visits from the agent", () => {
+    h.note({ byAgent: false, spaceId: "", private: true, url: "https://p.fr/", title: "P", date: date("2026-10-01T00:00:00Z") });
+    h.putSynced("d1:p", sv("https://p.fr/", "P", "2026-10-02T00:00:00.000Z", 1));
+    expect(h.searchForAgent({ query: "p.fr" })).toEqual([]);
+    expect(h.search("p.fr")).toMatchObject([{ private: true, visits: 2 }]);
+  });
+
+  test("setSynced([]) empties the synced rows, dropSynced removes one", () => {
+    h.setSynced([{ id: "a", data: sv("https://a.fr/", "A", "2026-10-01T00:00:00.000Z", 1) }, { id: "b", data: sv("https://b.fr/", "B", "2026-10-02T00:00:00.000Z", 1) }]);
+    h.dropSynced("b");
+    expect(h.recents().map((v) => v.url)).toEqual(["https://a.fr/"]);
+    h.setSynced([]);
+    expect(h.recents()).toEqual([]);
+  });
+
+  test("applyClear erases own and synced rows of its period once, and returns the own rows erased", () => {
+    const T1 = "2026-10-02T00:00:00.000Z";
+    const T2 = "2026-10-04T00:00:00.000Z";
+    own("https://avant.fr/", "Avant", "2026-10-01T00:00:00Z");
+    own("https://dedans.fr/", "Dedans", "2026-10-03T00:00:00Z", "s1");
+    h.keep({ byAgent: false, url: "https://dedans.fr/", spaceId: "s1", title: "Dedans", text: "mot secret", date: date("2026-10-03T00:00:00Z") });
+    own("https://apres.fr/", "Après", "2026-10-05T00:00:00Z");
+    h.setSynced([
+      { id: "d1:in", data: sv("https://synced-in.fr/", "In", "2026-10-03T00:00:00.000Z", 1) },
+      { id: "d1:out", data: sv("https://synced-out.fr/", "Out", "2026-10-05T00:00:00.000Z", 1) },
+    ]);
+    expect(h.applyClear({ id: "c1", from: T1, at: T2 })).toEqual([{ url: "https://dedans.fr/", spaceId: "s1" }]);
+    expect(h.recents().map((v) => v.url).sort()).toEqual(["https://apres.fr/", "https://avant.fr/", "https://synced-out.fr/"]);
+    expect(h.keptText("https://dedans.fr/")).toBeNull();
+    expect(h.searchForAgent({ query: "secret" })).toEqual([]);
+    own("https://revenu.fr/", "Revenu", "2026-10-03T12:00:00Z");
+    expect(h.applyClear({ id: "c1", from: T1, at: T2 })).toBeNull();
+    expect(h.recents().map((v) => v.url)).toContain("https://revenu.fr/");
+    // from null: everything up to `at`.
+    expect(h.applyClear({ id: "c2", from: null, at: T2 })!.map((r) => r.url).sort()).toEqual(["https://avant.fr/", "https://revenu.fr/"]);
+    expect(h.recents().map((v) => v.url).sort()).toEqual(["https://apres.fr/", "https://synced-out.fr/"]);
+  });
+
+  test("erase(from) and purge() reach the synced rows", () => {
+    h.setSynced([
+      { id: "old", data: sv("https://vieux.fr/", "V", "2026-01-01T00:00:00.000Z", 1) },
+      { id: "mid", data: sv("https://milieu.fr/", "M", "2026-10-01T00:00:00.000Z", 1) },
+      { id: "new", data: sv("https://recent.fr/", "R", "2026-10-05T00:00:00.000Z", 1) },
+    ]);
+    h.erase(date("2026-10-04T00:00:00Z"));
+    expect(h.recents().map((v) => v.url)).toEqual(["https://milieu.fr/", "https://vieux.fr/"]);
+    h.purge(date("2026-10-06T00:00:00Z")); // 183 days before: 2026-04-06
+    expect(h.recents().map((v) => v.url)).toEqual(["https://milieu.fr/"]);
+    h.erase();
+    expect(h.recents()).toEqual([]);
+  });
+
+  test("ownRows and ownRow read this device's rows, never the imported ones nor the synced ones", () => {
+    own("https://a.fr/", "A", "2026-10-01T00:00:00Z", "s1");
+    h.note({ byAgent: true, spaceId: "s1", private: false, url: "https://agent.fr/", title: "Ag", date: date("2026-10-01T00:00:00Z") });
+    h.importVisits([{ url: "https://imp.fr/", title: "I", date: new Date() }]);
+    h.putSynced("d1:z", sv("https://z.fr/", "Z", "2026-10-01T00:00:00.000Z", 1, "s1"));
+    expect(h.ownRows().sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { url: "https://a.fr/", spaceId: "s1", title: "A", lastVisit: "2026-10-01T00:00:00.000Z", userVisits: 1, private: false },
+      { url: "https://agent.fr/", spaceId: "s1", title: "Ag", lastVisit: "2026-10-01T00:00:00.000Z", userVisits: 0, private: false },
+    ]);
+    expect(h.ownRow("https://a.fr/", "s1")).toMatchObject({ userVisits: 1 });
+    expect(h.ownRow("https://imp.fr/", IMPORTED_SPACE)).toBeNull();
+    expect(h.ownRow("https://z.fr/", "s1")).toBeNull();
+  });
+
+  test("moveSpace moves the synced rows too", () => {
+    h.putSynced("d1:m", sv("https://m.fr/", "M", "2026-10-01T00:00:00.000Z", 1, "old"));
+    h.moveSpace("old", "new");
+    expect(h.recents()).toMatchObject([{ url: "https://m.fr/", spaceId: "new" }]);
+  });
+});

@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { HistoryResult, KeptPage } from "@ressac/kernel";
 import type { Visit } from "../shared/model";
+import type { OwnRow, VisitData } from "./sync/history";
 import { isWebmail, webmailName } from "../shared/page-text";
 import { isSensitive } from "../../../packages/kernel/src/access/sensitive";
 
@@ -10,8 +11,23 @@ export type { HistoryResult, Visit };
 /** A ⌘T hit: the agent's result plus the site's favicon (the agent never needs it). */
 export type PageHit = HistoryResult & { favicon: string | null };
 
-const COLUMNS = `url, title, last_visit AS lastVisit, visits, space_id AS spaceId, private,
-  EXISTS (SELECT 1 FROM texts t WHERE t.url = visits.url AND t.space_id = visits.space_id) AS kept`;
+/**
+ * recents(): the rows of the pages in a `keys (url, space_id)` CTE, this device's and the synced ones merged per page: visits
+ * summed, the newest visit's date and title (SQLite takes a bare column from the MAX() row), private and kept from
+ * this device's row only.
+ */
+const MERGED = `SELECT r.url, r.title, MAX(r.last_visit) AS lastVisit, SUM(r.visits) AS visits, r.space_id AS spaceId, SUM(r.private) AS private,
+    EXISTS (SELECT 1 FROM texts t WHERE t.url = r.url AND t.space_id = r.space_id) AS kept
+  FROM (SELECT v.url, v.space_id, v.title, v.last_visit, v.visits, v.private FROM keys JOIN visits v USING (url, space_id)
+    UNION ALL SELECT s.url, s.space_id, s.title, s.last_visit, s.visits, 0 FROM keys JOIN synced_visits s USING (url, space_id)) r
+  GROUP BY r.url, r.space_id`;
+/** search(): a page from its row here `v` and its synced rows grouped `s` (either may be missing), merged as MERGED. */
+const PAIR = `COALESCE(v.url, s.url) AS url, CASE WHEN v.url IS NULL OR s.last_visit > v.last_visit THEN s.title ELSE v.title END AS title,
+  MAX(COALESCE(v.last_visit, ''), COALESCE(s.last_visit, '')) AS lastVisit, COALESCE(v.visits, 0) + COALESCE(s.visits, 0) AS visits,
+  COALESCE(v.space_id, s.space_id) AS spaceId, COALESCE(v.private, 0) AS private,
+  EXISTS (SELECT 1 FROM texts t WHERE t.url = v.url AND t.space_id = v.space_id) AS kept`;
+/** A synced row the agent may read: none of a page this device keeps private. */
+const syncedNotPrivate = (s: string) => `NOT EXISTS (SELECT 1 FROM visits p WHERE p.url = ${s}.url AND p.space_id = ${s}.space_id AND p.private = 1)`;
 
 /** Limits of the browsing memory (spec §6.3). */
 export const TEXT_MAX = 20_000; // characters per page
@@ -71,7 +87,9 @@ export class History {
     | "keep" | "updateTitleText" | "isPrivate" | "forgetText" | "forgetSpaceTexts" | "eraseTextsSince"
     | "eraseOrphanTexts" | "clearAllTexts" | "purgeBefore" | "purgeVisitsBefore" | "totalBytes" | "oldTexts" | "forgetTextId"
     | "keptText" | "visitsOf" | "excerpt" | "importVisit" | "noteIcon" | "icon" | "clearIcons" | "eraseOrphanIcons"
-    | "pendingVectors" | "saveVector" | "similar" | "similarPage" | "dropVector" | "textByUser",
+    | "pendingVectors" | "saveVector" | "similar" | "similarPage" | "dropVector" | "textByUser"
+    | "ownRows" | "ownRow" | "putSynced" | "dropSynced" | "clearSynced" | "eraseSyncedSince" | "purgeSyncedBefore" | "purgeClearsBefore"
+    | "clearApplied" | "noteClear" | "clearedRows" | "clearVisits" | "clearSyncedVisits" | "clearTexts",
     StatementSync
   >;
   private byteCap: number;
@@ -98,11 +116,44 @@ export class History {
         ON CONFLICT (url, space_id) DO UPDATE SET title = excluded.title, title_fold = excluded.title_fold, last_visit = excluded.last_visit
         WHERE excluded.last_visit > last_visit`),
       updateTitle: this.db.prepare("UPDATE visits SET title = ?, title_fold = ? WHERE url = ? AND space_id = ?"),
+      // A page matches when one of its rows does; all its rows are then merged (as MERGED). The synced rows are grouped
+      // per page first, and this device's matching rows stay one plain scan: through MERGED, 150k matching rows took
+      // 250 ms instead of 40. Second part: the pages only a synced row matches.
       search: this.db.prepare(`
-        SELECT ${COLUMNS} FROM visits
-        WHERE url_fold LIKE ? ESCAPE '\\' OR title_fold LIKE ? ESCAPE '\\'
-        ORDER BY visits DESC, last_visit DESC LIMIT ?`),
-      recents: this.db.prepare(`SELECT ${COLUMNS} FROM visits ORDER BY last_visit DESC LIMIT ?`),
+        WITH syn AS MATERIALIZED (
+          SELECT url, space_id, title, MAX(last_visit) AS last_visit, SUM(visits) AS visits,
+            SUM(url_fold LIKE :p ESCAPE '\\' OR title_fold LIKE :p ESCAPE '\\') AS hit
+          FROM synced_visits GROUP BY url, space_id
+        )
+        SELECT ${PAIR} FROM visits v LEFT JOIN syn s ON s.url = v.url AND s.space_id = v.space_id
+        WHERE v.url_fold LIKE :p ESCAPE '\\' OR v.title_fold LIKE :p ESCAPE '\\'
+        UNION ALL
+        SELECT ${PAIR} FROM syn s LEFT JOIN visits v ON v.url = s.url AND v.space_id = s.space_id
+        WHERE s.hit > 0 AND (v.url IS NULL OR NOT (v.url_fold LIKE :p ESCAPE '\\' OR v.title_fold LIKE :p ESCAPE '\\'))
+        ORDER BY visits DESC, lastVisit DESC LIMIT :limit`),
+      // The newest `limit` pages are among the newest `limit` of each table (visits has one row per page).
+      recents: this.db.prepare(`
+        WITH keys AS (
+          SELECT url, space_id FROM (SELECT url, space_id FROM visits ORDER BY last_visit DESC LIMIT :limit)
+          UNION SELECT url, space_id FROM (SELECT url, space_id FROM synced_visits GROUP BY url, space_id ORDER BY MAX(last_visit) DESC LIMIT :limit)
+        ) ${MERGED} ORDER BY lastVisit DESC LIMIT :limit`),
+      ownRows: this.db.prepare(`SELECT url, space_id AS spaceId, title, last_visit AS lastVisit, user_visits AS userVisits, private FROM visits WHERE space_id <> '${IMPORTED_SPACE}'`),
+      ownRow: this.db.prepare(`
+        SELECT url, space_id AS spaceId, title, last_visit AS lastVisit, user_visits AS userVisits, private FROM visits
+        WHERE url = ? AND space_id = ? AND space_id <> '${IMPORTED_SPACE}'`),
+      putSynced: this.db.prepare(`
+        INSERT OR REPLACE INTO synced_visits (id, url, space_id, title, last_visit, visits, url_fold, title_fold) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+      dropSynced: this.db.prepare("DELETE FROM synced_visits WHERE id = ?"),
+      clearSynced: this.db.prepare("DELETE FROM synced_visits"),
+      eraseSyncedSince: this.db.prepare("DELETE FROM synced_visits WHERE last_visit >= ?"),
+      purgeSyncedBefore: this.db.prepare("DELETE FROM synced_visits WHERE last_visit < ?"),
+      purgeClearsBefore: this.db.prepare("DELETE FROM applied_clears WHERE at < ?"),
+      clearApplied: this.db.prepare("SELECT 1 FROM applied_clears WHERE id = ?"),
+      noteClear: this.db.prepare("INSERT INTO applied_clears (id, at) VALUES (?, ?)"),
+      clearedRows: this.db.prepare("SELECT url, space_id AS spaceId FROM visits WHERE last_visit >= :from AND last_visit <= :at"),
+      clearVisits: this.db.prepare("DELETE FROM visits WHERE last_visit >= :from AND last_visit <= :at"),
+      clearSyncedVisits: this.db.prepare("DELETE FROM synced_visits WHERE last_visit >= :from AND last_visit <= :at"),
+      clearTexts: this.db.prepare("DELETE FROM texts WHERE date >= :from AND date <= :at"),
       eraseSince: this.db.prepare("DELETE FROM visits WHERE last_visit >= ?"),
       clearAll: this.db.prepare("DELETE FROM visits"),
       makePrivate: this.db.prepare("UPDATE visits SET private = 1 WHERE space_id = ?"),
@@ -131,7 +182,9 @@ export class History {
       visitsOf: this.db.prepare(`
         SELECT title, last_visit AS date, visits, user_visits AS userVisits FROM visits
         WHERE url = :url AND private = 0 AND last_visit >= :since AND last_visit <= :until
-        ORDER BY last_visit DESC`),
+        UNION ALL SELECT title, last_visit, visits, visits FROM synced_visits s
+        WHERE url = :url AND last_visit >= :since AND last_visit <= :until AND ${syncedNotPrivate("s")}
+        ORDER BY date DESC`),
       noteIcon: this.db.prepare(
         "INSERT INTO icons (host, icon, date) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET icon = excluded.icon, date = excluded.date",
       ),
@@ -230,6 +283,16 @@ export class History {
           INSERT INTO texts_fts (texts_fts, rowid, title, url, text) VALUES ('delete', old.id, old.title, old.url, old.text);
           INSERT INTO texts_fts (rowid, title, url, text) VALUES (new.id, new.title, new.url, new.text);
         END;`);
+      // Other devices' visits (sync), one row per record, read with this device's ones; never texts, icons or vectors.
+      // applied_clears: the history clears already applied here, so a clear erases once.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS synced_visits (
+          id TEXT PRIMARY KEY, url TEXT NOT NULL, space_id TEXT NOT NULL, title TEXT NOT NULL, last_visit TEXT NOT NULL,
+          visits INTEGER NOT NULL, url_fold TEXT NOT NULL, title_fold TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS synced_visits_date ON synced_visits (last_visit);
+        CREATE INDEX IF NOT EXISTS synced_visits_page ON synced_visits (url, space_id);
+        CREATE TABLE IF NOT EXISTS applied_clears (id TEXT PRIMARY KEY, at TEXT NOT NULL);`);
       // The last favicon seen per site: the UI has no network, so the ⌘T rows show this data: URL.
       this.db.exec("CREATE TABLE IF NOT EXISTS icons (host TEXT PRIMARY KEY, icon TEXT NOT NULL, date TEXT NOT NULL)");
       // A page's vector (⌘T Demander), computed from its title, host and text excerpt. The triggers erase it whichever
@@ -394,6 +457,7 @@ export class History {
       run("UPDATE texts SET space_id = :to WHERE space_id = :from");
       run("DELETE FROM vectors WHERE space_id = :from AND url IN (SELECT url FROM vectors WHERE space_id = :to)");
       run("UPDATE vectors SET space_id = :to WHERE space_id = :from");
+      run("UPDATE synced_visits SET space_id = :to WHERE space_id = :from");
       // A private row keeps no text (makePrivate): a merge that made one private forgets it.
       run("DELETE FROM texts WHERE space_id = :to AND EXISTS (SELECT 1 FROM visits v WHERE v.url = texts.url AND v.space_id = :to AND v.private = 1)");
     });
@@ -426,6 +490,8 @@ export class History {
       const before = new Date(now.getTime() - RETENTION_DAYS * 86_400_000).toISOString();
       // The same window as the text's: importVisits already keeps no visit older than RETENTION_DAYS.
       const gone = Number(this.req.purgeVisitsBefore.run(before).changes) + Number(this.req.purgeBefore.run(before).changes);
+      this.req.purgeSyncedBefore.run(before);
+      this.req.purgeClearsBefore.run(before);
       // The icon sweep is slow on a long history: only when something was forgotten.
       if (gone > 0) {
         this.req.eraseOrphanTexts.run();
@@ -467,6 +533,8 @@ export class History {
     const fts = words.map((m) => `"${m.replaceAll('"', '""')}"`).join(" OR ");
     const patterns = Object.fromEntries(words.map((m, i) => [`m${i}`, `%${fold(m).replace(/[\\%_]/g, (c) => `\\${c}`)}%`]));
     const inPeriod = "v.private = 0 AND v.last_visit >= :since AND v.last_visit <= :until";
+    // Synced pages match by title or URL (their text stays on their device).
+    const syncedInPeriod = `v.last_visit >= :since AND v.last_visit <= :until AND ${syncedNotPrivate("v")}`;
     const byTitleOrUrl = words.length
       ? words.map((_, i) => `v.url_fold LIKE :m${i} ESCAPE '\\' OR v.title_fold LIKE :m${i} ESCAPE '\\'`).join(" OR ")
       : "1";
@@ -483,11 +551,13 @@ export class History {
           SELECT url, MIN(score) AS score FROM (
             SELECT url, score FROM matches
             UNION ALL SELECT v.url, NULL FROM visits v WHERE ${inPeriod} AND (${byTitleOrUrl})
+            UNION ALL SELECT v.url, NULL FROM synced_visits v WHERE ${syncedInPeriod} AND (${byTitleOrUrl})
           ) GROUP BY url
         )
         SELECT c.url, c.score,
           (SELECT id FROM matches t WHERE t.url = c.url ORDER BY t.score LIMIT 1) AS id,
-          (SELECT MAX(v.last_visit) FROM visits v WHERE v.url = c.url AND ${inPeriod}) AS latest
+          MAX(COALESCE((SELECT MAX(v.last_visit) FROM visits v WHERE v.url = c.url AND ${inPeriod}), ''),
+            COALESCE((SELECT MAX(v.last_visit) FROM synced_visits v WHERE v.url = c.url AND ${syncedInPeriod}), '')) AS latest
         FROM candidates c
         ORDER BY c.score IS NULL, c.score, latest DESC
         LIMIT :limit`)
@@ -599,12 +669,12 @@ export class History {
   /** Substring insensitive to case and accents on the URL and title; `%`, `_` and `\` are literal. */
   search(text: string, limit = 50, distinct = false): Visit[] {
     if (!this.db.isOpen) return [];
-    const pattern = `%${fold(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    if (!distinct) return this.lines(this.req.search.all(pattern, pattern, limit));
+    const p = `%${fold(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    if (!distinct) return this.lines(this.req.search.all({ p, limit }));
     // A single row per URL, the best ranked: the first one in the search's order. Fetched in growing pages, so the
     // limit counts URLs without ranking every match (a window over 150k rows took 160 ms).
     for (let n = limit * 4; ; n *= 4) {
-      const rows = this.req.search.all(pattern, pattern, n);
+      const rows = this.req.search.all({ p, limit: n });
       const seen = new Set<unknown>();
       const best = rows.filter((r) => !seen.has(r.url) && seen.add(r.url));
       if (best.length >= limit || rows.length < n) return this.lines(best.slice(0, limit));
@@ -613,24 +683,87 @@ export class History {
 
   recents(limit = 100): Visit[] {
     if (!this.db.isOpen) return [];
-    return this.lines(this.req.recents.all(limit));
+    return this.lines(this.req.recents.all({ limit }));
   }
 
   private lines(raw: Record<string, unknown>[]): Visit[] {
     return raw.map((l) => ({ ...l, private: l.private === 1, kept: l.kept === 1, favicon: this.favicon(String(l.url)) }) as unknown as Visit);
   }
 
-  /** Erases the visits and kept text since `from` (everything without a date), and the text whose visit is erased. */
+  /** This device's visits (the sync bridge picks those to put), without the imported ones. */
+  ownRows(): OwnRow[] {
+    if (!this.db.isOpen) return [];
+    return (this.req.ownRows.all() as (Omit<OwnRow, "private"> & { private: number })[]).map((r) => ({ ...r, private: r.private === 1 }));
+  }
+
+  ownRow(url: string, spaceId: string): OwnRow | null {
+    if (!this.db.isOpen) return null;
+    const r = this.req.ownRow.get(url, spaceId) as (Omit<OwnRow, "private"> & { private: number }) | undefined;
+    return r ? { ...r, private: r.private === 1 } : null;
+  }
+
+  /** Replaces every synced visit with `rows` (the vault's other devices' visits). */
+  setSynced(rows: { id: string; data: VisitData }[]): void {
+    if (!this.db.isOpen) return;
+    this.transaction(() => {
+      this.req.clearSynced.run();
+      for (const r of rows) this.writeSynced(r.id, r.data);
+    });
+  }
+
+  putSynced(id: string, data: VisitData): void {
+    if (!this.db.isOpen) return;
+    this.writeSynced(id, data);
+  }
+
+  private writeSynced(id: string, d: VisitData): void {
+    const title = visitTitle(d.url, d.title);
+    // ISO as the local rows': dates are compared as strings.
+    this.req.putSynced.run(id, d.url, d.spaceId, title, new Date(d.lastVisit).toISOString(), d.visits, fold(d.url), fold(title));
+  }
+
+  dropSynced(id: string): void {
+    if (!this.db.isOpen) return;
+    this.req.dropSynced.run(id);
+  }
+
+  /**
+   * A history clear (from another device, or this one's own record): erases this device's visits and the synced ones
+   * last seen in [from, at] (`from` null: up to `at`), with the texts kept then, as erase() does. Applied once per id:
+   * null when it already was. Returns this device's rows erased.
+   */
+  applyClear(c: { id: string; from: string | null; at: string }): { url: string; spaceId: string }[] | null {
+    if (!this.db.isOpen) return null;
+    const iso = (d: string) => new Date(d).toISOString();
+    const period = { from: c.from === null ? "" : iso(c.from), at: iso(c.at) };
+    let rows: { url: string; spaceId: string }[] | null = null;
+    this.transaction(() => {
+      if (this.req.clearApplied.get(c.id)) return;
+      rows = this.req.clearedRows.all(period) as { url: string; spaceId: string }[];
+      this.req.clearVisits.run(period);
+      this.req.clearSyncedVisits.run(period);
+      this.req.clearTexts.run(period);
+      this.req.eraseOrphanTexts.run();
+      this.req.eraseOrphanIcons.run();
+      this.req.noteClear.run(c.id, period.at);
+    });
+    if (rows) this.checkpoint();
+    return rows;
+  }
+
+  /** Erases the visits (this device's and synced) and kept text since `from` (everything without a date), and the text whose visit is erased. */
   erase(from?: Date): void {
     if (!this.db.isOpen) return;
     this.transaction(() => {
       if (from) {
         this.req.eraseSince.run(from.toISOString());
+        this.req.eraseSyncedSince.run(from.toISOString());
         this.req.eraseTextsSince.run(from.toISOString());
         this.req.eraseOrphanTexts.run();
         this.req.eraseOrphanIcons.run();
       } else {
         this.req.clearAll.run();
+        this.req.clearSynced.run();
         this.req.clearAllTexts.run();
         this.req.clearIcons.run();
       }
