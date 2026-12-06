@@ -334,6 +334,19 @@ it("a member that reads a confirmed recovered device's vouch before the confirma
   expect(ids("C")).toContain("from-j");
 });
 
+it("a recovered device nobody confirmed cannot grow what is set aside: the newest 64 vouches per voucher are kept", async () => {
+  const { A, words } = await withWords();
+  const R = await recovered("R", words);
+  for (const s of [A, R.s, A]) await s.scan();
+  const signer = newSigner(), pin = { pub: newIdentity().pub.toString("base64"), sig: signer.pub.toString("base64") };
+  const recs = Array.from({ length: 2000 }, (_, i) => ({ kind: "device", id: `p${i}`, v: { c: 1e6 + i, d: R.id }, data: { name: "x", platform: "linux", ...pin, joined: "pairing", by: R.id } }));
+  await writeChunk(await gen("R"), R.id, (await state("R")).seq + 1, h.signer("R"), recs);
+  await A.scan();
+  const kept = (await state("A")).parked?.by[R.id]?.map((r) => r.id);
+  expect(kept).toHaveLength(64);
+  expect(kept?.at(-1)).toBe("p1999");
+});
+
 it("a parked vouch goes with its voucher: the recovered device removed before anyone confirmed it brings nobody in", async () => {
   const { A, aId, words } = await withWords();
   const R = await recovered("R", words);

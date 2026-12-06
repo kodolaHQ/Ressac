@@ -831,7 +831,8 @@ export function createSync(o: {
           const by = known[`device/${dev}`]?.data;
           // Kept, not dropped: its confirmation may simply be read later than the vouch (another folder, cloud lag).
           if (vouch && !has && r.id !== st.deviceId && plain(by) && by.joined === "recovery" && !by.confirmedBy) {
-            parked[dev] = [...(parked[dev] ?? []).filter((x) => x.id !== r.id), r];
+            // shortcut: the newest 64 per voucher, an honest one approves one or two devices before it is confirmed; a words-holder writing thousands would otherwise slow every scan.
+            parked[dev] = [...(parked[dev] ?? []).filter((x) => x.id !== r.id), r].slice(-64);
             continue;
           }
           if (vouch && !has) pins[r.id] = pin;
@@ -844,13 +845,9 @@ export function createSync(o: {
       }
     };
     // Again while a vouch pinned a device: its folder may come before its voucher's.
-    /** Parked vouches whose voucher a member has confirmed since are taken now; those of a removed voucher go. */
+    /** Parked vouches whose voucher a member has confirmed since are taken now. A removed voucher's never are: removal opens a new generation, and parked belongs to one. */
     const release = () => {
-      for (const [v, rs] of Object.entries(parked)) {
-        const k = known[`device/${v}`];
-        if (k?.del) delete parked[v];
-        else if (pins[v] && !unconfirmed(k)) { delete parked[v]; take(v, rs); }
-      }
+      for (const [v, rs] of Object.entries(parked)) if (pins[v] && !unconfirmed(known[`device/${v}`])) { delete parked[v]; take(v, rs); }
     };
     let cursors = st.cursors;
     for (let n = -1; n !== Object.keys(pins).length;) {
