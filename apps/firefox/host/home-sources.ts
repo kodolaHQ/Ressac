@@ -82,6 +82,42 @@ const fluxFile = async (folder: string): Promise<FluxFile> => {
   return { feeds, data: articles ? { articles } : null, ...(typeof j?.at === "string" ? { at: j.at } : {}) };
 };
 
+/** The choices that sync for a source: the place, or the feed list. */
+export type SyncedSource = { place: Place | null } | { feeds: Feed[] };
+
+/** This device's current choice for a source, read from its file. */
+export async function sourceSettings(folder: string, id: SourceId): Promise<SyncedSource> {
+  return id === "meteo-ressac" ? { place: (await meteoFile(folder)).place } : { feeds: (await fluxFile(folder)).feeds };
+}
+
+/** Another device's record checked before use, with the caps `addFeed` applies; null when anything is off. */
+export function syncedSource(id: SourceId, data: unknown): SyncedSource | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as { place?: unknown; feeds?: unknown };
+  if (id === "meteo-ressac") {
+    if (d.place === null) return { place: null };
+    const place = asPlace(d.place);
+    return place ? { place } : null;
+  }
+  if (!Array.isArray(d.feeds) || d.feeds.length > MAX_FEEDS) return null;
+  const feeds: Feed[] = [];
+  for (const f of d.feeds as Partial<Feed>[]) {
+    if (!f || typeof f !== "object" || typeof f.url !== "string" || feedAddress(f.url) !== f.url || !isText(f.title, 200)) return null;
+    if (feeds.some((x) => x.url === f.url)) return null;
+    feeds.push({ url: f.url, title: f.title });
+  }
+  return { feeds };
+}
+
+/** Writes another device's choice into the source's file; its data stays until the refetch (none when no feed is left). */
+export function writeSynced(folder: string, id: SourceId, s: SyncedSource): Promise<void> {
+  const file = join(folder, FILES[id]);
+  return queued(file, async () => {
+    const next = "place" in s ? { ...(await meteoFile(folder)), place: s.place } : { ...(await fluxFile(folder)), feeds: s.feeds, ...(s.feeds.length ? {} : { data: null }) };
+    await writeAtomic(file, JSON.stringify(next));
+  });
+}
+
 /** The address of the feed a page declares (`<link rel="alternate" type="application/rss+xml|atom+xml">`), first one. */
 export function findFeedLink(html: string, base: string): string | null {
   for (const [tag] of html.matchAll(/<link\b[^<>]*>/gi)) {
@@ -311,6 +347,12 @@ export function startHomeSources(o: {
     return r;
   };
 
+  /** After a change of choice: a run already reading the old one writes nothing for the new one, so this one starts after it. */
+  const refetch = async (id: SourceId): Promise<void> => {
+    await running.get(id);
+    await run(id);
+  };
+
   const timers = SOURCE_IDS.map((id) => setInterval(() => void run(id), EVERY_MS));
   for (const t of timers) t.unref?.();
   const started = Promise.all(SOURCE_IDS.map(run)).then(() => {});
@@ -331,10 +373,9 @@ export function startHomeSources(o: {
       if (!place) throw new Error("invalid place");
       // The last forecast is another city's: it goes with the old place.
       await changeMeteo((m) => ({ ...m, place, data: null }));
-      // A run already reading the old city writes nothing for the new one: this one starts after it.
-      await running.get("meteo-ressac");
-      await run("meteo-ressac");
+      await refetch("meteo-ressac");
     },
+    refetch,
     /** A feed's address or a site's (its declared feed is found). Its articles join at once. */
     async addFeed(v: unknown): Promise<{ ok: true; feed: Feed } | { ok: false; error: string }> {
       const address = feedAddress(v);

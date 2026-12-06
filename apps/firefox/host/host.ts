@@ -80,7 +80,7 @@ const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
-const { SOURCE_IDS, sourcesView, startHomeSources } = await import("./home-sources.ts");
+const { SOURCE_IDS, sourcesView, startHomeSources, sourceSettings, writeSynced } = await import("./home-sources.ts");
 const { addBuiltinWidget, agentMeteoView, meteoLeftOut, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration, invitesDismissed, dismissInvite, JOURNEE_ID } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
@@ -391,6 +391,9 @@ const { createHistorySync } = await import("./sync-history.ts");
 const { HISTORY_KINDS } = await import("../core/sync/history.ts");
 /** Visits through the vault; until the chrome's gate, it does nothing. Made after `sync` (below): `apply` only runs once the host is up. */
 let historySync: ReturnType<typeof createHistorySync>;
+const { createHomeSourcesSync, HOME_SOURCE_KIND } = await import("./sync-home-sources.ts");
+/** The home's Météo place and Flux feeds; made after `sync`, like `historySync`. */
+let homeSourcesSync: ReturnType<typeof createHomeSourcesSync>;
 // A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
 const sync = createSync({
   dataDir,
@@ -401,10 +404,12 @@ const sync = createSync({
     const isVisit = (r: (typeof records)[number]) => (HISTORY_KINDS as readonly string[]).includes(r.kind);
     const chat = records.filter(isChat);
     const visits = records.filter(isVisit);
-    const rest = records.filter((r) => !isChat(r) && !isVisit(r));
+    const homeSourceRecords = records.filter((r) => r.kind === HOME_SOURCE_KIND);
+    const rest = records.filter((r) => !isChat(r) && !isVisit(r) && r.kind !== HOME_SOURCE_KIND);
     // Before the bridge exists nothing is linked yet: the gate's refresh installs what came meanwhile.
     if (chat.length) void chatsSync?.arrived(chat);
     if (visits.length) void historySync?.arrived(visits);
+    if (homeSourceRecords.length) void homeSourcesSync?.arrived(homeSourceRecords);
     if (rest.length) rpc.notify("sync.apply", rest);
   },
   // RESSAC_TEST_DEVICE_NAME: two test devices on one machine would both show its hostname.
@@ -420,6 +425,19 @@ historySync = createHistorySync({
   history: () => hist ?? null,
   dir: join(dataDir, "history-sync"),
   ...(Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) > 0 ? { everyMs: Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) } : {}),
+});
+homeSourcesSync = createHomeSourcesSync({
+  sync,
+  local: (id) => sourceSettings(connectionsFolder, id),
+  apply: async (id, s) => {
+    await writeSynced(connectionsFolder, id, s);
+    // Feeds from another device bring the Flux widget, as a first feed added here does (hidden under the tile).
+    if ("feeds" in s && s.feeds.length) await copyBuiltinWidget(paths, "flux", hostLocale());
+    rpc.notify("home.change");
+    // Not started yet (before sites.ready): its first run reads the new choice.
+    void homeSources?.refetch(id);
+  },
+  dir: join(dataDir, "home-sources-sync"),
 });
 /** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
 const syncRpc = <S extends z.ZodType, R>(schema: S, f: (p: z.infer<S>) => Promise<R>) => (p: unknown) => {
@@ -1606,17 +1624,18 @@ const rpc = createRpc({
     "home.builtin.add": (p: { id?: unknown }) => addBuiltin(p?.id),
     // Météo and Flux's settings: no kernel, no AI.
     "home.meteo.search": (p: { query?: unknown }) => homeSourcesNow().searchCity(p?.query),
-    "home.meteo.place": (p: { place?: unknown }) => homeChange("meteo", homeSourcesNow().setPlace(p?.place)),
+    "home.meteo.place": (p: { place?: unknown }) => homeChange("meteo", homeSourcesNow().setPlace(p?.place).then(() => void homeSourcesSync.changed("meteo-ressac"))),
     "home.flux.add": async (p: { address?: unknown }) => {
       const r = await homeSourcesNow().addFeed(p?.address);
       if (!r.ok) return r;
+      void homeSourcesSync.changed("flux");
       // The first feed brings the widget, hidden under the tile by the default rule.
       homeChange("flux", copyBuiltinWidget(paths, "flux", hostLocale()));
       return r;
     },
     // « Ajouter un flux »'s known sources; an e2e gives its own (local fake feeds, never the real web).
     "home.flux.catalogue": () => (process.env.RESSAC_TEST_FEED_CATALOGUE ? JSON.parse(process.env.RESSAC_TEST_FEED_CATALOGUE) : FEED_CATALOGUE),
-    "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url)),
+    "home.flux.remove": (p: { url?: unknown }) => homeChange("flux", homeSourcesNow().removeFeed(p?.url).then(() => void homeSourcesSync.changed("flux"))),
     // The « nouveau style » card: the request names the widgets still without the kit at the click; AI off, the UI only opens the panel.
     "home.migrate": async (p: { window?: unknown }) => {
       if (typeof p?.window !== "string") return;
@@ -2026,7 +2045,7 @@ const rpc = createRpc({
         .catch((e) => console.error("[ressac] merged space not moved:", e))
         .then(() => {
           const g = { vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces };
-          return Promise.all([historySync.gate(g), chatsSync?.gate(g)]);
+          return Promise.all([historySync.gate(g), chatsSync?.gate(g), homeSourcesSync.gate(g.vaultId)]);
         });
     },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },

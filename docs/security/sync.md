@@ -2,7 +2,7 @@
 
 Part of [Ressac's security documentation](README.md).
 
-Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs, agent conversations and browsing history (visits): see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
+Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs, agent conversations, browsing history (visits) and the home's Météo place and Flux feeds: see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
 
 ## Who this protects against
 
@@ -247,6 +247,12 @@ Browsing history (`apps/firefox/core/sync/history.ts`, `apps/firefox/host/sync-h
 - Another device's visits are read as untrusted: checked fields, only for a space that is public here, and none older than the history's retention (183 days, which also applies to them). They are kept apart from this device's rows and show in ⌘T, Historique and the agent's history search.
 - `history-clear`: « Effacer l'historique » puts one record at once, with a random id, the start of the period (none for « Tout ») and the clearing device's time. Each device erases the same period from its own and the received history, once per clear, and the rows it erased of its own leave the vault as tombstones.
 - A space made private or a purge takes this device's rows of it out of the vault (tombstones).
+
+The home's Météo place and Flux feeds (`apps/firefox/host/sync-home-sources.ts`), only once this device is linked to the vault:
+- `home-source`: one shared record per source, record id `meteo-ressac` (the place: name, region, country, latitude, longitude) or `flux` (the feed list: each feed's address and title). The engine's version decides the latest; a device puts its record after a change made here.
+- At a first link, the vault's choice wins when it has one; otherwise this device's goes out (a source never chosen here puts nothing, so it erases no other device's choice).
+- Another device's record is read as untrusted: a place within bounds, at most 20 feeds, each an http or https address without credentials and a title of at most 200 characters, each address once; anything else drops the whole record. Applied, it replaces the local choice, the source fetches again from this device, and it is never put back.
+- What never goes: forecasts and articles (each device fetches its own), the Agenda and Mails caches and their mail content, the signed-in accounts, and where the widgets sit on the home.
 
 Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
 
