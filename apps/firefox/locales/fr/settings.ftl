@@ -344,6 +344,11 @@ settings-passport-move-unread = Ce passeport contient des données illisibles : 
 
 settings-section-passwords = Mots de passe
 settings-passwords-touchid = gérer vos mots de passe
+settings-sync-reauth-approve = ajouter un appareil à la synchronisation
+settings-sync-reauth-remove = retirer un appareil de la synchronisation
+settings-sync-reauth-confirm = confirmer un appareil entré avec la clé de secours
+settings-sync-reauth-recovery = créer une clé de secours
+settings-sync-reauth-disable = couper la synchronisation
 settings-passwords-shared = Vos mots de passe sont communs à tous vos espaces.
 settings-passwords-unlock = Déverrouiller
 settings-passwords-lock = Verrouiller

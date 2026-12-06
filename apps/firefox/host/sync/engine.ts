@@ -2,7 +2,7 @@ import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
-import type { SyncDevice, SyncRecord, Version } from "../../shared/sync.ts";
+import type { SyncDevice, SyncRecord, SyncStatus, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
 import { fromWords, toWords } from "./bip39.ts";
 import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
@@ -11,16 +11,7 @@ import { CHUNK, DEVICE, type Gen, readChunk, readNewChunks, writeChunk, writeDur
 import { newer, tick } from "./version.ts";
 import { fingerprint, identityFromSeed, newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
 
-export type SyncStatus =
-  | { kind: "off" }
-  | { kind: "on"; folder: string }
-  /** No usable key for this vault: never paired, or left out of the generation the vault moved to. */
-  | { kind: "pairing-needed"; folder: string }
-  | { kind: "joining"; folder: string; code: string; refused?: true }
-  /** Joined with the code, but the device that approved it has not vouched for it yet: the others do not read it. */
-  | { kind: "waiting"; folder: string }
-  | { kind: "update-needed"; folder: string; min: string }
-  | { kind: "error"; message: string };
+export type { SyncStatus };
 
 type Change = { kind: string; id: string; del?: true; data?: unknown };
 type Known = { v: Version; del?: true; data?: unknown };

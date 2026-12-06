@@ -1612,6 +1612,17 @@ test("showNotice: adds that notice once", () => {
   expect(e).toBe(before);
 });
 
+test("showNotice: a recovery join is shown once per device, a newer device replaces it", () => {
+  e = { ...e, notices: [{ id: "telemetry" }] };
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r1", name: "PC" });
+  const before = e;
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r1", name: "PC" });
+  expect(e).toBe(before);
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r2", name: "Mac" });
+  expect(e.notices).toEqual([{ id: "telemetry" }, { id: "sync-recovery-joined", deviceId: "r2", name: "Mac" }]);
+  expect(SchemaAction.safeParse({ type: "showNotice", id: "sync-recovery-joined" }).success).toBe(false);
+});
+
 test("enableLab is refused while AI is off", () => {
   e = initialState(genId);
   const before = e;

@@ -8,6 +8,7 @@ import type { SitePermissions } from "../chrome/store/site-permissions";
 import type { PassportSettings } from "../chrome/passport/settings";
 import type { PassportImporter } from "../chrome/passport/import";
 import type { PasswordSettings } from "../chrome/passwords/settings";
+import type { SyncSettings } from "../chrome/sync/settings";
 import type { Calendars } from "../chrome/connections/store";
 import type { HandedSites } from "../chrome/agent/handed-sites";
 import { passportName, type Space } from "../shared/model";
@@ -37,6 +38,8 @@ export function createSettingsApi(o: {
   passportImport?: Pick<PassportImporter, "sources" | "proposals" | "add">;
   /** Only in the document showing the settings page, like `passport`. */
   passwords?: PasswordSettings;
+  /** Only in the document showing the settings page, like `passwords`. */
+  sync?: SyncSettings;
   /** Only in the document showing the settings page, like `passwords`: list, add, remove (never the calendars' reads). */
   calendars?: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** Only in the document showing the settings page, like `passwords`. */
@@ -80,9 +83,32 @@ export function createSettingsApi(o: {
   const importer = o.passportImport;
   const cal = o.calendars;
   const handed = o.handedSites;
+  const sync = o.sync;
+  /** A sync answer copied into this realm; a folder or a device id the page passes is a string. */
+  const copy = <T>(p: Promise<T>): Promise<T> => p.then((r) => structuredClone(r));
   /** A profile's connections changed: harvested again in the background. */
   const refresh = (profile: string) => void ask("connections.refresh", { profile }, undefined);
   return {
+    ...(sync && {
+      sync: {
+        status: () => copy(sync.status()),
+        devices: () => copy(sync.devices()),
+        requests: () => copy(sync.requests()),
+        suggestions: () => copy(sync.suggestions()),
+        pick: () => sync.pick(),
+        inspect: (folder) => sync.inspect(String(folder)),
+        enable: (folder) => copy(sync.enable(String(folder))),
+        join: (folder) => copy(sync.join(String(folder))),
+        recover: (folder, words) => copy(sync.recover(String(folder), (Array.isArray(words) ? words : []).map(String))),
+        approve: (deviceId, code) => sync.approve(String(deviceId), String(code)),
+        remove: (deviceId) => sync.remove(String(deviceId)),
+        confirm: (deviceId) => sync.confirm(String(deviceId)),
+        createRecovery: () => copy(sync.createRecovery()),
+        regenerateRecovery: () => copy(sync.regenerateRecovery()),
+        disable: () => sync.disable(),
+        onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
+      },
+    }),
     ...(handed && {
       agentSites: {
         list: async () => structuredClone(handed.list()),

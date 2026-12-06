@@ -1,0 +1,104 @@
+import type { Action } from "../../shared/api";
+import { filePath, platform, type Platform } from "../../shared/platform";
+import type { SyncDevice, SyncStatus } from "../../shared/sync";
+import { testEnv } from "../test-env";
+
+/** What reauth is asked for: each names its own prompt reason (settings-sync-reauth-*). */
+export type SyncReauthPurpose = "approve" | "remove" | "confirm" | "recovery" | "disable";
+export type SyncSuggestion = { label: string; path: string };
+
+type Fs = { exists(path: string): Promise<boolean>; children(path: string): Promise<string[]> };
+
+/** The cloud drives' usual folders under the home folder that exist on this machine. */
+export async function syncSuggestions(home: string, p: Platform, fs: Fs): Promise<SyncSuggestion[]> {
+  const at = (label: string, rel: string) => ({ label, path: filePath(`${home}/${rel}`, p) });
+  let list: SyncSuggestion[];
+  if (p === "mac") {
+    const cloud = `${home}/Library/CloudStorage`;
+    // One GoogleDrive-<account> folder per signed-in account.
+    const google = (await fs.children(cloud).catch(() => [] as string[])).filter((c) => /\/GoogleDrive-[^/]+$/.test(c)).map((c) => ({ label: "Google Drive", path: `${c}/My Drive` }));
+    list = [at("iCloud Drive", "Library/Mobile Documents/com~apple~CloudDocs"), at("Dropbox", "Dropbox"), at("OneDrive", "OneDrive"), ...google];
+  } else list = [at("Dropbox", "Dropbox"), at("OneDrive", "OneDrive"), at("Google Drive", "Google Drive")];
+  const found = await Promise.all(list.map((s) => fs.exists(s.path).catch(() => false)));
+  return list.filter((_, i) => found[i]);
+}
+
+/**
+ * Réglages › Synchronisation in the chrome: the host's sync RPCs, approvals, removals, the recovery key and turning sync
+ * off behind reauth, and the « recovery join » notice. The pairing code and the recovery words go to the host and back
+ * to the page only: never logged, and a failed call throws only its method, never its params (Sentry reads console errors).
+ */
+export function createSyncSettings(o: {
+  request(method: string, params?: unknown): Promise<unknown>;
+  reauth(purpose: SyncReauthPurpose): Promise<boolean>;
+  dispatch(a: Action): void;
+  pick(): Promise<string | null>;
+  suggestions(): Promise<SyncSuggestion[]>;
+}) {
+  const call = <T>(method: string, params?: unknown): Promise<T> =>
+    o.request(method, params).then(
+      (r) => r as T,
+      () => Promise.reject(new Error(`${method} failed`)),
+    );
+  const gated = async <T>(purpose: SyncReauthPurpose, f: () => Promise<T>): Promise<T | "cancelled"> => ((await o.reauth(purpose)) ? f() : "cancelled");
+  const listeners = new Set<() => void>();
+  /** The device the notice is shown for, null when none. */
+  let flagged: string | null = null;
+
+  return {
+    status: () => call<SyncStatus>("sync.status"),
+    devices: () => call<SyncDevice[]>("sync.devices"),
+    requests: () => call<{ id: string; name: string; platform: string }[]>("sync.requests"),
+    suggestions: () => o.suggestions(),
+    pick: () => o.pick(),
+    inspect: (folder: string) => call<"empty" | "vault" | "unreadable">("sync.inspect", { folder }),
+    enable: (folder: string) => call<SyncStatus>("sync.enable", { folder }),
+    join: (folder: string) => call<SyncStatus>("sync.join", { folder }),
+    recover: (folder: string, words: string[]) => call<SyncStatus | "bad-words">("sync.recover", { folder, words }),
+    approve: (deviceId: string, code: string) => gated("approve", () => call<"ok" | "bad-code" | "unknown">("sync.approve", { deviceId, code })),
+    remove: (deviceId: string) => gated("remove", () => call<"ok" | "refused">("sync.remove", { deviceId })),
+    confirm: (deviceId: string) => gated("confirm", () => call<"ok" | "refused">("sync.confirm", { deviceId })),
+    createRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.create")),
+    regenerateRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.regenerate")),
+    disable: () => gated("disable", () => call<null>("sync.disable")),
+    onChanged(cb: () => void): () => void {
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    },
+    /** The host's `sync.changed`: the pane reads again, and the notice follows an unconfirmed recovery join by another device. */
+    async changed() {
+      for (const cb of listeners)
+        try {
+          cb();
+        } catch {
+          // A page gone without unsubscribing (dead object): forgotten.
+          listeners.delete(cb);
+        }
+      const devices = await call<SyncDevice[]>("sync.devices").catch(() => null);
+      if (!devices) return;
+      const joined = devices.find((d) => !d.self && d.joined === "recovery" && !d.confirmed);
+      if ((joined?.id ?? null) === flagged) return;
+      if (flagged) o.dispatch({ type: "dismissNotice", id: "sync-recovery-joined" });
+      flagged = joined?.id ?? null;
+      if (joined) o.dispatch({ type: "showNotice", id: "sync-recovery-joined", deviceId: joined.id, name: joined.name });
+    },
+  };
+}
+export type SyncSettings = ReturnType<typeof createSyncSettings>;
+
+/** The native folder picker; `RESSAC_TEST_SYNC_PICK` (dev builds) answers in its place: a path, or `cancel`. */
+async function pickFolder(): Promise<string | null> {
+  const test = testEnv("RESSAC_TEST_SYNC_PICK");
+  if (test) return test === "cancel" ? null : test;
+  const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+  // No title, as the importer: macOS open panels do not show one (the pane explains the step).
+  fp.init(Services.wm.getMostRecentBrowserWindow()?.browsingContext, "", Ci.nsIFilePicker.modeGetFolder);
+  return (await new Promise((done) => fp.open(done))) === Ci.nsIFilePicker.returnCancel ? null : fp.file.path;
+}
+
+/** The chrome's instance, wired to Gecko: the home folder, IOUtils and the native picker. */
+export function syncSettings(o: Pick<Parameters<typeof createSyncSettings>[0], "request" | "reauth" | "dispatch">): SyncSettings {
+  const home = Services.dirsvc.get("Home", Ci.nsIFile).path;
+  const fs: Fs = { exists: (p) => IOUtils.exists(p), children: (p) => IOUtils.getChildren(p) };
+  return createSyncSettings({ ...o, pick: pickFolder, suggestions: () => syncSuggestions(home, platform(), fs) });
+}

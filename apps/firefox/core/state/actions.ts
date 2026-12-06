@@ -817,8 +817,9 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       return true;
     }
     case "showNotice": {
-      if (d.notices.some((n) => n.id === a.id)) return false;
-      d.notices.push({ id: a.id });
+      const { type: _, ...notice } = a;
+      if (d.notices.some((n) => JSON.stringify(n) === JSON.stringify(notice))) return false;
+      d.notices = [...d.notices.filter((n) => n.id !== a.id), notice];
       return true;
     }
     case "dismissNotice": {

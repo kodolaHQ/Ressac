@@ -14,6 +14,7 @@ import { pagePassport, passportSettings, type PagePassport, type PassportSetting
 import { installFormCapture } from "../passport/form-capture";
 import { tabInfos } from "../../core/agent/bridge";
 import { passwordSettings, type PasswordSettings } from "../passwords/settings";
+import { syncSettings, type SyncSettings } from "../sync/settings";
 import { calendars, type Calendars } from "../connections/store";
 import { createAgentView, type AgentView } from "../agent/agent-view";
 import { readHtml, readPage } from "../agent/invisible";
@@ -106,6 +107,8 @@ export interface RessacStore extends Store {
   readonly passportImport: PassportImporter;
   /** Réglages › Mots de passe: Firefox's saved logins behind Touch ID, for the settings page only (never the agent). */
   readonly passwords: PasswordSettings;
+  /** Réglages › Synchronisation: the host's sync RPCs, approvals, removals and the recovery key behind reauth (chrome/sync/settings.ts). */
+  readonly sync: SyncSettings;
   /** Réglages › Connexions: list, add, remove; never a calendar's address, and never `readCalendars` (the host's harvest). */
   readonly calendars: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** Réglages › Agent: the sites the user browsed with the hand on an agent tab, and their « Se déconnecter ». */
@@ -731,6 +734,8 @@ async function start(): Promise<RessacStore> {
   const settingsSync = createSettingsSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch });
   store.subscribe(settingsSync.changed);
   agent.on("sync.apply", (records: SyncRecord[]) => settingsSync.arrived(records));
+  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch });
+  agent.on("sync.changed", () => void sync.changed());
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
   agent.on("telemetryError", (e: ReportedError) => telemetry.report({ ...e, source: "host" }));
@@ -790,6 +795,7 @@ async function start(): Promise<RessacStore> {
     hidePassport: { hide: (h) => passport.hide(h), unhide: (u) => passport.unhide(u) },
     passportShown: (refs) => passportShown(passportFiles(), refs),
     passwords: passwordSettings(),
+    sync,
     calendars: (({ listCalendars, addCalendar, removeCalendar }) => ({ listCalendars, addCalendar, removeCalendar }))(calendars()),
     handedSites: { list: handed.list, signOut: handed.signOut },
     history,

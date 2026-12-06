@@ -20,3 +20,15 @@ export const SyncFolderSchema = z.object({ folder: z.string().min(1).max(4096) }
 export const SyncDeviceSchema = z.object({ deviceId: z.string().min(1).max(256) });
 export const SyncApproveSchema = SyncDeviceSchema.extend({ code: z.string().max(64) });
 export const SyncRecoverSchema = SyncFolderSchema.extend({ words: z.array(z.string().max(32)).length(24) });
+
+/** What the engine says of this device's sync (host/sync/engine.ts). `joining` holds the pairing code: shown to the user, never logged. */
+export type SyncStatus =
+  | { kind: "off" }
+  | { kind: "on"; folder: string }
+  /** No usable key for this vault: never paired, or left out of the generation the vault moved to. */
+  | { kind: "pairing-needed"; folder: string }
+  | { kind: "joining"; folder: string; code: string; refused?: true }
+  /** Joined with the code, but the device that approved it has not vouched for it yet: the others do not read it. */
+  | { kind: "waiting"; folder: string }
+  | { kind: "update-needed"; folder: string; min: string }
+  | { kind: "error"; message: string };
