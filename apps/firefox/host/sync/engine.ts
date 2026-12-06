@@ -110,8 +110,9 @@ export function encodeKeyring(k: Keyring): string {
 /** The vault lives in its own subfolder of the folder the user picks, so it never mixes with their files. */
 const vaultOf = (folder: string) => join(folder, "Ressac Sync");
 
-/** The oldest app that can write vault format 1 (0.1.40 is the first release shipping it). Bump only when the vault format changes. */
-const MIN_WRITER = "0.1.40";
+/** The oldest app that can write vault format 1. 0.1.39 is the version the sync code was built on (no release at or below it carries
+ * sync code, so none touches the folder); 0.1.40 would lock out every dev build until the release bump. Bump only when the vault format changes. */
+const MIN_WRITER = "0.1.39";
 
 /** True when version `a` is above `b`. Anything not plain dotted numbers counts as newer: refusing to write is the safe side. */
 export function newerVersion(a: string, b: string): boolean {

@@ -209,7 +209,7 @@ So someone holding the words and the stock app cannot bring in a second device o
 
 - Records from another device are applied without being sent back out (no echo).
 - A field this Ressac does not know is kept when it rewrites a record.
-- `minWriter` is the oldest Ressac that can write this vault format (0.1.40 for format 1), not the creator's version: it moves only when the format changes, so an older but compatible device keeps syncing. A Ressac older than it neither reads nor writes, and moves no cursor: « update needed ».
+- `minWriter` is the oldest Ressac that can write this vault format (0.1.39 for format 1: the version the sync code was built on; no release at or below it carries sync code), not the creator's version: it moves only when the format changes, so an older but compatible device keeps syncing. A Ressac older than it neither reads nor writes, and moves no cursor: « update needed ».
 - A change the vault refuses (`vault.json` missing or unreadable, « update needed », held, in conflict) or whose chunk fails to write is kept in `state.json` (`pending`, last change per item wins) and sent on the next pass that finds the vault usable. A device that cannot write still reads the others, except in conflict.
 - A resend at start (`ifAbsent`) never overwrites what this device has already read from the vault, such as another device's newer choice.
 - An unreadable `vault.json` is never replaced by a new vault.

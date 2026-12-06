@@ -32,7 +32,7 @@ it("a new vault: one generation named after its creator, a fixed minWriter, the 
   const A = engine("A");
   expect(await A.enable(h.folder)).toEqual({ kind: "on", folder: h.folder });
   const s = await state("A");
-  expect(await header()).toEqual({ format: 1, vaultId: s.vaultId, minWriter: "0.1.40" });
+  expect(await header()).toEqual({ format: 1, vaultId: s.vaultId, minWriter: "0.1.39" });
   expect(s.gen).toBe(`1-${s.deviceId}`);
   expect(Object.keys(ring("A").gens)).toEqual([s.gen]);
   const list = await A.devices();
@@ -384,7 +384,7 @@ it("a paired device lists both devices after a scan", async () => {
 });
 
 it("a creator whose vault is not 'on' right after creation still gets its device record out later", async () => {
-  // minWriter is 0.1.40: an app at 0.0.0 creates the vault but may not write to it.
+  // minWriter is 0.1.39: an app at 0.0.0 creates the vault but may not write to it.
   const old = engine("old", { appVersion: "0.0.0" });
   expect((await old.enable(h.folder)).kind).toBe("update-needed");
   const { deviceId, gen } = await state("old");
