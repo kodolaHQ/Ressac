@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AskReply, ChatItem, ChatState, ChatSummary, ChatView, SessionUpdate } from "../../shared/chat";
 import type { EngineConversation } from "./chat/engine";
 import { TITLE_MAX, type ChatRecord, type ChatStore } from "./chat-store";
+import { withLocal } from "../sync/chats";
 
 /** Chat engine processes alive at once in the app (R7): terminals count separately. */
 export const LIVE_MAX = 3;
@@ -300,13 +301,16 @@ export class Chats {
     for (const id of r.historyIds) await this.o.forget?.({ engine: r.engine, id }).catch((err) => console.error("[chat] history not erased:", err));
   }
 
-  /** A record from the vault: written as is; in memory, its items and header replace ours, the engine conversation stays. */
+  /**
+   * A record from the vault: its header and other devices' items replace ours, this device's own items not yet put stay;
+   * in memory, the engine conversation stays.
+   */
   async install(rec: ChatRecord): Promise<void> {
     const e = this.entries.get(rec.id);
-    if (!e) return this.o.store.write(rec);
+    if (!e) return this.o.store.write(withLocal(rec, await this.o.store.read(rec.id)));
     // Local only: this device's window, engine ids and model.
     const { windowId, engineSessionId, historyIds, model } = e.rec;
-    e.rec = { ...rec, windowId, engineSessionId, historyIds, model };
+    e.rec = { ...withLocal(rec, e.rec), windowId, engineSessionId, historyIds, model };
     this.push(e);
     await this.save(e, false, true);
   }

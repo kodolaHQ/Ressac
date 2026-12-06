@@ -917,3 +917,25 @@ test("sweep returns the ids it removed", async () => {
   await store.write({ ...old, id: "young", updatedAt: 40 * day });
   expect(await store.sweep(40 * day)).toEqual(["old"]);
 });
+
+test("install keeps the items this device wrote that the vault does not have yet", async () => {
+  const { chats, store, opens, views, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.endTurn();
+  await expect.poll(() => saved.at(-1)?.[1]).toBe(true);
+  const local = (await store.read(a.summary.id))!;
+  const mine = local.items[0]!.id;
+  // The vault lacks this device's message (its put is still batched) but has one from elsewhere.
+  await chats.install({ ...local, items: [{ kind: "agent", id: "far", text: "Vu ailleurs" }], remote: ["far"] });
+  expect(views.at(-1)![1].items.map((i) => i.id)).toEqual(["far", mine]);
+  expect((await store.read(a.summary.id))!.items.map((i) => i.id)).toEqual(["far", mine]);
+  await chats.notice(a.summary.id, "note");
+  expect(saved.at(-1)![0].items.map((i) => i.id).slice(0, 2)).toEqual(["far", mine]);
+  // Not in memory: the file is the local side.
+  const rec: ChatRecord = { id: "c-file", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 1, windowId: null, items: [{ kind: "user", id: "own", text: "à moi" }] };
+  await store.write(rec);
+  await chats.install({ ...rec, items: [{ kind: "agent", id: "r1", text: "d'ailleurs" }], remote: ["r1"] });
+  expect((await store.read("c-file"))!.items.map((i) => i.id)).toEqual(["r1", "own"]);
+});

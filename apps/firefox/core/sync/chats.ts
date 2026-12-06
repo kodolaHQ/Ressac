@@ -118,5 +118,25 @@ export function chatFromRecords(chatId: string, vault: Vault, local: ChatRecord 
   if (local?.engineHistory) rec.engineHistory = true;
   const remote = stored.filter((s) => s.writer !== self).map((s) => s.itemId);
   if (remote.length) rec.remote = remote;
-  return rec;
+  const gone = new Set<string>();
+  for (const [key, r] of vault) {
+    const p = r.del && key.startsWith("chat-item/") ? parseItemRecordId(key.slice("chat-item/".length)) : null;
+    if (p?.chatId === chatId) gone.add(p.itemId);
+  }
+  return withLocal(rec, local, gone);
+}
+
+/**
+ * This device is the only writer of its own items: the local copy of one wins (it may not be put yet), and one the vault
+ * lacks (its put still batched) stays, after the vault's, unless tombstoned there. Another device's items: the vault's copy.
+ */
+export function withLocal(rec: ChatRecord, local: ChatRecord | null, gone: Set<string> = new Set()): ChatRecord {
+  if (!local) return rec;
+  const theirs = new Set(rec.remote);
+  const wasTheirs = new Set(local.remote);
+  const own = new Map(local.items.filter((i) => !wasTheirs.has(i.id) && !theirs.has(i.id)).map((i) => [i.id, i]));
+  const items = rec.items.map((i) => (theirs.has(i.id) ? i : (own.get(i.id) ?? i)));
+  const have = new Set(items.map((i) => i.id));
+  for (const i of own.values()) if (!have.has(i.id) && !gone.has(i.id)) items.push(i);
+  return { ...rec, items, messages: items.filter((i) => i.kind === "user" || i.kind === "agent").length };
 }

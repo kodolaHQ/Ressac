@@ -55,6 +55,24 @@ describe("chat records", () => {
     expect(chatFromRecords("c1", ab, null, "dev-a")!.remote).toEqual(["y"]);
   });
 
+  test("this device's own item keeps its local text over an older vault copy", () => {
+    const vault = apply(new Map(), chatChanges(chat([msg("a", "short")]), "dev-a", new Map()));
+    const local = chat([msg("a", "short and grown")]);
+    expect(chatFromRecords("c1", vault, local, "dev-a")!.items).toEqual([msg("a", "short and grown")]);
+  });
+
+  test("another device's item updated in the vault replaces the local copy", () => {
+    const vault = apply(new Map(), chatChanges(chat([msg("r", "new text")]), "dev-b", new Map()));
+    const local = chat([msg("r", "old"), msg("mine")], { remote: ["r"] });
+    expect(chatFromRecords("c1", vault, local, "dev-a")!.items).toEqual([msg("r", "new text"), msg("mine")]);
+  });
+
+  test("an own item tombstoned in the vault is not brought back", () => {
+    const vault = apply(new Map(), chatChanges(chat([msg("a"), msg("b")]), "dev-a", new Map()));
+    vault.set("chat-item/c1:dev-a:b", { del: true });
+    expect(chatFromRecords("c1", vault, chat([msg("a"), msg("b")]), "dev-a")!.items.map((i) => i.id)).toEqual(["a"]);
+  });
+
   test("a tombstoned header reads as null", () => {
     const vault = apply(new Map(), chatChanges(chat([msg("a")]), "dev-a", new Map()));
     const ts = chatTombstones("c1", vault);
