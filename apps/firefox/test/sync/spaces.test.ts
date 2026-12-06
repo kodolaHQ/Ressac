@@ -160,10 +160,29 @@ describe("mergeLocal", () => {
     expect(r.remap).toEqual({ L: "V", lf: "vf", lp: "vp" });
   });
   it("drops the untouched default, merges the default name, adds other spaces after the vault's", () => {
-    expect(mergeLocal(st, new Map([["essential/ve", vault.get("essential/ve")!]])).spaces).toEqual([]);
+    expect(mergeLocal(st, vault).spaces.map((x) => x.id)).toEqual(["V"]);
+    const other: Vault = new Map([["space/T", { data: { name: "Travail", icon: "t", aura: "aube", profile: "default", order: "V" } }]]);
+    expect(mergeLocal(st, other).spaces.map((x) => x.id)).toEqual(["T"]);
     const s = structuredClone(st);
     s.spaces.push(space("W", "Travail", { pinned: [fav("wp", "https://w.example/")] }));
     s.spaces.push(space("P", "Secret", { private: true }));
     expect(mergeLocal(s, vault).spaces.map((x) => x.id)).toEqual(["V", "P", "W"]);
+  });
+  it("keeps the untouched default when the vault has no space", () => {
+    expect(mergeLocal(st, new Map([["essential/ve", vault.get("essential/ve")!]])).spaces.map((x) => x.id)).toEqual(["g1"]);
+  });
+  it("never repeats an id the vault holds under another space", () => {
+    const s = structuredClone(st);
+    s.spaces.push(space("W", "Travail", { folders: [{ id: "vf", name: "Docs", collapsed: true }], pinned: [fav("vp", "https://v.example/"), fav("wp", "https://w.example/", { folder: "vf" })] }));
+    const r = mergeLocal(s, vault);
+    const ids = r.spaces.flatMap((x) => [x.id, ...x.folders.map((f) => f.id), ...x.pinned.map((p) => p.id)]);
+    expect(ids.filter((id) => id === "vp" || id === "vf")).toEqual(["vf", "vp"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(r.spaces.find((x) => x.id === "V")!.pinned.map((p) => p.id)).toEqual(["vp"]);
+  });
+  it("a merged pinned tab whose folder is gone gets no folder", () => {
+    const s = structuredClone(st);
+    s.spaces = [space("L", "Perso", { pinned: [fav("lq", "https://q.example/", { folder: "nowhere" })] })];
+    expect(mergeLocal(s, vault).spaces[0]!.pinned[1]).toEqual(fav("lq", "https://q.example/"));
   });
 });

@@ -89,6 +89,7 @@ export function fromRecords(state: BrowserState, vault: Vault): { spaces: Space[
       }),
     };
   });
+  // No public space left is the caller's to fix: the reducer adds a fresh default space.
   state.spaces.forEach((s, i) => {
     if (s.private) spaces.splice(Math.min(i, spaces.length), 0, s);
   });
@@ -131,26 +132,27 @@ export function mergeLocal(state: BrowserState, vault: Vault): { spaces: Space[]
     else essentials.push({ ...e });
   }
 
+  // A device that rejoins keeps its ids: any id the vault holds, in any space, is the vault's item.
+  const taken = new Set(vaultSpaces.flatMap((s) => [s.id, ...s.folders.map((f) => f.id), ...s.pinned.map((p) => p.id)]));
   const pub = publicSpaces(state);
   for (const s of pub) {
-    if (pub.length === 1 && asCreated(s)) continue;
-    const into = vaultSpaces.find((x) => x.id === s.id) ?? vaultSpaces.find((x) => sameName(x.name, s.name));
-    if (!into) {
-      spaces.push({ ...s, folders: s.folders.map((f) => ({ ...f })), pinned: s.pinned.map((p) => ({ ...p })) });
-      continue;
-    }
-    if (into.id !== s.id) remap[s.id] = into.id;
+    if (pub.length === 1 && asCreated(s) && vaultSpaces.length) continue;
+    let into = vaultSpaces.find((x) => x.id === s.id) ?? vaultSpaces.find((x) => sameName(x.name, s.name));
+    if (into && into.id !== s.id) remap[s.id] = into.id;
+    if (!into) spaces.push((into = { ...s, folders: [], pinned: [] }));
     for (const f of s.folders) {
-      if (into.folders.some((x) => x.id === f.id)) continue;
+      if (taken.has(f.id)) continue;
       const same = into.folders.find((x) => sameName(x.name, f.name));
       if (same) remap[f.id] = same.id;
       else into.folders.push({ ...f });
     }
     for (const p of s.pinned) {
-      if (into.pinned.some((x) => x.id === p.id)) continue;
+      if (taken.has(p.id)) continue;
       const same = into.pinned.find((x) => x.url === p.url);
-      if (same) remap[p.id] = same.id;
-      else into.pinned.push(p.folder === undefined ? { ...p } : { ...p, folder: remap[p.folder] ?? p.folder });
+      if (same) { remap[p.id] = same.id; continue; }
+      const { folder, ...rest } = p;
+      const target = folder === undefined ? undefined : (remap[folder] ?? folder);
+      into.pinned.push(target !== undefined && into.folders.some((x) => x.id === target) ? { ...rest, folder: target } : rest);
     }
   }
   return { spaces, essentials, remap };
