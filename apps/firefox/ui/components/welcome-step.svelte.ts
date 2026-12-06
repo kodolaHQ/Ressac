@@ -14,8 +14,10 @@ export const welcomeStep = $state<{ page: number; aside: boolean; aiAtStart?: bo
  * on another device). « Navigateur » on page 4, or AI already on at a replay, skips the AI pages 5-6; settings taken from
  * another device skip the import, engine, appearance and tier pages, never this machine's own (Docker, local AI).
  */
-export function welcomePages(o: { mode: "full" | "ai"; aiAtStart: boolean; aiOn: boolean; synced: boolean }): number[] {
+export function welcomePages(o: { mode: "full" | "ai"; aiAtStart: boolean; aiOn: boolean; synced: boolean; joining?: boolean }): number[] {
   if (o.mode === "ai") return [5, 6];
+  // Joining, the settings not here yet: the join page, « Retour » back to the first.
+  if (o.joining && !o.synced) return [1, 10];
   if (o.synced) return o.aiOn ? [1, 10, 3, 5, 6, 7] : [1, 10, 3, 7];
   if (o.aiAtStart) return [1, 2, 3, 8, 9, 7];
   return o.aiOn ? [1, 2, 3, 8, 9, 4, 5, 6, 7] : [1, 2, 3, 8, 9, 4, 7];
