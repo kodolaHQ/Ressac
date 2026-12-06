@@ -151,6 +151,8 @@ describe("Réglages › Synchronisation", () => {
       joiner?.stop();
       joiner = undefined;
     });
+    // The pane, open behind, lists the same request with the same test ids: aim inside the dialog.
+    const inDialog = (id: string) => `${tid("sync-request-dialog")} ${tid(id)}`;
     /** Sync on here, then another device (this test process) asks to join: its pairing code. */
     async function ask(): Promise<{ code: string; folder: string }> {
       const folder = await openSync();
@@ -165,12 +167,12 @@ describe("Réglages › Synchronisation", () => {
     it("opens a dialog in the window; a malformed code is said, the right one pairs and the dialog goes", { timeout: 180_000 }, async () => {
       const { code } = await ask();
       await shows(tid("sync-request-dialog"), "« PC de bureau » veut rejoindre votre synchronisation", 30_000);
-      await fill(tid("sync-request-code"), "1234");
-      await click(m, tid("sync-request-approve"));
-      await has(tid("sync-request-wrong"));
-      await fill(tid("sync-request-code"), code);
-      await click(m, tid("sync-request-approve"));
-      await has(tid("sync-request-ok"), 30_000);
+      await fill(inDialog("sync-request-code"), "1234");
+      await click(m, inDialog("sync-request-approve"));
+      await has(inDialog("sync-request-wrong"));
+      await fill(inDialog("sync-request-code"), code);
+      await click(m, inDialog("sync-request-approve"));
+      await has(inDialog("sync-request-ok"), 30_000);
       await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);
       // Joined: the request is gone from the host, the dialog with it.
       await gone(tid("sync-request-dialog"), 60_000);
@@ -179,7 +181,7 @@ describe("Réglages › Synchronisation", () => {
     it("« Refuser » hides it here; a new request from another device opens it again, never the refused one", { timeout: 180_000 }, async () => {
       const { folder } = await ask();
       await has(tid("sync-request-dialog"), 30_000);
-      await click(m, tid("sync-request-refuse"));
+      await click(m, inDialog("sync-request-refuse"));
       await gone(tid("sync-request-dialog"));
       // A second device asks: the engine announces the change, and the dialog shows that one, not the refused one.
       const other = createSync({ dataDir: mkdtempSync(join(tmpdir(), "ressac-joiner-")), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "Portable", platform: "linux" } });
