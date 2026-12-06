@@ -34,6 +34,11 @@ const withWords = async () => {
   expect(A.status()).toEqual({ kind: "on", folder: h.folder, recovery: true });
   return { A, aId: await h.selfId(A), words };
 };
+/** Make every chunk device `id` wrote look `days` old: it has been silent that long. */
+const age = async (id: string, days: number) => {
+  const old = new Date(Date.now() - days * 86_400_000);
+  for (const f of (await h.files(h.vault)).filter((x) => x.includes(`/devices/${id}/`) && x.endsWith(".chunk"))) await utimes(f, old, old);
+};
 /** A new device coming in with the words. */
 const recovered = async (name: string, words: string[]) => {
   const s = engine(name), st = await s.recover(h.folder, words);
@@ -225,9 +230,7 @@ it("an unconfirmed recovered device removes nobody until the others have been si
   await A.scan();
   expect(await R.s.remove(aId)).toBe("refused");
   expect((await state("R")).gen).toBe(`2-${aId}`);
-  const old = (days: number) => new Date(Date.now() - days * 86_400_000);
-  const age = async (days: number) => { for (const f of (await h.files(h.vault)).filter((x) => x.includes(`/devices/${aId}/`) && x.endsWith(".chunk"))) await utimes(f, old(days), old(days)); };
-  await age(6);
+  await age(aId, 6);
   expect(await R.s.remove(aId)).toBe("refused");
   // Nor does it replace the words, or pass for a device of another kind once its own record is gone from its state.
   await expect(R.s.regenerateRecovery()).rejects.toThrow(/confirm/);
@@ -241,14 +244,70 @@ it("an unconfirmed recovered device removes nobody until the others have been si
   R.s = engine("R");
   await R.s.start(); R.s.stop();
   expect((await state("R")).gen).toBe(`2-${aId}`);
-  await age(8);
+  await age(aId, 8);
   expect(await R.s.regenerateRecovery()).toHaveLength(24);
   expect((await state("R")).gen).toBe(`3-${R.id}`);
   await A.scan();
-  await age(8);
+  await age(aId, 8);
   expect(await R.s.remove(aId)).toBe("ok");
   expect((await state("R")).gen).toBe(`4-${R.id}`);
   expect((await R.s.devices()).map((d) => d.name)).toEqual(["R"]);
+});
+
+it("a device that only reads says it is alive once a day, so stolen words never find a running device silent", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  const seq = (await state("A")).seq;
+  await A.scan();
+  expect((await state("A")).seq).toBe(seq);
+  // A week of polls with nothing to write: without the heartbeat its files would say it is gone.
+  await age(aId, 8);
+  await A.scan();
+  expect((await state("A")).seq).toBe(seq + 1);
+  await A.scan();
+  expect((await state("A")).seq).toBe(seq + 1);
+  expect(await R.s.remove(aId)).toBe("refused");
+  await expect(R.s.regenerateRecovery()).rejects.toThrow(/confirm/);
+});
+
+it("an unconfirmed recovered device approves nobody while another device writes: stolen words bring in no second device", async () => {
+  const { A, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  const J = engine("J"), st = await J.join(h.folder);
+  if (st.kind !== "joining") throw new Error(st.kind);
+  const jId = await h.requestId();
+  expect(await R.s.approve(jId, st.code)).toBe("unknown");
+  expect(await h.files(join(h.vault, "devices", R.id))).toEqual([]);
+  expect(await A.confirm(R.id)).toBe("ok");
+  await R.s.scan();
+  expect(await R.s.approve(jId, st.code)).toBe("ok");
+});
+
+it("a device approved by an unconfirmed recovered device is no member for the others: it confirms nobody and gets no later key", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  // The owner silent for 8 days: the recovered device may approve, as it may remove. (A patched one approves at any time.)
+  await age(aId, 8);
+  const J = await pair(R.s, "J");
+  await A.put([setting("back")]);
+  for (const s of [A, R.s, J.s, A]) await s.scan();
+  expect(ids("J")).toContain("back");
+  expect((await state("A")).pins[J.id]).toBeUndefined();
+  expect((await A.devices()).map((d) => d.name).sort()).toEqual(["A", "R"]);
+  // The laundering: the puppet confirms the device that brought it in.
+  await J.s.confirm(R.id);
+  await A.scan();
+  expect(await device(A, R.id)).toMatchObject({ joined: "recovery", confirmed: false });
+  // The owner removes the recovered device and makes new words: the puppet reads nothing written after.
+  expect(await A.remove(R.id)).toBe("ok");
+  expect(await A.regenerateRecovery()).toHaveLength(24);
+  await A.put([setting("after")]);
+  for (const s of [J.s, R.s, A, J.s]) await s.scan().catch(() => {});
+  expect((await keysOf((await state("A")).gen)).filter((f) => !f.startsWith("recovery-"))).toEqual([`${aId}.key`]);
+  expect(ids("J")).not.toContain("after");
 });
 
 it.each(["confirmedBy", "foreign-version", "member-record-first"] as const)("someone with the words cannot join as anything but an unconfirmed recovery (%s), and gets no later key", async (variant) => {

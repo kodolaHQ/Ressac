@@ -60,6 +60,8 @@ const CONFLICT = "Conflit entre appareils retirés : rejumelez cet appareil";
 const SNAPSHOT_CHUNK = 1000;
 /** How long the other devices must have been silent before an unconfirmed recovered device may remove one. */
 const RECOVERY_WAIT = 7 * 24 * 60 * 60_000;
+/** A device that wrote nothing for this long in the current generation writes an `alive` record: `RECOVERY_WAIT` reads the files' dates, and a running device must not look gone. */
+const ALIVE_EVERY = 24 * 60 * 60_000;
 const GEN = /^([1-9]\d{0,8})-([A-Za-z0-9_-]{1,64})$/;
 const levelOf = (gen: string) => Number(GEN.exec(gen)![1]);
 const creatorOf = (gen: string) => GEN.exec(gen)![2]!;
@@ -202,14 +204,16 @@ export const pick = <T extends { creator: string; members: Pins }>(all: T[]): T 
   return kept.reduce((a, b) => (b.creator < a.creator ? b : a));
 };
 
-/** A device's join.json, or null unless it is `{ pub, name, platform }` strings with pub 32 bytes of base64. It is written by an unknown device through the cloud: nothing in it is trusted beyond that shape. */
+/** What a list or a notice shows of a name or a platform another device wrote. */
+const NAME_MAX = 64;
+/** A device's join.json, or null unless it is `{ pub, name, platform }` strings with pub 32 bytes of base64. It is written by an unknown device through the cloud: nothing in it is trusted beyond that shape, and its name and platform are cut to `NAME_MAX`. */
 const readRequest = async (vault: string, id: string): Promise<JoinRequest | null> => {
   // Never under a recovery member's name: its key file would be taken for the member's.
   if (!DEVICE.test(id) || id.startsWith("recovery-")) return null;
   const j = await readJson(join(vault, "devices", id, "join.json"));
   if (!plain(j) || typeof j.pub !== "string" || typeof j.name !== "string" || typeof j.platform !== "string") return null;
   const pub = Buffer.from(j.pub, "base64");
-  return pub.length === 32 && pub.toString("base64") === j.pub ? { pub: j.pub, name: j.name, platform: j.platform } : null;
+  return pub.length === 32 && pub.toString("base64") === j.pub ? { pub: j.pub, name: j.name.slice(0, NAME_MAX), platform: j.platform.slice(0, NAME_MAX) } : null;
 };
 
 /** The parsed file, or null when it is missing or not JSON. */
@@ -370,8 +374,8 @@ export function createSync(o: {
   });
 
   /** The newest mtime among a device's chunks in this generation and the one before (a device that has not moved yet is not shown as never seen), or null. */
-  const lastActive = async (s: State, id: string): Promise<number | null> => {
-    const dirs = [s.gen, ...(s.parent ? [s.parent.gen] : [])].map((g) => join(genDir(s.folder, g), "devices", id));
+  const lastActive = async (s: State, id: string, gens = [s.gen, ...(s.parent ? [s.parent.gen] : [])]): Promise<number | null> => {
+    const dirs = gens.map((g) => join(genDir(s.folder, g), "devices", id));
     const times = (await Promise.all(dirs.map(async (dir) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)))))).flat();
     return times.length ? Math.max(...times) : null;
   };
@@ -385,7 +389,7 @@ export function createSync(o: {
       if (!pinOf(x)) continue;
       const d = x!.data as { name: string; platform?: unknown; joined: SyncDevice["joined"]; by?: unknown; confirmedBy?: unknown };
       out.push({
-        id, name: d.name, platform: String(d.platform ?? ""), self: id === s.deviceId, joined: d.joined,
+        id, name: d.name.slice(0, NAME_MAX), platform: String(d.platform ?? "").slice(0, NAME_MAX), self: id === s.deviceId, joined: d.joined,
         confirmed: d.joined !== "recovery" || !!d.confirmedBy, ...(d.joined === "pairing" && typeof d.by === "string" ? { by: d.by } : {}),
         lastActive: await lastActive(s, id),
       });
@@ -482,6 +486,8 @@ export function createSync(o: {
     if (!n) return "bad-code";
     const s = state, k = key;
     if (!s || !k || status.kind !== "on") return "unknown";
+    // Stolen words bring in no second device either: it would confirm the first.
+    if (await barred(s)) return "unknown";
     const vault = vaultOf(s.folder);
     const req = await readRequest(vault, deviceId);
     // A member, or a device removed once, is never re-keyed by a join.json: one could be planted for it.
@@ -507,10 +513,13 @@ export function createSync(o: {
   };
 
   const disable = () => queued(lane, async () => {
+    const j = joining;
     forget();
     status = { kind: "off" };
     await rm(stateFile, { force: true });
     await o.key.remove();
+    // A join given up takes its request back: the members would list it for ever.
+    if (j) await rm(join(vaultOf(j.folder), "devices", j.id, "join.json"), { force: true }).catch(() => {});
   });
 
   /** Write the changes as one chunk of the current generation; on a failed write they stay pending. */
@@ -545,6 +554,11 @@ export function createSync(o: {
     return save({ ...s, seq: s.seq + 1, counter, known, pending: [] });
   };
   const send = async (s: State, k: Keyring) => { if (s.pending?.length) await flush(s, k, s.pending); };
+  /** The heartbeat: one small record when this device has no chunk of the last day in the current generation (a recovered device reads only that one). Date.now() is a display-level clock here, as in `barred`, never ordering. */
+  const alive = async (s: State, k: Keyring) => {
+    if (((await lastActive(s, s.deviceId, [s.gen])) ?? 0) > Date.now() - ALIVE_EVERY) return;
+    await flush(s, k, [...(s.pending ?? []), { kind: "alive", id: s.deviceId, data: Date.now() }]);
+  };
 
   const put = (changes: Change[], opts?: { ifAbsent?: boolean }) => queued(lane, async () => {
     const s = state;
@@ -809,6 +823,9 @@ export function createSync(o: {
           if (d?.joined === "recovery" && d.confirmedBy !== was?.confirmedBy && !(d.confirmedBy === dev && dev !== r.id && pins[dev] && !unconfirmed(known[`device/${dev}`]))) continue;
           // A vouch: a member's record of a device it approved.
           const vouch = pin && r.id !== dev && (r.data as { by?: unknown }).by === dev;
+          // A recovered device nobody confirmed vouches for nobody (a patched one approves at any time): the device it brought in pairs again once it is confirmed. That device itself aside: its user typed the code there.
+          const by = known[`device/${dev}`]?.data;
+          if (vouch && !has && r.id !== st.deviceId && plain(by) && by.joined === "recovery" && !by.confirmedBy) continue;
           if (vouch && !has) pins[r.id] = pin;
           if (vouch && r.id === st.deviceId) waiting = undefined;
         }
@@ -853,6 +870,8 @@ export function createSync(o: {
       if (!held) await step(() => send(state!, key!));
     }
     status = await statusOf(state);
+    // Only a full member says it is alive: not one waiting, held or below minWriter.
+    if (status.kind === "on") await step(() => alive(state!, key!));
     if (failed) throw failed;
   };
   const scan = () => queued(lane, pass);

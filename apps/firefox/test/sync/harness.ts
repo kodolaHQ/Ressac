@@ -46,7 +46,7 @@ export function harness(prefix: string) {
     engine(name: string, o: { store?: Store; appVersion?: string; pollMs?: number; onChange?: () => void } = {}) {
       got[name] = [];
       stores[name] = o.store ?? stores[name] ?? newStore();
-      const s = createSync({ dataDir: join(h.root, name), appVersion: o.appVersion ?? "1.0.0", key: stores[name], apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device")), pollMs: o.pollMs ?? 20, device: { name, platform: "linux" }, onChange: o.onChange });
+      const s = createSync({ dataDir: join(h.root, name), appVersion: o.appVersion ?? "1.0.0", key: stores[name], apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device" && x.kind !== "alive")), pollMs: o.pollMs ?? 20, device: { name, platform: "linux" }, onChange: o.onChange });
       running.push(s);
       return s;
     },

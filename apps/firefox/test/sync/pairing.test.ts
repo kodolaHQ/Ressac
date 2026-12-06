@@ -185,7 +185,20 @@ it("requests ignore members and malformed join.json files", async () => {
   await put("short-pub", JSON.stringify({ pub: Buffer.alloc(16).toString("base64"), name: "x", platform: "linux" }));
   await put("good", JSON.stringify({ pub, name: "ok", platform: "macos" }));
   expect(await A.requests()).toEqual([{ id: "good", name: "ok", platform: "macos" }]);
+  // A name and a platform are shown as written by an unknown device: cut.
+  await put("long", JSON.stringify({ pub, name: "n".repeat(500), platform: "p".repeat(500) }));
+  expect((await A.requests()).find((r) => r.id === "long")).toEqual({ id: "long", name: "n".repeat(64), platform: "p".repeat(64) });
   expect(await A.approve("short-pub", "AAAA-AAAA-AAAA")).toBe("unknown");
+});
+
+it("a join given up takes its request back: the members no longer list it", async () => {
+  const A = engine("A");
+  await A.enable(h.folder);
+  const J = engine("J");
+  await J.join(h.folder);
+  expect((await A.requests()).map((r) => r.name)).toEqual(["J"]);
+  await J.disable();
+  expect(await A.requests()).toEqual([]);
 });
 
 it("a code older than ten minutes is replaced, the identity kept", async () => {
