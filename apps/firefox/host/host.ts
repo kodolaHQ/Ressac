@@ -418,7 +418,7 @@ const sync = createSync({
 historySync = createHistorySync({
   sync,
   history: () => hist ?? null,
-  clearsFile: join(dataDir, "history-sync", "clears.json"),
+  dir: join(dataDir, "history-sync"),
   ...(Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) > 0 ? { everyMs: Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) } : {}),
 });
 /** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
@@ -1864,7 +1864,8 @@ const rpc = createRpc({
     "history.recent": () => hist?.recents() ?? [],
     "history.clear": (p: { since?: string }) => {
       const since = p.since ? new Date(p.since) : null;
-      hist?.erase(since ?? undefined);
+      if (!hist) return;
+      hist.erase(since ?? undefined);
       void historySync.cleared(since);
     },
     "history.forgetText": (p: { url: string; spaceId: string }) => hist?.forgetText(p.url, p.spaceId),
@@ -2025,8 +2026,7 @@ const rpc = createRpc({
         .catch((e) => console.error("[ressac] merged space not moved:", e))
         .then(() => {
           const g = { vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces };
-          void historySync.gate(g);
-          return chatsSync?.gate(g);
+          return Promise.all([historySync.gate(g), chatsSync?.gate(g)]);
         });
     },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },

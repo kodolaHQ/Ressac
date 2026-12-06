@@ -752,6 +752,12 @@ export class History {
     return rows;
   }
 
+  /** Marks a clear applied without erasing anything: the clears already in a vault this device just linked to are not its own. */
+  markClear(c: { id: string; at: string }): void {
+    if (!this.db.isOpen || this.req.clearApplied.get(c.id)) return;
+    this.req.noteClear.run(c.id, new Date(c.at).toISOString());
+  }
+
   /** Erases the visits (this device's and synced) and kept text since `from` (everything without a date), and the text whose visit is erased. */
   erase(from?: Date): void {
     if (!this.db.isOpen) return;

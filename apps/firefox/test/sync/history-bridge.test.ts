@@ -19,6 +19,9 @@ let puts: Change[][];
 let timers: { f: () => void; ms: number }[];
 let n: number;
 let bridge: ReturnType<typeof createHistorySync>;
+/** The vault sync is on with (null: sync off). */
+let syncVault: string | null;
+let failPut: boolean;
 
 function write(changes: Change[], device: string) {
   for (const c of changes) {
@@ -50,16 +53,19 @@ beforeEach(async () => {
   puts = [];
   timers = [];
   n = 0;
+  syncVault = "V1";
+  failPut = false;
   bridge = createHistorySync({
     sync: {
-      records: async (kinds) => ({ vaultId: "V1", self: "me", records: vault.filter((r) => kinds.includes(r.kind)) }),
+      records: async (kinds) => (syncVault ? { vaultId: syncVault, self: "me", records: vault.filter((r) => kinds.includes(r.kind)) } : null),
       put: async (changes) => {
+        if (failPut) throw new Error("disk full");
         puts.push(changes);
         write(changes, "me");
       },
     },
     history: () => h,
-    clearsFile: join(dir, "history-sync", "clears.json"),
+    dir: join(dir, "history-sync"),
     now: () => NOW,
     setTimer: ((f: () => void, ms: number) => timers.push({ f, ms })) as unknown as typeof setTimeout,
   });
@@ -151,13 +157,55 @@ it("a clear made here goes out at once and takes this device's records of the er
   expect(urls()).toEqual([]);
 });
 
-it("a clear made while the gate is shut goes out when it opens", async () => {
+const clearPuts = () => puts.flat().filter((c) => c.kind === "history-clear");
+
+it("a clear made while not linked to any vault stays local: never put on a later first link", async () => {
+  syncVault = null;
+  await bridge.cleared(null);
+  syncVault = "V1";
+  await open();
+  await open();
+  expect(clearPuts()).toEqual([]);
+});
+
+it("a clear made while linked but with the gate shut (a merge choice pending) goes out when it opens, once", async () => {
   await bridge.cleared(null);
   expect(puts).toEqual([]);
   await open();
-  expect(puts.flat().filter((c) => c.kind === "history-clear")).toHaveLength(1);
+  expect(clearPuts()).toHaveLength(1);
   await open();
-  expect(puts.flat().filter((c) => c.kind === "history-clear")).toHaveLength(1);
+  expect(clearPuts()).toHaveLength(1);
+});
+
+it("a first link marks the vault's clears applied without erasing this device's visits", async () => {
+  note("https://mine.fr/", "pub", NOW - 40 * 24 * 60 * MIN);
+  write([{ kind: "history-clear", id: "old", data: { from: null, at: iso(NOW - 30 * 24 * 60 * MIN) } }], "other");
+  await open();
+  expect(urls()).toEqual(["https://mine.fr/"]);
+  expect(putKeys()).toEqual([`visit/${visitRecordId("me", "pub", "https://mine.fr/")}`]);
+  await open();
+  expect(urls()).toEqual(["https://mine.fr/"]);
+});
+
+it("an already linked device applies the clears it missed while offline", async () => {
+  await open();
+  note("https://mine.fr/", "pub", NOW - 5 * MIN);
+  write([{ kind: "history-clear", id: "missed", data: { from: null, at: iso(NOW - MIN) } }], "other");
+  await bridge.refresh();
+  expect(urls()).toEqual([]);
+});
+
+it("a failed put keeps its marks for the next window", async () => {
+  await open();
+  note("https://a.fr/");
+  bridge.touched("https://a.fr/", "pub");
+  failPut = true;
+  await tick();
+  failPut = false;
+  note("https://b.fr/");
+  bridge.touched("https://b.fr/", "pub");
+  await tick();
+  expect(putKeys().sort()).toEqual([`visit/${visitRecordId("me", "pub", "https://a.fr/")}`, `visit/${visitRecordId("me", "pub", "https://b.fr/")}`].sort());
 });
 
 it("skips another device's malformed visit and installs the valid one beside it", async () => {
