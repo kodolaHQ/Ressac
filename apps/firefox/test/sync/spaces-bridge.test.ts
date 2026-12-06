@@ -218,6 +218,51 @@ it("another device's bad favicon, site, aura or profile is cleaned, and the othe
   expect(store.state.essentials).toEqual([{ id: "e1", url: "https://e.example/", title: "E", favicon: null }, { id: "e2", url: "https://f.example/", title: "F", favicon: "data:x" }]);
 });
 
+it("a site app's profile from another device is the default profile", async () => {
+  setup(fresh());
+  host.vault = [spaceRec("s1", "Travail", { profile: "site-mail" })];
+  await sync.refresh();
+  expect(store.state.spaces[0]).toMatchObject({ id: "s1", profile: "default" });
+});
+
+/** Addresses no web or internal page has: loaded with the system principal, they never reach the store. */
+const unsafe = ["javascript:alert(1)", "file:///etc/passwd", "chrome://browser/content/browser.xhtml", "about:config", "data:text/html,x", "moz-extension://x/"];
+const unsafeRecords = () => [
+  ...unsafe.map((url, i) => rec("pinned", `bad${i}`, { space: "s1", url, title: "X", favicon: null, folder: null, order: `b${i}` })),
+  ...unsafe.map((url, i) => rec("essential", `ebad${i}`, { url, title: "X", favicon: null, order: `b${i}` })),
+];
+
+it("pinned tabs and essentials from another device hold only web or internal pages; the others never reach the store, nor are deleted from the vault", async () => {
+  setup(fresh());
+  host.vault = [
+    spaceRec("s1", "Travail"),
+    rec("pinned", "p1", { space: "s1", url: "https://p.example/", title: "P", favicon: null, folder: null, order: "a1" }),
+    rec("pinned", "p2", { space: "s1", url: "ressac://settings", title: "R", favicon: null, folder: null, order: "a2" }),
+    rec("essential", "e1", { url: "HTTPS://e.example/", title: "E", favicon: null, order: "a1" }),
+    ...unsafeRecords(),
+  ];
+  await sync.refresh();
+  expect(store.state.spaces[0]!.pinned.map((p) => p.id)).toEqual(["p1", "p2"]);
+  expect(store.state.essentials.map((e) => e.id)).toEqual(["e1"]);
+  sync.arrived([rec("pinned", "late", { space: "s1", url: "javascript:alert(2)", title: "X", favicon: null, folder: null, order: "c1" })]);
+  expect(store.state.spaces[0]!.pinned.map((p) => p.id)).toEqual(["p1", "p2"]);
+  // A local edit then: never a deletion of what was dropped.
+  rename("s1", "Atelier");
+  store.dispatch({ type: "removeEssential", favoriteId: "e1" });
+  expect(host.puts.filter((c) => c.del).map((c) => c.id)).toEqual(["e1"]);
+});
+
+it("a merge never writes back over the vault what the sanitizer dropped or rewrote", async () => {
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail", { aura: "rouge" }), ...unsafeRecords()];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(store.state.essentials).toEqual([]);
+  expect(host.puts.filter((c) => c.del)).toEqual([]);
+  expect(host.puts.some((c) => c.id === "s1")).toBe(false);
+  expect(host.puts.length).toBeGreaterThan(0);
+});
+
 it("an overtaken refresh answer is dropped", async () => {
   setup(fresh());
   host.vault = [spaceRec("s1", "Travail")];

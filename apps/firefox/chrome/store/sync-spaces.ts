@@ -1,6 +1,6 @@
 import type { Action } from "../../shared/api";
 import { AURA_IDS, DEFAULT_AURA } from "../../shared/aura";
-import { AGENT_PROFILE, DEFAULT_PROFILE, FAVICON_MAX, type BrowserState, type Favorite, type Space } from "../../shared/model";
+import { AGENT_PROFILE, DEFAULT_PROFILE, FAVICON_MAX, hasView, type BrowserState, type Favorite, type Space } from "../../shared/model";
 import type { SyncRecord } from "../../shared/sync";
 import { SPACE_KINDS, diff, fromRecords, mergeLocal, toRecords, untouched, type Change, type Vault } from "../../core/sync/spaces";
 
@@ -20,18 +20,20 @@ const favorite = (f: Favorite): Favorite => {
   if (out.site !== undefined && !/^[a-z0-9-]{1,100}$/.test(out.site)) delete out.site;
   return out;
 };
+// Anything else (javascript:, file:, about:…) would load with the system principal (chrome/window/tabs.ts); ressac: pages are drawn by the UI.
+const loadable = (f: Favorite) => typeof f.url === "string" && (/^https?:\/\//i.test(f.url) || !hasView(f.url));
 /** Another device's data, held to the session loader's rules (core/state/persistence.ts): one bad field never blocks the rest. */
 function clean(s: Synced): Synced {
   return {
     spaces: s.spaces.filter((x) => x.id).map((x) => x.private ? x : {
       ...x,
       aura: (AURA_IDS as readonly string[]).includes(x.aura) ? x.aura : DEFAULT_AURA,
-      // Never the agent's cookies for a space.
-      profile: x.profile && x.profile !== AGENT_PROFILE ? x.profile : DEFAULT_PROFILE,
+      // Never the agent's or a site app's cookies for a space.
+      profile: x.profile && x.profile !== AGENT_PROFILE && !x.profile.startsWith("site-") ? x.profile : DEFAULT_PROFILE,
       folders: x.folders.filter((f) => f.id),
-      pinned: x.pinned.filter((p) => p.id).map(favorite),
+      pinned: x.pinned.filter((p) => p.id && loadable(p)).map(favorite),
     }),
-    essentials: s.essentials.filter((e) => e.id).map(favorite),
+    essentials: s.essentials.filter((e) => e.id && loadable(e)).map(favorite),
   };
 }
 
@@ -180,11 +182,12 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
       if (vaultId === null || linked(state)) return void o.dispatch({ type: "setSyncSpacesChoice", choice: null });
       if (c === "merge") {
         const m = mergeLocal(state, vault);
-        // On a failed put, only what the merge added over the vault is retried, never over a later edit from elsewhere.
-        const read = { view: clean(fromRecords(state, vault)), at: -1 };
         install(m, Object.keys(m.remap).length ? m.remap : undefined);
         link();
-        put(diff(toRecords(o.state(), vault), vault), read);
+        // Only what the merge added over the vault as installed: never what the sanitizer dropped or rewrote, and on a
+        // failed put never over a later edit from elsewhere.
+        base = { view: clean(fromRecords(state, vault)), at: -1 };
+        flush();
       } else {
         // The vault alone, with this device's private spaces: its public spaces and essentials are gone.
         install(fromRecords(state, vault));
