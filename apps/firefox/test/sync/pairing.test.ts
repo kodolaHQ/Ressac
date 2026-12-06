@@ -2,7 +2,7 @@ import { copyFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { codeSalt, pairInfo, pairSalt } from "../../host/sync/code.ts";
-import type { Sync } from "../../host/sync/engine.ts";
+import { inspectFolder, type Sync } from "../../host/sync/engine.ts";
 import { newIdentity, unwrap, wrap } from "../../host/sync/wrap.ts";
 import { harness } from "./harness.ts";
 
@@ -64,6 +64,15 @@ it("a device joins once one in the vault approves its code, then both sync", asy
   await A.scan();
   expect(got.A!.map((r) => r.id)).toContain("x");
   await noSecretsInFolder("A", "B");
+});
+
+it("the vault's own folder picked instead of the one holding it joins that vault, never a second one inside it", async () => {
+  const A = engine("A"), B = engine("B"), C = engine("C");
+  await A.enable(h.folder);
+  expect(await inspectFolder(h.vault)).toBe("vault");
+  expect(await B.join(h.vault)).toMatchObject({ kind: "joining", folder: h.folder });
+  expect(await C.enable(h.vault)).toMatchObject({ folder: h.folder });
+  expect(await readdir(h.vault)).not.toContain("Ressac Sync");
 });
 
 it("a wrong code is refused and the device keeps waiting for the right one", async () => {

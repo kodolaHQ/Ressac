@@ -1,6 +1,7 @@
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
 import type { SyncDevice, SyncRecord, SyncStatus, Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
@@ -111,6 +112,8 @@ export function encodeKeyring(k: Keyring): string {
 
 /** The vault lives in its own subfolder of the folder the user picks, so it never mixes with their files. */
 const vaultOf = (folder: string) => join(folder, "Ressac Sync");
+/** The vault's own folder picked instead of the one holding it (an easy slip in a file picker): the one holding it, or a second vault would be made inside the first. */
+const rootOf = (folder: string) => (basename(folder) === "Ressac Sync" && existsSync(join(folder, "vault.json")) ? dirname(folder) : folder);
 
 /** The oldest app that can write vault format 1. 0.1.39 is the version the sync code was built on (no release at or below it carries
  * sync code, so none touches the folder); 0.1.40 would lock out every dev build until the release bump. Bump only when the vault format changes. */
@@ -236,7 +239,7 @@ async function readHeader(folder: string): Promise<Header | null> {
 }
 
 /** What `folder` holds, for the pane to say « Rejoindre » or « Créer » before anything is written. */
-export const inspectFolder = (folder: string): Promise<"empty" | "vault" | "unreadable"> => readHeader(folder).then((h) => (h ? "vault" : "empty"), () => "unreadable");
+export const inspectFolder = (folder: string): Promise<"empty" | "vault" | "unreadable"> => readHeader(rootOf(folder)).then((h) => (h ? "vault" : "empty"), () => "unreadable");
 
 const readState = async (path: string): Promise<State | null> => {
   const s = (await readJson(path)) as State | null;
@@ -351,7 +354,8 @@ export function createSync(o: {
     status = await statusOf(s);
   };
 
-  const enable = (folder: string) => queued(lane, async (): Promise<SyncStatus> => {
+  const enable = (picked: string) => queued(lane, async (): Promise<SyncStatus> => {
+    const folder = rootOf(picked);
     // Whatever comes out, the previous vault (or join) is no longer live.
     forget();
     try {
@@ -403,7 +407,8 @@ export function createSync(o: {
   const joinStatus = (j: Joining): SyncStatus => ({ kind: "joining", folder: j.folder, code: j.code, ...(j.refused ? { refused: true as const } : {}) });
 
   /** Ask to join the vault in `folder`: publish this device's public key, show a code, and wait (in the poll) for an approver's wrap. A device still in the vault simply goes on; one left out or in conflict pairs again, as a new device. */
-  const joinVault = (folder: string) => queued(lane, async (): Promise<SyncStatus> => {
+  const joinVault = (picked: string) => queued(lane, async (): Promise<SyncStatus> => {
+    const folder = rootOf(picked);
     forget();
     try {
       const h = await readHeader(folder);
@@ -988,7 +993,8 @@ export function createSync(o: {
 
   /** Open the vault with the recovery words alone, as a new device: take the newest generation the words open, pin its members, and introduce this device with a proof of the words in place of an approver's vouch. Wrong words, or words that open nothing here, write nothing. */
   // shortcut: among generations of one level it takes the one every device takes, but one still syncing then is not seen later (a recovered device has no key of the generation before); recover again if the vault was being changed by other devices at that very time.
-  const recoverVault = (folder: string, words: string[]) => queued(lane, async (): Promise<SyncStatus | "bad-words"> => {
+  const recoverVault = (picked: string, words: string[]) => queued(lane, async (): Promise<SyncStatus | "bad-words"> => {
+    const folder = rootOf(picked);
     const entropy = fromWords(words);
     if (!entropy) return "bad-words";
     try {
