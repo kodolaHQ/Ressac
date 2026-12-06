@@ -51,7 +51,9 @@ it("a device joins once one in the vault approves its code, then both sync", asy
   await expect.poll(async () => { await A.scan(); return (await A.devices()).map((d) => d.joined).sort(); }, { timeout: 10_000 }).toEqual(["creator", "pairing"]);
   expect(await byOf("A", id)).toBe(await selfId(A));
   await joined(A, B);
-  expect((await B.devices()).find((d) => d.self)).toMatchObject({ id, name: "B", joined: "pairing" });
+  expect((await B.devices()).find((d) => d.self)).toMatchObject({ id, name: "B", joined: "pairing", by: await selfId(A) });
+  // The pane shows who added a device: the creator has nobody.
+  expect((await B.devices()).find((d) => !d.self)?.by).toBeUndefined();
   expect(await A.requests()).toEqual([]);
   await expect(readdir(join(h.vault, "devices", id))).resolves.not.toContain("join.json");
   await A.put([{ kind: "setting", id: "vimMode", data: true }]);

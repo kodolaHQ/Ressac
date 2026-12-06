@@ -1,0 +1,130 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { waitReady } from "./firefox";
+import { launchRessac, type LaunchedRessac } from "./launch";
+import type { Marionette } from "./marionette";
+import { click, inUi, missingApi, waitUi } from "./ui";
+
+// Réglages › Synchronisation on one device: the folder through RESSAC_TEST_SYNC_PICK (no native picker), reauth through
+// RESSAC_TEST_REAUTH, the vault keyring in a file through RESSAC_TEST_KEYCHAIN (never the owner's key store).
+
+let w: LaunchedRessac | undefined;
+let m: Marionette;
+afterEach(async () => {
+  try {
+    if (w) expect(await missingApi(m)).toEqual([]);
+  } finally {
+    await w?.close();
+    w = undefined;
+  }
+});
+
+const tid = (id: string) => `[data-testid="${id}"]`;
+const has = (sel: string, ms = 10_000) => waitUi(m, "return !!doc.querySelector(arguments[0])", [sel], ms);
+const gone = (sel: string, ms = 10_000) => waitUi(m, "return !doc.querySelector(arguments[0])", [sel], ms);
+const shows = (sel: string, wanted: string, ms = 10_000) =>
+  waitUi(m, "return doc.querySelector(arguments[0])?.textContent.replace(/\\s+/g, ' ').includes(arguments[1])", [sel, wanted], ms);
+const texts = (sel: string) => inUi<string[]>(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.textContent.trim())", [sel]);
+/** Sets a field as typing would (an input event); `index` picks among several matches. */
+const fill = (sel: string, value: string, index = 0) =>
+  inUi(m, "const el = doc.querySelectorAll(arguments[0])[arguments[2]]; el.focus(); el.value = arguments[1]; el.dispatchEvent(new ui.Event('input', { bubbles: true }));", [sel, value, index]);
+
+async function openSync() {
+  const temp = mkdtempSync(join(tmpdir(), "ressac-sync-e2e-"));
+  const folder = join(temp, "cloud");
+  mkdirSync(folder);
+  w = await launchRessac({
+    profile: mkdtempSync(join(tmpdir(), "ressac-firefox-")),
+    env: { RESSAC_TEST_REAUTH: "pass", RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(temp, "keychain") },
+  });
+  m = w.marionette;
+  await m.setContext("chrome");
+  await waitReady(m);
+  await click(m, tid("settings-button"));
+  await has(tid("settings-page"));
+  await click(m, tid("settings-nav-sync"));
+  await has(tid("sync-pick"));
+}
+const selfRow = `${tid("sync-device")}[data-self="true"]`;
+
+describe("Réglages › Synchronisation", () => {
+  it("turns sync on in an empty folder, checks three recovery words back, lists this device, and turns off", { timeout: 180_000 }, async () => {
+    await openSync();
+    await click(m, tid("sync-pick"));
+    // An empty folder: on at once, then the recovery key offered.
+    await has(tid("sync-recovery-offer"), 30_000);
+    await click(m, tid("sync-recovery-create"));
+    await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-word")], 30_000);
+    const words = await texts(tid("sync-word"));
+    expect(words.every((x) => /^[a-z]+$/.test(x))).toBe(true);
+    await shows(tid("sync-recovery-words"), "Ces mots ouvrent tout");
+
+    await click(m, tid("sync-recovery-noted"));
+    await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 3", [tid("sync-recovery-answer")]);
+    expect(await inUi(m, "return doc.querySelectorAll(arguments[0]).length", [tid("sync-word")])).toBe(0);
+    const asked = (await inUi<string[]>(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.dataset.position)", [tid("sync-recovery-answer")])).map(Number);
+    // One wrong word: refused, the screen stays.
+    const wrong = words.find((x) => x !== words[asked[0]! - 1])!;
+    await fill(tid("sync-recovery-answer"), wrong, 0);
+    await fill(tid("sync-recovery-answer"), words[asked[1]! - 1]!, 1);
+    await fill(tid("sync-recovery-answer"), words[asked[2]! - 1]!, 2);
+    await click(m, tid("sync-recovery-verify"));
+    await has(tid("sync-recovery-wrong"));
+    await has(tid("sync-recovery-words"));
+    // The right ones: the words leave the page.
+    await fill(tid("sync-recovery-answer"), words[asked[0]! - 1]!, 0);
+    await click(m, tid("sync-recovery-verify"));
+    await gone(tid("sync-recovery-words"));
+    await shows(tid("sync-notice"), "Clé de secours en place");
+
+    await shows(selfRow, "Cet appareil", 15_000);
+    await shows(tid("sync-recovery-make"), "Générer une nouvelle clé de secours");
+
+    await click(m, tid("sync-disable"));
+    await has(tid("sync-pick"));
+    await gone(tid("sync-device"));
+  });
+
+  it("a folder holding a vault: the recovery words refuse a wrong word and join with the right ones; another device's code shows", { timeout: 180_000 }, async () => {
+    await openSync();
+    await click(m, tid("sync-pick"));
+    await has(tid("sync-recovery-offer"), 30_000);
+    await click(m, tid("sync-recovery-create"));
+    await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-word")], 30_000);
+    const words = await texts(tid("sync-word"));
+    // Turned off without checking them back: the vault stays in the folder, with the words in place.
+    await click(m, tid("sync-disable"));
+    await has(tid("sync-pick"));
+
+    await click(m, tid("sync-pick"));
+    await has(tid("sync-found"), 30_000);
+    await click(m, tid("sync-recover-open"));
+    await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-recover-word")]);
+    // The whole list pasted into the first field fills all 24.
+    await fill(tid("sync-recover-word"), words.join(" "), 0);
+    await waitUi(m, "return [...doc.querySelectorAll(arguments[0])].map((e) => e.value).join(' ') === arguments[1]", [tid("sync-recover-word"), words.join(" ")]);
+    // A word that is no recovery word: refused, nothing joined.
+    await fill(tid("sync-recover-word"), "ressac", 0);
+    await click(m, tid("sync-recover"));
+    await shows(tid("sync-bad-words"), "Ces mots ne correspondent pas", 30_000);
+    await fill(tid("sync-recover-word"), words[0]!, 0);
+    await click(m, tid("sync-recover"));
+    // In with the words: this device is listed as an unconfirmed recovery beside the one that made the vault.
+    await shows(selfRow, "Clé de secours, non confirmé", 30_000);
+    await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 2", [tid("sync-device")]);
+
+    await click(m, tid("sync-disable"));
+    await has(tid("sync-pick"));
+    await click(m, tid("sync-pick"));
+    await has(tid("sync-found"), 30_000);
+    await click(m, tid("sync-join"));
+    await waitUi(m, "return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(doc.querySelector(arguments[0])?.textContent ?? '')", [tid("sync-code")], 30_000);
+    await shows(tid("settings-sync"), "saisissez ce code");
+    // « Annuler » leaves the request: back to the start.
+    await shows(tid("sync-disable"), "Annuler");
+    await click(m, tid("sync-disable"));
+    await has(tid("sync-pick"));
+  });
+});

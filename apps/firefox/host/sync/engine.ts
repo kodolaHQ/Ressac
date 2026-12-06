@@ -321,7 +321,7 @@ export function createSync(o: {
   const statusOf = async (s: State, hold = held): Promise<SyncStatus> => {
     const h = await headerStatus(s.folder, s.vaultId);
     if (h.kind !== "on") return h;
-    return s.conflict ? { kind: "error", message: CONFLICT } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
+    return s.conflict ? { kind: "error", message: CONFLICT, folder: s.folder } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
   };
   /** Neither below minWriter, on another vault nor in conflict. A device not vouched for yet still writes: its first chunk is what its approver vouches on. */
   const live = () => status.kind === "on" || status.kind === "waiting";
@@ -383,10 +383,10 @@ export function createSync(o: {
     for (const id of Object.keys(s.pins)) {
       const x = s.known[`device/${id}`];
       if (!pinOf(x)) continue;
-      const d = x!.data as { name: string; platform?: unknown; joined: SyncDevice["joined"]; confirmedBy?: unknown };
+      const d = x!.data as { name: string; platform?: unknown; joined: SyncDevice["joined"]; by?: unknown; confirmedBy?: unknown };
       out.push({
         id, name: d.name, platform: String(d.platform ?? ""), self: id === s.deviceId, joined: d.joined,
-        confirmed: d.joined !== "recovery" || !!d.confirmedBy,
+        confirmed: d.joined !== "recovery" || !!d.confirmedBy, ...(d.joined === "pairing" && typeof d.by === "string" ? { by: d.by } : {}),
         lastActive: await lastActive(s, id),
       });
     }
@@ -969,7 +969,7 @@ export function createSync(o: {
       }
       if (!found.length) return "bad-words";
       const c = pick(found);
-      if (c === "conflict") return (status = { kind: "error", message: CONFLICT });
+      if (c === "conflict") return (status = { kind: "error", message: CONFLICT, folder });
       forget();
       const identity = newIdentity(), signer = newSigner(), deviceId = randomUUID();
       const self: Pin = { pub: identity.pub.toString("base64"), sig: signer.pub.toString("base64") };
@@ -1030,7 +1030,8 @@ export function createSync(o: {
   };
 
   return {
-    status: () => status, enable: watched(enable), disable: watched(disable), put, scan: watched(scan), devices, join: watched(joinVault), requests, approve: watched(approve), remove: watched(remove),
+    // Read at each call: the keyring gains or keeps the recovery member as generations are entered.
+    status: (): SyncStatus => (status.kind === "on" && key?.recovery ? { ...status, recovery: true } : status), enable: watched(enable), disable: watched(disable), put, scan: watched(scan), devices, join: watched(joinVault), requests, approve: watched(approve), remove: watched(remove),
     createRecovery: watched(newRecovery), regenerateRecovery: watched(newRecovery), recover: watched(recoverVault), confirm: watched(confirm), start, stop,
   };
 }

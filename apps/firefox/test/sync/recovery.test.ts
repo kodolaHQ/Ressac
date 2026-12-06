@@ -28,7 +28,10 @@ const withWords = async () => {
   const A = engine("A");
   await A.enable(h.folder);
   await A.put([setting("s1")]);
+  expect(A.status()).toEqual({ kind: "on", folder: h.folder });
   const words = await A.createRecovery();
+  // The pane offers new words in place of a first key, and after a removal.
+  expect(A.status()).toEqual({ kind: "on", folder: h.folder, recovery: true });
   return { A, aId: await h.selfId(A), words };
 };
 /** A new device coming in with the words. */
