@@ -177,16 +177,20 @@ A device in conflict shows « Conflit entre appareils retirés : rejumelez cet a
 3. Among several generations at that level, it picks the one every device picks (the fork rule above).
 4. It draws its own id and key pairs, pins that generation's members and writes its record: `joined: "recovery"` and a proof, HMAC-SHA256 of its id and both public keys keyed with `HKDF(S, "ressac-recovery-vouch")`. Members check that proof in place of an approver's vouch. A recovered device that claims to be confirmed already, or one removed before, is refused.
 
-**Your other devices see it.** A notice says « Un appareil a rejoint la synchronisation avec la clé de secours : « <name> ». Si ce n'est pas vous, retirez-le. », and the device list marks it « Clé de secours » until a device confirms it.
+**Your other devices see it.** A notice says « Un appareil a rejoint la synchronisation avec la clé de secours : « <name> ». Si ce n'est pas vous, retirez-le, puis générez une nouvelle clé de secours. », and the device list marks it « Clé de secours » until a device confirms it.
 
 **Until it is confirmed**, a recovered device:
 
 - **gets no key of a generation another device opens.** It is left out like a removed device. If it was really you, recover again (or confirm it first). This also stops a removed device that kept `S` from planting a fake "recovered" device in an old generation and having a late device carry it into the new one.
-- **cannot remove a device, nor make new words, nor confirm another device**, while any other member has written in the last 7 days.
+- **cannot remove a device, nor make new words, nor approve a pairing**, while any other member has written in the last 7 days.
+- **can never confirm another device**, whatever the dates.
+- **vouches for nobody in the eyes of the other members.** If it approves a pairing all the same (after 7 silent days, or because it runs a patched Ressac), the other members ignore its vouch: the device it brought in is no member for them, its confirmation of anything counts for nothing, and it gets no key of a generation they open. Once the recovered device is confirmed, that device must pair again.
+
+So someone holding the words and the stock app cannot bring in a second device of their own, have it confirm the first, and then remove yours.
 
 **Confirm** (after a reauthentication) is done from another member that is not itself an unconfirmed recovery. It writes `confirmedBy` on the device's record. Only a confirmation written by the confirming member itself counts.
 
-**The 7-day rule** reads the modification times of each other member's newest chunk, in the current and the previous generation. A member with no chunk there counts as silent. It is meant for the case where you lost every device: a week after the last one went silent, the recovered device may remove the lost ones and make new words. It is **client-side**: it stops someone using the stock app. Someone holding the words can also patch Ressac to skip it, or set back the modification times of the files in the folder. The words are what matters: **keep them offline.**
+**The 7-day rule** reads the modification times of each other member's newest chunk, in the current and the previous generation. A member with no chunk there counts as silent. So that "has written" means "is running", every device that is fully in sync writes one small `alive` record when it has written nothing in the current generation for 24 hours (and on its first pass in a generation it has not written in). The record carries a time and nothing else; no device acts on it. It costs one small chunk per device per day in the cloud folder, until compaction. The rule is meant for the case where you lost every device: a week after the last one went silent, the recovered device may remove the lost ones, make new words and approve a pairing. It is **client-side**: it stops someone using the stock app. Someone holding the words can also patch Ressac to skip it, or set back the modification times of the files in the folder. The words are what matters: **keep them offline.**
 
 **New words** (Générer une nouvelle clé de secours) open a new generation whose recovery member is the new one: the old words open nothing written from then on. Unconfirmed recovered devices are left out of it, as of any generation. The new words are shown only once the vault is on a generation they open; if that fails, the old ones go on working.
 
@@ -239,13 +243,13 @@ What is open, its effect, and what you can do.
 - The cloud can show a false « Code refusé » (any pair file that does not open). Type the code again.
 - A copy of a `join.json` planted under another id shows as a second request with the same name. It is harmless (it cannot open a wrap without the code), but approve only the request whose code you have. Fingerprints are not shown.
 - Planted pair files make a joining device run scrypt (about a second, 128 MiB) once per folder and code. A slowdown only.
-- A `join.json` left by a device that gave up stays listed. Its name and platform have no length cap.
+- A join cancelled in the pane takes its `join.json` back. One left by a device that quit or lost the folder before that stays listed. The name and platform it shows are cut to 64 characters.
 - Any member can add devices, and a device a compromised member added stays until you remove it.
 
 **The recovery key**
 
 - **Whoever has the words can read everything synced**, offline, without any device noticing, as long as they can read the folder. The words are as strong as a device. Keep them offline.
-- **A recovered device that nobody confirmed can approve a pairing, and the device it adds is a normal paired member.** That device is not flagged by the notice, not left out of later generations, and new words do not remove it. You can: when the notice shows a device you do not know, remove it **and** any device marked « Ajouté par » it, then make new words.
+- **After 7 days in which no other device ran, whoever has the words can remove every device and add their own**, with the stock app. That is the lost-everything case working as designed; the heartbeat above keeps it closed while one of your devices runs at least once a week.
 - **After removing a device, or a recovered device you do not know, make new words.** A removed device kept `S`. If it can still write the folder, alone or with the cloud, it can plant a fake vault that a device recovering with your words would take. And a removal keeps the same recovery member, so whoever holds the words can recover again into the new generation.
 - **The cloud can roll back a recovering device** by hiding the newest generations. The device then follows normally once they come back, if it is a member of them.
 - A recovered device that arrives while the vault is changing (two generations of one level still syncing) may not move to the one that completes later. Recover again.
