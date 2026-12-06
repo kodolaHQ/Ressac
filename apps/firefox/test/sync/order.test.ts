@@ -39,6 +39,27 @@ describe('order keys', () => {
     const ids = [...b.keys()]
     expect(ids.map((id) => b.get(id)!)).toEqual([...b.values()].sort())
   })
+  it('an unchanged list keeps every key', () => {
+    const known = new Map([['x', '1'], ['y', '2V'], ['z', 'a']])
+    expect(orderKeys(['x', 'y', 'z'], known)).toEqual(known)
+  })
+  it('two ids with the same known key: one keeps it, the other is redrawn, in either list order', () => {
+    for (const ids of [['x', 'y', 'z'], ['y', 'x', 'z']]) {
+      const known = new Map([['x', '5'], ['y', '5'], ['z', '8']])
+      const k = orderKeys(ids, known)
+      expect([...k.values()].filter((v) => v === '5')).toHaveLength(1)
+      expect(k.get('z')).toBe('8')
+      // Strictly increasing in list order: no two ids share a key.
+      const keys = ids.map((id) => k.get(id)!)
+      expect(keys).toEqual([...new Set(keys)].sort())
+    }
+  })
+  it('a key not in generated form inside a kept run is redrawn between its neighbours', () => {
+    const k = orderKeys(['x', 'y', 'z'], new Map([['x', '1'], ['y', '20'], ['z', '3']]))
+    expect(k.get('x')).toBe('1')
+    expect(k.get('z')).toBe('3')
+    expect(k.get('y')! > '1' && k.get('y')! < '3').toBe(true)
+  })
   it('byOrder breaks ties by id', () => {
     const items = [{ id: 'b', order: '1' }, { id: 'a', order: '1' }, { id: 'c', order: '0' }]
     expect(items.sort(byOrder).map((i) => i.id)).toEqual(['c', 'a', 'b'])
