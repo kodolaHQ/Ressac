@@ -180,7 +180,8 @@ const sameRecovery = (a?: Recovery, b?: Recovery) => !!a && !!b && a.pub.equals(
 /** True for a device that came in with the recovery words and that no other device has confirmed. Also for one whose record is not there: what cannot be told is not trusted. */
 const unconfirmed = (x: { data?: unknown } | undefined) => !plain(x?.data) || (x.data.joined === "recovery" && !x.data.confirmedBy);
 /** The same from a saved state: the device's record, or the one still waiting to go out (this device's own before its first chunk, a vouch not sent yet). */
-const unconfirmedIn = (s: State, id: string) => unconfirmed(s.known[`device/${id}`] ?? s.pending?.find((c) => c.kind === "device" && c.id === id));
+const recordIn = (s: State, id: string) => s.known[`device/${id}`] ?? s.pending?.find((c) => c.kind === "device" && c.id === id);
+const unconfirmedIn = (s: State, id: string) => unconfirmed(recordIn(s, id));
 const samePin = (a: Pin, b: Pin) => a.sig === b.sig && a.pub === b.pub;
 
 /** What binds a generation's key file to one vault, generation and member. */
@@ -650,8 +651,8 @@ export function createSync(o: {
     let s = start;
     const { gen, redraw } = s.creating!, self = s.deviceId;
     if (await candidate(s, k, gen, s.gen, s.pins)) return;
-    // A recovered device no other has confirmed is left out like a removed one, unless it opens the generation itself: a removed device that kept the words' secret can plant one where a late device still reads, and it must not be handed the next key. A real one recovers again.
-    const exclude = [...new Set([...s.creating!.exclude, ...Object.keys(s.pins).filter((id) => id !== self && unconfirmedIn(s, id))])];
+    // A recovered device no other has confirmed (its record says so: a member with no record yet is one whose vouch has not gone out) is left out like a removed one, unless it opens the generation itself: a removed device that kept the words' secret can plant one where a late device still reads, and it must not be handed the next key. A real one recovers again.
+    const exclude = [...new Set([...s.creating!.exclude, ...Object.keys(s.pins).filter((id) => id !== self && recordIn(s, id) && unconfirmedIn(s, id))])];
     const g = genOf(s, gen, (!redraw && (await keyFor(s, k, gen, s.gen, s.pins[self]!))) || newVaultKey());
     // This device's key file first: it is what a later attempt takes the key from.
     const members = Object.entries(s.pins).filter(([id]) => !exclude.includes(id)).sort(([a], [b]) => Number(b === self) - Number(a === self));
@@ -720,7 +721,8 @@ export function createSync(o: {
     if (fresh.length) o.apply(fresh);
     // A vouch not sent yet stays behind too: its device holds no key for this generation.
     await save({ ...s, gen: c.id, parent, older: parent === s.parent ? s.older : [...(s.older ?? []), ...(s.parent ? [s.parent] : [])], known, pins: c.members, seq: c.creator === self ? c.last : 0, cursors: c.creator === self ? {} : { [c.creator]: c.last },
-      pending: [...carried, ...(s.pending ?? []).filter((p) => p.kind !== "device" || p.id === self)], approvals: {}, waiting: undefined,
+      // (In a generation this device opened itself they are members: their vouch still goes out.)
+      pending: [...carried, ...(s.pending ?? []).filter((p) => p.kind !== "device" || p.id === self || c.creator === self)], approvals: {}, waiting: undefined,
       creating: exclude.length || next ? { gen: `${levelOf(c.id) + 1}-${self}`, exclude, ...(!s.creating || s.creating.auto ? { auto: true as const } : {}) } : undefined });
   };
 

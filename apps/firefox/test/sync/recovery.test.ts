@@ -486,3 +486,34 @@ it.each(["pairing", "recovery"] as const)("a %s puppet a removed device vouches 
   }
   expect(await keysOf(`4-${aId}`)).toEqual([`${aId}.key`, `${bId}.key`, `${E.id}.key`, m.file].sort());
 });
+
+it("a device paired just before a removal, whose vouch could not be sent yet, stays a member through the generations opened", async () => {
+  const A = engine("A");
+  await A.enable(h.folder);
+  const aId = await h.selfId(A), K = await pair(A, "K"), L = await pair(A, "L"), g = (await state("A")).gen;
+  const J = engine("J"), st = await J.join(h.folder);
+  if (st.kind !== "joining") throw new Error(st.kind);
+  const jId = await h.requestId();
+  expect(await A.approve(jId, st.code)).toBe("ok");
+  await J.start();
+  await expect.poll(async () => (await h.chunksOf(g, jId)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  J.stop();
+  // A reads J's first chunk and pins it, but cannot write its vouch: it stays waiting.
+  const aDir = join(h.vault, "gens", g, "devices", aId);
+  await chmod(aDir, 0o500);
+  try { await expect(A.scan()).rejects.toThrow(/EACCES/); } finally { await chmod(aDir, 0o700); }
+  expect((await state("A")).pins[jId]).toBeDefined();
+  expect((await state("A")).known[`device/${jId}`]).toBeUndefined();
+
+  expect(await A.remove(K.id)).toBe("ok");
+  expect(await keysOf(`2-${aId}`)).toEqual([`${aId}.key`, `${jId}.key`, `${L.id}.key`].sort());
+  expect((await A.devices()).map((d) => d.name).sort()).toEqual(["A", "J", "L"]);
+  expect(await A.remove(L.id)).toBe("ok");
+  expect(await keysOf(`3-${aId}`)).toEqual([`${aId}.key`, `${jId}.key`].sort());
+  expect((await state("A")).pins[jId]).toBeDefined();
+  expect(await device(A, jId)).toMatchObject({ name: "J", joined: "pairing", confirmed: true });
+  // J follows, and is told it is vouched for.
+  for (let r = 0; r < 3; r++) { await J.scan(); await A.scan(); }
+  expect((await state("J")).gen).toBe(`3-${aId}`);
+  expect(J.status().kind).toBe("on");
+});
