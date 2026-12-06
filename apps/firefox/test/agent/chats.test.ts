@@ -981,7 +981,7 @@ test("install keeps the newer local updatedAt and title", async () => {
   const { chats, store, views } = prepare();
   const a = await chats.create("w1", opts);
   const local = (await store.read(a.summary.id))!;
-  await chats.install({ ...local, title: "Ancien titre", updatedAt: 1, items: [{ kind: "agent", id: "far", text: "Vu ailleurs" }], remote: ["far"] });
+  await chats.install({ ...local, title: "Ancien titre", updatedAt: 1 });
   expect(views.at(-1)![1].summary).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
   expect(await store.read(a.summary.id)).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
   // Not in memory: the file is the local side.
@@ -992,6 +992,20 @@ test("install keeps the newer local updatedAt and title", async () => {
   // The vault's newer copy wins.
   await chats.install({ ...rec, title: "Plus neuf", updatedAt: 60 });
   expect(await store.read("c-file")).toMatchObject({ title: "Plus neuf", updatedAt: 60 });
+});
+
+test("a remote turn after this device's keeps the vault's time: the banner says started, not running", async () => {
+  const { chats } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  await chats.select("w1", "c-mac");
+  await chats.resume("w1", "c-mac");
+  await tick();
+  chats.prompt("c-mac", "ici", "ici"); // this device's turn: its updatedAt is now
+  const mine = chats.active("w1")!.items.at(-1)!;
+  // The Mac carries on; its header's time is older than this device's last save.
+  const theirs: ChatRecord["items"] = [{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }, { kind: "agent", id: "a2", text: "Suite" }];
+  await chats.install(fromMac([...theirs.slice(0, 2), mine, theirs[2]!], { remote: theirs.map((i) => i.id) }));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: false });
 });
 
 test("an installed conversation is not re-put after refresh when the app's mode differs", async () => {

@@ -348,10 +348,12 @@ export class Chats {
    * in memory, the engine conversation stays.
    */
   async install(rec: ChatRecord): Promise<void> {
-    // A local copy newer than the vault's (a change not put yet) keeps its title and time.
+    // A local copy newer than the vault's (a change not put yet) keeps its title and time, unless the other device wrote
+    // the last item: its time then dates that item (the banner's « En cours » estimate reads it).
     const merged = (local: ChatRecord | null): ChatRecord => {
       const r = withLocal(rec, local);
-      return local && local.updatedAt > rec.updatedAt ? { ...r, title: local.title, updatedAt: local.updatedAt } : r;
+      const theirsLast = !!r.remote?.includes(r.items.at(-1)?.id ?? "");
+      return local && local.updatedAt > rec.updatedAt && !theirsLast ? { ...r, title: local.title, updatedAt: local.updatedAt } : r;
     };
     const e = this.entries.get(rec.id);
     if (!e) {
