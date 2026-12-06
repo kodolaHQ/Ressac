@@ -62,7 +62,8 @@ export function createSyncSettings(o: {
     pick: () => o.pick(),
     inspect: (folder: string) => call<"empty" | "vault" | "unreadable">("sync.inspect", { folder }),
     enable: (folder: string) => call<SyncStatus>("sync.enable", { folder }).then(started),
-    join: (folder: string) => call<SyncStatus>("sync.join", { folder }).then(started),
+    // No resend on join: the vault may not be readable yet, and ifAbsent would then push this device's defaults over it; its next host start resends with the vault known.
+    join: (folder: string) => call<SyncStatus>("sync.join", { folder }),
     recover: (folder: string, words: string[]) => call<SyncStatus | "bad-words">("sync.recover", { folder, words }).then(started),
     approve: (deviceId: string, code: string) => gated("approve", () => call<"ok" | "bad-code" | "unknown">("sync.approve", { deviceId, code })),
     remove: (deviceId: string) => gated("remove", () => call<"ok" | "refused">("sync.remove", { deviceId })),

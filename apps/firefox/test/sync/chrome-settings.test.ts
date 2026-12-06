@@ -42,23 +42,24 @@ it("remove, confirm, the recovery key and disable are gated; join, recover and i
   expect(request.mock.calls.map((c) => c[0])).toEqual(["sync.join", "sync.recover", "sync.inspect"]);
 });
 
-it("sync turned on at run time sends this device's settings up: enable, join and recover resend them, a failed call does not", async () => {
+it("sync turned on at run time sends this device's settings up: enable and recover resend them, join and a failed call do not", async () => {
   const { sync, request, resend } = setup();
   request.mockResolvedValue({ kind: "on", folder: "/f" });
   await sync.enable("/f");
   expect(resend).toHaveBeenCalledTimes(1);
-  // While joining too: the host keeps them for the state the join ends in.
+  // Not on join: the joiner may not see the vault yet, so its defaults could win.
   request.mockResolvedValueOnce({ kind: "joining", folder: "/f", code: "AAAA" });
   await sync.join("/f");
+  expect(resend).toHaveBeenCalledTimes(1);
   await sync.recover("/f", Array(24).fill("abandon"));
-  expect(resend).toHaveBeenCalledTimes(3);
+  expect(resend).toHaveBeenCalledTimes(2);
   request.mockResolvedValueOnce("bad-words");
   await sync.recover("/f", Array(24).fill("abandon"));
   request.mockResolvedValueOnce({ kind: "error", message: "x" });
   await sync.enable("/f");
   request.mockRejectedValueOnce(new Error("boom"));
   await sync.enable("/f").catch(() => {});
-  expect(resend).toHaveBeenCalledTimes(3);
+  expect(resend).toHaveBeenCalledTimes(2);
 });
 
 it("a host error carrying the words loses them: only the method's failure is thrown", async () => {
