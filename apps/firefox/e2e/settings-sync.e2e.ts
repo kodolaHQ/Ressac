@@ -173,6 +173,8 @@ describe("Réglages › Synchronisation", () => {
       await fill(inDialog("sync-request-code"), code);
       await click(m, inDialog("sync-request-approve"));
       await has(inDialog("sync-request-ok"), 30_000);
+      // The test's engine polls only once started (a joining one takes its key in its poll, as in test/sync/pairing.test.ts).
+      await joiner!.start();
       await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);
       // Joined: the request is gone from the host, the dialog with it.
       await gone(tid("sync-request-dialog"), 60_000);
