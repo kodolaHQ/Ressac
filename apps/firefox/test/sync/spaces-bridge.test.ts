@@ -80,6 +80,19 @@ it("an untouched device takes the vault's spaces without asking, and puts nothin
   expect(host.puts).toEqual([]);
 });
 
+it("Remplacer moves every dropped public space to the vault's first public space, where their tabs go", async () => {
+  setup(owned());
+  const a = store.state.spaces[0]!.id;
+  store.dispatch({ type: "createSpace", name: "Perso", icon: "🏡", private: false, profile: "default" }, () => "perso");
+  store.dispatch({ type: "createSpace", name: "Secret", icon: "🔒", private: true, profile: "default" }, () => "secret");
+  host.vault = [spaceRec("s1", "Travail", { order: "a2" }), spaceRec("s0", "Maison", { order: "a1" })];
+  await sync.refresh();
+  await sync.choose("replace");
+  const first = store.state.spaces.find((x) => !x.private)!.id;
+  expect(store.state.spaceRemap).toEqual({ [a]: first, perso: first }); // the private space stays, untouched
+  expect(store.state.spaces.some((x) => x.id === "secret")).toBe(true);
+});
+
 it("an untouched device's space moves to the vault's first public space, where its tabs go, for the host", async () => {
   setup(fresh());
   const mine = store.state.spaces[0]!.id;
@@ -137,7 +150,7 @@ it("merge keeps both sets and sends this device's space", async () => {
   expect(store.state.syncSpacesChoice).toBe(null);
 });
 
-it("a merge into a vault space of the same name keeps the move for the host; replace and a merge without one keep none", async () => {
+it("a merge into a vault space of the same name keeps the move for the host; a merge without one keeps none", async () => {
   setup(owned());
   const mine = store.state.spaces[0]!.id;
   host.vault = [spaceRec("s1", " maison ")];
@@ -151,11 +164,6 @@ it("a merge into a vault space of the same name keeps the move for the host; rep
   sendMirror(store, { active: () => null } as unknown as Parameters<typeof sendMirror>[1], (m, p) => void sent.push([m, p]));
   expect(sent.find(([m]) => m === "syncChatsGate")![1]).toMatchObject({ vaultId: "V1", spaces: ["s1"], remap: { [mine]: "s1" } });
 
-  setup(owned());
-  host.vault = [spaceRec("s1", "Maison")];
-  await sync.refresh();
-  await sync.choose("replace");
-  expect(store.state.spaceRemap).toBeUndefined();
 
   setup(owned());
   host.vault = [spaceRec("s1", "Travail")];

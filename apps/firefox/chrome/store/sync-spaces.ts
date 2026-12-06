@@ -122,6 +122,15 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
     if (!remap && same(spaces, state.spaces) && same(essentials, state.essentials)) return;
     o.dispatch({ type: "applySyncedSpaces", spaces, essentials, ...(remap && { remap }) });
   };
+  /**
+   * The vault's spaces in place of this device's public ones: each dropped one moves to the first public space, as its
+   * tabs do (applySyncedSpaces), so its chats and history follow.
+   */
+  const replaceWith = (s: Synced) => {
+    const first = clean(s).spaces.find((x) => !x.private)?.id;
+    const dropped = o.state().spaces.filter((x) => !x.private && !s.spaces.some((y) => y.id === x.id));
+    install(s, first && dropped.length ? Object.fromEntries(dropped.map((x) => [x.id, first])) : undefined);
+  };
   /** The vault into the store, this device's unsent changes first (they are in the map from then on). */
   const follow = () => {
     flush();
@@ -158,9 +167,7 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
         link();
         put(diff(toRecords(o.state(), vault), vault), none());
       } else if (untouched(state)) {
-        // The fresh space is dropped: its tabs go to the first public space (applySyncedSpaces), its chats and history too.
-        const s = fromRecords(state, vault), first = clean(s).spaces.find((x) => !x.private)?.id, own = state.spaces.find((x) => !x.private)!.id;
-        install(s, first && first !== own ? { [own]: first } : undefined);
+        replaceWith(fromRecords(state, vault));
         link();
       } else o.dispatch({ type: "setSyncSpacesChoice", choice: { spaces: state.spaces.filter((s) => !s.private).length, essentials: state.essentials.length } });
     },
@@ -191,8 +198,8 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
         base = { view: clean(fromRecords(state, vault)), at: -1 };
         flush();
       } else {
-        // The vault alone, with this device's private spaces: its public spaces and essentials are gone.
-        install(fromRecords(state, vault));
+        // The vault alone, with this device's private spaces: its public spaces (their tabs, chats and history moved) and essentials are gone.
+        replaceWith(fromRecords(state, vault));
         link();
       }
     },
