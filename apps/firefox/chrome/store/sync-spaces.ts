@@ -158,7 +158,9 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
         link();
         put(diff(toRecords(o.state(), vault), vault), none());
       } else if (untouched(state)) {
-        install(fromRecords(state, vault));
+        // The fresh space is dropped: its tabs go to the first public space (applySyncedSpaces), its chats and history too.
+        const s = fromRecords(state, vault), first = clean(s).spaces.find((x) => !x.private)?.id, own = state.spaces.find((x) => !x.private)!.id;
+        install(s, first && first !== own ? { [own]: first } : undefined);
         link();
       } else o.dispatch({ type: "setSyncSpacesChoice", choice: { spaces: state.spaces.filter((s) => !s.private).length, essentials: state.essentials.length } });
     },

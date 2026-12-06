@@ -1750,6 +1750,15 @@ describe("applySyncedSpaces", () => {
     expect(e.tabs[t]).toBeDefined();
   });
 
+  test("merged spaces are kept for the host, chained onto the latest id, never onto themselves", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2")], essentials: [], remap: { [B]: "S2", [P]: P, F9: "F8" } });
+    expect(e.spaceRemap).toEqual({ [B]: "S2" }); // a favorite's or a self entry is not a space move
+    ag({ type: "applySyncedSpaces", spaces: [space("S3")], essentials: [], remap: { S2: "S3" } });
+    expect(e.spaceRemap).toEqual({ [B]: "S3", S2: "S3" });
+  });
+
   test("a tab in a space no longer listed moves to the first space instead of closing", () => {
     ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
     const B = e.spaces[1]!.id;

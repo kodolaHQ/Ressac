@@ -368,7 +368,7 @@ export class History {
 
   /**
    * The space `from` was merged into `to` (sync « Fusionner »): its rows move there. A page both saw becomes one row:
-   * visits summed, the latest visit's date and title, private if either was, the newer text; the triggers drop the
+   * visits summed, the latest visit's date, title and privacy (as note()), the newer text; the triggers drop the
    * vectors to recompute and keep the full-text index. Idempotent: nothing is left under `from`.
    */
   moveSpace(from: string, to: string): void {
@@ -384,7 +384,8 @@ export class History {
       run(`UPDATE visits AS n SET visits = n.visits + o.visits, user_visits = n.user_visits + o.user_visits,
           title = CASE WHEN o.last_visit > n.last_visit THEN o.title ELSE n.title END,
           title_fold = CASE WHEN o.last_visit > n.last_visit THEN o.title_fold ELSE n.title_fold END,
-          last_visit = MAX(n.last_visit, o.last_visit), private = MAX(n.private, o.private)
+          private = CASE WHEN o.last_visit > n.last_visit THEN o.private ELSE n.private END,
+          last_visit = MAX(n.last_visit, o.last_visit)
         FROM visits AS o WHERE o.url = n.url AND o.space_id = :from AND n.space_id = :to`);
       run("DELETE FROM visits WHERE space_id = :from AND url IN (SELECT url FROM visits WHERE space_id = :to)");
       run("UPDATE visits SET space_id = :to WHERE space_id = :from");

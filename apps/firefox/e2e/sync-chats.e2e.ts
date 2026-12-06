@@ -224,6 +224,20 @@ describe("sync: agent conversations", () => {
     }
   });
 
+  it("an untouched device's conversation follows its tabs into the other's first space and syncs", { timeout: 240_000 }, async () => {
+    const { root, folder, words } = await macVault({ chat: false });
+    await launch(root, folder);
+    const fresh = (await state(m)).spaces[0]!.id;
+    await openPanel();
+    await send("avant le lien");
+    await agentSays("Bien reçu.");
+    await joinWithWords(words); // no question: the vault's spaces replace the fresh one
+    await macGot("chat", (_r, d) => d.spaceId === SPACE);
+    await macGot("chat-item", (_r, d) => (d.item as { text?: string }).text === "avant le lien");
+    await listShows("avant le lien");
+    expect(got.filter((r) => r.kind === "chat" && (r.data as { spaceId?: unknown } | undefined)?.spaceId === fresh)).toEqual([]);
+  });
+
   it("a conversation of a private space never reaches the vault", { timeout: 240_000 }, async () => {
     const { root, folder, words } = await macVault({ chat: false });
     await launch(root, folder);

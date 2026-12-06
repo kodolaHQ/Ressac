@@ -141,7 +141,8 @@ describe("mergeLocal", () => {
     s.essentials = [fav("le", "https://a.example/"), fav("lb", "https://b.example/")];
     const r = mergeLocal(s, vault);
     expect(r.essentials.map((e) => e.id)).toEqual(["ve", "lb"]);
-    expect(r.remap).toEqual({ le: "ve" });
+    // The untouched default space is dropped for the vault's: its chats and history go to the first one.
+    expect(r.remap).toEqual({ le: "ve", [s.spaces[0]!.id]: "V" });
   });
   it("merges a space with the same name, its pinned tabs and folders", () => {
     const s = structuredClone(st);

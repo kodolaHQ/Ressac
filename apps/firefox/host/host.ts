@@ -898,16 +898,16 @@ const viewOf = (win: string) => {
 const windowSpaces = new Map<string, string>();
 /** Gates in the order they came: each waits for the previous one's moves. */
 let gateTurn: Promise<unknown> = Promise.resolve();
-/** Merges (old>new) already moved during this run: the chrome sends every one it keeps with each gate. */
-const movedSpaces = new Set<string>();
-/** Spaces « Fusionner » merged into a vault's (the state's `spaceRemap`): their history and conversations follow. Idempotent. */
+/**
+ * Spaces « Fusionner » merged into a vault's (the state's `spaceRemap`): their history and conversations follow.
+ * Idempotent, and run at every gate (rare: a change of spaces or link), so a late save under an old id moves at the next.
+ */
 async function moveSpaces(remap: [string, string][]): Promise<void> {
   for (const [from, to] of remap) {
-    if (movedSpaces.has(`${from}>${to}`)) continue;
+    if (from === to) continue; // would rewrite and put again every chat of the space
     hist?.moveSpace(from, to);
     const moved = await chats.moveSpace(from, to);
     for (const [win, space] of windowSpaces) if (space === from) windowSpaces.set(win, to);
-    movedSpaces.add(`${from}>${to}`);
     // Every window's list reads again.
     if (moved.length) rpc.notify("chat.synced", { chatId: moved[0] });
   }

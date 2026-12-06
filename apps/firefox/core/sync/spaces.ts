@@ -136,7 +136,11 @@ export function mergeLocal(state: BrowserState, vault: Vault): { spaces: Space[]
   const taken = new Set(vaultSpaces.flatMap((s) => [s.id, ...s.folders.map((f) => f.id), ...s.pinned.map((p) => p.id)]));
   const pub = publicSpaces(state);
   for (const s of pub) {
-    if (pub.length === 1 && asCreated(s) && vaultSpaces.length) continue;
+    // Dropped for the vault's spaces: its tabs go to the first one (applySyncedSpaces), and so do its chats and history.
+    if (pub.length === 1 && asCreated(s) && vaultSpaces.length) {
+      remap[s.id] = vaultSpaces[0]!.id;
+      continue;
+    }
     let into = vaultSpaces.find((x) => x.id === s.id) ?? vaultSpaces.find((x) => sameName(x.name, s.name));
     if (into && into.id !== s.id) remap[s.id] = into.id;
     if (!into) spaces.push((into = { ...s, folders: [], pinned: [] }));

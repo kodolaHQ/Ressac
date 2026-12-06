@@ -928,7 +928,7 @@ test("moveSpace without a collision moves visits, texts and vectors to the new s
   expect(h.pendingVectors(100)).toEqual([]); // nothing to recompute
 });
 
-test("moveSpace merges a page both spaces saw: visits summed, the latest visit's date and title, private if either was, the newer text", () => {
+test("moveSpace merges a page both spaces saw: visits summed, the latest visit's date and title, private as the latest visit, the newer text", () => {
   h.note({ byAgent: false, url: "https://a.fr/", title: "Ancien", spaceId: "old", private: false, date: date("2026-10-03T00:00:00Z") });
   h.note({ byAgent: true, url: "https://a.fr/", title: "Ancien", spaceId: "old", private: false, date: date("2026-10-03T00:00:00Z") });
   h.keep({ byAgent: false, url: "https://a.fr/", title: "Ancien", spaceId: "old", text: "texte récent", date: date("2026-10-03T00:00:00Z") });
@@ -958,8 +958,13 @@ test("moveSpace merges a page both spaces saw: visits summed, the latest visit's
   embedAll();
   expect(vectorsOf()).toEqual(["new https://a.fr/", "new https://b.fr/"]);
 
-  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "p", private: true });
-  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "q", private: false });
+  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "p", private: true, date: date("2026-10-02T00:00:00Z") });
+  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "q", private: false, date: date("2026-10-01T00:00:00Z") });
   h.moveSpace("p", "q");
   expect(h.recents().find((v) => v.url === "https://c.fr/")).toMatchObject({ spaceId: "q", private: true, visits: 2 });
+  // Privacy follows the latest visit, as note() does.
+  h.note({ byAgent: false, url: "https://d.fr/", title: "D", spaceId: "p", private: true, date: date("2026-10-01T00:00:00Z") });
+  h.note({ byAgent: false, url: "https://d.fr/", title: "D", spaceId: "q", private: false, date: date("2026-10-02T00:00:00Z") });
+  h.moveSpace("p", "q");
+  expect(h.recents().find((v) => v.url === "https://d.fr/")).toMatchObject({ spaceId: "q", private: false });
 });

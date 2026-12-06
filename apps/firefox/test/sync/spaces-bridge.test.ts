@@ -80,6 +80,28 @@ it("an untouched device takes the vault's spaces without asking, and puts nothin
   expect(host.puts).toEqual([]);
 });
 
+it("an untouched device's space moves to the vault's first public space, where its tabs go, for the host", async () => {
+  setup(fresh());
+  const mine = store.state.spaces[0]!.id;
+  host.vault = [spaceRec("s1", "Travail", { order: "a2" }), spaceRec("s0", "Maison", { order: "a1" })];
+  await sync.refresh();
+  const first = store.state.spaces.find((s) => !s.private)!.id;
+  expect(store.state.spaceRemap).toEqual({ [mine]: first });
+  expect(store.state.windows[0]!.activeSpace).toBe(first);
+});
+
+it("a merge moves the untouched default space (an essential made it ask) to the vault's first public space", async () => {
+  const s = fresh();
+  s.essentials = [{ id: "e1", url: "https://e.test/", title: "E", favicon: null }];
+  setup(s);
+  const def = store.state.spaces[0]!.id;
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(store.state.spaces.map((x) => x.id)).toEqual(["s1"]);
+  expect(store.state.spaceRemap).toEqual({ [def]: "s1" });
+});
+
 it("a device with its own spaces is asked, and nothing is sent or changed", async () => {
   setup(owned());
   host.vault = [spaceRec("s1", "Travail")];
