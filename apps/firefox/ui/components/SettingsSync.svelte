@@ -225,7 +225,7 @@
             </SettingsRow>
             </div>
           {:else}
-            <div class="words-entry appear" data-testid="sync-recover" out:fade={{ duration: 150 }} use:focusFirst onkeydown={onEnter(() => void recover())}>
+            <div class="words-entry appear" data-testid="sync-recover-form" out:fade={{ duration: 150 }} use:focusFirst onkeydown={onEnter(() => void recover())}>
               <p class="help">{t("settings-sync-recover-help")}</p>
               <ol class="words">
                 {#each typed as w, i (i)}
