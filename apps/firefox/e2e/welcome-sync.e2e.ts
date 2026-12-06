@@ -36,18 +36,18 @@ const fillAll = (id: string, words: string[]) =>
 /** The page shown, once one is (welcome-N), other than `not`: pages fade in and out. */
 const pageAfter = (not = "") => waitUi<string>(m, "const id = doc.querySelector(arguments[0])?.dataset.testid; return id !== arguments[1] && id", [`${LAYER} section.page`, not]);
 
-/** A vault in a new folder, made by another device with these settings; its recovery words. */
-async function otherDevice(settings: Record<string, unknown>) {
+/** A vault in a new folder, made by another device with these settings; its recovery words. `keep` leaves that device running (to approve). */
+async function otherDevice(settings: Record<string, unknown>, keep = false) {
   const root = mkdtempSync(join(tmpdir(), "ressac-welcome-sync-"));
   const folder = join(root, "cloud");
   mkdirSync(folder);
-  const other = createSync({ dataDir: join(root, "other"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 60_000, device: { name: "Mac", platform: "darwin" } });
+  const other = createSync({ dataDir: join(root, "other"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: keep ? 500 : 60_000, device: { name: "Mac", platform: "darwin" } });
   await other.enable(folder);
   await other.put(Object.entries(settings).map(([id, data]) => ({ kind: "setting", id, data })));
   await other.scan();
   const words = await other.createRecovery();
-  other.stop();
-  return { root, folder, words };
+  if (!keep) other.stop();
+  return { root, folder, words, other };
 }
 
 async function launch(root: string, folder: string, o: { ai?: boolean } = {}) {
@@ -85,7 +85,7 @@ async function joinWithWords(words: string[]) {
 
 describe("welcome: joining an existing Ressac", () => {
   it("with the recovery words takes the other device's settings and skips their pages", { timeout: 180_000 }, async () => {
-    const { root, folder, words } = await otherDevice({ engine: "google", appearance: "dark" });
+    const { root, folder, words } = await otherDevice({ engine: "brave", appearance: "dark" });
     await launch(root, folder);
     await joinWithWords(words);
     const seen = new Set<string>();
@@ -97,7 +97,7 @@ describe("welcome: joining an existing Ressac", () => {
     for (const skipped of ["welcome-2", "welcome-8", "welcome-9", "welcome-4"]) expect(seen.has(skipped)).toBe(false);
     await press("welcome-finish");
     await saved((s) => s.settings?.onboarded === true);
-    expect(session().settings).toMatchObject({ engine: "google", appearance: "dark" });
+    expect(session().settings).toMatchObject({ engine: "brave", appearance: "dark" });
   });
 
   it("settings with AI on arriving during the welcome keep the full welcome, with this machine's pages", { timeout: 180_000 }, async () => {
@@ -109,17 +109,31 @@ describe("welcome: joining an existing Ressac", () => {
     await has("welcome-5", 15_000);
   });
 
-  it("« Continuer sans attendre » while joining by code goes on with the normal pages; the join stays in Réglages", { timeout: 180_000 }, async () => {
-    const { root, folder } = await otherDevice({ engine: "google" });
-    await launch(root, folder);
-    await has("welcome-1");
-    await press("welcome-sync");
-    await press("sync-join-pick");
-    await press("sync-join");
-    await waitUi(m, "return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(doc.querySelector(arguments[0])?.textContent ?? '')", [`${LAYER} ${tid("sync-code")}`], 30_000);
-    await press("welcome-sync-later");
-    await has("welcome-2");
-    const status = (await m.execute(`return (async () => (await ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs").ready).agent.request("sync.status", {}))();`, [])) as { kind: string };
-    expect(status.kind).toBe("joining");
+  it("« Continuer sans attendre » while joining by code goes on with the normal pages; settings arriving later keep the other device's engine", { timeout: 180_000 }, async () => {
+    const { root, folder, other } = await otherDevice({ engine: "brave" }, true);
+    try {
+      await launch(root, folder);
+      await has("welcome-1");
+      await press("welcome-sync");
+      await press("sync-join-pick");
+      await press("sync-join");
+      const code = await waitUi<string>(m, "const c = doc.querySelector(arguments[0])?.textContent ?? ''; return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(c) && c", [`${LAYER} ${tid("sync-code")}`], 30_000);
+      await press("welcome-sync-later");
+      await has("welcome-2");
+      // The other device approves while this one goes through the normal pages.
+      const [request] = await other.requests();
+      expect(await other.approve(request!.id, code)).toBe("ok");
+      await waitFor(m, `return (async () => (await ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs").ready).state.syncedSettingsArrived)();`, (v) => v === true, 60_000);
+      for (let now = await pageAfter(); ; now = await pageAfter(now)) {
+        if (now === "welcome-7") break;
+        if (now === "welcome-4") await press("welcome-tier-browser");
+        await press("welcome-next");
+      }
+      await press("welcome-finish");
+      await saved((s) => s.settings?.onboarded === true);
+      expect(session().settings?.engine).toBe("brave");
+    } finally {
+      other.stop();
+    }
   });
 });

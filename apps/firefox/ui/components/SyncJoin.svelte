@@ -125,6 +125,14 @@
 </div>
 
 <style>
+  /* Buttons and fields as on the welcome; Réglages styles its own over these (its rules are more specific). */
+  button { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 600 13px var(--font-ui); transition: transform var(--tap), background var(--tap); }
+  button:hover:not(:disabled) { background: var(--bg-active); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.5; }
+  button.primary { padding-inline: 18px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  input { padding: 7px 9px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 13px var(--font-ui); }
+  .appear { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .join { display: flex; flex-direction: column; gap: 12px; container-type: inline-size; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; }
   .path { display: block; margin: 0 0 10px; color: var(--text-muted); overflow-wrap: anywhere; }

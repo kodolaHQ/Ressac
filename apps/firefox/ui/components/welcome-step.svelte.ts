@@ -18,7 +18,8 @@ export function welcomePages(o: { mode: "full" | "ai"; aiAtStart: boolean; aiOn:
   if (o.mode === "ai") return [5, 6];
   // Joining, the settings not here yet: the join page, « Retour » back to the first.
   if (o.joining && !o.synced) return [1, 10];
-  if (o.synced) return o.aiOn ? [1, 10, 3, 5, 6, 7] : [1, 10, 3, 7];
+  // Not the join page again: done once the settings are here (« Retour » from the sidebar page goes to the first).
+  if (o.synced) return o.aiOn ? [1, 3, 5, 6, 7] : [1, 3, 7];
   if (o.aiAtStart) return [1, 2, 3, 8, 9, 7];
   return o.aiOn ? [1, 2, 3, 8, 9, 4, 5, 6, 7] : [1, 2, 3, 8, 9, 4, 7];
 }

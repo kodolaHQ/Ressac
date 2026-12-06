@@ -165,11 +165,17 @@
     step.joining = undefined;
     step.page = 2;
   };
-  // The other device's settings are here: its answers stand, the welcome skips their pages.
+  // The other device's settings are here: its engine stands (also after « Continuer sans attendre », or finish() would
+  // send the preset back over it), and a welcome that waited for them skips their pages.
+  let tookEngine = false;
   $effect(() => {
-    if (!step.joining || step.synced || !appState.value?.syncedSettingsArrived) return;
+    if (appState.value?.welcomeReplay || !appState.value?.syncedSettingsArrived) return;
+    if (!tookEngine) {
+      tookEngine = true;
+      step.engine = appState.value.settings.engine;
+    }
+    if (!step.joining || step.synced) return;
     step.synced = true;
-    step.engine = appState.value.settings.engine;
     step.page = 3;
   });
 
@@ -216,7 +222,7 @@
             <h1 class="brand">ressac</h1>
             <p class="lead">{t("home-welcome-tagline")}</p>
           </div>
-          {#if api.settings.sync}<button type="button" class="quiet" data-testid="welcome-sync" onclick={startJoin}>{t("home-welcome-sync")}</button>{/if}
+          {#if api.settings.sync && !appState.value?.welcomeReplay}<button type="button" class="quiet" data-testid="welcome-sync" onclick={startJoin}>{t("home-welcome-sync")}</button>{/if}
           {@render actions(t("home-welcome-start"), false)}
         {:else if page === 10}
           <h2>{t("home-welcome-sync-title")}</h2>
@@ -229,6 +235,9 @@
             </div>
           {:else if syncStatus?.kind === "on" || syncStatus?.kind === "waiting"}
             <p class="note appear" role="status">{t("home-welcome-sync-arriving")}</p>
+          {:else if syncStatus?.kind === "update-needed" || syncStatus?.kind === "pairing-needed" || syncStatus?.kind === "error"}
+            <!-- The engine's messages are French: its one with a folder (a conflict) is said in the shown language, as in Réglages. -->
+            <p class="note appear" role="alert" data-testid="welcome-sync-problem">{syncStatus.kind === "update-needed" ? t("settings-sync-update-needed") : syncStatus.kind === "pairing-needed" ? t("settings-sync-pairing-needed") : syncStatus.folder ? t("settings-sync-conflict") : syncStatus.message}</p>
           {:else}
             <SyncJoin onDone={() => void api.settings.sync?.status().then((s) => (syncStatus = s))} />
           {/if}
