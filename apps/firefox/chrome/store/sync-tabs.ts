@@ -18,26 +18,41 @@ const published = (s: BrowserState) =>
  */
 export function createTabsSync(o: { request(method: string, params?: unknown): Promise<unknown>; state(): BrowserState; now?(): number }) {
   const now = o.now ?? Date.now;
-  /** The list last put with success, as JSON. */
-  let written: string | null = null;
+  /** What was last put with success: the device id it went under and the list as JSON. */
+  let written: { self: string; json: string } | null = null;
+  /** Sync changed (first read, another vault, a new device id): the next write asks for the id even if the list did not change. */
+  let recheck = true;
   let last = -Infinity;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let busy = false;
+  let again = false;
 
   const write = async () => {
     timer = null;
+    if (busy) return void (again = true);
     const wait = last + TABS_EVERY_MS - now();
     if (wait > 0) return void (timer = setTimeout(write, wait));
-    const tabs = published(o.state());
-    const json = JSON.stringify(tabs);
-    if (json === written) return;
-    last = now();
+    // Most tab changes leave the list as it was: no host request then.
+    if (!recheck && JSON.stringify(published(o.state())) === written?.json) return;
+    busy = true;
     try {
       const r = (await o.request("sync.records", { kinds: ["tabs"] })) as { self: string } | null | "unready";
       if (!r || r === "unready") return;
+      recheck = false;
+      const tabs = published(o.state());
+      const json = JSON.stringify(tabs);
+      if (written?.self === r.self && written.json === json) return;
+      last = now();
       await o.request("sync.put", { changes: [{ kind: "tabs", id: r.self, data: { tabs } }] });
-      written = json;
+      written = { self: r.self, json };
     } catch {
       // Retried at the next change.
+    } finally {
+      busy = false;
+      if (again) {
+        again = false;
+        void write();
+      }
     }
   };
 
@@ -46,6 +61,11 @@ export function createTabsSync(o: { request(method: string, params?: unknown): P
     changed(state: BrowserState, previous: BrowserState) {
       if ((state.tabs === previous.tabs && state.spaces === previous.spaces) || timer) return;
       void write();
+    },
+    /** At start and on each `sync.changed`: the list goes out under this device's id if it is not there yet. */
+    refresh() {
+      recheck = true;
+      if (!timer) void write();
     },
   };
 }

@@ -738,7 +738,8 @@ async function start(): Promise<RessacStore> {
   store.subscribe(settingsSync.changed);
   const spacesSync = createSpacesSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch, state: () => store.state });
   store.subscribe(spacesSync.changed);
-  store.subscribe(createTabsSync({ request: (m, p) => agent.request(m, p), state: () => store.state }).changed);
+  const tabsSync = createTabsSync({ request: (m, p) => agent.request(m, p), state: () => store.state });
+  store.subscribe(tabsSync.changed);
   agent.on("sync.apply", (records: SyncRecord[]) => {
     settingsSync.arrived(records);
     spacesSync.arrived(records);
@@ -747,6 +748,7 @@ async function start(): Promise<RessacStore> {
   agent.on("sync.changed", () => {
     void sync.changed();
     void spacesSync.refresh();
+    tabsSync.refresh();
   });
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
@@ -759,7 +761,10 @@ async function start(): Promise<RessacStore> {
   });
   // After the `access` listener above: it reads the access just received.
   const agentView = createAgentView({ store, host: agent, access: () => access, windows });
-  agent.ensure().then(() => spacesSync.refresh(), (e) => console.error("[agent] the kernel did not start:", e));
+  agent.ensure().then(() => {
+    void spacesSync.refresh();
+    tabsSync.refresh();
+  }, (e) => console.error("[agent] the kernel did not start:", e));
   // No `node … host.ts` may outlive the app: its sessions and MCP server stop with it.
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: stop the agent host", () => agent.stop());
   // The process's one passport instance: Réglages' pages and « Cacher pour l'agent » share its tokens and writes.

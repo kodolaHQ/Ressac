@@ -19,6 +19,7 @@ const withTabs = (...tabs: Tab[]): BrowserState => ({
 let state: BrowserState;
 let puts: Put[];
 let answer: "unready" | null | "on";
+let self: string;
 let failPut: boolean;
 let sync: ReturnType<typeof createTabsSync>;
 
@@ -27,9 +28,10 @@ beforeEach(() => {
   state = withTabs();
   puts = [];
   answer = "on";
+  self = "me";
   failPut = false;
   const request = async (method: string, params?: unknown): Promise<unknown> => {
-    if (method === "sync.records") return answer === "on" ? { vaultId: "V", self: "me", records: [] } : answer;
+    if (method === "sync.records") return answer === "on" ? { vaultId: "V", self, records: [] } : answer;
     if (method === "sync.put") {
       if (failPut) throw new Error("vault away");
       puts.push(...(params as { changes: Put[] }).changes);
@@ -91,6 +93,27 @@ it("a failed, unready or off put never throws and is retried at the next change"
     puts = [];
     await vi.advanceTimersByTimeAsync(61_000);
   }
+});
+
+it("sync becoming readable publishes the current list once, with no tab change", async () => {
+  state = withTabs(tab("a", "https://a.fr/"));
+  answer = "unready";
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  answer = "on";
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(puts).toEqual([{ kind: "tabs", id: "me", data: { tabs: [{ url: "https://a.fr/", title: "T a", space: "Perso" }] } }]);
+});
+
+it("a new device id gets the unchanged list", async () => {
+  await change(withTabs(tab("a", "https://a.fr/")));
+  self = "me2";
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(puts.map((p) => p.id)).toEqual(["me", "me2"]);
 });
 
 it("otherTabs: the tabs records of the other current members, named by their device", async () => {
