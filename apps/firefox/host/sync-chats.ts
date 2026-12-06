@@ -6,6 +6,8 @@ import { CHAT_KINDS, chatChanges, chatFromRecords, chatTombstones, parseItemReco
 import type { Change, Vault } from "../core/sync/spaces.ts";
 import type { SyncRecord } from "../shared/sync.ts";
 import type { Sync } from "./sync/engine.ts";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 /** Every put is a chunk in the vault: at most one per window, but a turn's end goes at once. */
 export const CHATS_EVERY_MS = 5_000;
@@ -18,6 +20,8 @@ export function createChatsSync(o: {
   store: ChatStore;
   chats: Pick<Chats, "install" | "dropRemote">;
   deviceName(id: string): Promise<string | null>;
+  /** Where the hidden conversations' ids are kept (not a `.json` in the chat store's folder: the store would read it as a conversation). */
+  hiddenFile: string;
   now?: () => number;
   setTimer?: typeof setTimeout;
 }) {
@@ -32,13 +36,24 @@ export function createChatsSync(o: {
   const toSweep = new Set<string>();
   /** Conversations of a space made private: out of the vault, local copies kept (public again, they go back out). */
   const toHide = new Set<string>();
+  /** Conversations this device tombstoned because their space went private, until they go back out: kept in `hiddenFile` across restarts. */
+  const hidden = new Set<string>();
+  const saveHidden = () =>
+    mkdir(dirname(o.hiddenFile), { recursive: true })
+      .then(() => writeFile(o.hiddenFile, JSON.stringify([...hidden])))
+      .catch((e) => console.error("[sync] hidden conversations not saved:", e));
   /** Deleted here or anywhere: final, never installed nor put again. */
   const deleted = new Set<string>();
   /** Per conversation, the other devices' record versions last installed: an unchanged vault installs nothing again. */
   const seen = new Map<string, string>();
   let timer = false;
   // One step at a time: a refresh, a flush and an arrival never interleave their reads and writes.
-  let chain: Promise<void> = Promise.resolve();
+  let chain: Promise<void> = readFile(o.hiddenFile, "utf8")
+    .then((t) => {
+      const ids: unknown = JSON.parse(t);
+      if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") hidden.add(id);
+    })
+    .catch(() => {}); // none yet
   const run = (f: () => Promise<void>): Promise<void> => (chain = chain.then(f).catch((e) => console.error("[sync] conversations:", e)));
 
   /** The vault when this device is linked to it, else null. */
@@ -46,9 +61,7 @@ export function createChatsSync(o: {
     const r = await o.sync.records([...CHAT_KINDS]);
     if (!r || r === "unready" || !gate.vaultId || r.vaultId !== gate.vaultId) return null;
     const vault: Vault = new Map(r.records.map((x) => [`${x.kind}/${x.id}`, x.del ? { del: true as const } : { data: x.data as Record<string, unknown> }]));
-    // Headers this device tombstoned: a deletion here leaves no local copy, so one still here was hidden (its space made private).
-    const hidden = new Set(r.records.filter((x) => x.kind === "chat" && x.del && x.v.d === r.self).map((x) => x.id));
-    return { self: r.self, records: r.records, vault, hidden };
+    return { self: r.self, records: r.records, vault };
   };
   const oldest = () => now() - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
   /** The vault without a chat's tombstones: a hidden conversation goes back out as fresh records. */
@@ -62,7 +75,8 @@ export function createChatsSync(o: {
     const out = [...recs].filter((rec) => !deleted.has(rec.id) && gate.spaces.has(rec.spaceId));
     const going = new Set(out.map((rec) => rec.id));
     // Hidden then public again before the put: it simply stays.
-    for (const id of toHide) if (!deleted.has(id) && !going.has(id)) changes.push(...chatTombstones(id, l.vault));
+    const hiding = [...toHide].filter((id) => !deleted.has(id) && !going.has(id));
+    for (const id of hiding) changes.push(...chatTombstones(id, l.vault));
     for (const id of toSweep) {
       const h = l.vault.get(`chat/${id}`);
       // Still live elsewhere (this device was off for a long time): not deleted, the pull installs the vault's copy.
@@ -72,12 +86,22 @@ export function createChatsSync(o: {
     }
     for (const rec of out) {
       if (deleted.has(rec.id)) continue; // swept just above
-      changes.push(...chatChanges(rec, l.self, l.hidden.has(rec.id) ? unhidden(l.vault, rec.id) : l.vault));
+      changes.push(...chatChanges(rec, l.self, hidden.has(rec.id) ? unhidden(l.vault, rec.id) : l.vault));
     }
+    const shown = out.filter((rec) => hidden.has(rec.id)).map((rec) => rec.id);
     toDelete.clear();
     toHide.clear();
     toSweep.clear();
+    // Hidden before the put: a pull meanwhile must already know the tombstone is ours.
+    if (hiding.length) {
+      for (const id of hiding) hidden.add(id);
+      await saveHidden();
+    }
     if (changes.length) await o.sync.put(changes);
+    if (shown.length) {
+      for (const id of shown) hidden.delete(id);
+      await saveHidden();
+    }
   };
 
   const flush = async () => {
@@ -105,20 +129,24 @@ export function createChatsSync(o: {
       // An id the store would refuse (another device's data is not trusted that far) would stop the whole pull.
       if (r.kind !== "chat" || !CHAT_ID.test(r.id) || (only && !only.has(r.id)) || deleted.has(r.id)) continue;
       const id = r.id;
-      if (r.del) {
-        if (r.v.d === l.self) continue; // deleted here (no copy left) or hidden here (the copy stays)
-        deleted.add(id);
-        pending.delete(id);
-        if (await o.store.read(id)) await o.chats.dropRemote(id);
-        continue;
-      }
-      const d = (r.data ?? {}) as Record<string, unknown>;
-      // Held: a space this device does not have (yet) or keeps private; a later gate listing it installs it.
-      if (!gate.spaces.has(String(d.spaceId)) || Number(d.updatedAt ?? 0) < limit) continue;
-      const sig = (theirs.get(id) ?? []).sort().join(" ");
-      if (!sig || seen.get(id) === sig) continue;
       // One conversation failing (bad data, a disk error) skips only that one; it is tried again at its next change.
       try {
+        if (r.del) {
+          // Hidden here: our own tombstone. (Not told by the record's writer: a put still pending shows the previous version's.)
+          if (hidden.has(id)) continue;
+          const local = await o.store.read(id);
+          // A private space's conversations are this device's only: no vault record removes them.
+          if (local && !gate.spaces.has(local.spaceId)) continue;
+          deleted.add(id);
+          pending.delete(id);
+          if (local) await o.chats.dropRemote(id);
+          continue;
+        }
+        const d = (r.data ?? {}) as Record<string, unknown>;
+        // Held: a space this device does not have (yet) or keeps private; a later gate listing it installs it.
+        if (!gate.spaces.has(String(d.spaceId)) || Number(d.updatedAt ?? 0) < limit) continue;
+        const sig = (theirs.get(id) ?? []).sort().join(" ");
+        if (!sig || seen.get(id) === sig) continue;
         const rec = chatFromRecords(id, l.vault, await o.store.read(id), l.self);
         if (!rec) continue;
         delete rec.syncedFrom;

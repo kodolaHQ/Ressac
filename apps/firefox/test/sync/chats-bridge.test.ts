@@ -26,6 +26,23 @@ let dropped: string[];
 let timers: (() => void)[];
 let n: number;
 let bridge: ReturnType<typeof createChatsSync>;
+/** The folder is away: puts wait in `held`, and `records()` shows them with the previous record's version, as the engine does. */
+let away: boolean;
+let held: Map<string, Change>;
+const back = () => {
+  away = false;
+  write([...held.values()], "me");
+  held.clear();
+};
+function overlaid(): SyncRecord[] {
+  const out = new Map(vault.map((r) => [`${r.kind}/${r.id}`, r]));
+  for (const [key, c] of held) {
+    const prev = out.get(key);
+    const data = !c.del && prev?.data && c.data ? { ...(prev.data as object), ...(c.data as object) } : c.data;
+    out.set(key, { kind: c.kind, id: c.id, v: prev?.v ?? { c: n + 1, d: "me" }, ...(c.del ? { del: true as const } : { data }) });
+  }
+  return [...out.values()];
+}
 
 /** What `device` would put for `rec`, written straight into the vault. */
 function write(changes: Change[], device: string) {
@@ -48,12 +65,21 @@ beforeEach(async () => {
   dropped = [];
   timers = [];
   n = 0;
-  bridge = createChatsSync({
+  away = false;
+  held = new Map();
+  bridge = make();
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+/** A bridge over this test's fake vault and store; a second call is the host started again. */
+function make() {
+  return createChatsSync({
     sync: {
-      records: async (kinds) => ({ vaultId: "V1", self: "me", records: vault.filter((r) => kinds.includes(r.kind)) }),
+      records: async (kinds) => ({ vaultId: "V1", self: "me", records: overlaid().filter((r) => kinds.includes(r.kind)) }),
       put: async (changes) => {
         puts.push(changes);
-        write(changes, "me");
+        if (!away) return write(changes, "me");
+        for (const c of changes) held.set(`${c.kind}/${c.id}`, c);
       },
     },
     store,
@@ -70,9 +96,9 @@ beforeEach(async () => {
     deviceName: async (id) => (id === "other" ? "MacBook de Léa" : null),
     now: () => NOW,
     setTimer: ((f: () => void) => timers.push(f)) as unknown as typeof setTimeout,
+    hiddenFile: join(dir, "hidden.ids"),
   });
-});
-afterEach(() => rm(dir, { recursive: true, force: true }));
+}
 
 /** Waits for the bridge's queued steps: an empty arrival is a no-op step behind them. */
 const settled = () => bridge.arrived([]);
@@ -252,4 +278,37 @@ it("arrivals from another device carry its name as syncedFrom", async () => {
   expect(installed[0]!.syncedFrom).toBe("MacBook de Léa");
   expect(installed[0]!.items.map((i) => i.id)).toEqual(["a"]);
   expect(puts).toEqual([]); // an applied change never goes back out
+});
+
+it("a space made private while the folder is away keeps its local conversations", async () => {
+  fromOther(chat("c", [msg("a")])); // the header's last writer is another device
+  await open();
+  expect(installed.map((r) => r.id)).toEqual(["c"]);
+  away = true;
+  await bridge.gate({ vaultId: "V1", spaces: [] });
+  // The pending tombstone shows the other device's version: it must not read as a delete from there.
+  await bridge.arrived(overlaid());
+  await bridge.refresh();
+  expect(dropped).toEqual([]);
+  expect(await store.read("c")).not.toBeNull();
+  expect(held.get("chat/c")?.del).toBe(true);
+});
+
+it("made public again while still away, they go back out once the folder returns", async () => {
+  fromOther(chat("c", [msg("a")]));
+  await open();
+  away = true;
+  await bridge.gate({ vaultId: "V1", spaces: [] });
+  await settled();
+  bridge = make(); // the host restarts meanwhile
+  await bridge.gate({ vaultId: "V1", spaces: [] });
+  await open();
+  await bridge.arrived(overlaid());
+  expect(dropped).toEqual([]);
+  back();
+  const head = vault.find((r) => r.kind === "chat" && r.id === "c");
+  expect(head?.del).toBeUndefined();
+  expect(head?.data).toBeTruthy();
+  expect(vault.some((r) => r.kind === "chat-item" && r.id.endsWith(":a") && r.data)).toBe(true);
+  expect(await store.read("c")).not.toBeNull();
 });

@@ -1250,6 +1250,7 @@ chatsSync = createChatsSync({
     dropRemote: (chatId) => dropChat(chatId, () => chats.dropRemote(chatId)),
   },
   deviceName: async (id) => (await sync.devices()).find((d) => d.id === id)?.name ?? null,
+  hiddenFile: join(dataDir, "chats", "sync-hidden.ids"),
 });
 
 const chatSend = createChatSend({
