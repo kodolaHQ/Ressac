@@ -446,3 +446,17 @@ it("records lists what this device knows of the kinds asked, tombstones included
   await A.put([{ kind: "space", id: "s1", del: true }]);
   await expect.poll(async () => { await B.scan(); return (await B.records(["space"]))?.records[0]?.del; }, { timeout: 10_000 }).toBe(true);
 });
+
+it("a pending change shows in records as it will be written", async () => {
+  const { A, aId, g } = await two();
+  await A.put([{ kind: "space", id: "s1", data: { name: "Perso", icon: "x" } }, { kind: "space", id: "s2", data: { name: "Old" } }]);
+  // A refused chunk write keeps the next changes in state.pending.
+  const dir = join(h.vault, "gens", g, "devices", aId);
+  await chmod(dir, 0o500);
+  try {
+    await expect(A.put([{ kind: "space", id: "s1", data: { name: "Neuf" } }])).rejects.toThrow();
+    await A.put([{ kind: "space", id: "s2", data: { name: "New" } }], { ifAbsent: true }).catch(() => {});
+    const by = Object.fromEntries((await A.records(["space"]))!.records.map((r) => [r.id, r.data]));
+    expect(by).toEqual({ s1: { name: "Neuf", icon: "x" }, s2: { name: "Old" } });
+  } finally { await chmod(dir, 0o700); }
+});

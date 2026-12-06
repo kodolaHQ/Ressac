@@ -412,10 +412,12 @@ export function createSync(o: {
     const s = state;
     if (!s || !live()) return null;
     const all = new Map(Object.entries(s.known).map(([k, x]) => [k, recordOf(k, x)]));
-    // A pending change has no version yet: it shows with the previous one, or the next counter value if new.
+    // As flush will write it (merged data, ifAbsent skipped when known). It has no version yet: the one it carries, else the previous, else the next counter value.
     for (const ch of s.pending ?? []) {
-      const key = `${ch.kind}/${ch.id}`;
-      all.set(key, recordOf(key, { v: ch.v ?? all.get(key)?.v ?? { c: s.counter + 1, d: s.deviceId }, ...(ch.del ? { del: true as const } : { data: ch.data }) }));
+      const key = `${ch.kind}/${ch.id}`, prev = s.known[key];
+      if (ch.ifAbsent && prev) continue;
+      const data = !ch.del && plain(prev?.data) && plain(ch.data) ? { ...prev.data, ...ch.data } : ch.data;
+      all.set(key, recordOf(key, { v: ch.v ?? prev?.v ?? { c: s.counter + 1, d: s.deviceId }, ...(ch.del ? { del: true as const } : { data }) }));
     }
     return { vaultId: s.vaultId, self: s.deviceId, records: [...all.values()].filter((r) => kinds.includes(r.kind)) };
   });
