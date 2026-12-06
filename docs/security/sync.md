@@ -2,7 +2,7 @@
 
 Part of [Ressac's security documentation](README.md).
 
-Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs and agent conversations: see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
+Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs, agent conversations and browsing history (visits): see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
 
 ## Who this protects against
 
@@ -241,7 +241,14 @@ Agent conversations (`apps/firefox/core/sync/chats.ts`, `apps/firefox/host/sync-
 - A space made private: its conversations are tombstoned in the vault, and the local copies stay. If the space turns public again, they go back out as fresh records. A tombstone this device wrote for that reason does not delete the local copy. The list of such conversations is kept in `<data dir>/chats/sync-hidden.ids`.
 - A conversation whose last item came from another device is read-only here, with « Reprendre ici »: the next message goes to this device's engine with the transcript ahead of it, as one masked prefix. « En cours » on it is an estimate (the last item is recent or a tool step is unfinished), not a lock.
 
-Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history and the open tabs' content (pages, cookies, form data) are not part of it.
+Browsing history (`apps/firefox/core/sync/history.ts`, `apps/firefox/host/sync-history.ts`), only the visits of public spaces and only once this device is linked to the vault:
+- `visit`: one record per page and space this device visited, record id `<device id>:<h>`, where `h` is the first 32 hex characters of SHA-256 of the space id and address. It holds the address, space, title (cut as the local history cuts it), last visit and this device's visit count. A device writes only its own rows; it puts what changed at most once a minute.
+- What never goes: the pages' kept text, the search vectors, the icons, the agent's own visits, private spaces and private rows, imported history, and addresses that are not http or https or are longer than 2,048 characters (never cut, the row is not synced).
+- Another device's visits are read as untrusted: checked fields, only for a space that is public here, and none older than the history's retention (183 days, which also applies to them). They are kept apart from this device's rows and show in ⌘T, Historique and the agent's history search.
+- `history-clear`: « Effacer l'historique » puts one record at once, with a random id, the start of the period (none for « Tout ») and the clearing device's time. Each device erases the same period from its own and the received history, once per clear, and the rows it erased of its own leave the vault as tombstones.
+- A space made private or a purge takes this device's rows of it out of the vault (tombstones).
+
+Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
 
 ## Known limits
 
@@ -268,6 +275,15 @@ What is open, its effect, and what you can do.
 - Text is masked before it is stored, so the vault holds what the chat store holds. The 64 Ki-character cut drops the rest of a very long item for good.
 - A batch already being written when a space turns private can reach the vault briefly before its tombstones follow.
 - A transcript from another device can contain that device's masked labels. This device's masking table may map the same label to a different value, so revealing one here can show the wrong value.
+
+**History**
+
+- A clear erases by the clearing device's clock, compared as is with the other devices' visit times: with clocks apart, a clear can miss or take a few minutes at the edge of its period.
+- A row is cleared by its last visit: a page visited both inside and before the period is erased whole when its last visit is inside it, and kept whole when it is not.
+- Synced pages have no kept text: ⌘T « Demander » never finds them, and search matches them by title and address only.
+- Visit tombstones and clear records stay in the vault: they are not compacted yet.
+- A device linking to a vault does not apply the clears made before it joined: its own older history stays.
+- A clear made while this device is not linked to a vault stays on this device: it never goes to a vault linked later.
 
 **Pairing**
 
