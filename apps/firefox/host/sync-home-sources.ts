@@ -56,9 +56,10 @@ export function createHomeSourcesSync(o: {
   const recordOf = (r: Records, id: SourceId) => r.records.find((x) => x.kind === HOME_SOURCE_KIND && x.id === id && !x.del);
   const put = (id: SourceId, s: SyncedSource) => o.sync.put([{ kind: HOME_SOURCE_KIND, id, data: s }]);
 
-  /** Puts the choices made here once the engine knows its vault: only to the vault this device was linked to then. */
+  /** Puts the choices made here once the engine knows its vault: only to the vault this device was linked to then. True: something was put. */
   const flush = async (r: Awaited<ReturnType<Sync["records"]>>) => {
-    if (!pending.size || r === "unready") return;
+    let sent = false;
+    if (!pending.size || r === "unready") return sent;
     for (const [id, vault] of pending) {
       // Sync off or another vault: that link's own rule settles it.
       if (r && r.vaultId === vault) {
@@ -66,17 +67,22 @@ export function createHomeSourcesSync(o: {
         const mine = await o.local(id);
         const x = recordOf(r, id);
         const v = x ? syncedSource(id, x.data) : null;
-        if (!v || !same(v, mine)) await put(id, mine);
+        if (!v || !same(v, mine)) {
+          await put(id, mine);
+          sent = true;
+        }
       }
       pending.delete(id);
     }
     save();
+    return sent;
   };
 
   /** The vault's records when this device is linked to it, else null; the choices waiting go first. */
   const linked = async () => {
-    const r = await o.sync.records([HOME_SOURCE_KIND]);
-    await flush(r);
+    let r = await o.sync.records([HOME_SOURCE_KIND]);
+    // Read again after a put: the view read before still holds the older record the choice replaces.
+    if (await flush(r)) r = await o.sync.records([HOME_SOURCE_KIND]);
     return r && r !== "unready" && gate && r.vaultId === gate ? r : null;
   };
 
@@ -131,8 +137,8 @@ export function createHomeSourcesSync(o: {
       save();
       return run(async () => void (await linked()));
     },
-    /** The engine's state changed (loaded): the choices waiting go out. */
-    retry: () => run(async () => void (await linked())),
+    /** The engine's state changed (loaded): the choices waiting go out, and a link the gate opened meanwhile runs. */
+    retry: () => run(refresh),
     /** Records another device wrote, as they come in. */
     arrived: (records: SyncRecord[]) => run(() => arrive(records)),
   };

@@ -242,3 +242,37 @@ it("a choice made while the engine loads goes out once it is ready, to the vault
   await bridge.retry();
   expect(puts).toEqual([]);
 });
+
+it("a choice put on the gate's refresh is not undone by the older foreign record read before the put", async () => {
+  fromOther("meteo-ressac", { place: PARIS });
+  await open();
+  unready = true;
+  await choose("meteo-ressac", { place: LYON });
+  // Another device's Paris lands while this device's Lyon waits for the engine.
+  fromOther("meteo-ressac", { place: PARIS });
+  unready = false;
+  await open();
+  expect(local["meteo-ressac"]).toEqual({ place: LYON });
+  expect(vault.find((r) => r.id === "meteo-ressac")).toMatchObject({ v: { d: "me" }, data: { place: LYON } });
+});
+
+it("an arrival handled right after the pending choice is put does not undo it", async () => {
+  await open();
+  unready = true;
+  await choose("meteo-ressac", { place: LYON });
+  const paris = fromOther("meteo-ressac", { place: PARIS });
+  unready = false;
+  await bridge.arrived([paris]);
+  expect(local["meteo-ressac"]).toEqual({ place: LYON });
+  expect(vault.find((r) => r.id === "meteo-ressac")).toMatchObject({ v: { d: "me" }, data: { place: LYON } });
+});
+
+it("a gate opened while the engine loads: the first link runs once it is ready", async () => {
+  fromOther("meteo-ressac", { place: LYON });
+  unready = true;
+  await open();
+  expect(applied).toEqual([]);
+  unready = false;
+  await bridge.retry();
+  expect(applied).toEqual([["meteo-ressac", { place: LYON }]]);
+});
