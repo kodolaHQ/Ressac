@@ -354,6 +354,12 @@ export interface BrowserState {
   syncRequest: { id: string; name: string; platform: string } | null;
   /** The vault this device's spaces and essentials are linked to; null until the first sync of spaces. Saved. */
   syncLinked: string | null;
+  /**
+   * Every space « Fusionner » merged into a vault's space, old id → new id. Saved: the host moves that space's
+   * conversations and history at each gate it hears (idempotent), so a crash before the move only delays it.
+   * shortcut: never cleared (a few ids per merge); prune once the host acknowledges a move, if it ever grows.
+   */
+  spaceRemap?: Record<string, string>;
   /** How many spaces and essentials each side holds, for the dialog asking which to keep. Volatile, never saved. */
   syncSpacesChoice: { spaces: number; essentials: number } | null;
 }

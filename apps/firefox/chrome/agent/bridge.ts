@@ -41,8 +41,11 @@ function privateMirror(state: BrowserState, windows: WindowRegistry): { privateT
   return { privateTabs: Object.values(state.tabs).filter(isPrivate).map((o) => o.id), activePrivate: isPrivate(active ? state.tabs[active] : undefined) };
 }
 
-/** The host's sync gate for conversations: the vault this device is linked to (null until the merge choice is made) and its public spaces. */
-const chatsGate = (state: BrowserState) => ({ vaultId: state.syncSpacesChoice ? null : state.syncLinked, spaces: state.spaces.filter((s) => !s.private).map((s) => s.id) });
+/**
+ * The host's sync gate for conversations: the vault this device is linked to (null until the merge choice is made), its
+ * public spaces, and the spaces merged into others, whose conversations and history the host moves first.
+ */
+const chatsGate = (state: BrowserState) => ({ vaultId: state.syncSpacesChoice ? null : state.syncLinked, spaces: state.spaces.filter((s) => !s.private).map((s) => s.id), remap: state.spaceRemap ?? {} });
 
 /** Each window's active tab URL, for `open_workflow`: only a workflow page, never a web URL (null otherwise). */
 function activeWorkflows(state: BrowserState): Record<WindowId, string | null> {

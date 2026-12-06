@@ -904,3 +904,62 @@ describe("page vectors", () => {
     });
   });
 });
+
+// --- A space merged into a vault's space (sync « Fusionner ») ---
+
+const vectorsOf = () => {
+  const db = new DatabaseSync(path);
+  try {
+    return (db.prepare("SELECT url, space_id AS spaceId FROM vectors ORDER BY url, space_id").all() as { url: string; spaceId: string }[]).map((r) => `${r.spaceId} ${r.url}`);
+  } finally {
+    db.close();
+  }
+};
+const embedAll = () => h.saveVectors(h.pendingVectors(100).map((p) => ({ ...p, vec: new Float32Array([1, 0]) })));
+
+test("moveSpace without a collision moves visits, texts and vectors to the new space", () => {
+  visit("https://a.fr/", "A", "éclair au chocolat", { spaceId: "old" });
+  h.note({ byAgent: false, url: "https://b.fr/", title: "B", spaceId: "other", private: false });
+  embedAll();
+  h.moveSpace("old", "new");
+  expect(h.recents().map((v) => `${v.spaceId} ${v.url} ${v.kept}`).sort()).toEqual(["new https://a.fr/ true", "other https://b.fr/ false"]);
+  expect(h.searchForAgent({ query: "eclair" }).map((r) => r.url)).toEqual(["https://a.fr/"]);
+  expect(vectorsOf()).toEqual(["new https://a.fr/", "other https://b.fr/"]);
+  expect(h.pendingVectors(100)).toEqual([]); // nothing to recompute
+});
+
+test("moveSpace merges a page both spaces saw: visits summed, the latest visit's date and title, private if either was, the newer text", () => {
+  h.note({ byAgent: false, url: "https://a.fr/", title: "Ancien", spaceId: "old", private: false, date: date("2026-10-03T00:00:00Z") });
+  h.note({ byAgent: true, url: "https://a.fr/", title: "Ancien", spaceId: "old", private: false, date: date("2026-10-03T00:00:00Z") });
+  h.keep({ byAgent: false, url: "https://a.fr/", title: "Ancien", spaceId: "old", text: "texte récent", date: date("2026-10-03T00:00:00Z") });
+  h.note({ byAgent: false, url: "https://a.fr/", title: "Nouveau", spaceId: "new", private: false, date: date("2026-10-01T00:00:00Z") });
+  h.keep({ byAgent: false, url: "https://a.fr/", title: "Nouveau", spaceId: "new", text: "texte vieux", date: date("2026-10-01T00:00:00Z") });
+  // The other way round: the vault's space has the newer visit and text.
+  h.note({ byAgent: false, url: "https://b.fr/", title: "Vieux B", spaceId: "old", private: false, date: date("2026-10-01T00:00:00Z") });
+  h.keep({ byAgent: false, url: "https://b.fr/", title: "Vieux B", spaceId: "old", text: "b vieux", date: date("2026-10-01T00:00:00Z") });
+  h.note({ byAgent: false, url: "https://b.fr/", title: "Récent B", spaceId: "new", private: false, date: date("2026-10-04T00:00:00Z") });
+  h.keep({ byAgent: false, url: "https://b.fr/", title: "Récent B", spaceId: "new", text: "b récent", date: date("2026-10-04T00:00:00Z") });
+  embedAll();
+  h.moveSpace("old", "new");
+  const rows = Object.fromEntries(h.recents().map((v) => [v.url, v]));
+  expect(Object.keys(rows).sort()).toEqual(["https://a.fr/", "https://b.fr/"]);
+  expect(rows["https://a.fr/"]).toMatchObject({ spaceId: "new", title: "Ancien", lastVisit: "2026-10-03T00:00:00.000Z", visits: 3, kept: true });
+  expect(rows["https://b.fr/"]).toMatchObject({ spaceId: "new", title: "Récent B", lastVisit: "2026-10-04T00:00:00.000Z", visits: 2, kept: true });
+  const db = new DatabaseSync(path);
+  expect(db.prepare("SELECT user_visits AS u, title_fold AS f FROM visits WHERE url = 'https://a.fr/'").all()).toEqual([{ u: 2, f: "ancien" }]);
+  db.close();
+  expect(h.keptText("https://a.fr/")!.text).toBe("texte récent");
+  expect(h.keptText("https://b.fr/")!.text).toBe("b récent");
+  // The full-text index follows: the dropped texts' words are gone.
+  expect(h.searchForAgent({ query: "vieux" })).toEqual([]);
+  expect(h.searchForAgent({ query: "récent" }).map((r) => r.url).sort()).toEqual(["https://a.fr/", "https://b.fr/"]);
+  // No vector left for the old space; a page whose title or text changed is recomputed.
+  expect(vectorsOf().every((v) => v.startsWith("new "))).toBe(true);
+  embedAll();
+  expect(vectorsOf()).toEqual(["new https://a.fr/", "new https://b.fr/"]);
+
+  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "p", private: true });
+  h.note({ byAgent: false, url: "https://c.fr/", title: "C", spaceId: "q", private: false });
+  h.moveSpace("p", "q");
+  expect(h.recents().find((v) => v.url === "https://c.fr/")).toMatchObject({ spaceId: "q", private: true, visits: 2 });
+});

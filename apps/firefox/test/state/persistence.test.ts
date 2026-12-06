@@ -43,6 +43,14 @@ test("round trip: identical, apart from volatile fields reset to defaults", asyn
   expect(reviewed).toEqual(expected);
 });
 
+test("the spaces merged into a vault's are kept across a relaunch (the host moves their data from it)", async () => {
+  const d = folder();
+  const recorder = new SessionRecorder(d);
+  recorder.schedule({ ...richState(), spaceRemap: { old: "new" } });
+  await recorder.clear();
+  expect((await loadSession(d)).spaceRemap).toEqual({ old: "new" });
+});
+
 test("a session reloaded has no agent search band", async () => {
   const d = folder();
   const state = richState();

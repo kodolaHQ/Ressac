@@ -375,6 +375,34 @@ export class Chats {
     await this.save(e, false, true);
   }
 
+  /**
+   * The space `from` was merged into `to` (sync « Fusionner »): its discussions move there, each reported to `saved`
+   * (it then syncs under `to`). Returns the ids moved; idempotent.
+   */
+  async moveSpace(from: string, to: string): Promise<string[]> {
+    const moved: string[] = [];
+    const ids = new Set([...(await this.o.store.list(from)).map((r) => r.id), ...[...this.entries.values()].filter((e) => e.rec.spaceId === from).map((e) => e.rec.id)]);
+    for (const id of ids) {
+      await this.inTurn(id, async () => {
+        if (this.gone.has(id)) return;
+        const e = this.entries.get(id);
+        if (e) {
+          if (e.rec.spaceId !== from) return;
+          e.rec.spaceId = to;
+          moved.push(id);
+          return void (await this.save(e));
+        }
+        const rec = await this.o.store.read(id);
+        if (rec?.spaceId !== from) return;
+        rec.spaceId = to;
+        await this.o.store.write(rec);
+        moved.push(id);
+        this.o.saved?.(rec, false);
+      });
+    }
+    return moved;
+  }
+
   private async drop(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
     this.gone.add(chatId);
     const e = this.entries.get(chatId);

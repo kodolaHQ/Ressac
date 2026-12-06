@@ -12,6 +12,7 @@ import { newStore } from "../test/sync/harness";
 import { dispatch, state, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
+import { startServer } from "./server";
 import { click, inUi, missingApi, pressKeys, typeText, waitUi } from "./ui";
 
 // Agent conversations across devices: « Mac » is an engine in this test process that made the vault (as in
@@ -84,7 +85,7 @@ async function launch(root: string, folder: string) {
 }
 
 /** Réglages › Synchronisation › the folder › « Clé de secours » (as in sync-spaces.e2e.ts); in once « Travail » is here. */
-async function joinWithWords(words: string[]) {
+async function joinWithWords(words: string[], o: { merge?: boolean } = {}) {
   await click(m, tid("settings-button"));
   await has(tid("settings-page"));
   await click(m, tid("settings-nav-sync"));
@@ -94,6 +95,11 @@ async function joinWithWords(words: string[]) {
   await fill(tid("sync-recover-word"), words.join(" "));
   await click(m, tid("sync-recover"));
   await shows(`${tid("sync-device")}[data-self="true"]`, "Clé de secours, non confirmé", 30_000);
+  if (o.merge) {
+    await has(tid("sync-spaces-dialog"), 60_000);
+    await click(m, tid("sync-spaces-merge"));
+    await waitUi(m, "return !doc.querySelector(arguments[0])", [tid("sync-spaces-dialog")], 30_000);
+  }
   await shows(tid("space-title"), "Travail", 60_000);
 }
 
@@ -187,6 +193,35 @@ describe("sync: agent conversations", () => {
     ]);
     await waitAgent("return ![...doc.querySelectorAll('[data-testid=\"chat-row\"]')].some((e) => e.textContent.includes('Sur le Mac'))", [], 60_000);
     await expect.poll(() => existsSync(file), { timeout: 20_000 }).toBe(false);
+  });
+
+  it("Fusionner into the other's space of the same name: its conversation and history follow, and the conversation syncs", { timeout: 240_000 }, async () => {
+    const server = await startServer();
+    try {
+      const { root, folder, words } = await macVault({ chat: false });
+      await launch(root, folder);
+      const s = await dispatch(m, { type: "createSpace", name: "Travail", icon: "💼", private: false, profile: DEFAULT_PROFILE, windowId: await windowId() } as Action);
+      const mine = s.spaces.findLast((x) => x.name === "Travail")!.id;
+      const url = `${server.url}/a.html`;
+      await dispatch(m, { type: "openTab", windowId: await windowId(), url });
+      const visits = () => inUi<{ url: string; spaceId: string }[]>(m, "return (await ui.ressac.history.recent()).map((v) => ({ url: v.url, spaceId: v.spaceId }))");
+      await expect.poll(visits, { timeout: 30_000 }).toContainEqual({ url, spaceId: mine });
+      await openPanel();
+      await send("avant la fusion");
+      await agentSays("Bien reçu.");
+
+      await joinWithWords(words, { merge: true });
+      await expect.poll(async () => (await state(m)).spaces.filter((x) => !x.private && x.name === "Travail").map((x) => x.id), { timeout: 30_000 }).toEqual([SPACE]);
+      // The conversation goes to the Mac under the vault's space, and is listed in it here.
+      await macGot("chat", (_r, d) => d.spaceId === SPACE);
+      await macGot("chat-item", (_r, d) => (d.item as { text?: string }).text === "avant la fusion");
+      await listShows("avant la fusion");
+      await expect.poll(visits, { timeout: 30_000 }).toContainEqual({ url, spaceId: SPACE });
+      expect((await visits()).filter((v) => v.spaceId === mine)).toEqual([]);
+      expect(got.filter((r) => r.kind === "chat" && (r.data as { spaceId?: unknown } | undefined)?.spaceId === mine)).toEqual([]);
+    } finally {
+      await server.close();
+    }
   });
 
   it("a conversation of a private space never reaches the vault", { timeout: 240_000 }, async () => {

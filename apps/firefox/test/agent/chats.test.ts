@@ -1215,3 +1215,23 @@ test("a draft queued before a remote item lands is kept", async () => {
   expect(opens[0]!.conv.prompts).toEqual(["Conversation reprise depuis Mac :\nAgent : Vu sur le Mac\n\nma question"]);
   expect(send.waiting(id)).toBe(0);
 });
+
+test("moveSpace moves the space's discussions, in memory and on disk, and reports each as saved", async () => {
+  const { chats, store, saved, onDisk } = prepare();
+  const live = await chats.create("w1", opts);
+  const base = (await store.read(live.summary.id))!;
+  await store.write({ ...base, id: "disk-only", windowId: null });
+  await store.write({ ...base, id: "elsewhere", windowId: null, spaceId: "travail" });
+  saved.length = 0;
+  expect((await chats.moveSpace("perso", "vault")).sort()).toEqual(["disk-only", live.summary.id].sort());
+  expect((await chats.list("perso"))).toEqual([]);
+  expect((await chats.list("vault")).map((s) => s.id).sort()).toEqual(["disk-only", live.summary.id].sort());
+  expect(onDisk(live.summary.id).spaceId).toBe("vault");
+  expect(onDisk("disk-only").spaceId).toBe("vault");
+  expect(onDisk("elsewhere").spaceId).toBe("travail");
+  expect(saved.map(([r]) => `${r.id} ${r.spaceId}`).sort()).toEqual([`disk-only vault`, `${live.summary.id} vault`].sort());
+  // The live one's next save keeps the new space.
+  await chats.notice(live.summary.id, "note");
+  expect(onDisk(live.summary.id).spaceId).toBe("vault");
+  expect(await chats.moveSpace("perso", "vault")).toEqual([]); // nothing left: idempotent
+});

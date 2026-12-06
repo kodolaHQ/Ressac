@@ -366,6 +366,39 @@ export class History {
     this.checkpoint();
   }
 
+  /**
+   * The space `from` was merged into `to` (sync « Fusionner »): its rows move there. A page both saw becomes one row:
+   * visits summed, the latest visit's date and title, private if either was, the newer text; the triggers drop the
+   * vectors to recompute and keep the full-text index. Idempotent: nothing is left under `from`.
+   */
+  moveSpace(from: string, to: string): void {
+    if (!this.db.isOpen || from === to) return;
+    this.transaction(() => {
+      const run = (sql: string) => {
+        const st = this.db.prepare(sql);
+        st.setAllowUnknownNamedParameters(true); // not every statement uses both
+        st.run({ from, to });
+      };
+      // A page both saw changes (title, text): its vectors are computed again.
+      run("DELETE FROM vectors WHERE space_id IN (:from, :to) AND url IN (SELECT url FROM visits WHERE space_id = :from) AND url IN (SELECT url FROM visits WHERE space_id = :to)");
+      run(`UPDATE visits AS n SET visits = n.visits + o.visits, user_visits = n.user_visits + o.user_visits,
+          title = CASE WHEN o.last_visit > n.last_visit THEN o.title ELSE n.title END,
+          title_fold = CASE WHEN o.last_visit > n.last_visit THEN o.title_fold ELSE n.title_fold END,
+          last_visit = MAX(n.last_visit, o.last_visit), private = MAX(n.private, o.private)
+        FROM visits AS o WHERE o.url = n.url AND o.space_id = :from AND n.space_id = :to`);
+      run("DELETE FROM visits WHERE space_id = :from AND url IN (SELECT url FROM visits WHERE space_id = :to)");
+      run("UPDATE visits SET space_id = :to WHERE space_id = :from");
+      run("DELETE FROM texts WHERE space_id = :to AND EXISTS (SELECT 1 FROM texts o WHERE o.url = texts.url AND o.space_id = :from AND o.date > texts.date)");
+      run("DELETE FROM texts WHERE space_id = :from AND url IN (SELECT url FROM texts WHERE space_id = :to)");
+      run("UPDATE texts SET space_id = :to WHERE space_id = :from");
+      run("DELETE FROM vectors WHERE space_id = :from AND url IN (SELECT url FROM vectors WHERE space_id = :to)");
+      run("UPDATE vectors SET space_id = :to WHERE space_id = :from");
+      // A private row keeps no text (makePrivate): a merge that made one private forgets it.
+      run("DELETE FROM texts WHERE space_id = :to AND EXISTS (SELECT 1 FROM visits v WHERE v.url = texts.url AND v.space_id = :to AND v.private = 1)");
+    });
+    this.checkpoint();
+  }
+
   /** Keeps a page's text (truncated to TEXT_MAX characters), replacing that of the previous visit. */
   keep(r: { url: string; spaceId: string; title: string; text: string; byAgent: boolean; date?: Date }): void {
     if (!this.db.isOpen) return;

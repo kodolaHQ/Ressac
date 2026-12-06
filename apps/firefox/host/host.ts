@@ -896,6 +896,22 @@ const viewOf = (win: string) => {
 };
 /** Each window's active space, as its UI last said: where a discussion made for it belongs. */
 const windowSpaces = new Map<string, string>();
+/** Gates in the order they came: each waits for the previous one's moves. */
+let gateTurn: Promise<unknown> = Promise.resolve();
+/** Merges (old>new) already moved during this run: the chrome sends every one it keeps with each gate. */
+const movedSpaces = new Set<string>();
+/** Spaces « Fusionner » merged into a vault's (the state's `spaceRemap`): their history and conversations follow. Idempotent. */
+async function moveSpaces(remap: [string, string][]): Promise<void> {
+  for (const [from, to] of remap) {
+    if (movedSpaces.has(`${from}>${to}`)) continue;
+    hist?.moveSpace(from, to);
+    const moved = await chats.moveSpace(from, to);
+    for (const [win, space] of windowSpaces) if (space === from) windowSpaces.set(win, to);
+    movedSpaces.add(`${from}>${to}`);
+    // Every window's list reads again.
+    if (moved.length) rpc.notify("chat.synced", { chatId: moved[0] });
+  }
+}
 /** Page titles the agent saw (list_tabs), for its read_tab lines. */
 const tabTitles = new Map<string, string>();
 const rememberTabs = (l: readonly TabInfo[]) => {
@@ -1970,9 +1986,14 @@ const rpc = createRpc({
         });
     },
     privateTabs: (p: { privateTabs: string[]; activePrivate: boolean }) => bridge.setPrivate(p),
-    syncChatsGate: (p: { vaultId?: unknown; spaces?: unknown }) => {
+    syncChatsGate: (p: { vaultId?: unknown; spaces?: unknown; remap?: unknown }) => {
       const spaces = Array.isArray(p?.spaces) ? p.spaces.filter((s): s is string => typeof s === "string") : [];
-      void chatsSync?.gate({ vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces });
+      const remap = p?.remap && typeof p.remap === "object" ? Object.entries(p.remap).filter((e): e is [string, string] => typeof e[1] === "string") : [];
+      // The merged spaces' data moves before the gate opens: their conversations then go out under the new ids.
+      gateTurn = gateTurn
+        .then(() => moveSpaces(remap))
+        .catch((e) => console.error("[ressac] merged space not moved:", e))
+        .then(() => chatsSync?.gate({ vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces }));
     },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },
     "policy.closed": (p: { id: string }) => { kernel?.policy.tabClosed(p.id); kernel?.search.tabClosed(p.id); },

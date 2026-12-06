@@ -115,6 +115,33 @@ it("merge keeps both sets and sends this device's space", async () => {
   expect(store.state.syncSpacesChoice).toBe(null);
 });
 
+it("a merge into a vault space of the same name keeps the move for the host; replace and a merge without one keep none", async () => {
+  setup(owned());
+  const mine = store.state.spaces[0]!.id;
+  host.vault = [spaceRec("s1", " maison ")];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(store.state.spaceRemap).toEqual({ [mine]: "s1" });
+  // The host hears it with the conversations' gate, from the start and on each change.
+  (globalThis as { ChromeUtils?: unknown }).ChromeUtils ??= { importESModule: () => ({}) };
+  const { sendMirror } = await import("../../chrome/agent/bridge");
+  const sent: [string, unknown][] = [];
+  sendMirror(store, { active: () => null } as unknown as Parameters<typeof sendMirror>[1], (m, p) => void sent.push([m, p]));
+  expect(sent.find(([m]) => m === "syncChatsGate")![1]).toMatchObject({ vaultId: "V1", spaces: ["s1"], remap: { [mine]: "s1" } });
+
+  setup(owned());
+  host.vault = [spaceRec("s1", "Maison")];
+  await sync.refresh();
+  await sync.choose("replace");
+  expect(store.state.spaceRemap).toBeUndefined();
+
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(store.state.spaceRemap).toBeUndefined();
+});
+
 it("once linked, a pin puts one pinned record, and an applied change puts nothing", async () => {
   setup(fresh());
   host.vault = [spaceRec("s1", "Travail")];

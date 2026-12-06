@@ -881,6 +881,9 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       // Never without a public space: the agent and the tabs of dropped spaces need one.
       const spaces = a.spaces.some((e) => !e.private) ? a.spaces : [...a.spaces, initialState(genId).spaces[0]!];
       const first = spaces.find((e) => !e.private)!.id;
+      // The host moves a merged space's conversations and history (chrome/agent/bridge.ts chatsGate); an earlier move onto it follows.
+      const moved = Object.entries(remap).filter(([id]) => d.spaces.some((e) => e.id === id));
+      if (moved.length) d.spaceRemap = { ...Object.fromEntries(Object.entries(d.spaceRemap ?? {}).map(([k, v]) => [k, remap[v] ?? v])), ...Object.fromEntries(moved) };
       d.spaces = spaces;
       d.essentials = a.essentials;
       // Every profile a space uses stays listed, and none is dropped: a space gone elsewhere may come back with its logins.

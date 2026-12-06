@@ -120,6 +120,7 @@ const SchemaSession = z.object({
     .min(1),
   settings: SettingsSchema,
   syncLinked: z.string().nullable().catch(null),
+  spaceRemap: z.record(z.string(), z.string()).optional().catch(undefined),
 });
 
 /** A login profile used by a space is always listed: otherwise it would be taken for a profile to erase. */
