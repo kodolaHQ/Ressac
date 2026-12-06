@@ -2,6 +2,7 @@ import type { Action } from "../../shared/api";
 import { AURA_IDS, DEFAULT_AURA } from "../../shared/aura";
 import { AGENT_PROFILE, DEFAULT_PROFILE, FAVICON_MAX, hasView, type BrowserState, type Favorite, type Space } from "../../shared/model";
 import type { SyncRecord } from "../../shared/sync";
+import { initialState } from "../../core/state/initial-state";
 import { SPACE_KINDS, diff, fromRecords, mergeLocal, toRecords, untouched, type Change, type Vault } from "../../core/sync/spaces";
 
 type Entry = { del?: true; data?: Record<string, unknown> };
@@ -127,6 +128,8 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
    * tabs do (applySyncedSpaces), so its chats and history follow.
    */
   const replaceWith = (s: Synced) => {
+    // No public space in the vault: the one applySyncedSpaces would add is made here, so its id is the target.
+    if (!clean(s).spaces.some((x) => !x.private)) s = { ...s, spaces: [...s.spaces, initialState(() => crypto.randomUUID()).spaces[0]!] };
     const first = clean(s).spaces.find((x) => !x.private)?.id;
     const dropped = o.state().spaces.filter((x) => !x.private && !s.spaces.some((y) => y.id === x.id));
     install(s, first && dropped.length ? Object.fromEntries(dropped.map((x) => [x.id, first])) : undefined);

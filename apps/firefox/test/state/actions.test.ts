@@ -1759,6 +1759,14 @@ describe("applySyncedSpaces", () => {
     expect(e.spaceRemap).toEqual({ [B]: "S3", S2: "S3" });
   });
 
+  test("a merged space's id that comes back as a live space leaves the moves (its data is no longer drained)", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2")], essentials: [], remap: { [B]: "S2" } });
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2"), space(B)], essentials: [] });
+    expect(e.spaceRemap).toEqual({});
+  });
+
   test("a tab in a space no longer listed moves to the first space instead of closing", () => {
     ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
     const B = e.spaces[1]!.id;

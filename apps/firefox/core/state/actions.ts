@@ -884,6 +884,8 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       // The host moves a merged space's conversations and history (chrome/agent/bridge.ts chatsGate); an earlier move onto it follows.
       const moved = Object.entries(remap).filter(([id, to]) => id !== to && d.spaces.some((e) => e.id === id));
       if (moved.length) d.spaceRemap = { ...Object.fromEntries(Object.entries(d.spaceRemap ?? {}).map(([k, v]) => [k, remap[v] ?? v])), ...Object.fromEntries(moved) };
+      // An id that is a live space again keeps its own data: the host must not drain it into another space at each gate.
+      if (d.spaceRemap) d.spaceRemap = Object.fromEntries(Object.entries(d.spaceRemap).filter(([id]) => !spaces.some((e) => e.id === id)));
       d.spaces = spaces;
       d.essentials = a.essentials;
       // Every profile a space uses stays listed, and none is dropped: a space gone elsewhere may come back with its logins.

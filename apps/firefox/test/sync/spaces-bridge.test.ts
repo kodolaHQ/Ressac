@@ -93,6 +93,19 @@ it("Remplacer moves every dropped public space to the vault's first public space
   expect(store.state.spaces.some((x) => x.id === "secret")).toBe(true);
 });
 
+it("Remplacer with a vault holding no public space moves the dropped spaces to the one made for them", async () => {
+  setup(owned());
+  const a = store.state.spaces[0]!.id;
+  host.vault = [rec("essential", "ve", { url: "https://e.test/", title: "E", favicon: null, site: null, order: "a1" })];
+  await sync.refresh();
+  await sync.choose("replace");
+  const pub = store.state.spaces.filter((x) => !x.private);
+  expect(pub).toHaveLength(1);
+  expect(pub[0]!.id).not.toBe(a);
+  expect(store.state.spaceRemap).toEqual({ [a]: pub[0]!.id });
+  expect(store.state.windows[0]!.activeSpace).toBe(pub[0]!.id);
+});
+
 it("an untouched device's space moves to the vault's first public space, where its tabs go, for the host", async () => {
   setup(fresh());
   const mine = store.state.spaces[0]!.id;
