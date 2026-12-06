@@ -23,6 +23,7 @@ let vault: SyncRecord[];
 let puts: Change[][];
 let installed: ChatRecord[];
 let dropped: string[];
+let pulls: string[][];
 let timers: (() => void)[];
 let n: number;
 let bridge: ReturnType<typeof createChatsSync>;
@@ -63,6 +64,7 @@ beforeEach(async () => {
   puts = [];
   installed = [];
   dropped = [];
+  pulls = [];
   timers = [];
   n = 0;
   away = false;
@@ -94,6 +96,7 @@ function make() {
       },
     },
     deviceName: async (id) => (id === "other" ? "MacBook de Léa" : null),
+    installed: (ids) => void pulls.push(ids),
     now: () => NOW,
     setTimer: ((f: () => void) => timers.push(f)) as unknown as typeof setTimeout,
     hiddenFile: join(dir, "hidden.ids"),
@@ -336,4 +339,17 @@ it("a delete made before the link survives a host restart and reaches the vault 
   bridge = make();
   await open();
   expect(puts.length).toBe(n);
+});
+
+it("a pull that installs several conversations reports them once", async () => {
+  for (const id of ["c1", "c2", "c3"]) fromOther(chat(id, [msg("a")]));
+  await open();
+  expect(installed).toHaveLength(3);
+  expect(pulls).toEqual([["c1", "c2", "c3"]]);
+  // Nothing new: nothing reported.
+  await bridge.refresh();
+  expect(pulls).toHaveLength(1);
+  fromOther(chat("c2", [msg("a"), msg("b")]));
+  await bridge.arrived(vault);
+  expect(pulls).toEqual([["c1", "c2", "c3"], ["c2"]]);
 });

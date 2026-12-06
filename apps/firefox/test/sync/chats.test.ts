@@ -112,6 +112,22 @@ describe("chat records", () => {
     expect(cs.map((c) => c.kind)).toEqual(["chat"]);
   });
 
+  test("another device's item with malformed pages or questions is skipped", () => {
+    const vault: Vault = new Map([["chat/c1", { data: { spaceId: "s", title: "T", engine: "claude", profile: "p", mode: "browser", updatedAt: 1, device: "dev-b" } }]]);
+    const items: unknown[] = [
+      { kind: "user", id: "p-null", text: "x", pages: [null] },
+      { kind: "user", id: "p-bad", text: "x", pages: [{ title: 3, url: "u" }] },
+      { kind: "user", id: "p-ok", text: "x", pages: [{ title: "t", url: "u" }] },
+      { kind: "question", id: "q-null", questions: [null] },
+      { kind: "question", id: "q-noopt", questions: [{ question: "?", header: "h" }] },
+      { kind: "question", id: "q-badopt", questions: [{ question: "?", header: "h", options: [null] }] },
+      { kind: "question", id: "q-multi", questions: [{ question: "?", header: "h", options: [{ label: "a" }], multiSelect: "yes" }] },
+      { kind: "question", id: "q-ok", questions: [{ question: "?", header: "h", options: [{ label: "a", description: "d" }], multiSelect: false }] },
+    ];
+    items.forEach((item, n) => vault.set(`chat-item/c1:dev-b:${(item as { id: string }).id}`, { data: { order: `a${n}`, item } }));
+    expect(chatFromRecords("c1", vault, null, "dev-a")!.items.map((i) => i.id)).toEqual(["p-ok", "q-ok"]);
+  });
+
   test("item record ids round-trip; a malformed id parses to null", () => {
     const id = itemRecordId("c-1", "dev-a", "item:1");
     expect(parseItemRecordId(id)).toEqual({ chatId: "c-1", writer: "dev-a", itemId: "item:1" });

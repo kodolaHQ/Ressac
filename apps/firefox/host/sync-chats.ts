@@ -20,6 +20,8 @@ export function createChatsSync(o: {
   store: ChatStore;
   chats: Pick<Chats, "install" | "dropRemote">;
   deviceName(id: string): Promise<string | null>;
+  /** Once per pull that installed something: the windows read their lists again once, not once per conversation. */
+  installed?(ids: string[]): void;
   /** Where the hidden conversations' ids are kept (not a `.json` in the chat store's folder: the store would read it as a conversation). */
   hiddenFile: string;
   /** Where the deletes whose tombstones are not put yet are kept: the vault may be unreachable until after a restart. */
@@ -134,6 +136,7 @@ export function createChatsSync(o: {
       if (id && r.v.d !== l.self) theirs.set(id, [...(theirs.get(id) ?? []), `${r.kind}/${r.id}@${r.v.c}.${r.v.d}`]);
     }
     const limit = oldest();
+    const done: string[] = [];
     for (const r of l.records) {
       // An id the store would refuse (another device's data is not trusted that far) would stop the whole pull.
       if (r.kind !== "chat" || !CHAT_ID.test(r.id) || (only && !only.has(r.id)) || deleted.has(r.id)) continue;
@@ -165,10 +168,12 @@ export function createChatsSync(o: {
         }
         await o.chats.install(rec);
         seen.set(id, sig);
+        done.push(id);
       } catch (e) {
         console.error("[sync] conversation not installed:", e);
       }
     }
+    if (done.length) o.installed?.(done);
   };
 
   const refresh = async () => {

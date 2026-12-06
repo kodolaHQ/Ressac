@@ -74,8 +74,8 @@ export class Chats {
   private actives = new Map<string, string>();
   /** Removed during this run: a vault install that was already under way never writes them back. */
   private gone = new Set<string>();
-  /** Installs of conversations not in memory, writing their file: a removal waits for them. */
-  private installing = new Map<string, Promise<void>>();
+  /** Per conversation not in memory: select's read and an install's write take turns; a removal waits for them. */
+  private fileTurns = new Map<string, Promise<void>>();
   /** Discussions waiting for a free conversation, in order. */
   private queue: Entry[] = [];
   private readonly now: () => number;
@@ -132,7 +132,7 @@ export class Chats {
   async select(windowId: string, chatId: string): Promise<ChatView | null> {
     let e = this.entries.get(chatId);
     if (!e) {
-      const rec = await this.o.store.read(chatId);
+      const rec = await this.inTurn(chatId, () => this.o.store.read(chatId));
       if (!rec) return null;
       // A card saved unanswered belongs to a turn that is over: it never takes an answer again (unless it runs elsewhere).
       if (!elsewhereOf(rec, this.now())) endQuestions(rec);
@@ -357,11 +357,13 @@ export class Chats {
     };
     const e = this.entries.get(rec.id);
     if (!e) {
-      const writing = this.o.store.read(rec.id).then((local) => (this.gone.has(rec.id) ? undefined : this.o.store.write(merged(local))));
-      this.installing.set(rec.id, writing);
-      return writing.finally(() => {
-        if (this.installing.get(rec.id) === writing) this.installing.delete(rec.id);
+      await this.inTurn(rec.id, async () => {
+        const local = await this.o.store.read(rec.id);
+        if (!this.gone.has(rec.id)) await this.o.store.write(merged(local));
       });
+      // A select built its memory copy before this write: it takes the install too (its next save would undo it).
+      if (this.entries.has(rec.id)) return this.install(rec);
+      return;
     }
     // Local only: this device's window, engine ids and model.
     const { windowId, engineSessionId, historyIds, model } = e.rec;
@@ -389,7 +391,7 @@ export class Chats {
       await starting;
       this.wake();
     } else {
-      await this.installing.get(chatId)?.catch(() => {});
+      await this.fileTurns.get(chatId);
       await this.o.store.remove(chatId);
     }
     return rec ? { engine: rec.engine, historyIds, windows } : null;
@@ -398,6 +400,20 @@ export class Chats {
   /** App quit: messages still waiting are marked never sent. */
   async stopAll(): Promise<void> {
     await Promise.all([...this.entries.values()].map((e) => (unsend(e), this.close(e))));
+  }
+
+  /** Runs `f` after the conversation's file steps already queued; select builds its entry before the next step starts. */
+  private inTurn<T>(id: string, f: () => Promise<T>): Promise<T> {
+    const p = (this.fileTurns.get(id) ?? Promise.resolve()).then(f);
+    const tail = p.then(
+      () => {},
+      () => {},
+    );
+    this.fileTurns.set(id, tail);
+    void tail.then(() => {
+      if (this.fileTurns.get(id) === tail) this.fileTurns.delete(id);
+    });
+    return p;
   }
 
   private entry(rec: ChatRecord, state: ChatState): Entry {

@@ -99,16 +99,23 @@ const TOOL_STATUS = new Set(["pending", "in_progress", "completed", "failed"]);
 const isStr = (v: unknown): v is string => typeof v === "string";
 const optStr = (v: unknown) => v === undefined || isStr(v);
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+// The thread reads these fields as they are: one missing would blank the whole conversation.
+const validPage = (p: unknown) => isObj(p) && isStr(p.title) && isStr(p.url);
+const validQuestion = (q: unknown) =>
+  isObj(q) && isStr(q.question) && isStr(q.header) && (q.multiSelect === undefined || typeof q.multiSelect === "boolean") &&
+  Array.isArray(q.options) && q.options.every((o) => isObj(o) && isStr(o.label) && optStr(o.description));
+
 /** Another device's item, checked before it is installed: null when its shape is not one this version shows. */
 function validItem(v: unknown): ChatItem | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const i = v as Record<string, unknown>;
   if (!isStr(i.id)) return null;
   const ok =
-    i.kind === "user" ? isStr(i.text) && optStr(i.display) && (i.pages === undefined || Array.isArray(i.pages))
+    i.kind === "user" ? isStr(i.text) && optStr(i.display) && (i.pages === undefined || (Array.isArray(i.pages) && i.pages.every(validPage)))
     : i.kind === "agent" || i.kind === "notice" ? isStr(i.text)
     : i.kind === "tool" ? isStr(i.title) && isStr(i.toolKind) && TOOL_STATUS.has(i.status as string) && optStr(i.tab)
-    : i.kind === "question" ? Array.isArray(i.questions)
+    : i.kind === "question" ? Array.isArray(i.questions) && i.questions.every(validQuestion)
     : false;
   return ok ? forSync(i as ChatItem) : null;
 }

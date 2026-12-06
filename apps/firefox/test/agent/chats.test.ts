@@ -1022,6 +1022,31 @@ test("an installed conversation is not re-put after refresh when the app's mode 
   expect(chatChanges(disk, "me", vault).filter((c) => c.kind === "chat")).toEqual([]);
 });
 
+test("an install landing while select reads the file reaches the memory copy", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  // select's read returns the old file, and is held until the install wrote the new one.
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const selecting = chats.select("w1", "c-mac");
+  const installing = chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  // Unserialized, the install's write lands here, under the held read; serialized, it waits for select (the 50 ms only
+  // lets the unserialized write land, the pass never depends on it).
+  await Promise.race([installing, new Promise((r) => setTimeout(r, 50))]);
+  release();
+  await Promise.all([selecting, installing]);
+  expect(chats.active("w1")!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+  await chats.notice("c-mac", "ici"); // a later save keeps the remote turn
+  expect((await read("c-mac"))!.items.map((i) => i.id).slice(0, 2)).toEqual(["u1", "a1"]);
+});
+
 test("an install racing a removal never brings the file back", async () => {
   const { chats, store } = prepare();
   const rec: ChatRecord = { id: "c-race", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 0, windowId: null, items: [] };

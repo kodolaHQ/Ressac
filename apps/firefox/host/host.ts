@@ -1245,11 +1245,12 @@ chatsSync = createChatsSync({
   sync,
   store: chatStore,
   chats: {
-    // Every window's list reads again: a conversation came or changed from another device.
-    install: (rec) => chats.install(rec).then(() => rpc.notify("chat.synced", { chatId: rec.id })),
+    install: (rec) => chats.install(rec),
     dropRemote: (chatId) => dropChat(chatId, () => chats.dropRemote(chatId)),
   },
   deviceName: async (id) => (await sync.devices()).find((d) => d.id === id)?.name ?? null,
+  // Every window's list reads again, once per pull: conversations came or changed from another device.
+  installed: (ids) => rpc.notify("chat.synced", { chatId: ids[0] }),
   hiddenFile: join(dataDir, "chats", "sync-hidden.ids"),
   deletesFile: join(dataDir, "chats", "sync-deletes.ids"),
 });
