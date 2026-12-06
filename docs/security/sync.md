@@ -220,14 +220,16 @@ So someone holding the words and the stock app cannot bring in a second device o
 The synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences.
 
 Spaces and what they hold, one record per item (`apps/firefox/core/sync/spaces.ts`), each with an `order` key so moving one item rewrites one record:
-- `space`: its name, icon, aura and cookie profile id (never the agent's: another device's agent profile is read as the default one).
+- `space`: its name, icon, aura and cookie profile id (never the agent's nor a site app's: another device's agent or `site-` profile is read as the default one).
 - `folder`: its space, its name. Whether it is folded stays on each device.
 - `pinned`: its space, address, title, icon (dropped above the favicon size cap), folder.
 - `essential`: address, title, icon, site app id. Whether it stays loaded stays on each device.
 
+Another device's pinned tabs and essentials hold only http or https addresses, or Ressac's own `ressac:` pages (drawn by the interface, never loaded): any other address (`javascript:`, `file:`, `chrome:`, `about:`, `data:`…) would load with the system principal, so the item is dropped and never installed. As for every field the sanitizer rewrites, the drop is never written back: the vault keeps the record, and a merge sends only what it added.
+
 **Private spaces are never written**, nor their folders and pinned tabs: a space made private is deleted from the vault, and another device's records never overwrite a space that is private here. A device that already has its own spaces asks to merge them or replace them before the first link; « Remplacer » deletes this device's public spaces and essentials, after a confirmation. Tabs left open in them stay open.
 
-Open tabs, one `tabs` record per device under its device id (`apps/firefox/chrome/store/sync-tabs.ts`): the address, title and space name of each web (http or https) tab of a public space, at most once a minute. Tabs of private spaces, the agent's tabs and site apps' tabs are not published. Another device's list is read as untrusted: only http and https addresses, at most 200 entries, an address longer than 2,048 characters dropped (never cut), title and space name cut to 300 characters, and only from current members, before the command bar shows it under « Sur { device } ».
+Open tabs, one `tabs` record per device under its device id (`apps/firefox/chrome/store/sync-tabs.ts`): the address, title and space name of each web (http or https) tab of a public space, at most once a minute, and only once this device is linked to the vault: nothing goes out while the merge or replace choice waits. Tabs of private spaces, the agent's tabs and site apps' tabs are not published. Another device's list is read as untrusted: only http and https addresses, at most 200 entries, an address longer than 2,048 characters dropped (never cut), title and space name cut to 300 characters, and only from current members, before the command bar shows it under « Sur { device } ».
 
 Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history and the open tabs' content (pages, cookies, form data) are not part of it.
 
