@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { api } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import FrozenBackground from "./FrozenBackground.svelte";
@@ -28,6 +29,11 @@
       confirming = false;
     } finally {
       busy = false;
+    }
+    // The pressed button was disabled meanwhile, which sent focus to the body: back to « Fusionner ».
+    if (failed) {
+      await tick();
+      card.querySelector<HTMLElement>("[data-testid='sync-spaces-merge']")?.focus({ preventScroll: true });
     }
   }
   let card: HTMLElement;
