@@ -9,8 +9,9 @@ const setup = (o: { allow?: boolean; devices?: SyncDevice[] } = {}) => {
   const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => (method === "sync.devices" ? devices : "ok"));
   const reauth = vi.fn(async () => o.allow ?? true);
   const dispatch = vi.fn();
-  const sync = createSyncSettings({ request, reauth, dispatch, pick: async () => null, suggestions: async () => [] });
-  return { request, reauth, dispatch, sync, setDevices: (d: SyncDevice[]) => (devices = d) };
+  const resend = vi.fn();
+  const sync = createSyncSettings({ request, reauth, dispatch, resend, pick: async () => null, suggestions: async () => [] });
+  return { request, reauth, dispatch, resend, sync, setDevices: (d: SyncDevice[]) => (devices = d) };
 };
 
 it("approve: a refused reauth sends nothing and says cancelled", async () => {
@@ -39,6 +40,25 @@ it("remove, confirm, the recovery key and disable are gated; join, recover and i
   await sync.inspect("/f");
   expect(reauth).toHaveBeenCalledTimes(5);
   expect(request.mock.calls.map((c) => c[0])).toEqual(["sync.join", "sync.recover", "sync.inspect"]);
+});
+
+it("sync turned on at run time sends this device's settings up: enable, join and recover resend them, a failed call does not", async () => {
+  const { sync, request, resend } = setup();
+  request.mockResolvedValue({ kind: "on", folder: "/f" });
+  await sync.enable("/f");
+  expect(resend).toHaveBeenCalledTimes(1);
+  // While joining too: the host keeps them for the state the join ends in.
+  request.mockResolvedValueOnce({ kind: "joining", folder: "/f", code: "AAAA" });
+  await sync.join("/f");
+  await sync.recover("/f", Array(24).fill("abandon"));
+  expect(resend).toHaveBeenCalledTimes(3);
+  request.mockResolvedValueOnce("bad-words");
+  await sync.recover("/f", Array(24).fill("abandon"));
+  request.mockResolvedValueOnce({ kind: "error", message: "x" });
+  await sync.enable("/f");
+  request.mockRejectedValueOnce(new Error("boom"));
+  await sync.enable("/f").catch(() => {});
+  expect(resend).toHaveBeenCalledTimes(3);
 });
 
 it("a host error carrying the words loses them: only the method's failure is thrown", async () => {

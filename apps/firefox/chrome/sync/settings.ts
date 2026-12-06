@@ -34,12 +34,19 @@ export function createSyncSettings(o: {
   dispatch(a: Action): void;
   pick(): Promise<string | null>;
   suggestions(): Promise<SyncSuggestion[]>;
+  /** Send every synced setting up (`ifAbsent`): the start-time resend was dropped while sync was off. */
+  resend(): void;
 }) {
   const call = <T>(method: string, params?: unknown): Promise<T> =>
     o.request(method, params).then(
       (r) => r as T,
       () => Promise.reject(new Error(`${method} failed`)),
     );
+  /** Sync just came on for this device (or it asked to join: the host keeps the settings for the state the join ends in). */
+  const started = <T>(r: T): T => {
+    if (r !== "bad-words" && (r as { kind?: string }).kind !== "error") o.resend();
+    return r;
+  };
   const gated = async <T>(purpose: SyncReauthPurpose, f: () => Promise<T>): Promise<T | "cancelled"> => ((await o.reauth(purpose)) ? f() : "cancelled");
   const listeners = new Set<() => void>();
   /** The device the notice is shown for, null when none. */
@@ -54,9 +61,9 @@ export function createSyncSettings(o: {
     suggestions: () => o.suggestions(),
     pick: () => o.pick(),
     inspect: (folder: string) => call<"empty" | "vault" | "unreadable">("sync.inspect", { folder }),
-    enable: (folder: string) => call<SyncStatus>("sync.enable", { folder }),
-    join: (folder: string) => call<SyncStatus>("sync.join", { folder }),
-    recover: (folder: string, words: string[]) => call<SyncStatus | "bad-words">("sync.recover", { folder, words }),
+    enable: (folder: string) => call<SyncStatus>("sync.enable", { folder }).then(started),
+    join: (folder: string) => call<SyncStatus>("sync.join", { folder }).then(started),
+    recover: (folder: string, words: string[]) => call<SyncStatus | "bad-words">("sync.recover", { folder, words }).then(started),
     approve: (deviceId: string, code: string) => gated("approve", () => call<"ok" | "bad-code" | "unknown">("sync.approve", { deviceId, code })),
     remove: (deviceId: string) => gated("remove", () => call<"ok" | "refused">("sync.remove", { deviceId })),
     confirm: (deviceId: string) => gated("confirm", () => call<"ok" | "refused">("sync.confirm", { deviceId })),
@@ -100,7 +107,7 @@ async function pickFolder(): Promise<string | null> {
 }
 
 /** The chrome's instance, wired to Gecko: the home folder, IOUtils and the native picker. */
-export function syncSettings(o: Pick<Parameters<typeof createSyncSettings>[0], "request" | "reauth" | "dispatch">): SyncSettings {
+export function syncSettings(o: Pick<Parameters<typeof createSyncSettings>[0], "request" | "reauth" | "dispatch" | "resend">): SyncSettings {
   const home = Services.dirsvc.get("Home", Ci.nsIFile).path;
   const fs: Fs = { exists: (p) => IOUtils.exists(p), children: (p) => IOUtils.getChildren(p) };
   return createSyncSettings({ ...o, pick: pickFolder, suggestions: () => syncSuggestions(home, platform(), fs) });

@@ -734,7 +734,7 @@ async function start(): Promise<RessacStore> {
   const settingsSync = createSettingsSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch });
   store.subscribe(settingsSync.changed);
   agent.on("sync.apply", (records: SyncRecord[]) => settingsSync.arrived(records));
-  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch });
+  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state) });
   agent.on("sync.changed", () => void sync.changed());
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
