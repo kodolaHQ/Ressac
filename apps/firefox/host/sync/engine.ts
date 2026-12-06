@@ -44,6 +44,8 @@ type State = {
   conflict?: true;
   /** The public key (base64) of the recovery member whose words this device handed to its user: opened again if the generation that carried it loses to one beside it. */
   words?: string;
+  /** This device's id once it has read the vault in full: its `known` is then the vault as it last saw it, even when the folder is away later. A joiner's (a fresh state) has none. */
+  readBy?: string;
 };
 type Header = { format: number; vaultId: string; minWriter: string };
 type JoinRequest = { pub: string; name: string; platform: string };
@@ -77,7 +79,7 @@ export type Sync = {
   disable(): Promise<void>;
   put(changes: Change[], opts?: { ifAbsent?: boolean }): Promise<void>;
   scan(): Promise<void>;
-  /** What this device knows of the kinds (tombstones as `del`), its own pending changes laid over. null only when sync is off; "unready" while it is not on or waiting, or before this device has read the vault once since it loaded or joined (an empty `known` is not an empty vault). */
+  /** What this device knows of the kinds (tombstones as `del`), its own pending changes laid over, from its saved state even when the folder is away. null only when sync is off; "unready" before the state is loaded, or before this device has ever read this vault (a joiner's empty `known` is not an empty vault). */
   records(kinds: string[]): Promise<{ vaultId: string; self: string; records: SyncRecord[] } | null | "unready">;
   devices(): Promise<SyncDevice[]>;
   join(folder: string): Promise<SyncStatus>;
@@ -341,9 +343,6 @@ export function createSync(o: {
   const live = () => status.kind === "on" || status.kind === "waiting";
   /** The saved state is loaded (or sync was turned off): an `off` status before that only means not started yet. */
   let settled = false;
-  /** The device whose state last read the vault in full: a joiner's `known` is empty until its first read. */
-  let readBy: string | null = null;
-
   /** Take up the saved state with the key store's keyring. A keyring whose state is gone (or is another vault's) is no member any more: its pins and cursors cannot be rebuilt from a folder anyone may write to, so it pairs again. */
   const resume = async (want?: { folder: string; vaultId: string }): Promise<void> => {
     const s = await readState(stateFile);
@@ -415,7 +414,7 @@ export function createSync(o: {
   const records = (kinds: string[]) => queued(lane, async () => {
     const s = state;
     if (!s) return settled && status.kind === "off" ? null : "unready";
-    if (!live() || readBy !== s.deviceId) return "unready";
+    if (s.readBy !== s.deviceId) return "unready";
     const all = new Map(Object.entries(s.known).map(([k, x]) => [k, recordOf(k, x)]));
     // As flush will write it; pending holds one change per key (put merges by item), so order does not matter. A carried change (`v` set) goes as it is.
     // The version of a new change is a display guess (carried, else previous, else next counter): never use it for ordering.
@@ -917,10 +916,9 @@ export function createSync(o: {
     const step = (f: () => Promise<void>) => f().catch((e) => { failed ??= e; });
     await step(follow);
     if (!state.conflict) {
-      const by = state.deviceId;
       await step(async () => {
         await read();
-        readBy = by;
+        if (state!.readBy !== state!.deviceId) await save({ ...state!, readBy: state!.deviceId });
       });
       if (!held) await step(() => send(state!, key!));
     }

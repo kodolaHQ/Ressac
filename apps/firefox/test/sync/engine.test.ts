@@ -469,6 +469,42 @@ it("records is unready until a restarted device has read the vault", async () =>
   expect(await B2.records(["space"])).toMatchObject({ records: [] });
 });
 
+it("a device that read the vault before answers records from its saved state while the folder is away, and keeps its puts for later", async () => {
+  const { A, B } = await two();
+  await A.put([{ kind: "space", id: "s1", data: { name: "Perso" } }]);
+  await expect.poll(async () => { await B.scan(); return (await spaces(B))?.records.length; }, { timeout: 10_000 }).toBe(1);
+  B.stop();
+  // The drive is unmounted: the whole cloud folder is gone.
+  const away = join(h.root, "away");
+  await rename(h.folder, away);
+  const B2 = engine("B");
+  await B2.start();
+  B2.stop();
+  expect(B2.status().kind).toBe("error");
+  expect((await spaces(B2))?.records).toMatchObject([{ id: "s1", data: { name: "Perso" } }]);
+  await B2.put([{ kind: "space", id: "s1", data: { name: "Renamed" } }]);
+  // Back next start: the saved change is shown and sent.
+  await rename(away, h.folder);
+  const B3 = engine("B");
+  await B3.start();
+  B3.stop();
+  expect((await spaces(B3))?.records).toMatchObject([{ id: "s1", data: { name: "Renamed" } }]);
+  await expect.poll(async () => { await A.scan(); return (await spaces(A))?.records[0]?.data; }, { timeout: 10_000 }).toEqual({ name: "Renamed" });
+});
+
+it("a device that never read the vault (a joiner's state) stays unready while the folder is away", async () => {
+  const { B } = await two();
+  B.stop();
+  const s = await state("B");
+  delete (s as { readBy?: string }).readBy;
+  await writeFile(stateFile("B"), JSON.stringify(s));
+  await rename(h.folder, join(h.root, "away"));
+  const B2 = engine("B");
+  await B2.start();
+  B2.stop();
+  expect(await B2.records(["space"])).toBe("unready");
+});
+
 it("a pending change shows in records as it will be written", async () => {
   const { A, aId, g } = await two();
   await A.put([{ kind: "space", id: "s1", data: { name: "Perso", icon: "x" } }, { kind: "space", id: "s2", data: { name: "Old" } }]);
