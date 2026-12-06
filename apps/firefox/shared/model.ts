@@ -350,6 +350,8 @@ export interface BrowserState {
   welcomeReplay: boolean;
   /** Synced settings from another device were applied since the start (the welcome skips what they answered). Volatile, never saved. */
   syncedSettingsArrived: boolean;
+  /** A device asking to join this device's sync, for the approval dialog (chrome/sync/settings.ts). Volatile, never saved. */
+  syncRequest: { id: string; name: string; platform: string } | null;
 }
 
 /**

@@ -208,6 +208,7 @@ export async function loadSession(folder: string, kept?: (path: string) => void)
       aiSetup: false,
       welcomeReplay: false,
       syncedSettingsArrived: false,
+      syncRequest: null,
       tabs: Object.fromEntries(Object.entries(parsed.tabs).map(([id, o]) => [id, { ...o, ...VOLATILE }])),
     };
   } catch {
@@ -271,7 +272,7 @@ export class SessionRecorder {
       Object.entries(state.tabs).map(([id, { loading: _load, canGoBack: _back, canGoForward: _forward, crashed: _crashed, error: _error, agentSearch: _band, call: _call, sound: _sound, playback: _playback, security: _security, unloaded: _unloaded, notifies: _notifies, ...rest }]) => [id, rest]),
     );
     const target = join(this.folder, FILE);
-    const { update: _update, notices: _notices, locale: _locale, aiSetup: _aiSetup, welcomeReplay: _welcomeReplay, syncedSettingsArrived: _syncedSettingsArrived, ...saved } = state;
+    const { update: _update, notices: _notices, locale: _locale, aiSetup: _aiSetup, welcomeReplay: _welcomeReplay, syncedSettingsArrived: _syncedSettingsArrived, syncRequest: _syncRequest, ...saved } = state;
     const text = JSON.stringify({ ...saved, windows: saved.windows.map(({ agentChat: _chat, ...f }) => f), tabs: tabs });
     this.onDisk ??= await fs.readFile(target, "utf8").catch(() => null);
     if (text === this.onDisk) return;

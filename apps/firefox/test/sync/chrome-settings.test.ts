@@ -4,14 +4,16 @@ import type { SyncDevice } from "../../shared/sync";
 
 const device = (o: Partial<SyncDevice>): SyncDevice => ({ id: "a", name: "Mac", platform: "darwin", self: false, joined: "pairing", confirmed: true, lastActive: null, ...o });
 
+type Req = { id: string; name: string; platform: string };
 const setup = (o: { allow?: boolean; devices?: SyncDevice[] } = {}) => {
   let devices = o.devices ?? [];
-  const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => (method === "sync.devices" ? devices : "ok"));
+  let requests: Req[] = [];
+  const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => (method === "sync.devices" ? devices : method === "sync.requests" ? requests : "ok"));
   const reauth = vi.fn(async () => o.allow ?? true);
   const dispatch = vi.fn();
   const resend = vi.fn();
   const sync = createSyncSettings({ request, reauth, dispatch, resend, pick: async () => null, suggestions: async () => [] });
-  return { request, reauth, dispatch, resend, sync, setDevices: (d: SyncDevice[]) => (devices = d) };
+  return { request, reauth, dispatch, resend, sync, setDevices: (d: SyncDevice[]) => (devices = d), setRequests: (r: Req[]) => (requests = r) };
 };
 
 it("approve: a refused reauth sends nothing and says cancelled", async () => {
@@ -142,4 +144,26 @@ it("suggestions: the cloud folders that exist, Google Drive's per-account folder
     { label: "Dropbox", path: "/h/Dropbox" },
     { label: "Google Drive", path: "/h/Google Drive" },
   ]);
+});
+
+it("a join request is raised once for the dialog; refused here it does not come back, a new one does, none left clears it", async () => {
+  const { sync, dispatch, setRequests } = setup();
+  const r1 = { id: "r1", name: "PC", platform: "linux" }, r2 = { id: "r2", name: "Mac", platform: "darwin" };
+  const raised = () => dispatch.mock.calls.map(([a]) => a).filter((a) => a.type === "setSyncRequest");
+  await sync.changed();
+  expect(raised()).toEqual([]);
+  setRequests([r1]);
+  await sync.changed();
+  await sync.changed();
+  expect(raised()).toEqual([{ type: "setSyncRequest", request: r1 }]);
+  sync.refuse("r1");
+  await sync.changed();
+  expect(raised().slice(1)).toEqual([{ type: "setSyncRequest", request: null }]);
+  setRequests([r1, r2]);
+  await sync.changed();
+  expect(raised().at(-1)).toEqual({ type: "setSyncRequest", request: r2 });
+  setRequests([]);
+  await sync.changed();
+  await sync.changed();
+  expect(raised().slice(3)).toEqual([{ type: "setSyncRequest", request: null }]);
 });

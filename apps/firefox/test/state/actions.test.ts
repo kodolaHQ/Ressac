@@ -1686,6 +1686,14 @@ test("applySyncedSettings says synced settings arrived only when it applied one"
   expect(e.syncedSettingsArrived).toBe(true);
 });
 
+test("setSyncRequest shows and clears the join request", () => {
+  const r = { id: "r1", name: "PC", platform: "linux" };
+  ag({ type: "setSyncRequest", request: r });
+  expect(e.syncRequest).toEqual(r);
+  ag({ type: "setSyncRequest", request: null });
+  expect(e.syncRequest).toBeNull();
+});
+
 test("applySyncedSettings: a bad agentProfile does not throw or lose the batch", () => {
   expect(() => ag({ type: "applySyncedSettings", settings: { agentProfile: "", vimMode: true } })).not.toThrow();
   expect(e.settings.vimMode).toBe(true);

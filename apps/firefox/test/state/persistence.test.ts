@@ -144,7 +144,7 @@ test("AI: an existing session keeps it on, a new install starts off, aiSetup is 
   writeFileSync(join(bad, "session.json"), JSON.stringify({ spaces: 3, settings: { aiEnabled: "no" } }));
   expect((await loadSession(bad)).settings.aiEnabled).toBe(true);
   const recorder = new SessionRecorder(d, 10_000);
-  recorder.schedule({ ...initialState(), aiSetup: true, welcomeReplay: true, syncedSettingsArrived: true, notices: [{ id: "telemetry" }] });
+  recorder.schedule({ ...initialState(), aiSetup: true, welcomeReplay: true, syncedSettingsArrived: true, syncRequest: { id: "r", name: "PC", platform: "linux" }, notices: [{ id: "telemetry" }] });
   await recorder.clear();
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).aiSetup).toBeUndefined();
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).welcomeReplay).toBeUndefined();
@@ -152,6 +152,8 @@ test("AI: an existing session keeps it on, a new install starts off, aiSetup is 
   expect((await loadSession(d)).welcomeReplay).toBe(false);
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).syncedSettingsArrived).toBeUndefined();
   expect((await loadSession(d)).syncedSettingsArrived).toBe(false);
+  expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).syncRequest).toBeUndefined();
+  expect((await loadSession(d)).syncRequest).toBeNull();
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).notices).toBeUndefined();
   expect((await loadSession(d)).notices).toEqual([]);
 });

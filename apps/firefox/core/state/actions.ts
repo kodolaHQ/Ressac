@@ -865,6 +865,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       d.settings.machineIdleMinutes = a.minutes;
       return true;
     }
+    case "setSyncRequest": {
+      if (JSON.stringify(d.syncRequest) === JSON.stringify(a.request)) return false;
+      d.syncRequest = a.request;
+      return true;
+    }
     case "applySyncedSettings": {
       const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)));
       const parsed = SettingsSchema.safeParse({ ...d.settings, ...kept });

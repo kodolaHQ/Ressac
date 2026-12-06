@@ -106,6 +106,7 @@ export function createSettingsApi(o: {
         createRecovery: () => copy(sync.createRecovery()),
         regenerateRecovery: () => copy(sync.regenerateRecovery()),
         disable: () => sync.disable(),
+        refuse: (deviceId) => sync.refuse(String(deviceId)),
         onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
       },
     }),

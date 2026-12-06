@@ -221,6 +221,7 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("setHintsEnabled"), enabled: z.boolean() }),
   /** Settings that arrived from another device: only the synced keys are kept, then the schema fixes bad values. */
   z.object({ type: z.literal("applySyncedSettings"), settings: z.record(z.string(), z.unknown()) }),
+  z.object({ type: z.literal("setSyncRequest"), request: z.object({ id: z.string(), name: z.string(), platform: z.string() }).nullable() }),
   z.object({ type: z.literal("setVimMode"), enabled: z.boolean() }),
   z.object({ type: z.literal("setExtensionQuarantine"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
@@ -801,6 +802,8 @@ export interface SyncSettingsApi {
   createRecovery(): Promise<string[] | "cancelled">;
   regenerateRecovery(): Promise<string[] | "cancelled">;
   disable(): Promise<null | "cancelled">;
+  /** « Refuser » in the join dialog: that request is not raised again on this device until restart. */
+  refuse(deviceId: string): void;
   /** Each change the engine announces (status, devices, requests). */
   onChanged(callback: () => void): () => void;
 }

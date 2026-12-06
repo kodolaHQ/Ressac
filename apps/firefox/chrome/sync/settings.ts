@@ -53,6 +53,18 @@ export function createSyncSettings(o: {
   let flagged: string | null = null;
   /** Counts the devices reads: an answer overtaken by a newer read is dropped (it could bring back a dismissed notice). */
   let asked = 0;
+  type Request = { id: string; name: string; platform: string };
+  /** The join request shown in the dialog (null: none), the ones refused here, and the last list read. */
+  let raised: string | null = null;
+  const refused = new Set<string>();
+  let lastRequests: Request[] = [];
+  let askedRequests = 0;
+  const raise = () => {
+    const r = lastRequests.find((x) => !refused.has(x.id)) ?? null;
+    if ((r?.id ?? null) === raised) return;
+    raised = r?.id ?? null;
+    o.dispatch({ type: "setSyncRequest", request: r });
+  };
 
   return {
     status: () => call<SyncStatus>("sync.status"),
@@ -71,6 +83,10 @@ export function createSyncSettings(o: {
     createRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.create")),
     regenerateRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.regenerate")),
     disable: () => gated("disable", () => call<null>("sync.disable")),
+    refuse(deviceId: string) {
+      refused.add(deviceId);
+      raise();
+    },
     onChanged(cb: () => void): () => void {
       listeners.add(cb);
       return () => void listeners.delete(cb);
@@ -84,6 +100,13 @@ export function createSyncSettings(o: {
           // A page gone without unsubscribing (dead object): forgotten.
           listeners.delete(cb);
         }
+      const k = ++askedRequests;
+      // Sync off or a failed read: no request to show.
+      await call<Request[]>("sync.requests").then((list) => (Array.isArray(list) ? list : []), () => []).then((list) => {
+        if (k !== askedRequests) return;
+        lastRequests = list;
+        raise();
+      });
       const n = ++asked;
       const devices = await call<SyncDevice[]>("sync.devices").catch(() => null);
       if (!devices || n !== asked) return;
