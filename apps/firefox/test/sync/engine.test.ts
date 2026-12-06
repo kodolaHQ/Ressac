@@ -230,6 +230,18 @@ it("after a crash between chunk and state, a restart folds the lost chunk back a
   expect((await state("B")).known["setting/x"]!.data).toBe(2);
 });
 
+it("onChange fires on a change, a throw in it never breaks start or the poll, and nothing fires after stop", async () => {
+  let n = 0;
+  const A = engine("A", { onChange: () => { n++; throw new Error("boom"); } });
+  await A.start(); // the first poll's onChange throws: start still resolves
+  expect(n).toBe(1);
+  await expect(A.enable(h.folder)).resolves.toMatchObject({ kind: "on" });
+  expect(n).toBe(2);
+  A.stop();
+  await A.disable();
+  expect(n).toBe(2);
+});
+
 it("a corrupt state.json or vault.json gives a status, never a throw, and the poll recovers", async () => {
   await mkdir(join(h.root, "A", "sync"), { recursive: true });
   await writeFile(stateFile("A"), "{");

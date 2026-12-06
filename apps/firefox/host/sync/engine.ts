@@ -1007,15 +1007,16 @@ export function createSync(o: {
     if (joining) await joinCheck().catch((e) => { status = { kind: "error", message: String(e) }; });
     if (loadFailed && !state) await load();
     await scan().catch((e) => { status = { kind: "error", message: String(e) }; });
-    await changed();
+    await changed().catch(() => {});
   };
 
   // What onChange compares: lastActive left out, it moves with every chunk. Holds the pairing code: never logged.
   let seen = "";
+  let stopped = false;
   const changed = async () => {
-    if (!o.onChange) return;
+    if (!o.onChange || stopped) return;
     const now = JSON.stringify([status, (await devices()).map(({ lastActive: _, ...d }) => d), await requests()]);
-    if (now !== seen) { seen = now; o.onChange(); }
+    if (now !== seen && !stopped) { seen = now; o.onChange(); }
   };
   /** A public call, then onChange if it changed what the chrome shows. */
   const watched = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
@@ -1026,11 +1027,13 @@ export function createSync(o: {
     await load();
     // Armed even when the load failed: the folder or the key may come back.
     stop();
+    stopped = false;
     timer = setInterval(() => void poll(), o.pollMs ?? 5000);
     await poll();
   };
 
   const stop = () => {
+    stopped = true;
     if (timer) clearInterval(timer);
     timer = null;
   };

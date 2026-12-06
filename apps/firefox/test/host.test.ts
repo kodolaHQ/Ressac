@@ -1498,13 +1498,16 @@ describe("sync", { timeout: 60_000 }, () => {
     // Enabling alone makes no member.
     expect(await b.rpc.request("sync.enable", { folder })).toEqual({ kind: "pairing-needed", folder });
     expect(await b.rpc.request("sync.status", {})).toMatchObject({ kind: "pairing-needed" });
+    const before = changed;
     const joining = await b.rpc.request<{ kind: string; code: string }>("sync.join", { folder });
     expect(joining).toMatchObject({ kind: "joining" });
-    const [req] = await a.rpc.request<{ id: string }[]>("sync.requests", {});
+    let req: { id: string } | undefined;
+    await expect.poll(async () => ([req] = await a.rpc.request<{ id: string }[]>("sync.requests", {})).length).toBe(1);
     expect(await a.rpc.request("sync.approve", { deviceId: req!.id, code: joining.code })).toBe("ok");
     await expect.poll(() => b.rpc.request("sync.status", {}), { timeout: 40_000, interval: 250 }).toMatchObject({ kind: "on" });
     await expect.poll(() => applied, { timeout: 10_000 }).toContainEqual(expect.objectContaining({ kind: "setting", id: "theme", data: "dark-secret-value" }));
-    expect(changed).toBeGreaterThan(0);
+    // B's status went joining → on after the join: each change is announced.
+    await expect.poll(() => changed).toBeGreaterThanOrEqual(before + 2);
     expect((await a.rpc.request<{ id: string }[]>("sync.devices", {})).map((d) => d.id)).toContain(req!.id);
     expect(await a.rpc.request("sync.put", { changes: [{ kind: "x".repeat(65), id: "a" }] })).toMatchObject({ ok: false });
     expect(await b.rpc.request("sync.recover", { folder, words: Array(23).fill("abandon") })).toMatchObject({ ok: false });
