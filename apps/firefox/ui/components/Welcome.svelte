@@ -222,8 +222,12 @@
             <h1 class="brand">ressac</h1>
             <p class="lead">{t("home-welcome-tagline")}</p>
           </div>
-          {#if api.settings.sync && !appState.value?.welcomeReplay}<button type="button" class="quiet" data-testid="welcome-sync" onclick={startJoin}>{t("home-welcome-sync")}</button>{/if}
-          {@render actions(t("home-welcome-start"), false)}
+          <!-- Joining an existing Ressac is a choice as visible as starting fresh: people who do not know of it never look for a link. -->
+          <div class="actions">
+            <span class="grow"></span>
+            {#if api.settings.sync && !appState.value?.welcomeReplay}<button type="button" data-testid="welcome-sync" onclick={startJoin}>{t("home-welcome-sync")}</button>{/if}
+            <button type="button" class="primary" data-testid="welcome-next" use:focus onclick={next}>{t("home-welcome-start")}</button>
+          </div>
         {:else if page === 10}
           <h2>{t("home-welcome-sync-title")}</h2>
           <p class="note">{t("home-welcome-sync-help")}</p>

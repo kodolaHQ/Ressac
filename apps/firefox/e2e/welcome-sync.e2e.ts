@@ -72,6 +72,8 @@ const saved = (ok: (s: Partial<BrowserState>) => boolean) => waitFor(m, "return 
 /** From the first page through the recovery words, to the sidebar page with the other device's settings. */
 async function joinWithWords(words: string[]) {
   await has("welcome-1");
+  // A real button beside « Commencer », not a quiet link.
+  expect(await inUi(m, "return doc.querySelector(arguments[0]).classList.contains('quiet')", [`${LAYER} ${tid("welcome-sync")}`])).toBe(false);
   await press("welcome-sync");
   await has("welcome-10");
   await press("sync-join-pick");
