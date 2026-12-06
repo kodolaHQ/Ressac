@@ -58,11 +58,17 @@ export function chatChanges(rec: ChatRecord, writer: string, vault: Vault): Chan
   const changes: Change[] = [];
   const head = { spaceId: rec.spaceId, title: rec.title, engine: rec.engine, profile: rec.profile, mode: rec.mode, updatedAt: rec.updatedAt };
   const old = vault.get(`chat/${rec.id}`);
-  if (old?.del || !old?.data || canon(head) !== canon({ ...old.data, device: undefined })) {
+  if (old?.del) return []; // a tombstone is final: the chat was deleted somewhere
+  if ( !old?.data || canon(head) !== canon({ ...old.data, device: undefined })) {
     changes.push({ kind: "chat", id: rec.id, data: { ...head, device: writer } });
   }
   const known = storedItems(rec.id, vault);
   const byItem = new Map(known.map((s) => [s.itemId, s]));
+  const gone = new Set<string>();
+  for (const [key, r] of vault) {
+    const p = r.del && key.startsWith("chat-item/") ? parseItemRecordId(key.slice("chat-item/".length)) : null;
+    if (p?.chatId === rec.id) gone.add(p.itemId);
+  }
   let last = known.reduce<string | null>((m, s) => (m === null || s.order > m ? s.order : m), null);
   for (const raw of rec.items) {
     const item = forSync(raw);
@@ -73,6 +79,7 @@ export function chatChanges(rec: ChatRecord, writer: string, vault: Vault): Chan
       }
       continue;
     }
+    if (gone.has(item.id)) continue;
     const id = itemRecordId(rec.id, writer, item.id);
     if (id.length > ID_MAX) continue;
     last = between(last, null);

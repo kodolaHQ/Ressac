@@ -63,6 +63,16 @@ describe("chat records", () => {
     expect(chatFromRecords("nope", vault, null, "dev-a")).toBeNull();
   });
 
+  test("a deleted conversation is never put again", () => {
+    const rec = chat([msg("a")]);
+    const vault = apply(new Map(), chatChanges(rec, "dev-a", new Map()));
+    apply(vault, chatTombstones("c1", vault));
+    expect(chatChanges(rec, "dev-a", vault)).toEqual([]);
+    const half = apply(new Map(), chatChanges(rec, "dev-a", new Map()));
+    half.set("chat-item/c1:dev-a:a", { del: true });
+    expect(chatChanges(rec, "dev-a", half).some((c) => c.kind === "chat-item")).toBe(false);
+  });
+
   test("local-only fields survive a read; never in a record", () => {
     const rec = chat([msg("a")], { engineSessionId: "e", historyIds: ["h"], model: "m" });
     const cs = chatChanges(rec, "dev-a", new Map());
