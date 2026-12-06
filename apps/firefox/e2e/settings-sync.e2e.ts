@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -45,7 +45,8 @@ async function openSync() {
   await click(m, tid("settings-button"));
   await has(tid("settings-page"));
   await click(m, tid("settings-nav-sync"));
-  await has(tid("sync-pick"));
+  await has(tid("sync-setup-pick"));
+  return folder;
 }
 /** Calls the host's sync RPC from the chrome, past the pane and its reauth: sync turned off « elsewhere ». */
 const hostSync = (method: string) =>
@@ -55,7 +56,7 @@ const selfRow = `${tid("sync-device")}[data-self="true"]`;
 describe("Réglages › Synchronisation", () => {
   it("turns sync on in an empty folder, checks three recovery words back, lists this device, and turns off", { timeout: 180_000 }, async () => {
     await openSync();
-    await click(m, tid("sync-pick"));
+    await click(m, tid("sync-setup-pick"));
     // An empty folder: on at once, then the recovery key offered.
     await has(tid("sync-recovery-offer"), 30_000);
     await click(m, tid("sync-recovery-create"));
@@ -87,13 +88,13 @@ describe("Réglages › Synchronisation", () => {
     await shows(tid("sync-recovery-make"), "Générer une nouvelle clé de secours");
 
     await click(m, tid("sync-disable"));
-    await has(tid("sync-pick"));
+    await has(tid("sync-setup-pick"));
     await gone(tid("sync-device"));
   });
 
   it("a folder holding a vault: the recovery words refuse a wrong word and join with the right ones; another device's code shows", { timeout: 180_000 }, async () => {
     await openSync();
-    await click(m, tid("sync-pick"));
+    await click(m, tid("sync-setup-pick"));
     await has(tid("sync-recovery-offer"), 30_000);
     await click(m, tid("sync-recovery-create"));
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-word")], 30_000);
@@ -101,11 +102,13 @@ describe("Réglages › Synchronisation", () => {
     // Turned off outside the pane while the words are on screen: they leave it (they must not come back at the next
     // enable). The vault stays in the folder, with the words in place.
     await hostSync("sync.disable");
-    await has(tid("sync-pick"), 15_000);
+    await has(tid("sync-setup-pick"), 15_000);
     await gone(tid("sync-recovery-words"));
 
-    await click(m, tid("sync-pick"));
-    await has(tid("sync-found"), 30_000);
+    // « Configurer » on a folder holding a vault says so and joins only from the offered button.
+    await click(m, tid("sync-setup-pick"));
+    await shows(tid("sync-setup-has-vault"), "Ce dossier contient déjà une synchronisation", 30_000);
+    await click(m, tid("sync-setup-join-instead"));
     await click(m, tid("sync-recover-open"));
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-recover-word")]);
     // The whole list pasted into the first field fills all 24.
@@ -122,15 +125,21 @@ describe("Réglages › Synchronisation", () => {
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 2", [tid("sync-device")]);
 
     await click(m, tid("sync-disable"));
-    await has(tid("sync-pick"));
-    await click(m, tid("sync-pick"));
-    await has(tid("sync-found"), 30_000);
+    await has(tid("sync-join-pick"));
+    await click(m, tid("sync-join-pick"));
     await click(m, tid("sync-join"));
     await waitUi(m, "return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(doc.querySelector(arguments[0])?.textContent ?? '')", [tid("sync-code")], 30_000);
     await shows(tid("settings-sync"), "saisissez ce code");
     // « Annuler » leaves the request: back to the start.
     await shows(tid("sync-disable"), "Annuler");
     await click(m, tid("sync-disable"));
-    await has(tid("sync-pick"));
+    await has(tid("sync-join-pick"));
+  });
+
+  it("joining an empty folder says there is no sync there and writes nothing in it", { timeout: 120_000 }, async () => {
+    const folder = await openSync();
+    await click(m, tid("sync-join-pick"));
+    await shows(tid("sync-no-vault"), "Aucune synchronisation ici", 30_000);
+    expect(readdirSync(folder)).toEqual([]);
   });
 });

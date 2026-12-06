@@ -4,6 +4,7 @@
   import { api, appState } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import SettingsRow from "./SettingsRow.svelte";
+  import SyncJoin from "./SyncJoin.svelte";
 
   // Styles of groups, rows and buttons come from Settings.svelte. The recovery words and the pairing code only live in
   // this component's state while shown: never in a store, a URL, a log or a setting.
@@ -14,11 +15,10 @@
   let devices = $state<SyncDevice[]>([]);
   let requests = $state<Request[]>([]);
   let suggestions = $state<{ label: string; path: string }[]>([]);
-  /** A folder that already holds a vault: how to join it, asked before anything is written. */
-  let found = $state<string | null>(null);
-  /** The 24 words typed to recover, once « Avec la clé de secours » is chosen. */
-  let typed = $state<string[] | null>(null);
-  let badWords = $state(false);
+  /** « Configurer » found a vault in the folder: said, and joined only if asked. */
+  let setupVault = $state<string | null>(null);
+  /** The join card's folder, when « La rejoindre » brought it from the setup card. */
+  let joinFolder = $state<string | undefined>(undefined);
   /** The recovery key, offered once sync is turned on here. */
   let offer = $state(false);
   /** New words on screen, then the three positions asked back (0-based) and what was typed there. */
@@ -54,10 +54,9 @@
     reload();
     return sync.onChanged(reload);
   });
-  // Unmounted (section left, page closed): the words and the typed ones go with the component, said out loud.
+  // Unmounted (section left, page closed): the words go with the component, said out loud.
   $effect(() => () => {
     recovery = null;
-    typed = null;
   });
 
   /** Runs one call, the buttons waiting meanwhile; a failure says so (the chrome's error names only the method). */
@@ -75,11 +74,12 @@
     reload();
   }
 
-  /** An empty folder is turned on at once; one holding a vault asks how to join it. */
+  /** « Configurer »: an empty folder is turned on at once; one holding a vault says so and is joined only from its button. */
   async function useFolder(folder: string) {
+    setupVault = null;
     const kind = await sync.inspect(folder);
     if (kind === "unreadable") notice = { key: "settings-sync-unreadable", alert: true };
-    else if (kind === "vault") found = folder;
+    else if (kind === "vault") setupVault = folder;
     else if ((await sync.enable(folder)).kind === "on") offer = true;
   }
   const choose = (folder: string) => act(() => useFolder(folder));
@@ -88,27 +88,16 @@
       const folder = await sync.pick();
       if (folder) await useFolder(folder);
     });
-  const join = (folder: string) =>
-    act(async () => {
-      await sync.join(folder);
-      found = null;
-    });
-  /** A pasted line of words fills the fields from the one it went into. */
-  function typeWord(i: number, value: string) {
-    if (!typed) return;
-    const words = value.trim().toLowerCase().split(/\s+/);
-    if (words.length > 1) words.slice(0, 24 - i).forEach((w, k) => (typed![i + k] = w));
-    else typed[i] = value.trim().toLowerCase();
-    badWords = false;
-  }
-  const recover = () =>
-    !typed?.some((w) => !w) &&
-    act(async () => {
-      const r = await sync.recover(found!, typed!);
-      if (r === "bad-words") return void (badWords = true);
-      typed = null;
-      found = null;
-    });
+  /** « Rejumeler cet appareil »: a real join on the folder in use. */
+  const join = (folder: string) => act(() => sync.join(folder).then(() => {}));
+  const joinInstead = () => {
+    joinFolder = setupVault!;
+    setupVault = null;
+  };
+  const joined = () => {
+    joinFolder = undefined;
+    reload();
+  };
 
   const makeWords = () =>
     act(async () => {
@@ -201,54 +190,25 @@
     <p class="status"><span class="pill" data-tone="warn">{t("settings-checking")}</span></p>
   {:else if status.kind === "off"}
     <p class="intro">{t("settings-sync-intro")}</p>
+    <h3 class="group-title">{t("settings-sync-setup-title")}</h3>
     <div class="group">
-      {#if !found}
-        <div out:fade={{ duration: 150 }}>
-        <SettingsRow label={t("settings-sync-folder")} help={t("settings-sync-folder-help")}>
-          {#each suggestions as s (s.path)}
-            <button data-testid="sync-suggestion" title={s.path} disabled={busy} onclick={() => void choose(s.path)}>{s.label}</button>
-          {/each}
-          <button data-testid="sync-pick" disabled={busy} onclick={() => void pick()}>{t("settings-sync-pick")}</button>
-        </SettingsRow>
-        </div>
-      {:else}
-        <div class="appear" data-testid="sync-found" out:fade={{ duration: 150 }}>
-          <SettingsRow label={t("settings-sync-folder")} help={t("settings-sync-found")}>
-            <code class="path">{found}</code>
-          </SettingsRow>
-          {#if !typed}
-            <div out:fade={{ duration: 150 }}>
-            <SettingsRow label={t("settings-sync-join")}>
-              <button class="primary" data-testid="sync-join" disabled={busy} onclick={() => void join(found!)}>{t("settings-sync-join-device")}</button>
-              <button data-testid="sync-recover-open" disabled={busy} onclick={() => (typed = Array(24).fill(""))}>{t("settings-sync-join-recovery")}</button>
-              <button disabled={busy} onclick={() => (found = null)}>{t("agent-cancel")}</button>
-            </SettingsRow>
-            </div>
-          {:else}
-            <div class="words-entry appear" data-testid="sync-recover-form" out:fade={{ duration: 150 }} use:focusFirst onkeydown={onEnter(() => void recover())}>
-              <p class="help">{t("settings-sync-recover-help")}</p>
-              <ol class="words">
-                {#each typed as w, i (i)}
-                  <li>
-                    <span class="muted">{i + 1}</span>
-                    <input data-testid="sync-recover-word" aria-label={t("settings-sync-word", { n: i + 1 })} autocomplete="off" spellcheck="false" value={w} oninput={(e) => typeWord(i, e.currentTarget.value)} />
-                  </li>
-                {/each}
-              </ol>
-              {#if badWords}<span class="alert appear" role="alert" data-testid="sync-bad-words" out:fade={{ duration: 150 }}>{t("settings-sync-bad-words")}</span>{/if}
-              <div class="buttons">
-                <button
-                  onclick={() => {
-                    typed = null;
-                    badWords = false;
-                  }}>{t("agent-cancel")}</button
-                >
-                <button class="primary" data-testid="sync-recover" disabled={busy || typed.some((w) => !w)} onclick={() => void recover()}>{t("settings-sync-recover")}</button>
-              </div>
-            </div>
+      <SettingsRow label={t("settings-sync-folder")} help={t("settings-sync-setup-help")}>
+        {#each suggestions as s (s.path)}
+          <button data-testid="sync-suggestion" title={s.path} disabled={busy} onclick={() => void choose(s.path)}>{s.label}</button>
+        {/each}
+        <button data-testid="sync-setup-pick" disabled={busy} onclick={() => void pick()}>{t("settings-sync-pick")}</button>
+        {#snippet below()}
+          {#if setupVault}
+            <span class="alert appear" role="status" data-testid="sync-setup-has-vault" out:fade={{ duration: 150 }}>{t("settings-sync-setup-has-vault")}</span>
+            <button data-testid="sync-setup-join-instead" disabled={busy} onclick={joinInstead}>{t("settings-sync-setup-join-instead")}</button>
           {/if}
-        </div>
-      {/if}
+        {/snippet}
+      </SettingsRow>
+    </div>
+    <h3 class="group-title">{t("settings-sync-join-title")}</h3>
+    <div class="group join-card">
+      <p class="help">{t("settings-sync-join-help")}</p>
+      {#key joinFolder}<SyncJoin folder={joinFolder} onDone={joined} />{/key}
     </div>
   {:else}
     <div class="group">
@@ -398,6 +358,9 @@
 
 <style>
   .path { color: var(--text-muted); }
+  .join-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
+  .join-card.group > * + * { border-top: 0; }
+  .join-card .help { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
   .code { font: 500 22px/1.2 var(--font-mono); letter-spacing: 0.06em; user-select: all; }
   .words-entry, .words-shown { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
   .words-shown.group > * + * { border-top: 0; }
