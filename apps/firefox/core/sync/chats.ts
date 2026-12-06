@@ -10,9 +10,6 @@ const CUT = " … [coupé à la synchronisation]";
 /** The engine's schema caps a record id. */
 const ID_MAX = 256;
 
-/** A chat read back from the vault: `remote` lists the items another device wrote. */
-export type SyncedChat = ChatRecord & { remote?: string[] };
-
 export const itemRecordId = (chatId: string, writer: string, itemId: string): string => `${chatId}:${writer}:${itemId}`;
 
 export function parseItemRecordId(id: string): { chatId: string; writer: string; itemId: string } | null {
@@ -96,13 +93,13 @@ export function chatTombstones(chatId: string, vault: Vault): Change[] {
   return out;
 }
 
-export function chatFromRecords(chatId: string, vault: Vault, local: ChatRecord | null, self: string): SyncedChat | null {
+export function chatFromRecords(chatId: string, vault: Vault, local: ChatRecord | null, self: string): ChatRecord | null {
   const h = vault.get(`chat/${chatId}`);
   if (!h || h.del || !h.data) return null;
   const d = h.data;
   const stored = storedItems(chatId, vault).sort(byOrder);
   const items = stored.map((s) => s.item);
-  const rec: SyncedChat = {
+  const rec: ChatRecord = {
     id: chatId,
     title: String(d.title ?? ""),
     engine: d.engine as ChatRecord["engine"],

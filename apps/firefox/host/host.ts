@@ -1195,6 +1195,7 @@ const chats = new Chats({
   store: chatStore,
   open: openChat,
   mode: () => agentMode,
+  forget: (h) => engineHistory.forget(h),
   notify: (win, view) => {
     // Pushed before the flush: a prompt it sends pushes a newer view, which must arrive last.
     pushChat(win, view);

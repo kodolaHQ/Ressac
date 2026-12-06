@@ -85,6 +85,12 @@ export class Chats {
       liveMax?: number;
       /** The app's current mode: a discussion reopens in it (the workshop is shaped for it). */
       mode?: () => "browser" | "workshop";
+      /** After each store write of this device's own change; `turnEnded` for the write after `turn_end`. */
+      saved?: (rec: ChatRecord, turnEnded: boolean) => void;
+      /** After a user removal (not a remote one). */
+      removed?: (chatId: string) => void;
+      /** Erases an engine's own memory of a conversation (dropRemote). */
+      forget?: (h: { engine: "claude" | "codex"; id: string }) => Promise<unknown>;
     },
   ) {
     this.now = o.now ?? Date.now;
@@ -282,6 +288,30 @@ export class Chats {
    * null when unknown.
    */
   async remove(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
+    const r = await this.drop(chatId);
+    if (r) this.o.removed?.(chatId);
+    return r;
+  }
+
+  /** Deleted on another device: gone here too with its engine's memory, and never reported back. */
+  async dropRemote(chatId: string): Promise<void> {
+    const r = await this.drop(chatId);
+    if (!r || r.engine === "own") return;
+    for (const id of r.historyIds) await this.o.forget?.({ engine: r.engine, id }).catch((err) => console.error("[chat] history not erased:", err));
+  }
+
+  /** A record from the vault: written as is; in memory, its items and header replace ours, the engine conversation stays. */
+  async install(rec: ChatRecord): Promise<void> {
+    const e = this.entries.get(rec.id);
+    if (!e) return this.o.store.write(rec);
+    // Local only: this device's window, engine ids and model.
+    const { windowId, engineSessionId, historyIds, model } = e.rec;
+    e.rec = { ...rec, windowId, engineSessionId, historyIds, model };
+    this.push(e);
+    await this.save(e, false, true);
+  }
+
+  private async drop(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
     const e = this.entries.get(chatId);
     const rec = e?.rec ?? (await this.o.store.read(chatId));
     const historyIds = rec ? [...new Set([rec.engineSessionId, e?.conv?.engineSessionId, ...(rec.historyIds ?? [])])].filter((x): x is string => !!x) : [];
@@ -478,7 +508,7 @@ export class Chats {
         // A turn that failed (turn/start refused) may leave an empty Codex thread: never resumed.
         if (u.stopReason !== "error") e.rec.engineSessionId = conv.engineSessionId;
         e.used = e.rec.updatedAt = this.now();
-        void this.save(e);
+        void this.save(e, true);
         this.pump(e);
         this.push(e);
         this.wake();
@@ -540,11 +570,17 @@ export class Chats {
     await Promise.all([conv?.close().catch((err) => console.error("[chat] close:", err)), this.save(e)]);
   }
 
-  private save(e: Entry): Promise<void> {
+  /** `quiet`: an installed remote change, never reported to `saved` (it would go back out). */
+  private save(e: Entry, turnEnded = false, quiet = false): Promise<void> {
     // Removed: a late write (turn end, death, notice) never brings its file back.
     if (this.entries.get(e.rec.id) !== e) return e.saving;
     const rec: ChatRecord = { ...e.rec, ...this.summary(e), items: [...e.rec.items] };
-    e.saving = e.saving.then(() => this.o.store.write(rec)).catch((err) => console.error("[chat] not saved:", err));
+    e.saving = e.saving
+      .then(async () => {
+        await this.o.store.write(rec);
+        if (!quiet) this.o.saved?.(rec, turnEnded);
+      })
+      .catch((err) => console.error("[chat] not saved:", err));
     return e.saving;
   }
 

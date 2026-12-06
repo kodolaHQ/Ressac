@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import type { AskReply, ChatView, SessionUpdate } from "../../shared/chat";
 import type { EngineConversation } from "../../core/agent/chat/engine";
-import { ChatStore } from "../../core/agent/chat-store";
+import { ChatStore, type ChatRecord } from "../../core/agent/chat-store";
 import { Chats, LIVE_MAX, ResumeError, SignedOutError, type OpenOptions } from "../../core/agent/chats";
 
 class FakeConv implements EngineConversation {
@@ -77,10 +77,16 @@ function prepare(auto = true, mode?: () => "browser" | "workshop") {
   const opens: Opened[] = [];
   const views: [string, ChatView][] = [];
   const streams: [string, string, { messageId: string; text: string }][] = [];
+  const saved: [ChatRecord, boolean][] = [];
+  const removed: string[] = [];
+  const forgotten: { engine: string; id: string }[] = [];
   let clock = 1000;
   const chats = new Chats({
     store,
     now: () => ++clock,
+    saved: (rec, turnEnded) => saved.push([rec, turnEnded]),
+    removed: (id) => removed.push(id),
+    forget: async (h) => void forgotten.push(h),
     ...(mode ? { mode } : {}),
     notify: (w, v) => views.push([w, v]),
     stream: (w, chatId, s) => streams.push([w, chatId, s]),
@@ -96,7 +102,7 @@ function prepare(auto = true, mode?: () => "browser" | "workshop") {
   managers.push(chats);
   const state = (id: string) => views.filter(([, v]) => v.summary.id === id).at(-1)?.[1].summary.state;
   const onDisk = (id: string) => JSON.parse(readFileSync(join(dir, "chats", `${id}.json`), "utf8"));
-  return { chats, store, opens, views, streams, state, onDisk };
+  return { chats, store, opens, views, streams, state, onDisk, saved, removed, forgotten };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -831,4 +837,83 @@ test("messages kept by a failed open (signed out, error) do not hold the machine
   chats.prompt(b.summary.id, "deux", "deux");
   expect(state(b.summary.id)).toBe("error");
   expect(chats.busy()).toBe(false);
+});
+
+test("saved fires after each write, turnEnded on the turn's end write", async () => {
+  const { chats, store, opens, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  expect(saved.map(([r, t]) => [r.id, t])).toEqual([[a.summary.id, false]]);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.emit({ type: "agent_message", messageId: "m1", text: "Bonjour" });
+  opens[0]!.conv.endTurn();
+  await chats.notice(a.summary.id, "note");
+  expect(saved.map(([, t]) => t)).toEqual([false, true, false]);
+  // Called once the write landed: the store already holds what it reports.
+  expect(saved[1]![0].items.map((i) => i.id)).toContain("m1");
+  expect((await store.read(a.summary.id))!.items.at(-1)).toMatchObject({ kind: "notice", text: "note" });
+});
+
+test("install updates a live entry and pushes its view, without saved", async () => {
+  const { chats, store, opens, views, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.endTurn();
+  await expect.poll(() => saved.at(-1)?.[1]).toBe(true); // the turn's end write landed
+  const n = saved.length;
+  const local = (await store.read(a.summary.id))!;
+  const items = [...local.items, { kind: "agent" as const, id: "far", text: "Vu ailleurs" }];
+  await chats.install({ ...local, title: "Renommée", items, remote: ["far"], syncedFrom: "Mac de bureau", engineSessionId: "stale" });
+  expect(saved).toHaveLength(n);
+  const v = views.at(-1)!;
+  expect(v[0]).toBe("w1");
+  expect(v[1].summary.title).toBe("Renommée");
+  expect(v[1].items.at(-1)).toEqual({ kind: "agent", id: "far", text: "Vu ailleurs" });
+  // The engine conversation stays: the next message goes to it, and the memory keeps its own engine id.
+  expect(chats.sessionIdOf(a.summary.id)).toBe("kernel-1");
+  expect(chats.resumeIdOf(a.summary.id)).toBe(local.engineSessionId);
+  const disk = (await store.read(a.summary.id))!;
+  expect(disk).toMatchObject({ title: "Renommée", remote: ["far"], syncedFrom: "Mac de bureau", engineSessionId: local.engineSessionId });
+  // A later save keeps the sync fields.
+  await chats.notice(a.summary.id, "note");
+  expect(saved.at(-1)![0]).toMatchObject({ remote: ["far"], syncedFrom: "Mac de bureau" });
+});
+
+test("install of a paused conversation only writes the store", async () => {
+  const { chats, store, views, saved } = prepare();
+  const rec: ChatRecord = { id: "c-remote", title: "D'ailleurs", ...opts, state: "paused", updatedAt: 5, messages: 1, windowId: null, items: [{ kind: "user", id: "u1", text: "Hé" }], remote: ["u1"], syncedFrom: "iMac" };
+  const n = views.length;
+  await chats.install(rec);
+  expect(views).toHaveLength(n);
+  expect(saved).toEqual([]);
+  expect(await store.read("c-remote")).toMatchObject({ title: "D'ailleurs", remote: ["u1"], syncedFrom: "iMac" });
+  expect((await chats.list("perso")).map((s) => s.id)).toEqual(["c-remote"]);
+});
+
+test("dropRemote stops the running turn and erases the engine memory, without removed", async () => {
+  const { chats, store, opens, removed, forgotten } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "travaille", "travaille");
+  await chats.dropRemote(a.summary.id);
+  expect(opens[0]!.conv.closed).toBe(true);
+  expect(chats.sessionIdOf(a.summary.id)).toBeNull();
+  expect(chats.active("w1")).toBeNull();
+  expect(await store.read(a.summary.id)).toBeNull();
+  expect(forgotten).toEqual([{ engine: "claude", id: opens[0]!.o.sessionId }]);
+  expect(removed).toEqual([]);
+  // A user removal reports itself.
+  const b = await chats.create("w1", opts);
+  await chats.remove(b.summary.id);
+  expect(removed).toEqual([b.summary.id]);
+});
+
+test("sweep returns the ids it removed", async () => {
+  const { store } = prepare();
+  const day = 24 * 60 * 60 * 1000;
+  const old: ChatRecord = { id: "old", title: "x", ...opts, state: "paused", updatedAt: 1, messages: 0, windowId: null, items: [] };
+  await store.write(old);
+  await store.write({ ...old, id: "young", updatedAt: 40 * day });
+  expect(await store.sweep(40 * day)).toEqual(["old"]);
 });
