@@ -237,6 +237,9 @@ async function readHeader(folder: string): Promise<Header | null> {
   return h as Header;
 }
 
+/** What `folder` holds, for the pane to say « Rejoindre » or « Créer » before anything is written. */
+export const inspectFolder = (folder: string): Promise<"empty" | "vault" | "unreadable"> => readHeader(folder).then((h) => (h ? "vault" : "empty"), () => "unreadable");
+
 const readState = async (path: string): Promise<State | null> => {
   const s = (await readJson(path)) as State | null;
   const pins = plain(s) ? parsePins(s.pins) : null;
@@ -280,6 +283,8 @@ export function createSync(o: {
   apply(records: SyncRecord[]): void;
   pollMs?: number;
   device: { name: string; platform: string };
+  /** Called when the status, the devices or the join requests may look different (a poll, an RPC). */
+  onChange?: () => void;
 }): Sync {
   const stateFile = join(o.dataDir, "sync", "state.json");
   // One queue for every state read or write, so a poll never interleaves with a put.
@@ -1002,6 +1007,19 @@ export function createSync(o: {
     if (joining) await joinCheck().catch((e) => { status = { kind: "error", message: String(e) }; });
     if (loadFailed && !state) await load();
     await scan().catch((e) => { status = { kind: "error", message: String(e) }; });
+    await changed();
+  };
+
+  // What onChange compares: lastActive left out, it moves with every chunk. Holds the pairing code: never logged.
+  let seen = "";
+  const changed = async () => {
+    if (!o.onChange) return;
+    const now = JSON.stringify([status, (await devices()).map(({ lastActive: _, ...d }) => d), await requests()]);
+    if (now !== seen) { seen = now; o.onChange(); }
+  };
+  /** A public call, then onChange if it changed what the chrome shows. */
+  const watched = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+    try { return await f(...a); } finally { await changed().catch(() => {}); }
   };
 
   const start = async () => {
@@ -1017,5 +1035,8 @@ export function createSync(o: {
     timer = null;
   };
 
-  return { status: () => status, enable, disable, put, scan, devices, join: joinVault, requests, approve, remove, createRecovery: newRecovery, regenerateRecovery: newRecovery, recover: recoverVault, confirm, start, stop };
+  return {
+    status: () => status, enable: watched(enable), disable: watched(disable), put, scan: watched(scan), devices, join: watched(joinVault), requests, approve: watched(approve), remove: watched(remove),
+    createRecovery: watched(newRecovery), regenerateRecovery: watched(newRecovery), recover: watched(recoverVault), confirm: watched(confirm), start, stop,
+  };
 }

@@ -8,6 +8,7 @@ import type { AgentAccount, ClaudeEngine, CodexEngine, DockerStatus, OwnEngine, 
 import type { BuilderSelection, TerminalSize } from "../shared/api.ts";
 import { hostLocale, hostSay, setHostLocale } from "./locale.ts";
 import type { OwnKey } from "./own-model.ts";
+import type { z } from "zod";
 
 // The agent host: Firefox spawns it and talks JSON-RPC over stdin/stdout, one JSON message per line.
 // stdout carries only the RPC: anything else written there would corrupt it, so it goes to stderr.
@@ -377,8 +378,8 @@ let chatModels = { claude: "", codex: "" };
 const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) => rpc.request("secrets.seal", [plain]) as Promise<string>, open: (s: string) => rpc.request("secrets.open", [s]) as Promise<string> } };
 const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
 const syncKey = keychain({ ...SYNC_KEY, sealed });
-const { createSync } = await import("./sync/engine.ts");
-const { SyncPutSchema } = await import("../shared/sync.ts");
+const { createSync, inspectFolder } = await import("./sync/engine.ts");
+const { SyncPutSchema, SyncFolderSchema, SyncDeviceSchema, SyncApproveSchema, SyncRecoverSchema } = await import("../shared/sync.ts");
 // A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
 const sync = createSync({
   dataDir,
@@ -386,7 +387,13 @@ const sync = createSync({
   key: syncKey,
   apply: (records) => rpc.notify("sync.apply", records),
   device: { name: hostname(), platform: process.platform },
+  onChange: () => rpc.notify("sync.changed"),
 });
+/** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
+const syncRpc = <S extends z.ZodType, R>(schema: S, f: (p: z.infer<S>) => Promise<R>) => (p: unknown) => {
+  const r = schema.safeParse(p);
+  return r.success ? f(r.data) : INVALID_ARGUMENT();
+};
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */
 let keysChanged = 0;
@@ -1787,6 +1794,16 @@ const rpc = createRpc({
       await sync.disable();
       return null;
     },
+    "sync.devices": () => sync.devices(),
+    "sync.requests": () => sync.requests(),
+    "sync.inspect": syncRpc(SyncFolderSchema, (p) => inspectFolder(p.folder)),
+    "sync.join": syncRpc(SyncFolderSchema, (p) => sync.join(p.folder)),
+    "sync.approve": syncRpc(SyncApproveSchema, (p) => sync.approve(p.deviceId, p.code)),
+    "sync.remove": syncRpc(SyncDeviceSchema, (p) => sync.remove(p.deviceId)),
+    "sync.confirm": syncRpc(SyncDeviceSchema, (p) => sync.confirm(p.deviceId)),
+    "sync.recovery.create": () => sync.createRecovery(),
+    "sync.recovery.regenerate": () => sync.regenerateRecovery(),
+    "sync.recover": syncRpc(SyncRecoverSchema, (p) => sync.recover(p.folder, p.words)),
     "sync.put": async (p: { changes?: unknown; ifAbsent?: unknown }) => {
       const r = SyncPutSchema.safeParse(p);
       if (!r.success) return INVALID_ARGUMENT();

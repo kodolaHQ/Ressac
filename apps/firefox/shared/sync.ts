@@ -14,3 +14,9 @@ export const SyncPutSchema = z.object({ changes: SyncChangesSchema, ifAbsent: z.
 
 /** A device of the vault, from its `device` record plus the newest mtime among its chunks. `confirmed` is false for a recovery join no other device has confirmed. */
 export type SyncDevice = { id: string; name: string; platform: string; self: boolean; joined: "creator" | "pairing" | "recovery"; confirmed: boolean; lastActive: number | null };
+
+/** Params of the sync RPCs that name a folder, a device, an approval or the recovery words. */
+export const SyncFolderSchema = z.object({ folder: z.string().min(1).max(4096) });
+export const SyncDeviceSchema = z.object({ deviceId: z.string().min(1).max(256) });
+export const SyncApproveSchema = SyncDeviceSchema.extend({ code: z.string().max(64) });
+export const SyncRecoverSchema = SyncFolderSchema.extend({ words: z.array(z.string().max(32)).length(24) });
