@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { between, byOrder, orderKeys } from '../../core/sync/order'
 
-const rand = () => Array.from({ length: 1 + Math.floor(Math.random() * 5) }, () => '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 62)]).join('')
+const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)]!
+// Generated form: the last character is never "0", so every pair has room between.
+const rand = () => Array.from({ length: Math.floor(Math.random() * 5) }, () => pick(ALPHABET)).join('') + pick(ALPHABET.slice(1))
 
 describe('order keys', () => {
   it('between(null, null) is non-empty', () => expect(between(null, null).length).toBeGreaterThan(0))
