@@ -69,6 +69,8 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
 
   /** Sends `changes`; on failure the map forgets them and `from` becomes the base again, so the next flush resends them. */
   const put = (changes: Change[], from: { view: Synced; at: number }) => {
+    // A pinned tab or folder whose space has not arrived yet is only missing here, not deleted.
+    changes = changes.filter((c) => !c.del || c.kind === "space" || c.kind === "essential" || vault.has(`space/${vault.get(keyOf(c))?.data?.space}`));
     if (!changes.length) return;
     const sent = changes.map((c) => {
       const key = keyOf(c), before = vault.get(key);
@@ -178,9 +180,11 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
       if (vaultId === null || linked(state)) return void o.dispatch({ type: "setSyncSpacesChoice", choice: null });
       if (c === "merge") {
         const m = mergeLocal(state, vault);
+        // On a failed put, only what the merge added over the vault is retried, never over a later edit from elsewhere.
+        const read = { view: clean(fromRecords(state, vault)), at: -1 };
         install(m, Object.keys(m.remap).length ? m.remap : undefined);
         link();
-        put(diff(toRecords(o.state(), vault), vault), none());
+        put(diff(toRecords(o.state(), vault), vault), read);
       } else {
         // The vault alone, with this device's private spaces: its public spaces and essentials are gone.
         install(fromRecords(state, vault));

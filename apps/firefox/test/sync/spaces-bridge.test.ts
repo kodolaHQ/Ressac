@@ -329,3 +329,26 @@ it("choose refuses anything but merge or replace", async () => {
   expect(store.state.syncLinked).toBe(null);
   expect(names()).toEqual(["Maison"]);
 });
+
+it("a failed merge put retries only what the merge changed, never over another device's later edit", async () => {
+  setup(owned());
+  const mine = store.state.spaces[0]!.id;
+  host.vault = [spaceRec("s1", "Travail")];
+  await sync.refresh();
+  host.failPut = true;
+  await sync.choose("merge");
+  await settle();
+  host.failPut = false;
+  host.puts = [];
+  sync.arrived([spaceRec("s1", "Bureau")]);
+  expect(names().sort()).toEqual(["Bureau", "Maison"]);
+  expect(host.puts.map((c) => `${c.kind}/${c.id}`)).toEqual([`space/${mine}`]);
+});
+
+it("merge never deletes a pinned tab whose space has not arrived", async () => {
+  setup(owned());
+  host.vault = [spaceRec("s1", "Travail"), pinned("p9", "s9")];
+  await sync.refresh();
+  await sync.choose("merge");
+  expect(host.puts.filter((c) => c.del)).toEqual([]);
+});
