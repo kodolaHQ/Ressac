@@ -380,15 +380,29 @@ const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, se
 const syncKey = keychain({ ...SYNC_KEY, sealed });
 const { createSync, inspectFolder } = await import("./sync/engine.ts");
 const { SyncPutSchema, SyncRecordsSchema, SyncFolderSchema, SyncDeviceSchema, SyncApproveSchema, SyncRecoverSchema } = await import("../shared/sync.ts");
+const { createChatsSync } = await import("./sync-chats.ts");
+const { CHAT_KINDS } = await import("../core/sync/chats.ts");
+/** Conversations through the vault: made once the chat store and the chats exist; until the chrome's gate, it does nothing. */
+let chatsSync: ReturnType<typeof createChatsSync> | null = null;
 // A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
 const sync = createSync({
   dataDir,
   appVersion: process.env.RESSAC_VERSION || "0.0.0",
   key: syncKey,
-  apply: (records) => rpc.notify("sync.apply", records),
+  apply: (records) => {
+    const isChat = (r: (typeof records)[number]) => (CHAT_KINDS as readonly string[]).includes(r.kind);
+    const chat = records.filter(isChat);
+    const rest = records.filter((r) => !isChat(r));
+    // Before the bridge exists nothing is linked yet: the gate's refresh installs what came meanwhile.
+    if (chat.length) void chatsSync?.arrived(chat);
+    if (rest.length) rpc.notify("sync.apply", rest);
+  },
   // RESSAC_TEST_DEVICE_NAME: two test devices on one machine would both show its hostname.
   device: { name: process.env.RESSAC_TEST_DEVICE_NAME || hostname(), platform: process.platform },
-  onChange: () => rpc.notify("sync.changed"),
+  onChange: () => {
+    rpc.notify("sync.changed");
+    void chatsSync?.refresh();
+  },
 });
 /** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
 const syncRpc = <S extends z.ZodType, R>(schema: S, f: (p: z.infer<S>) => Promise<R>) => (p: unknown) => {
@@ -898,7 +912,10 @@ let chatReviews = 0;
 /** Accounts seen signed in by their status command: the next opens skip the check (a later sign-out shows at its turn). */
 const signedIn = new Set<"claude" | "codex">();
 const chatStore = new ChatStore(join(dataDir, "chats"));
-void chatStore.sweep(Date.now()).catch((e) => console.error("[ressac] old discussions not removed:", e));
+void chatStore
+  .sweep(Date.now())
+  .then((ids) => void chatsSync?.swept(ids))
+  .catch((e) => console.error("[ressac] old discussions not removed:", e));
 /** Deleted discussions' histories inside the engines (not `.json`: the store reads every `.json` there as a discussion). */
 const engineHistory = createEngineHistory({ file: join(dataDir, "chats", "engine-history.pending"), workshop });
 
@@ -1196,6 +1213,8 @@ const chats = new Chats({
   open: openChat,
   mode: () => agentMode,
   forget: (h) => engineHistory.forget(h),
+  saved: (rec, turnEnded) => chatsSync?.saved(rec, turnEnded),
+  removed: (chatId) => void chatsSync?.removed(chatId),
   notify: (win, view) => {
     // Pushed before the flush: a prompt it sends pushes a newer view, which must arrive last.
     pushChat(win, view);
@@ -1209,6 +1228,28 @@ const chats = new Chats({
     if (v) v.view = { ...v.view, streaming };
     rpc.notify("chat.stream", { window: win, chatId, streaming });
   },
+});
+
+/** A discussion leaves every window: its drafts, its start in flight (`drop` waits for it), its views; null from `drop`: it was unknown. */
+async function dropChat<T>(id: string, drop: () => Promise<T>): Promise<T> {
+  chatSend.drop(id);
+  abortChatOpen(id);
+  const r = await drop();
+  chatViews.delete(id);
+  chatPrep.delete(id);
+  // Every window (window null): one showing it moves on, the lists and the sidebar's « Agent » groups drop it.
+  if (r !== null) rpc.notify("chat.removed", { window: null, chatId: id });
+  return r;
+}
+chatsSync = createChatsSync({
+  sync,
+  store: chatStore,
+  chats: {
+    // Every window's list reads again: a conversation came or changed from another device.
+    install: (rec) => chats.install(rec).then(() => rpc.notify("chat.synced", { chatId: rec.id })),
+    dropRemote: (chatId) => dropChat(chatId, () => chats.dropRemote(chatId)),
+  },
+  deviceName: async (id) => (await sync.devices()).find((d) => d.id === id)?.name ?? null,
 });
 
 const chatSend = createChatSend({
@@ -1926,6 +1967,10 @@ const rpc = createRpc({
         });
     },
     privateTabs: (p: { privateTabs: string[]; activePrivate: boolean }) => bridge.setPrivate(p),
+    syncChatsGate: (p: { vaultId?: unknown; spaces?: unknown }) => {
+      const spaces = Array.isArray(p?.spaces) ? p.spaces.filter((s): s is string => typeof s === "string") : [];
+      void chatsSync?.gate({ vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces });
+    },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },
     "policy.closed": (p: { id: string }) => { kernel?.policy.tabClosed(p.id); kernel?.search.tabClosed(p.id); },
     "search.continue": (p: { id: string }) => kernel?.search.continue(p.id),
@@ -1966,14 +2011,7 @@ const rpc = createRpc({
     "chat.remove": async (p: { window?: unknown; chatId?: unknown; engineHistory?: unknown }) => {
       if (typeof p?.window !== "string" || typeof p.chatId !== "string" || !/^[\w-]{1,100}$/.test(p.chatId)) throw new Error(hostSay("host-invalid-params"));
       const id = p.chatId;
-      chatSend.drop(id);
-      // Its start in flight (a build, a review card) ends now: remove() waits for it.
-      abortChatOpen(id);
-      const removed = await chats.remove(id);
-      chatViews.delete(id);
-      chatPrep.delete(id);
-      // Every window (window null): one showing it moves on, the lists and the sidebar's « Agent » groups drop it.
-      if (removed) rpc.notify("chat.removed", { window: null, chatId: id });
+      const removed = await dropChat(id, () => chats.remove(id));
       if (p.engineHistory !== true || !removed?.historyIds.length || removed.engine === "own") return { history: null };
       const results = [];
       for (const hid of removed.historyIds) results.push(await engineHistory.forget({ engine: removed.engine, id: hid }));

@@ -41,6 +41,9 @@ function privateMirror(state: BrowserState, windows: WindowRegistry): { privateT
   return { privateTabs: Object.values(state.tabs).filter(isPrivate).map((o) => o.id), activePrivate: isPrivate(active ? state.tabs[active] : undefined) };
 }
 
+/** The host's sync gate for conversations: the vault this device is linked to (null until the merge choice is made) and its public spaces. */
+const chatsGate = (state: BrowserState) => ({ vaultId: state.syncSpacesChoice ? null : state.syncLinked, spaces: state.spaces.filter((s) => !s.private).map((s) => s.id) });
+
 /** Each window's active tab URL, for `open_workflow`: only a workflow page, never a web URL (null otherwise). */
 function activeWorkflows(state: BrowserState): Record<WindowId, string | null> {
   const r: Record<WindowId, string | null> = {};
@@ -368,11 +371,14 @@ export function bridgeHandlers(
 export function trackState(store: Store, host: AgentHost, windows: WindowRegistry): () => void {
   let mirror = JSON.stringify(privateMirror(store.state, windows));
   let workflows = JSON.stringify(activeWorkflows(store.state));
+  let gate = JSON.stringify(chatsGate(store.state));
   const refresh = () => {
     const next = JSON.stringify(privateMirror(store.state, windows));
     if (next !== mirror) host.notify("privateTabs", JSON.parse((mirror = next)));
     const nextWorkflows = JSON.stringify(activeWorkflows(store.state));
     if (nextWorkflows !== workflows) host.notify("windows.active", JSON.parse((workflows = nextWorkflows)));
+    const nextGate = JSON.stringify(chatsGate(store.state));
+    if (nextGate !== gate) host.notify("syncChatsGate", JSON.parse((gate = nextGate)));
   };
   // `apply` clones the whole state on each action: objects are compared by value, or every action would notify.
   const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
@@ -406,4 +412,5 @@ export function trackState(store: Store, host: AgentHost, windows: WindowRegistr
 export const sendMirror = (store: Store, windows: WindowRegistry, notify: (method: string, params: unknown) => void) => {
   notify("privateTabs", privateMirror(store.state, windows));
   notify("windows.active", activeWorkflows(store.state));
+  notify("syncChatsGate", chatsGate(store.state));
 };

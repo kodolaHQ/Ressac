@@ -68,6 +68,7 @@
       // A discussion's title and last activity, as the host pushes them to this window.
       api.onChat((v) => void (chats = chats && chats.map((c) => (c.id === v.summary.id ? v.summary : c)))),
       api.onChatRemoved((id) => void (chats = chats && chats.filter((c) => c.id !== id))),
+      api.onChatSynced(() => void (chats && api.chat.list().then((l) => void (chats = l)))),
     ];
     return () => offs.forEach((off) => off());
   });
