@@ -1,13 +1,15 @@
-import { privateTab, type BrowserState } from "../../shared/model";
+import { AGENT_PROFILE, privateTab, type BrowserState } from "../../shared/model";
 
 export const TABS_MAX = 200;
+export const TAB_URL_MAX = 2048;
+export const TAB_TEXT_MAX = 300;
 // shortcut: every write is a chunk in the vault, so once a minute at most; a vault compaction would allow more often.
 export const TABS_EVERY_MS = 60_000;
 
-/** This device's open web tabs of public spaces, as the other devices see them in their command bar. */
+/** This device's open web tabs of public spaces, as the other devices see them in their command bar: never the agent's own tabs nor a site app's. */
 const published = (s: BrowserState) =>
   Object.values(s.tabs)
-    .filter((t) => /^https?:\/\//i.test(t.url) && !privateTab(s, t))
+    .filter((t) => /^https?:\/\//i.test(t.url) && !privateTab(s, t) && t.profile !== AGENT_PROFILE && !t.profile?.startsWith("site-"))
     .slice(0, TABS_MAX)
     .map((t) => ({ url: t.url, title: t.title, space: s.spaces.find((x) => x.id === t.spaceId)!.name }));
 
@@ -38,13 +40,13 @@ export function createTabsSync(o: { request(method: string, params?: unknown): P
     try {
       const r = (await o.request("sync.records", { kinds: ["tabs"] })) as { self: string } | null | "unready";
       if (!r || r === "unready") return;
-      recheck = false;
       const tabs = published(o.state());
       const json = JSON.stringify(tabs);
-      if (written?.self === r.self && written.json === json) return;
+      if (written?.self === r.self && written.json === json) return void (recheck = false);
       last = now();
       await o.request("sync.put", { changes: [{ kind: "tabs", id: r.self, data: { tabs } }] });
       written = { self: r.self, json };
+      recheck = false;
     } catch {
       // Retried at the next change.
     } finally {

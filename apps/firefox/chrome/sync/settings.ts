@@ -2,6 +2,7 @@ import type { Action } from "../../shared/api";
 import { filePath, platform, type Platform } from "../../shared/platform";
 import type { SyncDevice, SyncRecord, SyncStatus } from "../../shared/sync";
 import { testEnv } from "../test-env";
+import { TABS_MAX, TAB_TEXT_MAX, TAB_URL_MAX } from "../store/sync-tabs";
 
 /** What reauth is asked for: each names its own prompt reason (settings-sync-reauth-*). */
 export type SyncReauthPurpose = "approve" | "remove" | "confirm" | "recovery" | "disable";
@@ -96,13 +97,14 @@ export function createSyncSettings(o: {
       if (!r || r === "unready" || !Array.isArray(devices)) return [];
       const { self, records } = r as { self: string; records: SyncRecord[] };
       const names = new Map((devices as SyncDevice[]).filter((d) => !d.self && d.id !== self).map((d) => [d.id, d.name]));
-      const text = (x: unknown) => (typeof x === "string" ? x : "");
+      const text = (x: unknown) => (typeof x === "string" ? x.slice(0, TAB_TEXT_MAX) : "");
       // Written by another device: only the shape and web addresses are kept.
       return records.flatMap((rec) => {
         const device = names.get(rec.id), tabs = (rec.data as { tabs?: unknown } | undefined)?.tabs;
         if (rec.kind !== "tabs" || rec.del || device === undefined || !Array.isArray(tabs)) return [];
-        return tabs.flatMap((t: { url?: unknown; title?: unknown; space?: unknown } | null) =>
-          t && typeof t.url === "string" && /^https?:\/\//i.test(t.url) ? [{ device, url: t.url, title: text(t.title), space: text(t.space) }] : [],
+        // A cut address would lead elsewhere: too long, it is dropped.
+        return tabs.slice(0, TABS_MAX).flatMap((t: { url?: unknown; title?: unknown; space?: unknown } | null) =>
+          t && typeof t.url === "string" && t.url.length <= TAB_URL_MAX && /^https?:\/\//i.test(t.url) ? [{ device, url: t.url, title: text(t.title), space: text(t.space) }] : [],
         );
       });
     },

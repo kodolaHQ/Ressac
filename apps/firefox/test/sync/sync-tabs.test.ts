@@ -57,6 +57,11 @@ it("publishes only the web tabs of public spaces, under this device's id", async
   ]);
 });
 
+it("the agent's tabs and site apps' tabs are not published, a tab the agent only visited is", async () => {
+  await change(withTabs({ ...tab("a", "https://agent.fr/"), profile: "agent" }, { ...tab("s", "https://app.fr/"), profile: "site-app" }, { ...tab("v", "https://vu.fr/"), agentReached: true }));
+  expect(puts[0]!.data.tabs.map((t) => t.url)).toEqual(["https://vu.fr/"]);
+});
+
 it("at most 200 tabs", async () => {
   await change(withTabs(...Array.from({ length: 250 }, (_, i) => tab(`t${i}`, `https://x.fr/${i}`))));
   expect(puts[0]!.data.tabs).toHaveLength(200);
@@ -114,6 +119,29 @@ it("a new device id gets the unchanged list", async () => {
   sync.refresh();
   await vi.advanceTimersByTimeAsync(61_000);
   expect(puts.map((p) => p.id)).toEqual(["me", "me2"]);
+});
+
+it("a failed put under a new device id is retried at the next change", async () => {
+  await change(withTabs(tab("a", "https://a.fr/")));
+  self = "me2";
+  failPut = true;
+  sync.refresh();
+  await vi.advanceTimersByTimeAsync(61_000);
+  failPut = false;
+  // The failed put used the window: the change goes out at its end.
+  await change({ ...state, tabs: { ...state.tabs } });
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(puts.map((p) => p.id)).toEqual(["me", "me2"]);
+});
+
+it("otherTabs: another device's list is capped: 200 tabs, long titles cut, too long addresses dropped", async () => {
+  const many = Array.from({ length: 250 }, (_, i) => ({ url: `https://x.fr/${i}`, title: "t".repeat(400), space: "Perso" }));
+  const records: SyncRecord[] = [{ kind: "tabs", id: "mac", v: { c: 1, d: "x" }, data: { tabs: [{ url: `https://x.fr/${"a".repeat(2100)}`, title: "long", space: "Perso" }, ...many] } }];
+  const request = async (method: string) => (method === "sync.records" ? { vaultId: "V", self: "me", records } : [{ id: "mac", name: "Mac", self: false }]);
+  const s = createSyncSettings({ request, reauth: async () => true, dispatch: () => {}, resend: () => {}, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [] });
+  const out = await s.otherTabs();
+  expect(out).toHaveLength(199);
+  expect(out[0]).toEqual({ device: "Mac", url: "https://x.fr/0", title: "t".repeat(300), space: "Perso" });
 });
 
 it("otherTabs: the tabs records of the other current members, named by their device", async () => {
