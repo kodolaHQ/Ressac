@@ -105,7 +105,7 @@ interface Prefix {
  * written), and is masked once `flush` finds the session. The host calls `flush` on every view the discussion pushes.
  */
 export function createChatSend(o: {
-  chats: Pick<Chats, "sessionIdOf" | "prompt" | "select" | "active">;
+  chats: Pick<Chats, "sessionIdOf" | "prompt" | "select" | "active"> & Partial<Pick<Chats, "carryOf">>;
   masker: () => SendMasker | null;
   outflow: () => Pick<Outflow, "typed"> | null;
   /** The user talked from this window (refused rights are askable again; no tab is given). */
@@ -136,9 +136,11 @@ export function createChatSend(o: {
     // Taken first: prompt() pushes a view, which flushes again.
     waiting.delete(chatId);
     for (const [i, w] of queue.entries()) {
+      // « Reprendre ici »'s transcript, one-shot (prompt() clears it): masked as a prefix, never in the bubble (`own`).
+      const before = (o.chats.carryOf?.(chatId) ?? "") + (w.before ?? "");
       let r: { sent: string; shown: string };
       try {
-        r = prepareSend({ masker, sessionId: session, draft: w.draft, outflow, win: w.win, ...(w.before ? { before: w.before } : {}), ...(w.after ? { after: w.after } : {}) });
+        r = prepareSend({ masker, sessionId: session, draft: w.draft, outflow, win: w.win, ...(before ? { before } : {}), ...(w.after ? { after: w.after } : {}) });
       } catch {
         // The session closed meanwhile: the rest waits for the next one, still unmasked and unsent.
         waiting.set(chatId, [...queue.slice(i), ...(waiting.get(chatId) ?? [])]);

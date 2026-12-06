@@ -60,6 +60,8 @@ interface Entry {
   /** Created and not yet started: its first open keeps the mode it was created with. */
   fresh?: boolean;
   unsubs: (() => void)[];
+  /** « Reprendre ici » pressed: the next message carries what this device's engine missed (carryOf). */
+  resumed?: true;
   /** Last use, for the least recently used pause. */
   used: number;
   /** Writes of one record run in order (they share a temporary file). */
@@ -128,8 +130,8 @@ export class Chats {
     if (!e) {
       const rec = await this.o.store.read(chatId);
       if (!rec) return null;
-      // A card saved unanswered belongs to a turn that is over: it never takes an answer again.
-      endQuestions(rec);
+      // A card saved unanswered belongs to a turn that is over: it never takes an answer again (unless it runs elsewhere).
+      if (!elsewhereOf(rec, this.now())) endQuestions(rec);
       e = this.entries.get(chatId) ?? this.entry(rec, "paused");
     }
     const was = e.rec.windowId;
@@ -141,9 +143,37 @@ export class Chats {
     e.rec.windowId = windowId;
     e.used = this.now();
     this.actives.set(windowId, chatId);
-    if (e.state === "paused") this.live(e);
+    // Last written by another device: read-only here until « Reprendre ici », no engine for it.
+    if (e.state === "paused" && !this.elsewhere(e)) this.live(e);
     this.push(e);
     return this.view(e);
+  }
+
+  /** « Reprendre ici »: the conversation goes on here; what this device's engine missed goes ahead of the next message. */
+  async resume(windowId: string, chatId: string): Promise<void> {
+    if (!(await this.select(windowId, chatId))) return;
+    const e = this.entries.get(chatId)!;
+    e.resumed = true;
+    endQuestions(e.rec); // the other device's turn never takes an answer from here
+    if (e.state === "paused") this.live(e);
+    this.push(e);
+  }
+
+  /**
+   * The transcript the next message carries after « Reprendre ici », from what the bubbles show (never a previous
+   * transcript): the items after this device's last own one when its engine has a conversation to resume, else all.
+   * The own model gets the whole discussion at every open: nothing.
+   */
+  carryOf(chatId: string): string | undefined {
+    const e = this.entries.get(chatId);
+    if (!e?.resumed || e.rec.engine === "own") return undefined;
+    const remote = new Set(e.rec.remote);
+    const items = e.rec.items;
+    const from = e.rec.engineSessionId ? items.findLastIndex((i) => !remote.has(i.id)) + 1 : 0;
+    const lines = items.slice(from).flatMap((i) =>
+      i.kind === "user" && !i.unsent ? [`Vous : ${i.display ?? i.text}`] : i.kind === "agent" ? [`Agent : ${i.text}`] : i.kind === "tool" ? [`Agent : ${i.title}`] : [],
+    );
+    return lines.length ? `Conversation reprise depuis ${e.rec.syncedFrom ?? "un autre appareil"} :\n${lines.join("\n")}\n\n` : undefined;
   }
 
   /**
@@ -152,7 +182,9 @@ export class Chats {
    */
   prompt(chatId: string, sentText: string, userItemText: string, own?: { text: string; title: string; pages: { title: string; url: string }[] }): void {
     const e = this.entries.get(chatId);
-    if (!e) return;
+    // Read-only while another device's turn is the last: « Reprendre ici » first.
+    if (!e || this.elsewhere(e)) return;
+    e.resumed = undefined;
     if (!e.rec.items.some((i) => i.kind === "user")) e.rec.title = (own ? own.title.trim() || own.pages[0]?.title || own.text : userItemText).slice(0, TITLE_MAX) || NEW_TITLE;
     const itemId = randomUUID();
     e.rec.items.push({ kind: "user", id: itemId, text: userItemText, ...(own && own.text !== userItemText ? { display: own.text } : {}), ...(own?.pages.length ? { pages: own.pages } : {}) });
@@ -211,7 +243,7 @@ export class Chats {
   /** The user types in a paused discussion: it reopens ahead of the send (the machine resumes meanwhile). */
   warm(chatId: string): void {
     const e = this.entries.get(chatId);
-    if (e?.state === "paused") this.live(e);
+    if (e?.state === "paused" && !this.elsewhere(e)) this.live(e);
   }
 
   /** The app's mode changed: idle discussions pause, and every one not live shows the mode it will reopen in. */
@@ -594,13 +626,29 @@ export class Chats {
     return { ...summaryOf(e.rec), mode, state: e.state, messages: e.rec.items.filter((i) => i.kind === "user" || i.kind === "agent").length };
   }
 
+  private elsewhere(e: Entry): ChatView["elsewhere"] {
+    return e.resumed ? undefined : elsewhereOf(e.rec, this.now());
+  }
+
   private view(e: Entry): ChatView {
-    return { summary: this.summary(e), items: [...e.rec.items], ...(e.streaming ? { streaming: { ...e.streaming } } : {}), ...(e.error ? { error: e.error } : {}) };
+    const elsewhere = this.elsewhere(e);
+    return { summary: this.summary(e), items: [...e.rec.items], ...(elsewhere ? { elsewhere } : {}), ...(e.streaming ? { streaming: { ...e.streaming } } : {}), ...(e.error ? { error: e.error } : {}) };
   }
 
   private push(e: Entry): void {
     if (e.rec.windowId) this.o.notify(e.rec.windowId, this.view(e));
   }
+}
+
+/** shortcut: the vault holds no turn state, so « running » is a guess (a tool still going, or an agent message within 2 minutes of the last update); put the turn state in the header if it misleads. */
+const RUNNING_MS = 2 * 60_000;
+
+/** The last item came from another device (this device's engine missed it); `device` is that device's name when known. */
+function elsewhereOf(r: ChatRecord, now: number): ChatView["elsewhere"] {
+  const last = r.items.at(-1);
+  if (!last || !r.remote?.includes(last.id)) return undefined;
+  const going = (last.kind === "tool" && (last.status === "pending" || last.status === "in_progress")) || (last.kind === "agent" && now - r.updatedAt < RUNNING_MS);
+  return { device: r.syncedFrom ?? "", running: !!r.syncedFrom && going };
 }
 
 const idle = (e: Entry): boolean => !!e.conv && !e.turn && !e.pending.length;

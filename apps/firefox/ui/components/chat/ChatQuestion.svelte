@@ -3,6 +3,7 @@
   import type { ChatItem } from "../../../shared/chat";
   import { api } from "../../state.svelte";
   import { t } from "../../i18n.svelte";
+  import { chat } from "./chat.svelte";
 
   /** The agent's question (AskUserQuestion): one button per option, checkboxes and « Valider » when several answers or questions. */
   let { item }: { item: Extract<ChatItem, { kind: "question" }> } = $props();
@@ -15,6 +16,8 @@
     void item;
     untrack(() => (sent = false));
   });
+  // Another device's turn: no remote control, its card takes no answer from here.
+  const off = $derived(sent || !!chat.view?.elsewhere);
   const oneClick = $derived(item.questions.length === 1 && !item.questions[0]!.multiSelect);
   const complete = $derived(item.questions.every((q) => picks[q.question]?.length));
 
@@ -48,7 +51,7 @@
           <div class="checks">
             {#each q.options as o (o.label)}
               <label title={o.description}>
-                <input type="checkbox" disabled={sent} checked={picks[q.question]?.includes(o.label) ?? false} onchange={() => pick(q.question, o.label, true)} />{o.label}
+                <input type="checkbox" disabled={off} checked={picks[q.question]?.includes(o.label) ?? false} onchange={() => pick(q.question, o.label, true)} />{o.label}
               </label>
             {/each}
           </div>
@@ -60,7 +63,7 @@
                 role={oneClick ? undefined : "radio"}
                 aria-checked={oneClick ? undefined : picks[q.question]?.[0] === o.label}
                 title={o.description}
-                disabled={sent}
+                disabled={off}
                 data-testid="chat-question-option"
                 onclick={() => pick(q.question, o.label, false)}>{o.label}</button
               >
@@ -70,7 +73,7 @@
       </div>
     {/each}
     {#if !oneClick}
-      <button class="primary validate" data-testid="chat-question-validate" disabled={sent || !complete} onclick={validate}>{t("chat-question-validate")}</button>
+      <button class="primary validate" data-testid="chat-question-validate" disabled={off || !complete} onclick={validate}>{t("chat-question-validate")}</button>
     {/if}
   </section>
 {/if}

@@ -434,6 +434,8 @@ export interface ApiRessac {
     cancel(): void;
     answer(requestId: string, reply: AskReply): void;
     retry(): void;
+    /** « Reprendre ici »: the active discussion, last written by another device (`ChatView.elsewhere`), goes on here. */
+    resume(): Promise<void>;
     /** The composer's « × » on the waiting prefix (`ChatView.prefix`). */
     dropPrefix(): void;
     /** The answer on the changed-instructions card of the starting discussion. */

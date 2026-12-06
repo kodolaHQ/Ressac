@@ -2006,7 +2006,13 @@ const rpc = createRpc({
       const chat = activeChat(p?.window);
       if (!draft) return { ok: false, error: "Ce message est vide ou trop long." };
       if (!chat) return { ok: false, error: "Aucune discussion n'est ouverte." };
+      if (chats.active(p.window as string)?.elsewhere) return { ok: false, error: "Cette discussion continue sur un autre appareil : « Reprendre ici » d'abord." };
       return chatSend.send(p.window as string, chat.id, draft);
+    }),
+    // « Reprendre ici »: the window's discussion, last written by another device, goes on here.
+    "chat.resume": aiOnly(async (p: { window?: unknown }) => {
+      const chat = activeChat(p?.window);
+      if (chat) await chats.resume(p.window as string, chat.id);
     }),
     // « Supprimer »: the discussion goes from Ressac; with `engineHistory`, the engine's own session files in the workshop too.
     "chat.remove": async (p: { window?: unknown; chatId?: unknown; engineHistory?: unknown }) => {

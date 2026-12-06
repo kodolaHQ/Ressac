@@ -6,6 +6,8 @@ import type { AskReply, ChatView, SessionUpdate } from "../../shared/chat";
 import type { EngineConversation } from "../../core/agent/chat/engine";
 import { ChatStore, type ChatRecord } from "../../core/agent/chat-store";
 import { Chats, LIVE_MAX, ResumeError, SignedOutError, type OpenOptions } from "../../core/agent/chats";
+import { createChatSend } from "../../host/chat-send";
+import { Masker } from "../../../../packages/kernel/src/mask/masker.ts";
 
 class FakeConv implements EngineConversation {
   prompts: string[] = [];
@@ -938,4 +940,92 @@ test("install keeps the items this device wrote that the vault does not have yet
   await store.write(rec);
   await chats.install({ ...rec, items: [{ kind: "agent", id: "r1", text: "d'ailleurs" }], remote: ["r1"] });
   expect((await store.read("c-file"))!.items.map((i) => i.id)).toEqual(["r1", "own"]);
+});
+
+/** A conversation another device wrote, as the sync installs it (store only). */
+const fromMac = (items: ChatRecord["items"], o: Partial<ChatRecord> = {}): ChatRecord => ({
+  id: "c-mac",
+  title: "Sur le Mac",
+  ...opts,
+  state: "paused",
+  // Over 2 minutes before the test's clock: a turn over on the Mac, not running.
+  updatedAt: -200_000,
+  messages: items.length,
+  windowId: null,
+  items,
+  remote: items.map((i) => i.id),
+  syncedFrom: "Mac",
+  ...o,
+});
+
+test("an installed conversation shows elsewhere and refuses a send", async () => {
+  const { chats, opens } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  const v = (await chats.select("w1", "c-mac"))!;
+  expect(v.elsewhere).toEqual({ device: "Mac", running: false });
+  // Read-only here: no engine opens for it, and a send is refused.
+  expect(opens).toEqual([]);
+  chats.prompt("c-mac", "encore", "encore");
+  expect(chats.active("w1")!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+  expect(opens).toEqual([]);
+  // A tool still going on the Mac: running there.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "tool", id: "t1", title: "Lit la page", toolKind: "read", status: "in_progress" }]));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: true });
+  // An agent message just written there: running too.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a2", text: "Je cherche" }], { updatedAt: 990 }));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: true });
+});
+
+test("resume opens a fresh session and sends the transcript once, ahead of the next message", async () => {
+  const { chats, opens, store } = prepare();
+  const EMAIL = "camille.aubrac@example.com";
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "[contexte] Bonjour", display: "Bonjour" }, { kind: "agent", id: "a1", text: `Écrivez à ${EMAIL}` }]));
+  await chats.resume("w1", "c-mac");
+  await tick();
+  expect(opens).toHaveLength(1);
+  expect(opens[0]!.o.resumeId).toBeUndefined();
+  const v = chats.active("w1")!;
+  expect(v.elsewhere).toBeUndefined();
+  // Through the send pipeline: masked like a prefix, ahead of the user's words, never in the bubble.
+  const m = new Masker();
+  m.open("kernel-1", "w1");
+  const send = createChatSend({ chats, masker: () => m, outflow: () => ({ typed: () => {} }), interacted: () => {}, create: async () => v });
+  expect(await send.send("w1", "c-mac", { text: "et ensuite ?", pasted: [], clear: [] })).toEqual({ ok: true });
+  const sent = opens[0]!.conv.prompts[0]!;
+  expect(sent.startsWith("Conversation reprise depuis Mac :\nVous : Bonjour\nAgent : Écrivez à ⟨email-")).toBe(true);
+  expect(sent).not.toContain("camille.aubrac");
+  expect(sent.endsWith("et ensuite ?")).toBe(true);
+  const mine = chats.active("w1")!.items.at(-1)!;
+  expect(mine).toMatchObject({ kind: "user", display: "et ensuite ?" });
+  // Once: the next message goes alone.
+  opens[0]!.conv.endTurn();
+  await send.send("w1", "c-mac", { text: "merci", pasted: [], clear: [] });
+  expect(opens[0]!.conv.prompts[1]).toBe("merci");
+  await chats.stopAll();
+  expect((await store.read("c-mac"))!.items.at(-2)).toMatchObject({ kind: "user", display: "et ensuite ?" });
+});
+
+test("missed turns only", async () => {
+  const { chats, store } = prepare();
+  // Items 1-2 ran here (this device's engine has them), 3-4 came from the Mac.
+  const items: ChatRecord["items"] = [
+    { kind: "user", id: "i1", text: "un" },
+    { kind: "agent", id: "i2", text: "deux" },
+    { kind: "user", id: "i3", text: "trois" },
+    { kind: "agent", id: "i4", text: "quatre" },
+  ];
+  await store.write(fromMac(items, { remote: ["i3", "i4"], engineSessionId: "sess-here" }));
+  expect((await chats.select("w1", "c-mac"))!.elsewhere).toEqual({ device: "Mac", running: false });
+  await chats.resume("w1", "c-mac");
+  expect(chats.carryOf("c-mac")).toBe("Conversation reprise depuis Mac :\nVous : trois\nAgent : quatre\n\n");
+});
+
+test("a transcript never nests a previous transcript", async () => {
+  const { chats } = prepare();
+  // The Mac's own message carried a transcript in its text; its bubble (display) is the user's words.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Conversation reprise depuis iMac :\nVous : vieux\n\nnouveau", display: "nouveau" }, { kind: "agent", id: "a1", text: "ok" }]));
+  await chats.resume("w1", "c-mac");
+  const carry = chats.carryOf("c-mac")!;
+  expect(carry).toBe("Conversation reprise depuis Mac :\nVous : nouveau\nAgent : ok\n\n");
+  expect(carry).not.toContain("iMac");
 });
