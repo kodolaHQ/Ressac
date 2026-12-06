@@ -386,7 +386,8 @@ const sync = createSync({
   appVersion: process.env.RESSAC_VERSION || "0.0.0",
   key: syncKey,
   apply: (records) => rpc.notify("sync.apply", records),
-  device: { name: hostname(), platform: process.platform },
+  // RESSAC_TEST_DEVICE_NAME: two test devices on one machine would both show its hostname.
+  device: { name: process.env.RESSAC_TEST_DEVICE_NAME || hostname(), platform: process.platform },
   onChange: () => rpc.notify("sync.changed"),
 });
 /** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
