@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { codeSalt, pairInfo, pairSalt } from "../../host/sync/code.ts";
@@ -64,6 +64,27 @@ it("a device joins once one in the vault approves its code, then both sync", asy
   await A.scan();
   expect(got.A!.map((r) => r.id)).toContain("x");
   await noSecretsInFolder("A", "B");
+});
+
+it("a request left by a device that went away (its join.json untouched for an hour) is no longer listed; a waiting device keeps its own fresh", async () => {
+  const A = engine("A"), B = engine("B");
+  await A.enable(h.folder);
+  await B.join(h.folder);
+  const id = await requestId();
+  const file = join(h.vault, "devices", id, "join.json");
+  const old = new Date(Date.now() - 2 * 3600_000);
+  await utimes(file, old, old);
+  expect(await A.requests()).toEqual([]);
+  // B still waiting: its code renewal (every 10 minutes) touches the file, and the request is back.
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+  try {
+    await B.start();
+  } finally {
+    clock.mockRestore();
+  }
+  expect((await stat(file)).mtimeMs).toBeGreaterThan(old.getTime() + 3600_000);
+  expect((await A.requests()).map((r) => r.id)).toEqual([id]);
 });
 
 it("the vault's own folder picked instead of the one holding it joins that vault, never a second one inside it", async () => {

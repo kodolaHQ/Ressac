@@ -1,5 +1,5 @@
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
@@ -56,6 +56,8 @@ type Recovery = { pub: Buffer; salt: Buffer };
 
 /** A code is replaced after this long, so one seen over a shoulder soon stops working. */
 const CODE_TTL = 10 * 60_000;
+/** A join.json untouched for this long belongs to a device that went away mid-join (its waiting lives in memory): no longer listed. A waiting device touches it at each code renewal. */
+const REQUEST_TTL = 60 * 60_000;
 /** An approval whose device has not written its first chunk by then is dropped: it must pair again. */
 const APPROVAL_TTL = 60 * 60_000;
 const CONFLICT = "Conflit entre appareils retirés : rejumelez cet appareil";
@@ -440,6 +442,9 @@ export function createSync(o: {
       j.made = Date.now();
       j.salts.clear();
       delete j.refused;
+      // Still here: the request stays listed on the other devices (REQUEST_TTL).
+      const at = new Date();
+      await utimes(join(vaultOf(j.folder), "devices", j.id, "join.json"), at, at).catch(() => {});
     }
     const vault = vaultOf(j.folder);
     for (const dev of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
@@ -483,7 +488,9 @@ export function createSync(o: {
     for (const id of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
       if (s.pins[id] || s.known[`device/${id}`]) continue;
       const r = await readRequest(vault, id);
-      if (r) out.push({ id, name: r.name, platform: r.platform });
+      // UI-level clock: whether to still show the request, never ordering.
+      const touched = await stat(join(vault, "devices", id, "join.json")).then((st) => st.mtimeMs, () => 0);
+      if (r && Date.now() - touched < REQUEST_TTL) out.push({ id, name: r.name, platform: r.platform });
     }
     return out;
   };

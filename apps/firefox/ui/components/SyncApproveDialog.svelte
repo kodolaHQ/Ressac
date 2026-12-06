@@ -2,6 +2,7 @@
   import { api } from "../state.svelte";
   import { t } from "../i18n.svelte";
   import FrozenBackground from "./FrozenBackground.svelte";
+  import { command } from "./command.svelte";
 
   /**
    * A device asks to join this device's sync: its code typed here, approved behind reauth (the chrome gates
@@ -32,17 +33,32 @@
     }
   }
   const refuse = () => sync.refuse(request.id);
+  let card: HTMLElement;
   const keys = (e: KeyboardEvent) => {
-    if (e.key === "Escape") refuse();
+    // The command bar or the ⌃Tab panel on top keeps the keyboard, as does an input method composing.
+    if (command.open || e.isComposing || e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      refuse();
+    } else if (e.key === "Tab") {
+      // Focus does not leave the dialog: Tab loops over its controls (the window behind is inert).
+      const list = [...card.querySelectorAll<HTMLElement>("button, input")].filter((x) => !x.hasAttribute("disabled"));
+      const i = list.indexOf(document.activeElement as HTMLElement);
+      const target = e.shiftKey ? (i <= 0 ? list.at(-1) : null) : i === -1 || i === list.length - 1 ? list[0] : null;
+      if (target) {
+        e.preventDefault();
+        target.focus();
+      }
+    }
   };
   const focus = (el: HTMLElement) => el.focus({ preventScroll: true });
 </script>
 
 <svelte:window onkeydown={keys} />
 
-<div class="modal" class:ready data-testid="sync-request-dialog">
+<div class="modal" class:ready data-testid="sync-request-dialog" inert={!!command.open}>
   <FrozenBackground tabId={null} onReady={() => (ready = true)} />
-  <div class="card" role="dialog" aria-modal="true" aria-labelledby="sync-request-title">
+  <div class="card" bind:this={card} role="dialog" aria-modal="true" aria-labelledby="sync-request-title">
     <form onsubmit={approve}>
       <h2 id="sync-request-title">{t("chrome-sync-request-title")}</h2>
       <p>{t("chrome-sync-request", { name: request.name })}</p>

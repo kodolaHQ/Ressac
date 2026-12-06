@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSync, type Sync } from "../host/sync/engine";
 import { newStore } from "../test/sync/harness";
-import { waitReady } from "./firefox";
+import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
+import { startServer } from "./server";
 import { click, inUi, missingApi, waitUi } from "./ui";
 
 // Réglages › Synchronisation on one device: the folder through RESSAC_TEST_SYNC_PICK (no native picker), reauth through
@@ -185,6 +186,20 @@ describe("Réglages › Synchronisation", () => {
       await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);
       // Joined: the request is gone from the host, the dialog with it.
       await gone(tid("sync-request-dialog"), 60_000);
+    });
+
+    it("over a web page, the dialog takes the whole window (not the sidebar column), the window behind inert", { timeout: 180_000 }, async () => {
+      const server = await startServer();
+      try {
+        await ask();
+        await dispatch(m, { type: "openTab", windowId: (await state(m)).windows[0]!.id, url: `${server.url}/a.html` });
+        await has(tid("sync-request-dialog"), 30_000);
+        await waitFor(m, "return document.getElementById('ressac-sidebar').hasAttribute('full')", (v) => v === true);
+        // The window behind is inert: nothing there takes the focus or a press.
+        expect(await inUi(m, "return !!doc.querySelector('.window')?.inert", [])).toBe(true);
+      } finally {
+        server.close();
+      }
     });
 
     it("« Refuser » hides it here; a new request from another device opens it again, never the refused one", { timeout: 180_000 }, async () => {
