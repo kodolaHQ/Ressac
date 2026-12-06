@@ -3,7 +3,7 @@ import { AURA_IDS } from "./aura";
 import { HINT_IDS } from "./hints";
 import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
-import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
+import { FAVICON_MAX, APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
 import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError, type OutlookKind } from "@ressac/kernel";
 import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, WriterChoiceSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
@@ -22,7 +22,8 @@ const engine = z.enum(SEARCH_ENGINE_IDS);
 /** A favorite given by its address (an import), not by an open tab. */
 const favoriteLink = z.object({ url: z.string().regex(/^https?:\/\//), title: z.string() });
 
-const syncedFavorite = z.object({ id, url: z.string(), title: z.string(), favicon: z.string().nullable(), folder: z.string().optional(), site: z.string().optional(), keepLoaded: z.boolean().optional() });
+// As strict as the session's FavoriteSchema and SpaceSchema (core/state/persistence.ts): this data comes from another device.
+const syncedFavorite = z.object({ id, url: z.string(), title: z.string(), favicon: z.string().max(FAVICON_MAX).nullable(), folder: z.string().optional(), site: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(), keepLoaded: z.boolean().optional() });
 const syncedSpace = z.object({
   id,
   name: z.string(),

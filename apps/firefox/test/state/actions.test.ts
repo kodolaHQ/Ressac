@@ -1805,6 +1805,44 @@ describe("applySyncedSpaces", () => {
     expect(fen().activeSpace).toBe(e.spaces[0]!.id);
   });
 
+  test("only a private space listed adds a fresh public one, where dropped tabs go", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space("PRIV", { private: true })], essentials: [] });
+    expect(e.spaces.map((s) => s.private)).toEqual([true, false]);
+    const pub = e.spaces[1]!.id;
+    expect(e.tabs[t]!.spaceId).toBe(pub);
+    expect(fen().activeSpace).toBe(pub);
+  });
+
+  test("spaces folded into the first keep the first one's active tab", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    const a = open("https://a.test/", { spaceId: P });
+    const b = open("https://b.test/", { spaceId: B });
+    fen().active[P] = a;
+    fen().active[B] = b;
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(active(P)).toBe(a);
+  });
+
+  test("a tab linked to a pin moved to another space follows it", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] }), space("S2")], essentials: [] });
+    const t = open("https://p.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2", { pinned: [fav("F1")] })], essentials: [] });
+    expect(e.tabs[t]!.spaceId).toBe("S2");
+    expect(e.tabs[t]!.link).toEqual({ type: "pinned", id: "F1" });
+    expect(order()).not.toContain(t);
+    expect(order("S2")).not.toContain(t);
+  });
+
+  test("the schema rejects a bad site or an oversized icon", () => {
+    const bad = (x: object) => SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [{ ...fav("E"), ...x }] }).success;
+    expect(bad({ site: "Bad Site!" })).toBe(false);
+    expect(bad({ favicon: "x".repeat(FAVICON_MAX + 1) })).toBe(false);
+    expect(bad({ site: "ok-site" })).toBe(true);
+  });
+
   test("never drops a login profile", () => {
     ag({ type: "applySyncedSpaces", spaces: [space(P, { profile: "work" })], essentials: [] });
     expect(profilesInUse(e)).toContain("default");

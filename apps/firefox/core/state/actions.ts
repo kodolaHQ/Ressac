@@ -878,8 +878,9 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
     }
     case "applySyncedSpaces": {
       const remap = a.remap ?? {};
-      const spaces = a.spaces.length ? a.spaces : [initialState(genId).spaces[0]!];
-      const first = spaces[0]!.id;
+      // Never without a public space: the agent and the tabs of dropped spaces need one.
+      const spaces = a.spaces.some((e) => !e.private) ? a.spaces : [...a.spaces, initialState(genId).spaces[0]!];
+      const first = spaces.find((e) => !e.private)!.id;
       d.spaces = spaces;
       d.essentials = a.essentials;
       // Every profile a space uses stays listed, and none is dropped: a space gone elsewhere may come back with its logins.
@@ -893,6 +894,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       }
       const favorites = new Set([...a.essentials, ...spaces.flatMap((e) => e.pinned)].map((x) => x.id));
       for (const o of Object.values(d.tabs)) if (o.link && !favorites.has(o.link.id)) o.link = null;
+      // A tab linked to a pinned tab stays in its pin's space, wherever that pin sits now.
+      for (const o of Object.values(d.tabs)) {
+        const pin = o.link?.type === "pinned" ? spaces.find((e) => e.pinned.some((x) => x.id === o.link!.id)) : undefined;
+        if (pin) o.spaceId = pin.id;
+      }
       for (const f of d.windows) {
         const activeSpace = target(f.activeSpace);
         f.activeSpace = listed(activeSpace) ? activeSpace : first;
@@ -905,8 +911,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
             if (o && o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(id)) order[o.spaceId]!.push(id);
           }
         for (const o of Object.values(d.tabs)) if (o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(o.id)) order[o.spaceId]!.push(o.id);
+        const own = { ...f.active };
         for (const [space, id] of Object.entries(f.active)) {
           const to = listed(target(space)) ? target(space) : first;
+          // A space folded into another never replaces what the other showed.
+          if (to !== space && to in own) continue;
           const o = id ? d.tabs[id] : undefined;
           if (o && (o.spaceId === to || o.link || spaceKey(d, o.spaceId) === spaceKey(d, to))) active[to] = id;
         }
