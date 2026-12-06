@@ -17,9 +17,10 @@ export type PageHit = HistoryResult & { favicon: string | null };
  * this device's row only.
  */
 const MERGED = `SELECT r.url, r.title, MAX(r.last_visit) AS lastVisit, SUM(r.visits) AS visits, r.space_id AS spaceId, SUM(r.private) AS private,
-    EXISTS (SELECT 1 FROM texts t WHERE t.url = r.url AND t.space_id = r.space_id) AS kept
-  FROM (SELECT v.url, v.space_id, v.title, v.last_visit, v.visits, v.private FROM keys JOIN visits v USING (url, space_id)
-    UNION ALL SELECT s.url, s.space_id, s.title, s.last_visit, s.visits, 0 FROM keys JOIN synced_visits s USING (url, space_id)) r
+    EXISTS (SELECT 1 FROM texts t WHERE t.url = r.url AND t.space_id = r.space_id) AS kept,
+    SUM(r.seq) AS seq
+  FROM (SELECT v.url, v.space_id, v.title, v.last_visit, v.visits, v.private, v.rowid AS seq FROM keys JOIN visits v USING (url, space_id)
+    UNION ALL SELECT s.url, s.space_id, s.title, s.last_visit, s.visits, 0, 0 FROM keys JOIN synced_visits s USING (url, space_id)) r
   GROUP BY r.url, r.space_id`;
 /** search(): a page from its row here `v` and its synced rows grouped `s` (either may be missing), merged as MERGED. */
 const PAIR = `COALESCE(v.url, s.url) AS url, CASE WHEN v.url IS NULL OR s.last_visit > v.last_visit THEN s.title ELSE v.title END AS title,
@@ -136,7 +137,7 @@ export class History {
         WITH keys AS (
           SELECT url, space_id FROM (SELECT url, space_id FROM visits ORDER BY last_visit DESC LIMIT :limit)
           UNION SELECT url, space_id FROM (SELECT url, space_id FROM synced_visits GROUP BY url, space_id ORDER BY MAX(last_visit) DESC LIMIT :limit)
-        ) ${MERGED} ORDER BY lastVisit DESC LIMIT :limit`),
+        ) ${MERGED} ORDER BY lastVisit DESC, seq DESC LIMIT :limit`),
       ownRows: this.db.prepare(`SELECT url, space_id AS spaceId, title, last_visit AS lastVisit, user_visits AS userVisits, private FROM visits WHERE space_id <> '${IMPORTED_SPACE}'`),
       ownRow: this.db.prepare(`
         SELECT url, space_id AS spaceId, title, last_visit AS lastVisit, user_visits AS userVisits, private FROM visits
@@ -683,7 +684,7 @@ export class History {
 
   recents(limit = 100): Visit[] {
     if (!this.db.isOpen) return [];
-    return this.lines(this.req.recents.all({ limit }));
+    return this.lines(this.req.recents.all({ limit }).map(({ seq: _, ...r }) => r));
   }
 
   private lines(raw: Record<string, unknown>[]): Visit[] {

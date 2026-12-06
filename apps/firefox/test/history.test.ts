@@ -987,6 +987,12 @@ describe("synced visits", () => {
     expect(h.recents()).toEqual([row]);
   });
 
+  test("recents: two visits in the same millisecond read newest noted first", () => {
+    own("https://a.fr/", "A", "2026-10-01T00:00:00Z");
+    own("https://z.fr/", "Z", "2026-10-01T00:00:00Z");
+    expect(h.recents().map((v) => v.url)).toEqual(["https://z.fr/", "https://a.fr/"]);
+  });
+
   test("a synced-only page is found by search, recents and the agent's search (the user's, no text)", () => {
     own("https://local.fr/", "Local", "2026-10-01T00:00:00Z");
     h.putSynced("d1:y", sv("https://ailleurs.fr/", "Été ailleurs", "2026-10-02T00:00:00.000Z", 2, "s1"));
