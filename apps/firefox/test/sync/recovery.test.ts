@@ -520,3 +520,19 @@ it("a device paired just before a removal, whose vouch could not be sent yet, st
   expect((await state("J")).gen).toBe(`3-${aId}`);
   expect(J.status().kind).toBe("on");
 });
+
+it("words that open two generations leaving out each other's creator: a conflict that names the folder, nothing joined", async () => {
+  const { A, aId, B, bId } = await three();
+  const words = await A.createRecovery();
+  for (let r = 0; r < 2; r++) { await A.scan(); await B.scan(); }
+  // Each removes the other without seeing the other's generation.
+  expect(await A.remove(bId)).toBe("ok");
+  const away = join(h.root, "held"), ga = join(h.vault, "gens", `2-${aId}`);
+  await rename(ga, away);
+  expect(await B.remove(aId)).toBe("ok");
+  await rename(away, ga);
+  const R = engine("R");
+  // The pane's « Rejumeler cet appareil » joins in that folder.
+  expect(await R.recover(h.folder, words)).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder });
+  expect(R.status()).toMatchObject({ kind: "error", folder: h.folder });
+});

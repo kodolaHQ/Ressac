@@ -47,6 +47,9 @@ async function openSync() {
   await click(m, tid("settings-nav-sync"));
   await has(tid("sync-pick"));
 }
+/** Calls the host's sync RPC from the chrome, past the pane and its reauth: sync turned off « elsewhere ». */
+const hostSync = (method: string) =>
+  m.execute(`return (async () => { const store = await ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs").ready; await store.agent.request(arguments[0], {}); return 1; })();`, [method]);
 const selfRow = `${tid("sync-device")}[data-self="true"]`;
 
 describe("Réglages › Synchronisation", () => {
@@ -94,9 +97,11 @@ describe("Réglages › Synchronisation", () => {
     await click(m, tid("sync-recovery-create"));
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 24", [tid("sync-word")], 30_000);
     const words = await texts(tid("sync-word"));
-    // Turned off without checking them back: the vault stays in the folder, with the words in place.
-    await click(m, tid("sync-disable"));
-    await has(tid("sync-pick"));
+    // Turned off outside the pane while the words are on screen: they leave it (they must not come back at the next
+    // enable). The vault stays in the folder, with the words in place.
+    await hostSync("sync.disable");
+    await has(tid("sync-pick"), 15_000);
+    await gone(tid("sync-recovery-words"));
 
     await click(m, tid("sync-pick"));
     await has(tid("sync-found"), 30_000);

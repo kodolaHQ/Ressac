@@ -477,7 +477,7 @@ settings-sync-reauth-approve = add a device to sync
 settings-sync-reauth-remove = remove a device from sync
 settings-sync-reauth-confirm = confirm a device that joined with the recovery key
 settings-sync-reauth-recovery = create a recovery key
-settings-sync-reauth-disable = turn off sync
+settings-sync-reauth-disable = stop sync or the request to join it
 
 ## Réglages › Synchronisation (ui/components/SettingsSync.svelte).
 
@@ -542,3 +542,6 @@ settings-sync-approve-unknown = This request no longer exists: start it again on
 settings-sync-disable-label = Turn off sync
 settings-sync-disable-help = This device forgets its key: to resume, it must be paired again from another device. Your data stays on this device.
 settings-sync-disable = Turn off
+settings-sync-conflict = Conflict between removed devices: pair this device again
+settings-sync-cancel-label = Cancel the request
+settings-sync-cancel-help = This device stops waiting to be added: nothing has been synced yet.

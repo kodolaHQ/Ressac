@@ -41,6 +41,12 @@
     if (n !== reads) return;
     status = s;
     if (lists) [devices, requests] = lists;
+    // Turned off here or elsewhere: nothing of the old vault may come back at the next enable (its words above all).
+    if (s.kind === "off") {
+      recovery = null;
+      offer = false;
+      renewWords = false;
+    }
     if (s.kind === "off" && !suggestions.length) suggestions = await sync.suggestions();
   };
   const reload = () => void load().catch(() => (notice = { key: "settings-sync-failed", alert: true }));
@@ -96,6 +102,7 @@
     badWords = false;
   }
   const recover = () =>
+    !typed?.some((w) => !w) &&
     act(async () => {
       const r = await sync.recover(found!, typed!);
       if (r === "bad-words") return void (badWords = true);
@@ -119,13 +126,26 @@
   }
   function checkBack() {
     const r = recovery!;
+    if (r.answers.some((a) => !a.trim())) return;
     if (r.asked!.every((p, i) => r.answers[i]!.trim().toLowerCase() === r.words[p])) {
       recovery = null;
       notice = { key: "settings-sync-recovery-done", alert: false };
-    } else r.wrong = true;
+    } else {
+      r.wrong = true;
+      document.querySelector<HTMLInputElement>('[data-testid="sync-recovery-answer"]')?.focus();
+    }
   }
+  const focusFirst = (node: HTMLElement) => void node.querySelector("input")?.focus();
+  /** Enter in a field of `node` runs `go`, as in the other sections' forms. */
+  const onEnter = (go: () => void) => (e: KeyboardEvent) => {
+    if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+      e.preventDefault();
+      go();
+    }
+  };
 
   const approve = (id: string) =>
+    !!codes[id]?.trim() &&
     act(async () => {
       const r = await sync.approve(id, codes[id] ?? "");
       if (r === "cancelled") return;
@@ -183,25 +203,29 @@
     <p class="intro">{t("settings-sync-intro")}</p>
     <div class="group">
       {#if !found}
+        <div out:fade={{ duration: 150 }}>
         <SettingsRow label={t("settings-sync-folder")} help={t("settings-sync-folder-help")}>
           {#each suggestions as s (s.path)}
             <button data-testid="sync-suggestion" title={s.path} disabled={busy} onclick={() => void choose(s.path)}>{s.label}</button>
           {/each}
           <button data-testid="sync-pick" disabled={busy} onclick={() => void pick()}>{t("settings-sync-pick")}</button>
         </SettingsRow>
+        </div>
       {:else}
-        <div class="appear" data-testid="sync-found">
+        <div class="appear" data-testid="sync-found" out:fade={{ duration: 150 }}>
           <SettingsRow label={t("settings-sync-folder")} help={t("settings-sync-found")}>
             <code class="path">{found}</code>
           </SettingsRow>
           {#if !typed}
+            <div out:fade={{ duration: 150 }}>
             <SettingsRow label={t("settings-sync-join")}>
               <button class="primary" data-testid="sync-join" disabled={busy} onclick={() => void join(found!)}>{t("settings-sync-join-device")}</button>
               <button data-testid="sync-recover-open" disabled={busy} onclick={() => (typed = Array(24).fill(""))}>{t("settings-sync-join-recovery")}</button>
               <button disabled={busy} onclick={() => (found = null)}>{t("agent-cancel")}</button>
             </SettingsRow>
+            </div>
           {:else}
-            <div class="words-entry appear" data-testid="sync-recover">
+            <div class="words-entry appear" data-testid="sync-recover" out:fade={{ duration: 150 }} use:focusFirst onkeydown={onEnter(() => void recover())}>
               <p class="help">{t("settings-sync-recover-help")}</p>
               <ol class="words">
                 {#each typed as w, i (i)}
@@ -234,24 +258,29 @@
         </SettingsRow>
       {/if}
       {#if status.kind === "joining"}
+        <div class="appear" out:fade={{ duration: 150 }}>
         <SettingsRow label={t("settings-sync-code")} help={t("settings-sync-code-help")}>
           <code class="code" data-testid="sync-code">{status.code}</code>
           {#snippet below()}
             {#if status?.kind === "joining" && status.refused}<span class="alert appear" role="alert" data-testid="sync-refused">{t("settings-sync-refused")}</span>{/if}
           {/snippet}
         </SettingsRow>
+        </div>
       {:else if status.kind === "waiting"}
-        <SettingsRow label={t("settings-sync-state")}><span class="pill" data-tone="warn">{t("settings-sync-waiting")}</span></SettingsRow>
+        <div class="appear" out:fade={{ duration: 150 }}><SettingsRow label={t("settings-sync-state")}><span class="pill" data-tone="warn">{t("settings-sync-waiting")}</span></SettingsRow></div>
       {:else if status.kind === "update-needed"}
-        <SettingsRow label={t("settings-sync-state")}><span class="pill" data-tone="warn" data-testid="sync-update-needed">{t("settings-sync-update-needed")}</span></SettingsRow>
+        <div class="appear" out:fade={{ duration: 150 }}><SettingsRow label={t("settings-sync-state")}><span class="pill" data-tone="warn" data-testid="sync-update-needed">{t("settings-sync-update-needed")}</span></SettingsRow></div>
       {:else if status.kind === "pairing-needed" || status.kind === "error"}
+        <div class="appear" out:fade={{ duration: 150 }}>
         <SettingsRow label={t("settings-sync-state")}>
-          {#if status.kind === "error"}<span class="muted" data-testid="sync-error">{status.message}</span>{:else}<span class="pill" data-tone="warn">{t("settings-sync-pairing-needed")}</span>{/if}
+          <!-- The engine's messages are French: its one with a folder (a conflict) is said in the shown language. -->
+          {#if status.kind === "error"}<span class="muted" data-testid="sync-error">{status.folder ? t("settings-sync-conflict") : status.message}</span>{:else}<span class="pill" data-tone="warn">{t("settings-sync-pairing-needed")}</span>{/if}
           {#if folderOf(status)}
             {@const folder = folderOf(status)!}
             <button class="primary" data-testid="sync-repair" disabled={busy} onclick={() => void join(folder)}>{t("settings-sync-repair")}</button>
           {/if}
         </SettingsRow>
+        </div>
       {/if}
     </div>
 
@@ -274,6 +303,7 @@
       <div class="group appear words-shown" data-testid="sync-recovery-words" out:fade={{ duration: 150 }}>
         <p class="alert">{t("settings-sync-recovery-warning")}</p>
         {#if !recovery.asked}
+          <div class="step appear" out:fade={{ duration: 150 }}>
           <ol class="words">
             {#each recovery.words as w, i (i)}
               <li><span class="muted">{i + 1}</span><code data-testid="sync-word">{w}</code></li>
@@ -282,7 +312,9 @@
           <div class="buttons">
             <button class="primary" data-testid="sync-recovery-noted" onclick={askBack}>{t("settings-sync-recovery-noted")}</button>
           </div>
+          </div>
         {:else}
+          <div class="step appear" out:fade={{ duration: 150 }} use:focusFirst onkeydown={onEnter(checkBack)}>
           <p class="help">{t("settings-sync-recovery-check")}</p>
           <div class="checks">
             {#each recovery.asked as p, i (p)}
@@ -303,6 +335,7 @@
           <div class="buttons">
             <button onclick={() => (recovery!.asked = null)}>{t("settings-sync-recovery-again")}</button>
             <button class="primary" data-testid="sync-recovery-verify" disabled={recovery.answers.some((a) => !a.trim())} onclick={checkBack}>{t("settings-sync-recovery-verify")}</button>
+          </div>
           </div>
         {/if}
       </div>
@@ -331,7 +364,7 @@
           {#each requests as r (r.id)}
             <div data-testid="sync-request" out:fade={{ duration: 150 }}>
               <SettingsRow label={`${r.name} · ${PLATFORMS[r.platform] ?? r.platform}`} id="sync-request-{r.id}" help={t("settings-sync-request-help")}>
-                <input id="sync-request-{r.id}" data-testid="sync-request-code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-describedby="sync-request-{r.id}-help" bind:value={codes[r.id]} />
+                <input id="sync-request-{r.id}" data-testid="sync-request-code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-describedby="sync-request-{r.id}-help" bind:value={codes[r.id]} onkeydown={onEnter(() => void approve(r.id))} />
                 <button class="primary" data-testid="sync-approve" disabled={busy || !codes[r.id]?.trim()} onclick={() => void approve(r.id)}>{t("settings-sync-approve")}</button>
                 {#snippet below()}
                   {#if approved[r.id]}<span class="help appear" role="status">{t(approved[r.id]!)}</span>{/if}
@@ -356,7 +389,7 @@
 
     <h3 class="group-title">{t("settings-danger")}</h3>
     <div class="group danger-zone">
-      <SettingsRow label={t("settings-sync-disable-label")} help={t("settings-sync-disable-help")}>
+      <SettingsRow label={t(status.kind === "joining" ? "settings-sync-cancel-label" : "settings-sync-disable-label")} help={t(status.kind === "joining" ? "settings-sync-cancel-help" : "settings-sync-disable-help")}>
         <button class="danger" data-testid="sync-disable" disabled={busy} onclick={() => void disable()}>{t(status.kind === "joining" ? "agent-cancel" : "settings-sync-disable")}</button>
       </SettingsRow>
     </div>
@@ -368,6 +401,7 @@
   .code { font: 500 22px/1.2 var(--font-mono); letter-spacing: 0.06em; user-select: all; }
   .words-entry, .words-shown { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
   .words-shown.group > * + * { border-top: 0; }
+  .step { display: flex; flex-direction: column; gap: 12px; }
   .words { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 14px; margin: 0; padding: 0; list-style: none; }
   @container (max-width: 520px) { .words { grid-template-columns: repeat(2, 1fr); } }
   .words li { display: flex; align-items: center; gap: 6px; min-width: 0; }

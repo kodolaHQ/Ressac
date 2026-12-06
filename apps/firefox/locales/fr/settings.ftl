@@ -477,7 +477,7 @@ settings-sync-reauth-approve = ajouter un appareil à la synchronisation
 settings-sync-reauth-remove = retirer un appareil de la synchronisation
 settings-sync-reauth-confirm = confirmer un appareil entré avec la clé de secours
 settings-sync-reauth-recovery = créer une clé de secours
-settings-sync-reauth-disable = couper la synchronisation
+settings-sync-reauth-disable = arrêter la synchronisation ou la demande pour la rejoindre
 
 ## Réglages › Synchronisation (ui/components/SettingsSync.svelte).
 
@@ -542,3 +542,6 @@ settings-sync-approve-unknown = Cette demande n'existe plus : relancez-la sur l'
 settings-sync-disable-label = Désactiver la synchronisation
 settings-sync-disable-help = Cet appareil oublie sa clé : pour reprendre, il faudra le rejumeler depuis un autre appareil. Vos données restent sur cet appareil.
 settings-sync-disable = Désactiver
+settings-sync-conflict = Conflit entre appareils retirés : rejumelez cet appareil
+settings-sync-cancel-label = Annuler la demande
+settings-sync-cancel-help = Cet appareil cesse d'attendre d'être ajouté : rien n'a encore été synchronisé.
