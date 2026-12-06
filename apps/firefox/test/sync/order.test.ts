@@ -16,9 +16,11 @@ describe('order keys', () => {
       expect(between(a, null) > a).toBe(true)
     }
   })
-  it('between("a", "a0") sorts between', () => {
-    const c = between('a', 'a0')
-    expect('a' < c && c < 'a0').toBe(true)
+  it('throws when nothing fits', () => expect(() => between('b', 'a')).toThrow(RangeError))
+  it('redraws a known key not in generated form', () => {
+    const k = orderKeys(['x', 'y'], new Map([['x', 'a0'], ['y', 'b']]))
+    expect(k.get('y')).toBe('b')
+    expect(k.get('x')! < 'b').toBe(true)
   })
   it('gives increasing keys to a new list', () => {
     const k = orderKeys(['x', 'y', 'z'], new Map())

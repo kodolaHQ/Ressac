@@ -5,12 +5,13 @@ const LOW = '0'
 
 const digit = (c: string | undefined): number => (c === undefined ? 0 : ALPHABET.indexOf(c))
 
-/** A key strictly between `a` and `b` (null = open end). Requires a < b. */
+/** A key strictly between `a` and `b` (null = open end). Throws a RangeError when a >= b or nothing fits. */
 export function between(a: string | null, b: string | null): string {
   a ??= ''
-  // shortcut: nothing fits between "a" and "a0" in this alphabet, so step below the lowest digit ("-" < "0").
-  // Generated keys never end in "0", so this only meets keys that did not come from here.
-  if (b !== null && b.startsWith(a) && /^0+$/.test(b.slice(a.length))) return `${a}-`
+  // Nothing fits between "a" and "a0": generated keys never end in "0", so this only meets foreign keys.
+  if (b !== null && (!(a < b) || (b.startsWith(a) && /^0+$/.test(b.slice(a.length))))) {
+    throw new RangeError(`no order key between "${a}" and "${b}"`)
+  }
   return mid(a, b)
 }
 
@@ -29,12 +30,13 @@ function mid(a: string, b: string | null): string {
 
 /** A key per id in list order. Keeps the known keys of the longest increasing run, draws new keys for the rest. */
 export function orderKeys(ids: string[], known: ReadonlyMap<string, string>): Map<string, string> {
-  // Longest strictly increasing subsequence of known keys (patience sorting, O(n log n)).
+  // Foreign known keys (not in the generated form) count as missing. Longest strictly increasing subsequence of known keys (patience sorting, O(n log n)).
+  const isOurs = (k: string | undefined): k is string => k !== undefined && /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(k)
   const tails: number[] = [] // index in ids of the smallest tail for each length
   const prev: number[] = new Array(ids.length).fill(-1)
   ids.forEach((id, i) => {
     const key = known.get(id)
-    if (key === undefined) return
+    if (!isOurs(key)) return
     let lo = 0
     let hi = tails.length
     while (lo < hi) {
