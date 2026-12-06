@@ -7,6 +7,7 @@ import type { EngineConversation } from "../../core/agent/chat/engine";
 import { ChatStore, type ChatRecord } from "../../core/agent/chat-store";
 import { Chats, LIVE_MAX, ResumeError, SignedOutError, type OpenOptions } from "../../core/agent/chats";
 import { createChatSend } from "../../host/chat-send";
+import { chatChanges } from "../../core/sync/chats";
 import { Masker } from "../../../../packages/kernel/src/mask/masker.ts";
 
 class FakeConv implements EngineConversation {
@@ -974,6 +975,62 @@ test("an installed conversation shows elsewhere and refuses a send", async () =>
   // An agent message just written there: running too.
   await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a2", text: "Je cherche" }], { updatedAt: 990 }));
   expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: true });
+});
+
+test("install keeps the newer local updatedAt and title", async () => {
+  const { chats, store, views } = prepare();
+  const a = await chats.create("w1", opts);
+  const local = (await store.read(a.summary.id))!;
+  await chats.install({ ...local, title: "Ancien titre", updatedAt: 1, items: [{ kind: "agent", id: "far", text: "Vu ailleurs" }], remote: ["far"] });
+  expect(views.at(-1)![1].summary).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
+  expect(await store.read(a.summary.id)).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
+  // Not in memory: the file is the local side.
+  const rec: ChatRecord = { id: "c-file", title: "Neuf", ...opts, state: "paused", updatedAt: 50, messages: 0, windowId: null, items: [] };
+  await store.write(rec);
+  await chats.install({ ...rec, title: "Vieux", updatedAt: 5 });
+  expect(await store.read("c-file")).toMatchObject({ title: "Neuf", updatedAt: 50 });
+  // The vault's newer copy wins.
+  await chats.install({ ...rec, title: "Plus neuf", updatedAt: 60 });
+  expect(await store.read("c-file")).toMatchObject({ title: "Plus neuf", updatedAt: 60 });
+});
+
+test("an installed conversation is not re-put after refresh when the app's mode differs", async () => {
+  const { chats, store } = prepare(true, () => "workshop");
+  const first = fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]);
+  await chats.install(first);
+  await chats.select("w1", "c-mac"); // in memory, not live
+  const next = fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]);
+  await chats.install(next);
+  const disk = (await store.read("c-mac"))!;
+  expect(disk.mode).toBe("browser");
+  // The vault as the Mac wrote it: this device's next refresh puts no header.
+  const vault = new Map(chatChanges(next, "mac", new Map()).map((c) => [`${c.kind}/${c.id}`, { data: c.data as Record<string, unknown> }]));
+  expect(chatChanges(disk, "me", vault).filter((c) => c.kind === "chat")).toEqual([]);
+});
+
+test("an install racing a removal never brings the file back", async () => {
+  const { chats, store } = prepare();
+  const rec: ChatRecord = { id: "c-race", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 0, windowId: null, items: [] };
+  await store.write(rec);
+  // The install's read is held until the removal is done.
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  let removalRead!: () => void;
+  const removalReading = new Promise<void>((r) => (removalRead = r));
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    else removalRead();
+    return r;
+  };
+  const installing = chats.install({ ...rec, title: "d'ailleurs", updatedAt: 9 });
+  const removing = chats.remove("c-race");
+  await removalReading;
+  release();
+  await Promise.all([installing, removing]);
+  expect(await read("c-race")).toBeNull();
 });
 
 test("resume opens a fresh session and sends the transcript once, ahead of the next message", async () => {

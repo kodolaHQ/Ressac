@@ -97,6 +97,7 @@ function make() {
     now: () => NOW,
     setTimer: ((f: () => void) => timers.push(f)) as unknown as typeof setTimeout,
     hiddenFile: join(dir, "hidden.ids"),
+    deletesFile: join(dir, "deletes.ids"),
   });
 }
 
@@ -311,4 +312,28 @@ it("made public again while still away, they go back out once the folder returns
   expect(head?.data).toBeTruthy();
   expect(vault.some((r) => r.kind === "chat-item" && r.id.endsWith(":a") && r.data)).toBe(true);
   expect(await store.read("c")).not.toBeNull();
+});
+
+it("a delete made before the link survives a host restart and reaches the vault once linked", async () => {
+  fromOther(chat("c", [msg("a")]));
+  await open();
+  expect(installed.map((r) => r.id)).toEqual(["c"]);
+  // The merge choice is pending again: not linked.
+  await bridge.gate({ vaultId: null, spaces: ["pub"] });
+  await store.remove("c");
+  await bridge.removed("c");
+  expect(puts).toEqual([]);
+  bridge = make(); // the host restarts before the link
+  await settled();
+  expect(puts).toEqual([]);
+  await open();
+  expect(installed.map((r) => r.id)).toEqual(["c"]); // not installed again
+  expect(await store.read("c")).toBeNull();
+  expect(vault.find((r) => r.kind === "chat" && r.id === "c")?.del).toBe(true);
+  expect(vault.find((r) => r.kind === "chat-item" && r.id === "c:other:a")?.del).toBe(true);
+  // Put once: another restart sends nothing again.
+  const n = puts.length;
+  bridge = make();
+  await open();
+  expect(puts.length).toBe(n);
 });

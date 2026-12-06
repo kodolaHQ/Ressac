@@ -72,6 +72,10 @@ interface Entry {
 export class Chats {
   private entries = new Map<string, Entry>();
   private actives = new Map<string, string>();
+  /** Removed during this run: a vault install that was already under way never writes them back. */
+  private gone = new Set<string>();
+  /** Installs of conversations not in memory, writing their file: a removal waits for them. */
+  private installing = new Map<string, Promise<void>>();
   /** Discussions waiting for a free conversation, in order. */
   private queue: Entry[] = [];
   private readonly now: () => number;
@@ -344,16 +348,28 @@ export class Chats {
    * in memory, the engine conversation stays.
    */
   async install(rec: ChatRecord): Promise<void> {
+    // A local copy newer than the vault's (a change not put yet) keeps its title and time.
+    const merged = (local: ChatRecord | null): ChatRecord => {
+      const r = withLocal(rec, local);
+      return local && local.updatedAt > rec.updatedAt ? { ...r, title: local.title, updatedAt: local.updatedAt } : r;
+    };
     const e = this.entries.get(rec.id);
-    if (!e) return this.o.store.write(withLocal(rec, await this.o.store.read(rec.id)));
+    if (!e) {
+      const writing = this.o.store.read(rec.id).then((local) => (this.gone.has(rec.id) ? undefined : this.o.store.write(merged(local))));
+      this.installing.set(rec.id, writing);
+      return writing.finally(() => {
+        if (this.installing.get(rec.id) === writing) this.installing.delete(rec.id);
+      });
+    }
     // Local only: this device's window, engine ids and model.
     const { windowId, engineSessionId, historyIds, model } = e.rec;
-    e.rec = { ...withLocal(rec, e.rec), windowId, engineSessionId, historyIds, model };
+    e.rec = { ...merged(e.rec), windowId, engineSessionId, historyIds, model };
     this.push(e);
     await this.save(e, false, true);
   }
 
   private async drop(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
+    this.gone.add(chatId);
     const e = this.entries.get(chatId);
     const rec = e?.rec ?? (await this.o.store.read(chatId));
     const historyIds = rec ? [...new Set([rec.engineSessionId, e?.conv?.engineSessionId, ...(rec.historyIds ?? [])])].filter((x): x is string => !!x) : [];
@@ -370,7 +386,10 @@ export class Chats {
       await this.close(e);
       await starting;
       this.wake();
-    } else await this.o.store.remove(chatId);
+    } else {
+      await this.installing.get(chatId)?.catch(() => {});
+      await this.o.store.remove(chatId);
+    }
     return rec ? { engine: rec.engine, historyIds, windows } : null;
   }
 
@@ -616,7 +635,8 @@ export class Chats {
   private save(e: Entry, turnEnded = false, quiet = false): Promise<void> {
     // Removed: a late write (turn end, death, notice) never brings its file back.
     if (this.entries.get(e.rec.id) !== e) return e.saving;
-    const rec: ChatRecord = { ...e.rec, ...this.summary(e), items: [...e.rec.items] };
+    // Quiet: the vault's mode stays (the app's mode would differ from the header and put it again as this device's).
+    const rec: ChatRecord = { ...e.rec, ...this.summary(e), ...(quiet ? { mode: e.rec.mode } : {}), items: [...e.rec.items] };
     e.saving = e.saving
       .then(async () => {
         await this.o.store.write(rec);

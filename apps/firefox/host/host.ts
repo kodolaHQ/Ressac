@@ -1251,6 +1251,7 @@ chatsSync = createChatsSync({
   },
   deviceName: async (id) => (await sync.devices()).find((d) => d.id === id)?.name ?? null,
   hiddenFile: join(dataDir, "chats", "sync-hidden.ids"),
+  deletesFile: join(dataDir, "chats", "sync-deletes.ids"),
 });
 
 const chatSend = createChatSend({

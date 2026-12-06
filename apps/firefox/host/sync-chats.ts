@@ -22,6 +22,8 @@ export function createChatsSync(o: {
   deviceName(id: string): Promise<string | null>;
   /** Where the hidden conversations' ids are kept (not a `.json` in the chat store's folder: the store would read it as a conversation). */
   hiddenFile: string;
+  /** Where the deletes whose tombstones are not put yet are kept: the vault may be unreachable until after a restart. */
+  deletesFile: string;
   now?: () => number;
   setTimer?: typeof setTimeout;
 }) {
@@ -30,7 +32,7 @@ export function createChatsSync(o: {
   let gate: { vaultId: string | null; spaces: Set<string> } = { vaultId: null, spaces: new Set() };
   /** Saves not put yet, the latest per conversation. */
   const pending = new Map<string, ChatRecord>();
-  /** Removed here, tombstones not put yet (held while the gate is shut). */
+  /** Removed here, tombstones not put yet (held while the gate is shut): kept in `deletesFile` across restarts. */
   const toDelete = new Set<string>();
   /** Removed for age here: a tombstone only if the vault's copy is as old, else the vault's newer copy comes back. */
   const toSweep = new Set<string>();
@@ -38,22 +40,26 @@ export function createChatsSync(o: {
   const toHide = new Set<string>();
   /** Conversations this device tombstoned because their space went private, until they go back out: kept in `hiddenFile` across restarts. */
   const hidden = new Set<string>();
-  const saveHidden = () =>
-    mkdir(dirname(o.hiddenFile), { recursive: true })
-      .then(() => writeFile(o.hiddenFile, JSON.stringify([...hidden])))
-      .catch((e) => console.error("[sync] hidden conversations not saved:", e));
+  const saveIds = (file: string, ids: Set<string>) =>
+    mkdir(dirname(file), { recursive: true })
+      .then(() => writeFile(file, JSON.stringify([...ids])))
+      .catch((e) => console.error("[sync] conversation ids not saved:", e));
+  const saveHidden = () => saveIds(o.hiddenFile, hidden);
+  const saveDeletes = () => saveIds(o.deletesFile, toDelete);
+  const loadIds = (file: string, into: Set<string>[]) =>
+    readFile(file, "utf8")
+      .then((t) => {
+        const ids: unknown = JSON.parse(t);
+        if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") for (const s of into) s.add(id);
+      })
+      .catch(() => {}); // none yet
   /** Deleted here or anywhere: final, never installed nor put again. */
   const deleted = new Set<string>();
   /** Per conversation, the other devices' record versions last installed: an unchanged vault installs nothing again. */
   const seen = new Map<string, string>();
   let timer = false;
   // One step at a time: a refresh, a flush and an arrival never interleave their reads and writes.
-  let chain: Promise<void> = readFile(o.hiddenFile, "utf8")
-    .then((t) => {
-      const ids: unknown = JSON.parse(t);
-      if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") hidden.add(id);
-    })
-    .catch(() => {}); // none yet
+  let chain: Promise<void> = Promise.all([loadIds(o.hiddenFile, [hidden]), loadIds(o.deletesFile, [toDelete, deleted])]).then(() => {});
   const run = (f: () => Promise<void>): Promise<void> => (chain = chain.then(f).catch((e) => console.error("[sync] conversations:", e)));
 
   /** The vault when this device is linked to it, else null. */
@@ -89,6 +95,7 @@ export function createChatsSync(o: {
       changes.push(...chatChanges(rec, l.self, hidden.has(rec.id) ? unhidden(l.vault, rec.id) : l.vault));
     }
     const shown = out.filter((rec) => hidden.has(rec.id)).map((rec) => rec.id);
+    const deleting = toDelete.size > 0;
     toDelete.clear();
     toHide.clear();
     toSweep.clear();
@@ -98,6 +105,8 @@ export function createChatsSync(o: {
       await saveHidden();
     }
     if (changes.length) await o.sync.put(changes);
+    // Put (the engine queues it durably): the file keeps only deletes made meanwhile.
+    if (deleting) await saveDeletes();
     if (shown.length) {
       for (const id of shown) hidden.delete(id);
       await saveHidden();
@@ -178,7 +187,10 @@ export function createChatsSync(o: {
     deleted.add(id);
     pending.delete(id);
     toDelete.add(id);
-    return run(flush);
+    return run(async () => {
+      await saveDeletes();
+      await flush();
+    });
   };
 
   return {
