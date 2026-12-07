@@ -55,7 +55,7 @@ const failed = (what: string) => (e: unknown) => console.error(`[ressac] permiss
  */
 export function createPermissionsSync(o: {
   request(method: string, params?: unknown): Promise<unknown>;
-  perms: Pick<SitePermissions, "ready" | "decisions" | "write" | "onChanged">;
+  perms: Pick<SitePermissions, "ready" | "unread" | "decisions" | "write" | "onChanged">;
   /** The profile's Firefox container exists here (the default profile's always does). */
   hasContainer(profile: ProfileId): boolean;
   /** Where the last looks outlive a restart (a small JSON file in the data dir: origins and decisions, no secret). */
@@ -98,13 +98,14 @@ export function createPermissionsSync(o: {
     saving = saving.then(() => o.looks!.write(text)).catch(failed("saving the looks"));
   };
   /** A restart under the same link keeps its looks: only a link (or none saved) merges with deny winning. */
-  const loaded: Promise<void> = (o.looks?.read() ?? Promise.resolve(null))
-    .then((text) => {
+  const loaded: Promise<void> = Promise.all([o.looks?.read() ?? null, o.perms.ready])
+    .then(([text]) => {
       if (!text || !linked) return;
       const d = JSON.parse(text) as { vaultId?: unknown; looks?: Record<string, Record<string, unknown>>; removed?: unknown };
       if (d?.vaultId !== linked || o.state().syncLinked !== linked) return;
       for (const [p, looks] of Object.entries(d.looks ?? {})) {
-        if (!PROFILE.test(p) || !looks || typeof looks !== "object" || lastLocal.has(p)) continue;
+        // A file lost or unreadable since: its looks would read as « Oublier » everywhere; it merges as at a link instead.
+        if (!PROFILE.test(p) || !looks || typeof looks !== "object" || lastLocal.has(p) || o.perms.unread.has(p)) continue;
         lastLocal.set(p, new Map(Object.entries(looks).filter((e): e is [string, Decision] => decision(e[1]) && parsePermissionRecordId(permissionRecordId(p, e[0]))?.key === e[0])));
       }
       if (Array.isArray(d.removed)) for (const id of d.removed) if (parsePermissionRecordId(id)) removed.add(id);

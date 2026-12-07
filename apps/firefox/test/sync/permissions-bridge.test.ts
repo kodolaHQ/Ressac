@@ -18,8 +18,8 @@ let host: { vaultId?: string; answer: "on" | "unready" | null; vault: SyncRecord
 let timers: (() => void)[];
 
 /** One device: Ressac's real permission module over an in-memory disk and Firefox, and its bridge. */
-function device(files: Record<string, Record<string, Decision>> = {}, o: { containers?: string[]; looks?: { text: string | null } } = {}) {
-  const disk = new Map(Object.entries(files).map(([p, d]) => [`/d/${p === "default" ? "permissions.json" : `permissions-${p}.json`}`, JSON.stringify(d)]));
+function device(files: Record<string, Record<string, Decision> | string> = {}, o: { containers?: string[]; looks?: { text: string | null } } = {}) {
+  const disk = new Map(Object.entries(files).map(([p, d]) => [`/d/${p === "default" ? "permissions.json" : `permissions-${p}.json`}`, typeof d === "string" ? d : JSON.stringify(d)]));
   const firefox: string[] = [];
   let answer: Outcome = "allow";
   const containers = new Set(["default", ...(o.containers ?? ["p2", "p3"])]);
@@ -318,4 +318,19 @@ it("saved looks of another link are ignored: the restart merges, deny wins", asy
   expect(d.here()).toEqual({ [`${A} notifications`]: "deny" });
   expect(vaultValue(id(A, "notifications"))).toBe("deny");
   expect(JSON.parse(looks.text!).vaultId).toBe("V");
+});
+
+it("looks kept but the file lost or unreadable at start: nothing tombstoned, the vault's decisions come back", async () => {
+  for (const file of ["{ not json", null]) {
+    host = { answer: "on", vault: [], puts: [] };
+    const looks = { text: null as string | null };
+    await device({ default: { [`${A} notifications`]: "allow", [`${B} midi`]: "deny" } }, { looks }).sync.refresh();
+    await settle();
+    host.puts = [];
+    const d = device(file === null ? {} : { default: file }, { looks });
+    await d.sync.refresh();
+    await settle();
+    expect(tombs()).toEqual([]);
+    expect(d.here()).toEqual({ [`${A} notifications`]: "allow", [`${B} midi`]: "deny" });
+  }
 });

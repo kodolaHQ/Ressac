@@ -32,6 +32,8 @@ export interface SitePermissions {
   onChanged(listener: (profile: ProfileId, removed: boolean) => void): void;
   /** Sync's writes (another device's decisions applied here): pages listing the decisions read again. Unsubscribes. */
   onSynced(listener: () => void): () => void;
+  /** After `ready`: the profiles whose file was missing or invalid at start (their decisions here are not what sync last saw). */
+  readonly unread: ReadonlySet<ProfileId>;
 }
 
 interface Files {
@@ -112,6 +114,7 @@ export function createSitePermissions(o: {
   const listeners: ((profile: ProfileId, removed: boolean) => void)[] = [];
   const changed = (profile: ProfileId, removed = false) => listeners.forEach((l) => l(profile, removed));
   const synced = new Set<() => void>();
+  const unread = new Set<ProfileId>();
   const of = (profile: ProfileId) => memo.get(profile) ?? memo.set(profile, {}).get(profile)!;
 
   // Writes are chained so two decisions never race on the temporary file.
@@ -128,8 +131,9 @@ export function createSitePermissions(o: {
     for (const profile of new Set([DEFAULT_PROFILE, AGENT_PROFILE, ...o.profiles()])) {
       const path = fileOf(o.dataDir, profile);
       const text = await files.read(path);
+      const decisions = text === null ? null : parse(text);
+      if (!decisions) unread.add(profile);
       if (text === null) continue;
-      const decisions = parse(text);
       if (!decisions) {
         console.warn(`[site-permissions] ${path} invalid: no decision loaded`);
         continue;
@@ -144,6 +148,7 @@ export function createSitePermissions(o: {
 
   return {
     ready,
+    unread,
     async handle(r) {
       await ready;
       if (NO_REQUEST.has(r.kind)) return true;
