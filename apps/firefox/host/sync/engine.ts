@@ -330,6 +330,8 @@ export function createSync(o: {
     return (state = s);
   };
   const forget = () => { state = null; key = null; joining = null; held = false; reread = false; };
+  /** The state file as it was before a keyring the keychain refused, byte for byte: parsed and saved again, entries sealed with a key not in hand would be lost. Best effort: the refusal is the error to show. */
+  const restoreState = (raw: string | null) => (raw === null ? rm(stateFile, { force: true }) : writeAtomic(stateFile, raw)).catch(() => {});
 
   /** The keyring, kept as base64 of JSON (the key stores only take plain characters); null when absent, damaged or of another vault, so a key is never used on another vault. */
   const loadKey = async (vaultId: string): Promise<Keyring | null> => {
@@ -404,7 +406,7 @@ export function createSync(o: {
         await writeAtomic(stateFile, JSON.stringify({ folder, vaultId: header.vaultId, deviceId, counter: 0, known: {}, gen, seq: 0, cursors: {}, pins: { [deviceId]: pin },
           pending: [{ kind: "device", id: deviceId, data: { name: o.device.name, platform: o.device.platform, ...pin, joined: "creator" } }] } satisfies State));
         // A refused keyring leaves no state behind: no vault was made, and a restart must find sync off.
-        await o.key.write(encodeKeyring({ vaultId: header.vaultId, gens: { [gen]: newVaultKey() }, identity: id.priv, sign: signer.priv })).catch(async (e) => { await rm(stateFile, { force: true }); throw e; });
+        await o.key.write(encodeKeyring({ vaultId: header.vaultId, gens: { [gen]: newVaultKey() }, identity: id.priv, sign: signer.priv })).catch(async (e) => { await restoreState(null); throw e; });
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       await resume({ folder, vaultId: header.vaultId });
@@ -514,6 +516,7 @@ export function createSync(o: {
       const self: Pin = { pub: j.identity.pub.toString("base64"), sig: j.signer.pub.toString("base64") };
       // Its own record goes out only now, once it has opened the key, in its first chunk: the approver vouches for it on reading that chunk, and until then this device is `waiting`. A wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       // A device pairing again (left out, in conflict) keeps the changes that never went out; what it carried from older generations is another device's to say now.
+      const raw = await readFile(stateFile, "utf8").catch(() => null);
       const old = (await readState(stateFile, sealKey))?.s;
       const kept = old?.folder === j.folder && old.vaultId === j.vaultId ? old.pending!.filter((c) => !c.v && c.kind !== "device") : [];
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, known: {}, gen: got.gen, seq: 0, cursors: {}, pins: { ...got.pins, [j.id]: self }, waiting: true,
@@ -527,9 +530,8 @@ export function createSync(o: {
         // Written all the same (the error came after): the join stands.
         if ((await o.key.read().catch(() => null)) === ring) throw e;
         // A refusal, not a crash: the join is undone (state as before, request taken back) so the device can join again once its keychain answers, and the members stop listing a device that will never come.
-        if (old) await save(old);
-        else await rm(stateFile, { force: true });
-        await rm(join(vault, "devices", j.id, "join.json"), { force: true });
+        await restoreState(raw);
+        await rm(join(vault, "devices", j.id, "join.json"), { force: true }).catch(() => {});
         await rmdir(join(vault, "devices", j.id)).catch(() => {});
         forget();
         status = { kind: "error", message: (e as Error).message, folder: j.folder };
@@ -1116,15 +1118,14 @@ export function createSync(o: {
         pending: [{ kind: "device", id: deviceId, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "recovery", proof: vouchProof(recoveryProofKey(r.salt), deviceId, self.pub, self.sig).toString("base64") } }] };
       // Applied before the state is saved, and state before keyring, as for a join.
       if (c.records.length) o.apply(c.records);
-      const old = (await readState(stateFile, sealKey))?.s;
+      const raw = await readFile(stateFile, "utf8").catch(() => null);
       await save(s);
       const k: Keyring = { vaultId: h.vaultId, gens: { [c.id]: c.key }, identity: identity.priv, sign: signer.priv, recovery: { pub: r.pub, salt: r.salt } };
       try {
         await o.key.write(encodeKeyring(k));
       } catch (e) {
         // As a refused join: the state as before, nothing held in memory, so no poll writes with a key that was never kept.
-        if (old) await save(old);
-        else await rm(stateFile, { force: true });
+        await restoreState(raw);
         forget();
         throw e;
       }
