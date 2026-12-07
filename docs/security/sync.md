@@ -198,6 +198,8 @@ So someone holding the words and the stock app cannot bring in a second device o
 
 `<data dir>/sync/state.json` holds the vault id, this device's id, its counter, its current generation with the ones before and the members' pins of each, its next chunk number, a cursor per other device, the records it knows (their versions and values), the changes still waiting to be sent, its pending approvals (public key, proof key, time), the generation it is opening if any, and whether it is in conflict or waiting. It is **plaintext on this device's disk**, with the same trust as the rest of the profile: whoever can read your profile folder can read it. No key is in it, but the proof key of an approval less than an hour old is. Encryption protects what leaves the device, not the device itself.
 
+The exception is the data of `login` and `passport` records (saved passwords and passport entries): in `state.json`, in the records known and in the changes waiting, each one's value is sealed with AES-256-GCM (the kind and id as authenticated data) under a key of its own, `ressac-sync-seal`, kept in the macOS keychain (elsewhere, in the same sealed store as the keyring). Tombstones and record ids stay in clear. A seal key lost or not readable at start (also a keychain still locked at load: it reads as no key) drops those sealed copies; the engine then re-reads them from the vault's chunks before it hands them out again, applies nothing and tombstones nothing, and writes a new seal key at the next save.
+
 ## What the cloud provider sees
 
 - File and folder names: device ids, the number of chunks, the generations (so how many removals and new words there were, and which device made each), the member ids of each generation (from the key file names), the recovery member's fingerprint, who approved whom (pair files).
@@ -256,7 +258,21 @@ The home's Météo place and Flux feeds (`apps/firefox/host/sync-home-sources.ts
 - A choice made while the engine is still loading is kept (`<data dir>/home-sources-sync/state.json`) and goes out once the engine is ready, only to the vault this device was already linked to.
 - What never goes: forecasts and articles (each device fetches its own), the Agenda and Mails caches and their mail content, the signed-in accounts, and where the widgets sit on the home.
 
-Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Passwords, the passport, keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
+Saved passwords (`apps/firefox/chrome/store/sync-logins.ts`), only once this device is linked to the vault and no merge choice waits:
+- `login`: one record per Firefox login, record id = the login's guid. It holds the origin, form action origin or HTTP realm, username, password, the field names, and the creation and password-change times. Firefox's login store is one for the whole app, so every login goes, whatever space saved it.
+- On arrival, Firefox writes the login into its own store, encrypted with this device's key: each device re-encrypts what it receives. Another device's record is read as untrusted: http or https origins only (a form action origin may also be `javascript:`, which Firefox stores for forms sent by script), bounded lengths, exactly the expected fields; anything else is skipped and left in the vault as it is.
+- A login form and an HTTP authentication for the same origin and username are two logins (the realm is part of the match). Two logins for the same origin, realm and username under different guids fold into one: the later password change wins, then the smaller guid.
+- Deleting a login here tombstones it on every device, « Supprimer tous les identifiants » (Firefox's own button) included. A login missing from the vault is never a deletion: it is put again.
+- What never goes: the calendar connections' entries (`CONNECTIONS_ORIGIN`), and any login while a primary password is set on this device (Réglages › Synchronisation says so). Nothing is read from or written to the store then. A primary password set or removed in Firefox's own dialogs is seen at once; one changed any other way is seen at the next sync change or restart.
+
+The passport (`apps/firefox/chrome/store/sync-passport.ts`), only once this device is linked to the vault and no merge choice waits:
+- `passport`: one record per entry, record id `<profile>:<entry id>`, for the passport of the default profile and of the profiles of public spaces only. It holds the entry as the passport file keeps it (type, value, variants, sites, how and when it was added).
+- On arrival, the entry is written into this device's passport file, sealed with this device's passport key. Another device's record is read as untrusted, through the passport's own checks and limits, with no unknown field.
+- Two entries with the same type and value under different ids fold into one, the same way on every device. On a link, the later change gives the value, sites and variants are joined.
+- Deleting an entry tombstones it on every device, « Supprimer ce passeport » when deleting a space included (the whole passport of that profile). Moving entries to a profile that does not sync (used only by private spaces) removes them from the other devices.
+- What never goes: passports of profiles used only by private spaces, the passport's form-bar preferences, and its key.
+
+Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
 
 ## Known limits
 
@@ -292,6 +308,13 @@ What is open, its effect, and what you can do.
 - Visit tombstones and clear records stay in the vault: they are not compacted yet.
 - A device linking to a vault does not apply the clears made before it joined: its own older history stays.
 - A clear made while this device is not linked to a vault stays on this device: it never goes to a vault linked later.
+
+**Passwords and passport**
+
+- Passwords saved in a private space sync too: Firefox keeps one login store for every space.
+- A login edit that only changes the username, made while sync is shut (not linked, a merge choice waiting), loses to the vault's copy at the next link check: dates decide, and Firefox moves `timePasswordChanged` only when the password changes.
+- A lost seal key also drops the changes not sent yet. The next check puts them again from Firefox's store or the passport file: nothing is lost (tombstones are not sealed, so waiting deletions stay).
+- A primary password changed outside Firefox's own dialogs is seen only at the next sync change or restart.
 
 **Pairing**
 
