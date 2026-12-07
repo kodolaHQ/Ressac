@@ -11,7 +11,13 @@
   let rows = $state<GrantRow[] | null>(null);
   /** A widget or action grant whose removal awaits confirmation. */
   let asking = $state<GrantRow | null>(null);
-  const load = async () => (rows = await s.grants());
+  /** Counts the reads: one overtaken by a newer read (a burst of arrivals) is dropped. */
+  let reads = 0;
+  const load = async () => {
+    const n = ++reads;
+    const r = await s.grants();
+    if (n === reads) rows = r;
+  };
   /** The search field shows past this many rows; it matches the site's name and the access it has. */
   const SEARCH_FROM = 6;
   let query = $state("");
@@ -20,6 +26,8 @@
     return !rows || !q ? rows : rows.filter((r) => `${r.name} ${r.detail}`.toLocaleLowerCase().includes(q));
   });
   $effect(() => void load());
+  // Another device's site decisions applied here: the list follows.
+  $effect(() => s.onGrantsChanged(() => void load()));
 
   async function revoke(r: GrantRow) {
     asking = null;

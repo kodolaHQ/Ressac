@@ -742,6 +742,8 @@ export interface SettingsApi {
   pullInBackground(names: string[]): Promise<SettingsResult>;
   ollamaModels(url: string): Promise<{ ok: true; models: { name: string; size?: string; cloud?: string }[] } | { ok: false; error: string }>;
   grants(): Promise<GrantRow[]>;
+  /** Another device's site decisions applied here: the list reads again. Unsubscribes. */
+  onGrantsChanged(callback: () => void): () => void;
   revoke(kind: GrantKind, key: string): Promise<void>;
   dataDir(): string;
   /** Slow with big backups (their size is measured): loaded apart from the data folder. */

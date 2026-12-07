@@ -30,6 +30,8 @@ export interface SitePermissions {
   write(profile: ProfileId, changes: Record<string, Decision | null>): Promise<void>;
   /** A local change: a decision kept, a site forgotten, or (`removed`) the whole profile; told synchronously. */
   onChanged(listener: (profile: ProfileId, removed: boolean) => void): void;
+  /** Sync's writes (another device's decisions applied here): pages listing the decisions read again. Unsubscribes. */
+  onSynced(listener: () => void): () => void;
 }
 
 interface Files {
@@ -109,6 +111,7 @@ export function createSitePermissions(o: {
   };
   const listeners: ((profile: ProfileId, removed: boolean) => void)[] = [];
   const changed = (profile: ProfileId, removed = false) => listeners.forEach((l) => l(profile, removed));
+  const synced = new Set<() => void>();
   const of = (profile: ProfileId) => memo.get(profile) ?? memo.set(profile, {}).get(profile)!;
 
   // Writes are chained so two decisions never race on the temporary file.
@@ -229,8 +232,20 @@ export function createSitePermissions(o: {
         mirror(() => o.firefox.remove(profile, origin));
         for (const [k, d] of Object.entries(decisions)) if (k.startsWith(`${origin} `)) mirror(() => o.firefox.set(profile, origin, k.slice(origin.length + 1) as SitePermission, d));
       }
-      return save(profile);
+      const saved = save(profile);
+      for (const l of synced)
+        try {
+          l();
+        } catch {
+          // A page gone without unsubscribing (dead object): forgotten.
+          synced.delete(l);
+        }
+      return saved;
     },
     onChanged: (listener) => void listeners.push(listener),
+    onSynced(listener) {
+      synced.add(listener);
+      return () => void synced.delete(listener);
+    },
   };
 }

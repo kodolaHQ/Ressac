@@ -44,6 +44,8 @@ const SPACE = "s-travail";
 const CAM = "https://cam.example";
 const NOTIF = "https://notif.example";
 const GEO = "https://geo.example";
+const LAB = "s-labo";
+const LAB_PROFILE = "p-labo";
 const rid = (origin: string, perm: string) => `${DEFAULT_PROFILE}|${origin}|${perm}`;
 
 let got: SyncRecord[] = [];
@@ -62,6 +64,9 @@ async function macVault() {
     { kind: "site-permission", id: rid(CAM, "media-camera"), data: { value: "allow" } },
     { kind: "site-permission", id: rid(NOTIF, "notifications"), data: { value: "deny" } },
     { kind: "site-permission", id: rid(GEO, "geolocation"), data: { value: "allow" } },
+    // « Labo », a public space with its own login profile: never opened on the joining device.
+    { kind: "space", id: LAB, data: { name: "Labo", icon: "🧪", aura: DEFAULT_AURA, profile: LAB_PROFILE, order: between(between(null, null), null) } },
+    { kind: "site-permission", id: `${LAB_PROFILE}|${CAM}|media-camera`, data: { value: "allow" } },
   ]);
   await other.scan();
   const words = await other.createRecovery();
@@ -106,7 +111,8 @@ const decide = (origin: string, kind: string, d: "allow" | "deny") =>
     })();`,
     [origin, kind, d],
   );
-const decisions = () => m.execute<Record<string, string>>(`return (async () => (await ChromeUtils.importESModule("${STORE}").ready).sitePermissions.decisions("default"))();`);
+const decisions = (profile = "default") =>
+  m.execute<Record<string, string>>(`return (async () => (await ChromeUtils.importESModule("${STORE}").ready).sitePermissions.decisions(arguments[0]))();`, [profile]);
 /** Firefox's own permission for the origin in the default container: 1 allow, 2 deny, 0 none. */
 const inFirefox = (origin: string, type: string) =>
   m.execute<number>("return Services.perms.testExactPermissionFromPrincipal(Services.scriptSecurityManager.createContentPrincipal(Services.io.newURI(arguments[0]), {}), arguments[1]);", [origin, type]);
@@ -122,7 +128,7 @@ describe("sync: site permissions", () => {
     await decide(NOTIF, "notifications", "allow");
     await decide(GEO, "geolocation", "deny");
     await joinWithWords(words);
-    await expect.poll(decisions, { timeout: 60_000 }).toEqual({ [`${NOTIF} notifications`]: "deny", [`${GEO} geolocation`]: "deny", [`${CAM} media-camera`]: "allow" });
+    await expect.poll(() => decisions(), { timeout: 60_000 }).toEqual({ [`${NOTIF} notifications`]: "deny", [`${GEO} geolocation`]: "deny", [`${CAM} media-camera`]: "allow" });
     expect(await inFirefox(CAM, "camera")).toBe(1);
     expect(await inFirefox(NOTIF, "desktop-notification")).toBe(2);
     expect(await inFirefox(GEO, "geo")).toBe(2);
@@ -146,5 +152,35 @@ describe("sync: site permissions", () => {
     await macGot((r) => r.id === rid(here, "midi") && value(r) === "deny");
     await m.execute(`return (async () => (await ChromeUtils.importESModule("${STORE}").ready).sitePermissions.forget("default", arguments[0]))();`, [here]);
     await macGot((r) => r.id === rid(here, "midi") && !!r.del);
+  });
+
+  it("a space never opened here: its decisions wait for its container, then land as its first tab opens", { timeout: 240_000 }, async () => {
+    const { root, folder, words } = await macVault();
+    await launch(root, folder);
+    await joinWithWords(words);
+    await expect.poll(async () => (await decisions())[`${CAM} media-camera`], { timeout: 60_000 }).toBe("allow");
+    // Synced in the same batch as the default profile's: none written, no container made for it.
+    expect(await decisions(LAB_PROFILE)).toEqual({});
+    expect(await m.execute(`return ChromeUtils.importESModule("moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs").ContextualIdentityService.getPrivateIdentity("userContextIdInternal.webaios-${LAB_PROFILE}") ?? null;`)).toBeNull();
+    await m.execute(
+      `return (async () => {
+        const s = await ChromeUtils.importESModule("${STORE}").ready;
+        const windowId = s.state.windows[0].id;
+        s.dispatch({ type: "activateSpace", windowId, id: arguments[0] });
+        s.dispatch({ type: "openTab", windowId, url: "about:blank" });
+      })();`,
+      [LAB],
+    );
+    await expect.poll(() => decisions(LAB_PROFILE), { timeout: 60_000 }).toEqual({ [`${CAM} media-camera`]: "allow" });
+  });
+
+  it("Réglages › Confidentialité open: a decision arriving from the other device shows in its list", { timeout: 240_000 }, async () => {
+    const { root, folder, words } = await macVault();
+    await launch(root, folder);
+    await joinWithWords(words);
+    await click(m, tid("settings-nav-privacy"));
+    await shows(tid("grant-row"), "cam.example", 60_000);
+    await other!.put([{ kind: "site-permission", id: rid("https://nouveau.example", "notifications"), data: { value: "allow" } }]);
+    await waitUi(m, "return [...doc.querySelectorAll(arguments[0])].some((r) => r.textContent.includes('nouveau.example'))", [tid("grant-row")], 60_000);
   });
 });

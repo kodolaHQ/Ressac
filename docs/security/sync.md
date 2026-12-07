@@ -274,8 +274,8 @@ The passport (`apps/firefox/chrome/store/sync-passport.ts`), only once this devi
 
 Site permissions (`apps/firefox/chrome/store/sync-permissions.ts`), only once this device is linked to the vault and no merge choice waits:
 - `site-permission`: one record per decision, record id `<profile>|<origin>|<permission>`, holding only `{ value: "allow" | "deny" }`, for the default profile and the profiles of public spaces. Permissions: camera, microphone, notifications, location, DRM and MIDI. Not sealed: it holds no secret, but the vault (readable by every member) lists the sites you answered.
-- On arrival, the decision is written into this device's permission file and Firefox's permission manager, in the profile's own container. Sync never creates a container: a profile whose container does not exist here yet (a space never opened on this device) waits. Another device's record is read as untrusted: an http or https origin only, a known permission, an id of at most 256 characters, exactly the `value` field; anything else is skipped and left in the vault.
-- **Allow against deny, at a link, is deny on both devices**: when the two sides disagree and neither has seen the other (the first link, a restart, a new link), the refusal wins, the same way on every device. At worst a site asks again. After that, the latest decision wins, whichever it is.
+- On arrival, the decision is written into this device's permission file and Firefox's permission manager, in the profile's own container. Sync never creates a container: a profile whose container does not exist here yet (a space never opened on this device) waits, and its decisions land as soon as its first tab creates it. Another device's record is read as untrusted: an http or https origin only, a known permission, an id of at most 256 characters, exactly the `value` field; anything else is skipped and left in the vault.
+- **Allow against deny, at a link, is deny on both devices**: when the two sides disagree and neither has seen the other (the first link, a new link), the refusal wins, the same way on every device. At worst a site asks again. After that, the latest decision wins, whichever it is, across restarts too: what each side last saw is kept in `<data dir>/sync-permissions.json` (origins and decisions, the vault id; no secret), and dropped when the link changes.
 - « Oublier les autorisations de ce site » tombstones its decisions on every device; a profile removed here (its space deleted) tombstones the decisions it synced. A decision missing from the vault is never a deletion: it is put again.
 - What never goes: `screen-share` and `open-app` (asked every time, never kept), site apps' profiles (`site-…`), profiles used only by private spaces, the agent's profile, site apps' trust (`site-grants.json`), and Firefox's permission manager itself (rebuilt from Ressac's decisions).
 
@@ -328,10 +328,9 @@ What is open, its effect, and what you can do.
 
 **Site permissions**
 
-- A decision that arrives for a space whose container does not exist here yet is applied at the next sync change or restart after the space's first tab opens: that site may ask once more meanwhile.
+- A space's first tab creates its container and starts the sync of its decisions: a site that asks in that very instant may ask once more.
 - A permission file that cannot be read (hand-edited) holds no decision for Ressac; sync fills it with the vault's decisions and overwrites it, as the next answer to a site would.
-- Réglages › Confidentialité lists decisions as they were when the page opened: reopen it to see those that arrived.
-- « Oublier » made while sync is shut before the session's first look is undone by the next check: the vault's decisions come back. Forget the site again.
+- « Oublier » made while sync is shut before this link's first look is undone by the next check: the vault's decisions come back. Forget the site again.
 
 **Pairing**
 

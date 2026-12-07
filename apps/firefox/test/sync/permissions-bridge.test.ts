@@ -18,7 +18,7 @@ let host: { vaultId?: string; answer: "on" | "unready" | null; vault: SyncRecord
 let timers: (() => void)[];
 
 /** One device: Ressac's real permission module over an in-memory disk and Firefox, and its bridge. */
-function device(files: Record<string, Record<string, Decision>> = {}, o: { containers?: string[] } = {}) {
+function device(files: Record<string, Record<string, Decision>> = {}, o: { containers?: string[]; looks?: { text: string | null } } = {}) {
   const disk = new Map(Object.entries(files).map(([p, d]) => [`/d/${p === "default" ? "permissions.json" : `permissions-${p}.json`}`, JSON.stringify(d)]));
   const firefox: string[] = [];
   let answer: Outcome = "allow";
@@ -46,6 +46,7 @@ function device(files: Record<string, Record<string, Decision>> = {}, o: { conta
     request,
     perms,
     hasContainer: (p) => containers.has(p),
+    ...(o.looks ? { looks: { read: async () => o.looks!.text, write: async (t: string) => void (o.looks!.text = t) } } : {}),
     state: () => state,
     setTimer: ((f: () => void) => (timers.push(f), 0)) as unknown as typeof setTimeout,
   });
@@ -290,4 +291,31 @@ it("record ids and validation", () => {
   expect(validPermissionRecord({ value: "deny" })).toBe("deny");
   expect(validPermissionRecord({ value: "deny", x: 1 })).toBeNull();
   expect(validPermissionRecord(["deny"])).toBeNull();
+});
+
+it("a restart keeps its looks: a deny here is replaced by the allow another device put meanwhile, nothing put back", async () => {
+  const looks = { text: null as string | null };
+  const files = { default: { [`${A} notifications`]: "deny" as Decision } };
+  const before = device(files, { looks });
+  await before.sync.refresh();
+  await settle();
+  expect(vaultValue(id(A, "notifications"))).toBe("deny");
+  // While this device is down, the other one forgets the site and allows it again.
+  host.vault = [rec(id(A, "notifications"), "allow")];
+  host.puts = [];
+  const after = device(files, { looks });
+  await after.sync.refresh();
+  expect(after.here()).toEqual({ [`${A} notifications`]: "allow" });
+  expect(host.puts).toEqual([]);
+});
+
+it("saved looks of another link are ignored: the restart merges, deny wins", async () => {
+  const looks = { text: JSON.stringify({ vaultId: "OLD", looks: { default: { [`${A} notifications`]: "deny" } }, removed: [] }) };
+  const d = device({ default: { [`${A} notifications`]: "deny" } }, { looks });
+  host.vault = [rec(id(A, "notifications"), "allow")];
+  await d.sync.refresh();
+  await settle();
+  expect(d.here()).toEqual({ [`${A} notifications`]: "deny" });
+  expect(vaultValue(id(A, "notifications"))).toBe("deny");
+  expect(JSON.parse(looks.text!).vaultId).toBe("V");
 });

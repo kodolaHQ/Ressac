@@ -41,7 +41,7 @@ import { format } from "../../shared/i18n";
 import type { BrowserImportApi, ImportSourceId } from "../../shared/api";
 import { searchBookmarks } from "./bookmarks";
 import { registerHomeNotifications } from "./notifications";
-import { containerFor, existingContainer, isAppContainer, isSiteContainer, removeContainer } from "./containers";
+import { containerFor, existingContainer, isAppContainer, isSiteContainer, onContainerCreated, removeContainer } from "./containers";
 import { chromeHandedSites, type HandedSites } from "../agent/handed-sites";
 import { installCallPlayer } from "./call-player";
 import { registerPermissionHooks } from "./permission-hooks";
@@ -750,7 +750,16 @@ async function start(): Promise<RessacStore> {
   // It hears every passport write itself (passportFiles().onWritten).
   const passportSync = createPassportSync({ request: (m, p) => agent.request(m, p), files: passportFiles(), push: (p) => passport.push(p), state: () => store.state });
   // It hears every local decision itself (sitePermissions.onChanged); sync creates no container.
-  const permissionsSync = createPermissionsSync({ request: (m, p) => agent.request(m, p), perms: sitePermissions, hasContainer: (p) => existingContainer(p) !== null, state: () => store.state });
+  const looksFile = PathUtils.join(dataDir, "sync-permissions.json");
+  const permissionsSync = createPermissionsSync({
+    request: (m, p) => agent.request(m, p),
+    perms: sitePermissions,
+    hasContainer: (p) => existingContainer(p) !== null,
+    looks: { read: () => IOUtils.readUTF8(looksFile).catch(() => null), write: (text) => IOUtils.writeUTF8(looksFile, text, { tmpPath: `${looksFile}.tmp` }).then(() => {}) },
+    state: () => store.state,
+  });
+  // A space's first tab here creates its container: the vault's decisions for it land before its sites ask.
+  onContainerCreated(() => void permissionsSync.refresh());
   const publicProfiles = (s: BrowserState) => [...new Set(s.spaces.filter((x) => !x.private).map((x) => x.profile))].sort().join("\n");
   store.subscribe((state: BrowserState, previous: BrowserState) => {
     if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice) {

@@ -305,3 +305,16 @@ test("sync's write: kept and mirrored, a removed key's origin keeps its other de
   await p.removeProfile("pro");
   expect(told).toEqual([["default", false], ["default", false], ["pro", true]]);
 });
+
+test("sync's write tells the pages listing the decisions; a local decision does not", async () => {
+  const p = make();
+  await p.ready;
+  let told = 0;
+  const off = p.onSynced(() => told++);
+  await p.handle(req("notifications"));
+  await p.write("default", { [`${meet} midi`]: "deny" });
+  expect(told).toBe(1);
+  off();
+  await p.write("default", { [`${meet} midi`]: null });
+  expect(told).toBe(1);
+});

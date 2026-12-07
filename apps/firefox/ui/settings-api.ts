@@ -24,7 +24,7 @@ export const settingsPageDocument = (url: { pathname: string; search: string }) 
 export function createSettingsApi(o: {
   host: Pick<AgentHost, "request" | "notify">;
   chrome: SettingsChrome;
-  sitePermissions: Pick<SitePermissions, "list" | "forget">;
+  sitePermissions: Pick<SitePermissions, "list" | "forget" | "onSynced">;
   dispatch(a: Action): void;
   windowId: WindowId;
   openAgent(): void;
@@ -272,6 +272,7 @@ export function createSettingsApi(o: {
       const clients: GrantRow[] = (external?.clients ?? []).map((c) => ({ kind: "external", key: c.id, name: c.name, profile: null, detail: say("agent-grants-external") }));
       return [...sites, ...host, ...clients];
     },
+    onGrantsChanged: (callback) => o.untilUnload(o.sitePermissions.onSynced(callback)),
     async revoke(kind: GrantKind, key) {
       if (kind === "site") {
         const i = key.indexOf("\n");

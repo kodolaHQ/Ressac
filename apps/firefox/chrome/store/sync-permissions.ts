@@ -58,12 +58,15 @@ export function createPermissionsSync(o: {
   perms: Pick<SitePermissions, "ready" | "decisions" | "write" | "onChanged">;
   /** The profile's Firefox container exists here (the default profile's always does). */
   hasContainer(profile: ProfileId): boolean;
+  /** Where the last looks outlive a restart (a small JSON file in the data dir: origins and decisions, no secret). */
+  looks?: { read(): Promise<string | null>; write(text: string): Promise<void> };
   state(): BrowserState;
   setTimer?: typeof setTimeout;
 }) {
   const setTimer = o.setTimer ?? setTimeout;
   let chain: Promise<void> = Promise.resolve();
-  const run = (f: () => Promise<void>) => (chain = chain.then(f).catch(failed("a pass")));
+  // Each pass ends by saving the looks it left.
+  const run = (f: () => Promise<void>) => (chain = chain.then(f).catch(failed("a pass")).finally(persist));
   /**
    * Per profile, each synced decision as the vault was last told or as the bridge last wrote it, at a look with the
    * gate open. A decision differing from it is a real local one; a key gone from it is a local « Oublier » not sent yet.
@@ -84,12 +87,37 @@ export function createPermissionsSync(o: {
     }, RETRY_MS);
   };
   let linked = o.state().syncLinked;
+  let written = "";
+  let saving: Promise<void> = Promise.resolve();
+  /** The looks and the removed profiles' tombstones, under the link they belong to; written only when they changed. */
+  const persist = () => {
+    if (!o.looks) return;
+    const text = JSON.stringify({ vaultId: linked, looks: Object.fromEntries([...lastLocal].map(([p, m]) => [p, Object.fromEntries(m)])), removed: [...removed] });
+    if (text === written) return;
+    written = text;
+    saving = saving.then(() => o.looks!.write(text)).catch(failed("saving the looks"));
+  };
+  /** A restart under the same link keeps its looks: only a link (or none saved) merges with deny winning. */
+  const loaded: Promise<void> = (o.looks?.read() ?? Promise.resolve(null))
+    .then((text) => {
+      if (!text || !linked) return;
+      const d = JSON.parse(text) as { vaultId?: unknown; looks?: Record<string, Record<string, unknown>>; removed?: unknown };
+      if (d?.vaultId !== linked || o.state().syncLinked !== linked) return;
+      for (const [p, looks] of Object.entries(d.looks ?? {})) {
+        if (!PROFILE.test(p) || !looks || typeof looks !== "object" || lastLocal.has(p)) continue;
+        lastLocal.set(p, new Map(Object.entries(looks).filter((e): e is [string, Decision] => decision(e[1]) && parsePermissionRecordId(permissionRecordId(p, e[0]))?.key === e[0])));
+      }
+      if (Array.isArray(d.removed)) for (const id of d.removed) if (parsePermissionRecordId(id)) removed.add(id);
+      written = text;
+    })
+    .catch(failed("reading the looks"));
   /** At every entry, synchronously: a link change clears what belonged to the old link, so the next link merges both ways. */
   const follow = () => {
     if (o.state().syncLinked === linked) return;
     linked = o.state().syncLinked;
     lastLocal.clear();
     removed.clear();
+    persist();
   };
   /** The default profile and every public space's: a profile only private spaces use, and a site app's, stay here. */
   const synced = () => new Set([DEFAULT_PROFILE, ...o.state().spaces.filter((s) => !s.private && !s.profile.startsWith("site-")).map((s) => s.profile)]);
@@ -97,7 +125,7 @@ export function createPermissionsSync(o: {
   const local = (profile: string) => new Map(Object.entries(o.perms.decisions(profile)).filter(([k]) => parsePermissionRecordId(permissionRecordId(profile, k))?.key === k));
 
   async function vault(): Promise<Vault | null> {
-    await o.perms.ready;
+    await Promise.all([o.perms.ready, loaded]);
     const r = (await o.request("sync.records", { kinds: [KIND] }).catch(() => null)) as { vaultId: string; records: SyncRecord[] } | null | "unready";
     if (r === "unready") later();
     if (!r || r === "unready") return null;
@@ -257,8 +285,9 @@ export function createPermissionsSync(o: {
     // A removed profile: its decisions synced under this link are tombstoned (it has left the synced set by now).
     const seen = lastLocal.get(profile);
     lastLocal.delete(profile);
-    if (!seen || !linked) return;
+    if (!seen || !linked) return persist();
     for (const k of seen.keys()) removed.add(permissionRecordId(profile, k));
+    persist();
     void run(async () => {
       const v = await vault();
       if (v) await sendRemoved(v);
