@@ -764,6 +764,11 @@ async function start(): Promise<RessacStore> {
     void loginsSync.arrived(records);
   });
   const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c), primaryPassword: () => logins.primaryPassword() });
+  // Sent by Firefox's preferences when the primary password dialog closes (set, changed or removed): logins may sync again, the pane's notice follows.
+  Services.obs.addObserver(() => {
+    void loginsSync.refresh();
+    void sync.changed();
+  }, "passwordmgr-primary-pw-changed");
   agent.on("sync.changed", () => {
     void sync.changed();
     void spacesSync.refresh();

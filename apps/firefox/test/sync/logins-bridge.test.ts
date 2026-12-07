@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { CONNECTIONS_ORIGIN } from "../../chrome/passwords/settings";
-import { createLoginsSync, loginKey, LOGINS_FLUSH_MS, validLogin, type LocalLogin } from "../../chrome/store/sync-logins";
+import { createLoginsSync, LOGIN_EXISTS, loginKey, LOGINS_FLUSH_MS, validLogin, type LocalLogin } from "../../chrome/store/sync-logins";
 import { initialState } from "../../core/state/initial-state";
 import type { BrowserState } from "../../shared/model";
 import type { SyncRecord } from "../../shared/sync";
@@ -30,6 +30,7 @@ let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]
 let local: Map<string, LocalLogin>;
 let calls: { syncAll: number; syncPut: string[]; remove: string[] };
 let primary: boolean;
+let failWrite: Set<string>;
 let timers: (() => void)[];
 let sync: ReturnType<typeof createLoginsSync>;
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   local = new Map();
   calls = { syncAll: 0, syncPut: [], remove: [] };
   primary = false;
+  failWrite = new Set();
   timers = [];
   const request = async (method: string, params?: unknown): Promise<unknown> => {
     if (method === "sync.records") return host.answer === "on" ? { vaultId: "V", self: "me", records: structuredClone(host.vault) } : host.answer;
@@ -63,7 +65,8 @@ beforeEach(() => {
       // As Firefox: a login of another guid for the same origin, realm and username is refused.
       async syncPut(l) {
         calls.syncPut.push(l.guid);
-        if ([...local.values()].some((x) => x.guid !== l.guid && loginKey(x) === loginKey(l))) throw new Error("This login already exists.");
+        if (failWrite.delete(l.guid)) throw new Error("NS_ERROR_FAILURE");
+        if ([...local.values()].some((x) => x.guid !== l.guid && loginKey(x) === loginKey(l))) throw new Error(LOGIN_EXISTS);
         local.set(l.guid, { ...l });
       },
       async remove(guid) {
@@ -225,9 +228,74 @@ it("validLogin: a form login and an http-auth login pass; both kinds, extra keys
   expect(validLogin({ ...form, httpRealm: "Zone" })).toBeNull();
   expect(validLogin({ ...form, extra: 1 })).toBeNull();
   expect(validLogin({ ...form, timePasswordChanged: -1 })).toBeNull();
+  expect(validLogin({ ...form, timePasswordChanged: 0 })).toBeNull();
+  expect(validLogin({ ...form, timeCreated: 0 })).toBeNull();
   expect(validLogin({ ...form, origin: "https://exemple.fr/path" })).toBeNull();
   expect(validLogin({ ...form, password: "" })).toBeNull();
   expect(validLogin(null)).toBeNull();
 });
 
 it("LOGINS_FLUSH_MS is a second", () => expect(LOGINS_FLUSH_MS).toBe(1000));
+
+it("steady state: an arriving login wins over the local copy whatever the dates, unless a local edit waits to go out", async () => {
+  put(login("g1", { password: "here", timePasswordChanged: 9 }), login("g2", { password: "here", timePasswordChanged: 1 }));
+  host.vault = [rec(login("g1")), rec(login("g2"))];
+  await sync.arrived([rec(login("g1", { password: "there", timePasswordChanged: 5 }))]);
+  expect(local.get("g1")!.password).toBe("there");
+  local.set("g2", login("g2", { password: "edited", timePasswordChanged: 1 }));
+  sync.changed("modify", ["g2"]);
+  await sync.arrived([rec(login("g2", { password: "there", timePasswordChanged: 5 }))]);
+  expect(local.get("g2")!.password).toBe("edited");
+  await tick();
+  expect(host.puts).toEqual([{ kind: "login", id: "g2", data: dataOf(login("g2", { password: "edited", timePasswordChanged: 1 })) }]);
+});
+
+it("an applied login's own signal never puts it back over a newer vault version", async () => {
+  const v1 = login("g1", { password: "v1", timePasswordChanged: 9 });
+  host.vault = [rec(v1)];
+  await sync.arrived([rec(v1)]);
+  sync.changed("modify", ["g1"]);
+  host.vault = [rec(login("g1", { password: "v2", timePasswordChanged: 3 }))];
+  await tick();
+  expect(host.puts).toEqual([]);
+});
+
+it("an unready engine is asked again a bounded number of times, then only sync.changed brings it back", async () => {
+  host.answer = "unready";
+  await sync.refresh();
+  let rounds = 0;
+  while (timers.length && rounds < 1000) {
+    await tick();
+    rounds++;
+  }
+  expect(rounds).toBeGreaterThan(1);
+  expect(rounds).toBeLessThan(1000);
+});
+
+it("a remove made while the gate is shut is not undone when it opens: tombstoned, not written back", async () => {
+  put(login("g1"));
+  host.vault = [rec(login("g1"))];
+  primary = true;
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  await tick();
+  expect(host.puts).toEqual([]);
+  primary = false;
+  await sync.refresh();
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", del: true }]);
+  expect(local.has("g1")).toBe(false);
+  expect(calls.syncPut).toEqual([]);
+});
+
+it("a write failing for another reason than a twin folds nothing and is retried later", async () => {
+  put(login("g1", { username: "a" }));
+  host.vault = [rec(login("g1", { username: "a" })), rec(login("g5", { username: "b" }))];
+  failWrite.add("g5");
+  await sync.refresh();
+  expect(host.puts).toEqual([]);
+  expect(local.has("g5")).toBe(false);
+  await tick();
+  expect(local.has("g5")).toBe(true);
+  expect(local.has("g1")).toBe(true);
+  expect(host.puts).toEqual([]);
+});

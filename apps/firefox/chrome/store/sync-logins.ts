@@ -18,8 +18,12 @@ export type LocalLogin = LoginData & { guid: string };
 
 /** Local changes go out at most once a second. */
 export const LOGINS_FLUSH_MS = 1000;
-/** An unready engine (re-reading after a lost seal key) is asked again after this, its poll period: it says nothing when it is done. */
-const UNREADY_RETRY_MS = 5000;
+/** An unready engine (re-reading after a lost seal key) or a failed write is tried again after this, the engine's poll period: it says nothing when a re-read is done. */
+const RETRY_MS = 5000;
+/** Ten minutes of retries in a row, then only `sync.changed` and the gate's changes bring a reconcile. */
+const RETRIES = 120;
+/** Firefox's refusal of a login whose twin it holds (LoginHelper.createLoginAlreadyExistsError). */
+export const LOGIN_EXISTS = "This login already exists.";
 const KEYS = ["origin", "formActionOrigin", "httpRealm", "username", "password", "usernameField", "passwordField", "timeCreated", "timePasswordChanged"] as const;
 
 const str = (x: unknown, max: number): x is string => typeof x === "string" && x.length <= max;
@@ -46,7 +50,8 @@ export function validLogin(data: unknown): LoginData | null {
   if (realm !== null && !str(realm, 1024)) return null;
   if ((form === null) === (realm === null)) return null;
   if (!str(d.username, 1024) || !str(d.password, 4096) || !d.password || !str(d.usernameField, 256) || !str(d.passwordField, 256)) return null;
-  if (!time(d.timeCreated) || !time(d.timePasswordChanged)) return null;
+  // 0 is « unknown »: Firefox would stamp now on write, and the echo would differ from the record.
+  if (!time(d.timeCreated) || !time(d.timePasswordChanged) || !d.timeCreated || !d.timePasswordChanged) return null;
   return Object.fromEntries(KEYS.map((k) => [k, d[k]])) as LoginData;
 }
 export const validGuid = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9{}_-]{1,64}$/.test(id);
@@ -80,22 +85,34 @@ export function createLoginsSync(o: {
   let chain: Promise<void> = Promise.resolve();
   const run = (f: () => Promise<void>) => (chain = chain.then(f).catch(failed("a pass")));
   const marked = new Set<string>();
+  /** Local removes not tombstoned yet: kept across a shut gate (guids only), so the reconcile does not write them back. */
   const removed = new Set<string>();
+  /** What the bridge last wrote here per guid: a login equal to it is no local edit (its signal, or the vault moved on since). */
+  const applied = new Map<string, LoginData>();
   let timer = false;
   let retrying = false;
+  let retries = 0;
+  let failures = 0;
+  const later = () => {
+    if (retrying || retries >= RETRIES) return;
+    retrying = true;
+    retries++;
+    // The reconcile covers what was dropped meanwhile (arrivals, marks).
+    setTimer(() => {
+      retrying = false;
+      void run(reconcile);
+    }, RETRY_MS);
+  };
+  const ours = (l: LocalLogin) => {
+    const a = applied.get(l.guid);
+    return !!a && same(l, a);
+  };
 
   /** The vault's logins and tombstones when the gate is open, else null. */
   async function vault(): Promise<{ live: Map<string, LocalLogin>; dead: Set<string> } | null> {
     if (o.logins.primaryPassword()) return null;
     const r = (await o.request("sync.records", { kinds: ["login"] }).catch(() => null)) as { vaultId: string; records: SyncRecord[] } | null | "unready";
-    if (r === "unready" && !retrying) {
-      retrying = true;
-      // The reconcile then covers what was dropped meanwhile (arrivals, marks).
-      setTimer(() => {
-        retrying = false;
-        void run(reconcile);
-      }, UNREADY_RETRY_MS);
-    }
+    if (r === "unready") later();
     if (!r || r === "unready") return null;
     const st = o.state();
     if (st.syncSpacesChoice || st.syncLinked !== r.vaultId) return null;
@@ -112,16 +129,35 @@ export function createLoginsSync(o: {
   }
   /** Firefox's logins that may sync, by guid (an invalid one is never put). */
   const locals = async () => new Map((await o.logins.syncAll()).flatMap((l) => (validGuid(l.guid) && validLogin(dataOf(l)) ? [[l.guid, { ...dataOf(l), guid: l.guid }] as const] : [])));
-  const remove = (guid: string) => o.logins.remove(guid).catch(failed("a remove"));
-  const send = (changes: Change[]) => (changes.length ? o.request("sync.put", { changes }) : Promise.resolve());
+  const remove = (guid: string) => {
+    applied.delete(guid);
+    return o.logins.remove(guid).catch(failed("a remove"));
+  };
+  /** Puts the changes; on failure the removes they carried wait for the next flush or reconcile. */
+  const send = (changes: Change[], gone: string[] = []) =>
+    (changes.length ? o.request("sync.put", { changes }) : Promise.resolve()).catch((e) => {
+      for (const g of gone) removed.add(g);
+      throw e;
+    });
+  const write = async (x: LocalLogin) => {
+    await o.logins.syncPut(x);
+    applied.set(x.guid, dataOf(x));
+  };
+  const writeFailed = (e: unknown) => {
+    failed("a write")(e);
+    failures++;
+    later();
+  };
 
   /** Writes a vault login here; Firefox refusing it as a twin of a local login folds the two. */
   async function adopt(x: LocalLogin, live: Map<string, LocalLogin>, changes: Change[]) {
     try {
-      return await o.logins.syncPut(x);
+      return await write(x);
     } catch (e) {
+      // Only Firefox's twin refusal folds; anything else is tried again later.
+      if ((e as Error)?.message !== LOGIN_EXISTS) return writeFailed(e);
       const twin = [...(await locals()).values()].find((l) => l.guid !== x.guid && loginKey(l) === loginKey(x));
-      if (!twin) return failed("a write")(e);
+      if (!twin) return writeFailed(e);
       if (pickLogin(x, twin) === twin) {
         changes.push(tombOf(x.guid));
         const copy = live.get(twin.guid);
@@ -130,15 +166,20 @@ export function createLoginsSync(o: {
       }
       changes.push(tombOf(twin.guid));
       await remove(twin.guid);
-      await o.logins.syncPut(x).catch(failed("a write"));
+      await write(x).catch(writeFailed);
     }
   }
 
   async function reconcile() {
     const v = await vault();
     if (!v) return;
+    const start = failures;
     const local = await locals();
     const changes: Change[] = [];
+    // Removed here while the gate was shut: tombstoned, and out of the vault-only list (never written back).
+    const gone = [...removed].filter((g) => !local.has(g));
+    removed.clear();
+    for (const g of gone) if (v.live.delete(g)) changes.push(tombOf(g));
     const take: LocalLogin[] = [];
     const localOnly: LocalLogin[] = [];
     for (const l of local.values()) {
@@ -146,7 +187,11 @@ export function createLoginsSync(o: {
       if (v.dead.has(l.guid)) await remove(l.guid);
       else if (!x) localOnly.push(l);
       else if (same(l, x)) continue;
-      // The same login changed on both sides: the later password change, the vault's on a tie.
+      // Written by the bridge, the vault moved on since: the vault's.
+      else if (ours(l)) take.push(x);
+      // A local edit waiting for its flush: it goes then.
+      else if (marked.has(l.guid)) continue;
+      // The same login changed on both sides (missed signals, the link): the later password change, the vault's on a tie.
       else if (l.timePasswordChanged > x.timePasswordChanged) changes.push(putOf(l));
       else take.push(x);
     }
@@ -169,7 +214,8 @@ export function createLoginsSync(o: {
     }
     for (const x of vaultOnly) if (!folded.has(x.guid)) take.push(x);
     for (const x of take) await adopt(x, v.live, changes);
-    await send(changes);
+    await send(changes, gone);
+    if (failures === start) retries = 0;
   }
 
   async function flush() {
@@ -177,22 +223,18 @@ export function createLoginsSync(o: {
     const mods = [...marked], gone = [...removed];
     marked.clear();
     removed.clear();
-    // Gate shut: the marks go, the next reconcile covers them.
+    // Gate shut: the marks go (the next reconcile covers them), the removes wait for it.
     const v = await vault();
-    if (!v) return;
+    if (!v) return void gone.forEach((g) => removed.add(g));
     const local = await locals();
     const changes: Change[] = [];
     for (const g of mods) {
       const l = local.get(g), x = v.live.get(g);
-      // Equal to the vault's copy: the signal of a login written from the vault (the echo).
-      if (l && (!x || !same(l, x))) changes.push(putOf(l));
+      // Equal to what the bridge wrote (the echo, even if the vault moved on) or to the vault's copy: no local edit.
+      if (l && !ours(l) && (!x || !same(l, x))) changes.push(putOf(l));
     }
     for (const g of gone) if (!local.has(g) && v.live.has(g)) changes.push(tombOf(g));
-    await send(changes).catch((e) => {
-      // Not lost: retried with the next flush (a put is redone by the next reconcile anyway).
-      for (const g of gone) removed.add(g);
-      throw e;
-    });
+    await send(changes, gone);
   }
 
   async function apply(records: SyncRecord[]) {
@@ -201,7 +243,8 @@ export function createLoginsSync(o: {
     const local = await locals();
     const changes: Change[] = [];
     for (const rec of records) {
-      if (!validGuid(rec.id)) continue;
+      // A local remove not tombstoned yet wins over it.
+      if (!validGuid(rec.id) || removed.has(rec.id)) continue;
       if (rec.del) {
         if (local.has(rec.id)) await remove(rec.id);
         continue;
@@ -209,10 +252,9 @@ export function createLoginsSync(o: {
       const d = validLogin(rec.data);
       if (!d) continue;
       const x = { ...d, guid: rec.id }, l = local.get(rec.id);
-      if (l && same(l, x)) continue;
-      // A local change not flushed yet, with the later password: it stays and goes out.
-      if (l && l.timePasswordChanged > x.timePasswordChanged) changes.push(putOf(l));
-      else await adopt(x, v.live, changes);
+      // Same, or a real local edit waiting for its flush (the engine orders the two then); else the engine's version wins.
+      if (l && (same(l, x) || (marked.has(l.guid) && !ours(l)))) continue;
+      await adopt(x, v.live, changes);
     }
     await send(changes);
   }
