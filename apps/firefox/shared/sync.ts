@@ -9,8 +9,18 @@ export type SyncRecord = { kind: string; id: string; v: Version; del?: true; dat
 /** Kinds whose data the engine keeps sealed with a local key in state.json (saved passwords, the passport). */
 export const SEALED_KINDS = ["login", "passport"] as const;
 
+/** The most changes one `sync.put` takes. */
+export const SYNC_PUT_MAX = 1000;
 /** What the chrome hands `sync.put`: bounded, so a bad caller cannot grow the log without limit. */
-export const SyncChangesSchema = z.array(z.object({ kind: z.string().max(64).regex(/^[^/]*$/), id: z.string().max(256), del: z.literal(true).optional(), data: z.unknown().optional() })).max(1000);
+export const SyncChangesSchema = z.array(z.object({ kind: z.string().max(64).regex(/^[^/]*$/), id: z.string().max(256), del: z.literal(true).optional(), data: z.unknown().optional() })).max(SYNC_PUT_MAX);
+
+/** `sync.put` in batches the host accepts; a refused one (`{ ok: false }`) throws as a failed request does. */
+export async function putInBatches(request: (method: string, params?: unknown) => Promise<unknown>, changes: unknown[]): Promise<void> {
+  for (let i = 0; i < changes.length; i += SYNC_PUT_MAX) {
+    const r = await request("sync.put", { changes: changes.slice(i, i + SYNC_PUT_MAX) });
+    if ((r as { ok?: unknown } | null)?.ok === false) throw new Error("sync.put refused");
+  }
+}
 
 /** `sync.records` params: the kinds to list. */
 export const SyncRecordsSchema = z.object({ kinds: z.array(SyncChangesSchema.element.shape.kind).min(1).max(8) });

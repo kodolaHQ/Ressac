@@ -26,7 +26,7 @@ const rec = (l: LocalLogin): SyncRecord => ({ kind: "login", id: l.guid, v, data
 const tomb = (id: string): SyncRecord => ({ kind: "login", id, v, del: true });
 
 let state: BrowserState;
-let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]; vaultId?: string; onPut?: () => void };
+let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]; vaultId?: string; onPut?: () => void; refuse?: boolean };
 let local: Map<string, LocalLogin>;
 let calls: { syncAll: number; syncPut: string[]; remove: string[] };
 let primary: boolean;
@@ -47,6 +47,8 @@ beforeEach(() => {
     if (method === "sync.put") {
       host.onPut?.();
       const changes = (params as { changes: Change[] }).changes;
+      // As the host: a put the schema refuses (over 1000 changes) answers { ok: false }, nothing written.
+      if (host.refuse || changes.length > 1000) return { ok: false, error: "invalid" };
       host.puts.push(...changes);
       for (const c of changes) host.vault = [...host.vault.filter((r) => r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
       return null;
@@ -351,4 +353,37 @@ it("a remove whose put failed during a relink is not requeued under the new link
   await sync.refresh();
   expect(host.puts).toEqual([]);
   expect(local.has("g1")).toBe(true);
+});
+
+it("a primary password reset (token reset, then every login removed) tombstones nothing: the vault fills them back", async () => {
+  put(login("g1"), login("g2", { username: "b" }));
+  host.vault = [rec(login("g1")), rec(login("g2", { username: "b" }))];
+  primary = true;
+  await sync.refresh();
+  primary = false;
+  local.clear();
+  sync.changed("remove", ["g1", "g2"]);
+  await tick();
+  await sync.refresh();
+  expect(host.puts).toEqual([]);
+  expect([...local.keys()].sort()).toEqual(["g1", "g2"]);
+});
+
+it("more than 1000 logins go out in batches the host accepts", async () => {
+  for (let i = 0; i < 1500; i++) put(login(`g${i}`, { username: `u${i}` }));
+  await sync.refresh();
+  expect(new Set(host.puts.map((c) => c.id)).size).toBe(1500);
+});
+
+it("a put the host refuses ({ ok: false }) is a failed put: the remove waits and goes with the next pass", async () => {
+  put(login("g1"));
+  host.vault = [rec(login("g1"))];
+  host.refuse = true;
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  await tick();
+  host.refuse = false;
+  await sync.refresh();
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", del: true }]);
+  expect(local.has("g1")).toBe(false);
 });

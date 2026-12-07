@@ -17,7 +17,7 @@ const person = (id: string, family: string, extra: Partial<PassportEntry> = {}):
 const rec = (profile: string, e: PassportEntry): SyncRecord => ({ kind: "passport", id: passportRecordId(profile, e.id), v, data: e });
 
 let state: BrowserState;
-let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]; onPush?: () => void; failPut?: boolean };
+let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]; onPush?: () => void; failPut?: boolean; refuse?: boolean };
 let disk: Map<string, Disk>;
 let calls: { update: string[]; pushes: string[] };
 let listeners: Set<(p: string, aside: boolean) => void>;
@@ -48,6 +48,8 @@ beforeEach(() => {
     if (method === "sync.put") {
       if (host.failPut) throw new Error("down");
       const changes = (params as { changes: Change[] }).changes;
+      // As the host: a put the schema refuses (over 1000 changes) answers { ok: false }, nothing written.
+      if (host.refuse || changes.length > 1000) return { ok: false, error: "invalid" };
       host.puts.push(...changes);
       for (const c of changes) host.vault = [...host.vault.filter((r) => r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
       return null;
@@ -344,4 +346,15 @@ it("folds are the same on every device: either order, one winner", () => {
   expect(foldTwins(a, b)).toEqual({ kept: { ...b, id: "a", origins: ["a.example", "b.example"] }, gone: "b" });
   const full = Array.from({ length: PASSPORT_LIMITS.origins }, (_, i) => `s${i}.example`);
   expect(mergeEntry(person("a", "Durand", { origins: full, updated: T2 }), person("a", "Durand", { origins: ["z.example"] })).origins).toEqual(full);
+});
+
+it("a put the host refuses ({ ok: false }) is a failed put: the local edit goes with the next pass", async () => {
+  disk.set("default", { state: "ok", entries: [person("x", "Durand")] });
+  await sync.refresh();
+  host.refuse = true;
+  save("default", [person("x", "Durand", { origins: ["a.example"] })]);
+  await settle();
+  host.refuse = false;
+  await sync.refresh();
+  expect(vaultData("default:x")).toEqual(person("x", "Durand", { origins: ["a.example"] }));
 });

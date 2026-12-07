@@ -1,5 +1,5 @@
 import type { BrowserState } from "../../shared/model";
-import type { SyncRecord } from "../../shared/sync";
+import { putInBatches, type SyncRecord } from "../../shared/sync";
 import { CONNECTIONS_ORIGIN } from "../passwords/settings";
 
 /** A saved login as the `login` record carries it (its id is the login's guid). */
@@ -104,6 +104,8 @@ export function createLoginsSync(o: {
     }, RETRY_MS);
   };
   let linked = o.state().syncLinked;
+  /** A primary password at the last look: a removal signalled then is no user delete (Firefox's reset empties the store after clearing it). */
+  let locked = o.logins.primaryPassword();
   /** Called at every entry, synchronously: a link change (store listener → refresh) clears what belonged to the old link, so the next link merges both ways and its dates decide. */
   const follow = () => {
     if (o.state().syncLinked === linked) return;
@@ -118,7 +120,8 @@ export function createLoginsSync(o: {
 
   /** The vault's logins and tombstones when the gate is open, else null. */
   async function vault(): Promise<{ live: Map<string, LocalLogin>; dead: Set<string> } | null> {
-    if (o.logins.primaryPassword()) return null;
+    locked = o.logins.primaryPassword();
+    if (locked) return null;
     const r = (await o.request("sync.records", { kinds: ["login"] }).catch(() => null)) as { vaultId: string; records: SyncRecord[] } | null | "unready";
     if (r === "unready") later();
     if (!r || r === "unready") return null;
@@ -144,7 +147,7 @@ export function createLoginsSync(o: {
   /** Puts the changes; on failure the removes they carried wait for the next flush or reconcile. */
   const send = (changes: Change[], gone: string[] = []) => {
     const at = linked;
-    return (changes.length ? o.request("sync.put", { changes }) : Promise.resolve()).catch((e) => {
+    return putInBatches(o.request, changes).catch((e) => {
       // Relinked meanwhile: the old link's removes are not the new vault's.
       if (o.state().syncLinked === at) for (const g of gone) removed.add(g);
       throw e;
@@ -289,7 +292,7 @@ export function createLoginsSync(o: {
         (kind === "remove" ? marked : removed).delete(g);
         // A remove made while unlinked belongs to no vault: never sent.
         if (kind !== "remove") marked.add(g);
-        else if (linked) removed.add(g);
+        else if (linked && !locked) removed.add(g);
       }
       if (timer) return;
       timer = true;

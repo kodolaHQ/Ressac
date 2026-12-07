@@ -1,6 +1,6 @@
 import { canonicalOf, FIELD_LABEL, PASSPORT_LIMITS, PASSPORT_PROFILE, validateEntry, validatePassport, type PassportEntry } from "../shims/kernel";
 import { DEFAULT_PROFILE, type BrowserState } from "../../shared/model";
-import type { SyncRecord } from "../../shared/sync";
+import { putInBatches, type SyncRecord } from "../../shared/sync";
 import type { PassportFiles } from "../passport/store";
 
 /** An unready engine (re-reading after a lost seal key) is asked again after this, its poll period: it says nothing when done. */
@@ -174,7 +174,7 @@ export function createPassportSync(o: {
     if (!changes.length) return;
     const at = linked;
     try {
-      await o.request("sync.put", { changes });
+      await putInBatches(o.request, changes);
     } catch (e) {
       if (o.state().syncLinked === at && lastLocal.get(profile) === next)
         for (const c of changes) {

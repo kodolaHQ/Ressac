@@ -182,11 +182,25 @@ describe("sync: passwords and passport", () => {
   it("a primary password here: the pane says so and the other device's login stays out", { timeout: 240_000 }, async () => {
     const { root, folder, words } = await macVault();
     await launch(root, folder);
+    const here = "https://ici.example";
+    // Saved before the primary password is set: it must never leave either.
+    await m.execute(
+      `return (async () => {
+        const l = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
+        l.init(arguments[0], arguments[0], null, "ici-fake", "here-fake-pass-87", "", "");
+        await Services.logins.addLoginAsync(l);
+      })();`,
+      [here],
+    );
     await m.execute(`Cc["@mozilla.org/security/internalkeytoken;1"].createInstance(Ci.nsIPKCS11Token).changePassword("", "primary-fake-86");`);
     await joinWithWords(words);
     await has(tid("sync-passwords-primary"), 30_000);
     // The passport entry came in the login's batch: after it, the login would have come too.
     await expect.poll(passportTexts, { timeout: 60_000 }).toContain(MAC_EMAIL);
+    // « Must not happen » window, started after that batch: the login bridge is its own chain, it could still be
+    // writing Mac's login or putting the local one (Mac polls every 500 ms).
+    await new Promise((r) => setTimeout(r, 2000));
     expect(await saved(ORIGIN)).toEqual([]);
+    expect(got.some((r) => r.kind === "login" && !r.del && dataOf(r).origin === here)).toBe(false);
   });
 });
