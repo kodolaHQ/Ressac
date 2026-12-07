@@ -260,6 +260,17 @@ it("a local edit whose put failed is sent by the next pass, not taken back by th
   expect(vaultData("default:x")).toEqual(person("x", "Durand", { origins: ["a.example"] }));
 });
 
+it("an arrival before the first reconcile invents no look: an entry edited offline still wins by its date", async () => {
+  const x2 = person("x", "Leroy", { updated: T2 });
+  disk.set("default", { state: "ok", entries: [x2] });
+  host.vault = [rec("default", person("x", "Durand")), rec("default", person("y", "Martin"))];
+  await sync.arrived([rec("default", person("y", "Martin"))]);
+  await settle();
+  await sync.refresh();
+  expect(here("default")).toEqual([x2, person("y", "Martin")]);
+  expect(vaultData("default:x")).toEqual(x2);
+});
+
 it("a move: a put in the target, a tombstone in the source", async () => {
   state = { ...state, spaces: [...state.spaces, space("s1", "p1", false)] };
   disk.set("default", { state: "ok", entries: [person("x", "Durand")] });

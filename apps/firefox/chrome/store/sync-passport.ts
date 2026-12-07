@@ -297,7 +297,8 @@ export function createPassportSync(o: {
       });
       if (!u.ok) continue;
       // The new look: what the bridge wrote and removed; a local edit or delete not sent yet keeps its old look.
-      const next = new Map(seen ?? snapshot(before));
+      // No look yet (before the first reconcile): only what the bridge wrote, so an offline edit keeps its date merge.
+      const next = new Map(seen ?? []);
       const was = snapshot(before);
       for (const e of after) if (was.get(e.id) !== json(e)) next.set(e.id, json(e));
       for (const id of was.keys()) if (!after.some((e) => e.id === id)) next.delete(id);
