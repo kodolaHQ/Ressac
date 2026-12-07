@@ -315,6 +315,7 @@ What is open, its effect, and what you can do.
 - A login edit that only changes the username, made while sync is shut (not linked, a merge choice waiting), loses to the vault's copy at the next link check: dates decide, and Firefox moves `timePasswordChanged` only when the password changes.
 - A lost seal key also drops the changes not sent yet. The next check puts them again from Firefox's store or the passport file: nothing is lost (tombstones are not sealed, so waiting deletions stay).
 - A primary password changed outside Firefox's own dialogs is seen only at the next sync change or restart.
+- A login deleted while a primary password is set comes back once the primary password is removed: delete it again.
 - A passport delete made while sync is shut before the session's first look (just after launch while the engine is not ready, during the re-read after a lost seal key, a merge choice waiting) is undone by the next check: the vault's copy comes back. Nothing is lost; delete it again.
 - « Supprimer tous les identifiants » removes the synced logins on every device. Firefox's « Réinitialiser le mot de passe principal » empties the store too, but its removals come while the store was locked at the bridge's last look: they are not sent, and the vault's logins come back on this device. The rare exception: a sync check running between the reset and the removals sees the store unlocked, and those removals then go to every device.
 
