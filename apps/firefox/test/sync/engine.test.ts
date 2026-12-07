@@ -6,7 +6,7 @@ import type { Sync } from "../../host/sync/engine.ts";
 import { writeChunk } from "../../host/sync/log.ts";
 import { newer } from "../../host/sync/version.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
-import { harness } from "./harness.ts";
+import { harness, newStore } from "./harness.ts";
 
 // Paths whose write was fsynced, seen through a pass-through mock of open().
 const synced = vi.hoisted(() => [] as string[]);
@@ -611,4 +611,15 @@ it("without a seal key store, a login is saved as an empty seal, never in clear"
   const text = await readFile(stateFile("A"), "utf8");
   expect(text).not.toContain("pw-seal-test-1");
   expect(JSON.parse(text).known["login/g1"].sealed).toBe("");
+});
+
+it("a keychain refusing the new vault's keyring leaves no state: a restart finds sync off", async () => {
+  const store = newStore();
+  const A = engine("A", { store: { get v() { return store.v; }, read: store.read, remove: store.remove, write: () => Promise.reject(new Error("Écriture au trousseau impossible")) } });
+  expect((await A.enable(h.folder)).kind).toBe("error");
+  await expect(readFile(h.stateFile("A"))).rejects.toThrow();
+  A.stop();
+  const A2 = engine("A", { store });
+  await A2.start(); A2.stop();
+  expect(A2.status()).toEqual({ kind: "off" });
 });

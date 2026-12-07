@@ -648,3 +648,25 @@ it("words that open two generations leaving out each other's creator: a conflict
   expect(await R.recover(h.folder, words)).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder, conflict: true });
   expect(R.status()).toMatchObject({ kind: "error", folder: h.folder });
 });
+
+it("a keychain refusing the recovered keyring leaves nothing: no state, no key in memory, and later polls stay off the vault", async () => {
+  const { A, words } = await withWords();
+  const store = newStore();
+  const R = engine("R", { store: { get v() { return store.v; }, read: store.read, remove: store.remove, write: () => Promise.reject(new Error("Écriture au trousseau impossible")) } });
+  expect(await R.recover(h.folder, words)).toEqual({ kind: "error", message: "Error: Écriture au trousseau impossible" });
+  await expect(readFile(h.stateFile("R"))).rejects.toThrow();
+  await R.scan();
+  expect(R.status().kind).not.toBe("on");
+  await A.scan();
+  expect((await A.devices()).map((d) => d.name)).toEqual(["A"]);
+});
+
+it("no member may hold an id under the recovery member's prefix: a table naming one is refused whole", async () => {
+  const { A, aId } = await withWords();
+  A.stop();
+  const s = await state("A"), pin = s.pins[aId]!;
+  await writeFile(h.stateFile("A"), JSON.stringify({ ...s, pins: { ...s.pins, [`recovery-${"0".repeat(16)}`]: pin } }));
+  const A2 = engine("A", { store: h.stores.A });
+  await A2.start(); A2.stop();
+  expect(A2.status().kind).not.toBe("on");
+});
