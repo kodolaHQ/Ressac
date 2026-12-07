@@ -335,12 +335,12 @@ export function startHomeSources(o: {
     return failed(id, o.say(id === "meteo-ressac" ? "host-sources-meteo-failed" : "host-sources-feeds-failed")).catch(() => {});
   };
   const running = new Map<SourceId, Promise<void>>();
-  /** One source's run, never doubled, never rejected; nothing is read while its widget is off the home. */
-  const run = (id: SourceId) => {
+  /** One source's run, never doubled, never rejected; nothing is read while its widget is off the home, unless `always`. */
+  const run = (id: SourceId, always = false) => {
     const r =
       running.get(id) ??
       (async () => {
-        if (!(await o.shown(id))) return;
+        if (!always && !(await o.shown(id))) return;
         await (id === "meteo-ressac" ? meteo() : flux());
       })()
         .catch(logged(id))
@@ -349,20 +349,23 @@ export function startHomeSources(o: {
     return r;
   };
 
-  /** After a change of choice: a run already reading the old one writes nothing for the new one, so this one starts after it. */
+  /**
+   * After a change of choice: a run already reading the old one writes nothing for the new one, so this one starts after it.
+   * Read even with the widget off this home (a choice received from another device): its data is ready once it is added.
+   */
   const refetch = async (id: SourceId): Promise<void> => {
     await running.get(id);
-    await run(id);
+    await run(id, true);
   };
 
   const timers = SOURCE_IDS.map((id) => setInterval(() => void run(id), EVERY_MS));
   for (const t of timers) t.unref?.();
-  const started = Promise.all(SOURCE_IDS.map(run)).then(() => {});
+  const started = Promise.all(SOURCE_IDS.map((id) => run(id))).then(() => {});
 
   return {
     /** At launch, every 30 min, and on a change of settings or a « Mettre à jour ». */
     async refresh(id?: SourceId): Promise<void> {
-      await Promise.all((id ? [id] : SOURCE_IDS).map(run));
+      await Promise.all((id ? [id] : SOURCE_IDS).map((id) => run(id)));
     },
     /** « Votre ville ? »: up to 5 places; a query under 2 or over 100 characters asks nothing. */
     async searchCity(query: unknown): Promise<Place[]> {
@@ -386,7 +389,8 @@ export function startHomeSources(o: {
       if (!address) return { ok: false, error: o.say("host-sources-feed-none") };
       const { feeds } = await fluxFile(o.folder);
       const known = feeds.find((f) => f.url === address);
-      if (known) return { ok: true, feed: known };
+      // Known (received from another device, its widget off this home): read now, so the widget the host adds shows it.
+      if (known) return await refetch("flux"), { ok: true, feed: known };
       if (feeds.length >= MAX_FEEDS) return { ok: false, error: o.say("host-sources-feed-limit") };
       let url = address;
       let text: string;

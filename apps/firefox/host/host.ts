@@ -434,8 +434,8 @@ homeSourcesSync = createHomeSourcesSync({
     // Only the settings file: where the widgets sit on the home is each device's own.
     await writeSynced(connectionsFolder, id, s);
     rpc.notify("home.change");
-    // Not started yet (before sites.ready): its first run reads the new choice.
-    void homeSources?.refetch(id);
+    // Read even with its widget off this home: the data is ready once the widget is added.
+    void homeSourcesNow().refetch(id);
   },
   dir: join(dataDir, "home-sources-sync"),
 });

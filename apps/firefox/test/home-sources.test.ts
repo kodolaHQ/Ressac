@@ -154,7 +154,8 @@ it("addFeed reads a feed address", async () => {
   const f = await file("flux.json");
   expect(f.feeds).toEqual([{ url, title: "Le Blog & Co" }]);
   expect(f.data.articles).toEqual([{ title: "Un", link: "https://a.test/1", source: "Le Blog & Co", date: "2026-11-30T08:00:00.000Z", feed: url }]);
-  expect(asked).toEqual([url]);
+  // The second add of a known feed reads it again (it may have come from another device, unread).
+  expect(asked).toEqual([url, url]);
   s.stop();
 });
 
@@ -453,5 +454,34 @@ it("a choice made here is told once written, a city before its forecast is read;
     ["flux", "changed"],
     ["flux", "removed"],
   ]);
+  s.stop();
+});
+
+it("refetch reads a choice received for a widget that is not on this home (data ready when it is added)", async () => {
+  const feed = "https://one.test/feed";
+  const { s, asked } = sources({ [FORECAST_URL]: FORECAST, [feed]: rss("Un", [item("A", "https://one.test/a")]) }, () => false);
+  await s.started;
+  expect(asked).toEqual([]);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "meteo.json"), JSON.stringify({ place: BORDEAUX, data: null }));
+  await writeFile(join(folder, "flux.json"), JSON.stringify({ feeds: [{ url: feed, title: "Un" }], data: null }));
+  await s.refetch("meteo-ressac");
+  await s.refetch("flux");
+  expect((await file("meteo.json")).data).toEqual(EXPECTED);
+  expect((await file("flux.json")).data.articles.map((a: { title: string }) => a.title)).toEqual(["A"]);
+  // The timer and the launch still read nothing for a widget off the home.
+  await s.refresh();
+  expect(asked).toEqual([FORECAST_URL, feed]);
+  s.stop();
+});
+
+it("addFeed with a feed already known (received from another device) reads its articles", async () => {
+  const feed = "https://one.test/feed";
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "flux.json"), JSON.stringify({ feeds: [{ url: feed, title: "Un" }], data: null }));
+  const { s } = sources({ [feed]: rss("Un", [item("A", "https://one.test/a")]) }, () => false);
+  await s.started;
+  expect(await s.addFeed(feed)).toEqual({ ok: true, feed: { url: feed, title: "Un" } });
+  expect((await file("flux.json")).data.articles.map((a: { title: string }) => a.title)).toEqual(["A"]);
   s.stop();
 });

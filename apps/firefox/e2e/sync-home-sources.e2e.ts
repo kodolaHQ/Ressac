@@ -1,13 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { initialState } from "../core/state/initial-state";
 import { FIRST_TIME, type FirstTimeId } from "../shared/hints";
 import type { SyncRecord } from "../shared/sync";
+import type { Action } from "../shared/api";
+import { URL_SETTINGS } from "../shared/model";
 import { createSync, type Sync } from "../host/sync/engine";
 import { newStore } from "../test/sync/harness";
-import { waitReady } from "./firefox";
+import { dispatch, state, waitReady } from "./firefox";
+import { WIDGET_FOLDER, tileText } from "./journee";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { startServer } from "./server";
@@ -48,8 +51,8 @@ const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>Le Fil</tit
 const forecasts: string[] = [];
 let got: SyncRecord[] = [];
 
-/** « Mac » makes a vault with its Météo city in it, and polls it; its recovery words. */
-async function macVault() {
+/** « Mac » makes a vault with its Météo city (and `feeds`, if given) in it, and polls it; its recovery words. */
+async function macVault(feeds?: { url: string; title: string }[]) {
   const root = mkdtempSync(join(tmpdir(), "ressac-sync-home-"));
   temps.push(root);
   const folder = join(root, "cloud");
@@ -57,14 +60,14 @@ async function macVault() {
   got = [];
   other = createSync({ dataDir: join(root, "mac"), appVersion: "1.0.0", key: newStore(), apply: (r) => got.push(...r), pollMs: 500, device: { name: "Mac", platform: "darwin" } });
   await other.enable(folder);
-  await other.put([{ kind: "home-source", id: "meteo-ressac", data: { place: BORDEAUX } }]);
+  await other.put([{ kind: "home-source", id: "meteo-ressac", data: { place: BORDEAUX } }, ...(feeds ? [{ kind: "home-source", id: "flux", data: { feeds } }] : [])]);
   await other.scan();
   const words = await other.createRecovery();
   await other.start();
   return { root, folder, words };
 }
 
-async function launch(root: string, folder: string) {
+async function serve() {
   web = await startServer({
     routes: {
       "/v1/forecast": (req, res) => {
@@ -75,8 +78,14 @@ async function launch(root: string, folder: string) {
       "/feed.xml": (_req, res) => res.writeHead(200, { "Content-Type": "application/rss+xml" }).end(RSS),
     },
   });
+  return web;
+}
+
+let dataDir: string;
+async function launch(root: string, folder: string) {
+  web ??= await serve();
   // AI off, on the home: Météo is there (the browser-made home), so its forecast is read.
-  const dataDir = join(root, "data");
+  dataDir = join(root, "data");
   mkdirSync(dataDir);
   const s = initialState();
   s.settings.hints.seen = Object.keys(FIRST_TIME) as FirstTimeId[];
@@ -137,5 +146,32 @@ describe("sync: home sources", () => {
       .toBe(true);
     // Mac's city was applied here, never put back: such a put would sit in this device's log before the feed, so Mac would have it by now.
     expect(got.filter((r) => r.kind === "home-source" && r.id === "meteo-ressac")).toEqual([]);
+  });
+
+  it("a feed received while Flux is off this home is read; adding Flux shows its articles at once", { timeout: 240_000 }, async () => {
+    const url = `${(await serve()).url}/feed.xml`;
+    const { root, folder, words } = await macVault([{ url, title: "Le Fil" }]);
+    await launch(root, folder);
+    expect(existsSync(WIDGET_FOLDER(dataDir, "flux"))).toBe(false);
+    await joinWithWords(words);
+    const flux = () => {
+      try {
+        return JSON.parse(readFileSync(join(dataDir, "connections", "flux.json"), "utf8")) as { feeds: unknown[]; data: { articles: { title: string }[] } | null };
+      } catch {
+        return null;
+      }
+    };
+    // Received and read, though no Flux widget is on this home; the widget is not put back by the sync.
+    await expect.poll(() => flux()?.data?.articles.map((a) => a.title), { timeout: 60_000 }).toEqual(["Un article"]);
+    expect(existsSync(WIDGET_FOLDER(dataDir, "flux"))).toBe(false);
+
+    // Back on the home (settings closed), the tile's « Ajouter un flux » with that address: the articles show at once.
+    const [settings] = Object.entries((await state(m)).tabs).find(([, t]) => t.url === URL_SETTINGS)!;
+    await dispatch(m, { type: "closeTab", id: settings } as Action);
+    const invite = tid("journee-invite-flux");
+    await click(m, tid("journee-invite-flux-go"));
+    await fill(`${invite} ${tid("feed-address")}`, url);
+    await click(m, `${invite} ${tid("feed-add")}`);
+    await tileText(m, "Un article", 30_000);
   });
 });
