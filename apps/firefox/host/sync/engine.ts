@@ -1,5 +1,5 @@
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile, rm, stat, utimes } from "node:fs/promises";
+import { readdir, readFile, rm, rmdir, stat, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
@@ -359,7 +359,7 @@ export function createSync(o: {
   const statusOf = async (s: State, hold = held): Promise<SyncStatus> => {
     const h = await headerStatus(s.folder, s.vaultId);
     if (h.kind !== "on") return h;
-    return s.conflict ? { kind: "error", message: CONFLICT, folder: s.folder } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
+    return s.conflict ? { kind: "error", message: CONFLICT, folder: s.folder, conflict: true } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
   };
   /** Neither below minWriter, on another vault nor in conflict. A device not vouched for yet still writes: its first chunk is what its approver vouches on. */
   const live = () => status.kind === "on" || status.kind === "waiting";
@@ -527,6 +527,7 @@ export function createSync(o: {
         if (old) await save(old);
         else await rm(stateFile, { force: true });
         await rm(join(vault, "devices", j.id, "join.json"), { force: true });
+        await rmdir(join(vault, "devices", j.id)).catch(() => {});
         forget();
         status = { kind: "error", message: (e as Error).message, folder: j.folder };
         return;
@@ -1104,7 +1105,7 @@ export function createSync(o: {
       }
       if (!found.length) return "bad-words";
       const c = pick(found);
-      if (c === "conflict") return (status = { kind: "error", message: CONFLICT, folder });
+      if (c === "conflict") return (status = { kind: "error", message: CONFLICT, folder, conflict: true });
       forget();
       const identity = newIdentity(), signer = newSigner(), deviceId = randomUUID();
       const self: Pin = { pub: identity.pub.toString("base64"), sig: signer.pub.toString("base64") };

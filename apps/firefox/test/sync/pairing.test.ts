@@ -112,6 +112,7 @@ it("a keychain refusing the key undoes the join: no state, the request taken bac
   await expect.poll(() => B.status(), { timeout: 10_000 }).toEqual({ kind: "error", message: "Écriture au trousseau impossible", folder: h.folder });
   await expect(stat(h.stateFile("B"))).rejects.toThrow();
   expect(await A.requests()).toEqual([]);
+  await expect(stat(join(h.vault, "devices", id))).rejects.toThrow();
   B.stop();
   refuse = false;
   await B.join(h.folder);

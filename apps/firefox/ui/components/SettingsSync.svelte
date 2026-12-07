@@ -237,8 +237,8 @@
       {:else if status.kind === "pairing-needed" || status.kind === "error"}
         <div class="appear" out:fade={{ duration: 150 }}>
         <SettingsRow label={t("settings-sync-state")}>
-          <!-- The engine's messages are French: its one with a folder (a conflict) is said in the shown language. -->
-          {#if status.kind === "error"}<span class="muted" data-testid="sync-error">{status.folder ? t("settings-sync-conflict") : status.message}</span>{:else}<span class="pill" data-tone="warn">{t("settings-sync-pairing-needed")}</span>{/if}
+          <!-- The engine's messages are French: its conflict is said in the shown language. -->
+          {#if status.kind === "error"}<span class="muted" data-testid="sync-error">{status.conflict ? t("settings-sync-conflict") : status.message}</span>{:else}<span class="pill" data-tone="warn">{t("settings-sync-pairing-needed")}</span>{/if}
           {#if folderOf(status)}
             {@const folder = folderOf(status)!}
             <button class="primary" data-testid="sync-repair" disabled={busy} onclick={() => void join(folder)}>{t("settings-sync-repair")}</button>

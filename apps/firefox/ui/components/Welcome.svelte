@@ -241,7 +241,7 @@
             <p class="note appear" role="status">{t("home-welcome-sync-arriving")}</p>
           {:else if syncStatus?.kind === "update-needed" || syncStatus?.kind === "pairing-needed" || syncStatus?.kind === "error"}
             <!-- The engine's messages are French: its one with a folder (a conflict) is said in the shown language, as in Réglages. -->
-            <p class="note appear" role="alert" data-testid="welcome-sync-problem">{syncStatus.kind === "update-needed" ? t("settings-sync-update-needed") : syncStatus.kind === "pairing-needed" ? t("settings-sync-pairing-needed") : syncStatus.folder ? t("settings-sync-conflict") : syncStatus.message}</p>
+            <p class="note appear" role="alert" data-testid="welcome-sync-problem">{syncStatus.kind === "update-needed" ? t("settings-sync-update-needed") : syncStatus.kind === "pairing-needed" ? t("settings-sync-pairing-needed") : syncStatus.conflict ? t("settings-sync-conflict") : syncStatus.message}</p>
           {:else}
             <SyncJoin onDone={() => void api.settings.sync?.status().then((s) => (syncStatus = s))} />
           {/if}

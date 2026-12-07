@@ -489,7 +489,7 @@ it("a removed device's competing generation that leaves its remover out is a con
       await B.scan();
     }
     // With its folder: the pane's « Rejumeler cet appareil » joins there.
-    expect(B.status()).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder });
+    expect(B.status()).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder, conflict: true });
     const at = (await state("B")).gen;
     await writesNothing(at, bId, async () => {
       await B.put([setting("secret", 42)]);

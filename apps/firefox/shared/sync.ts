@@ -48,5 +48,5 @@ export type SyncStatus =
   /** Joined with the code, but the device that approved it has not vouched for it yet: the others do not read it. */
   | { kind: "waiting"; folder: string }
   | { kind: "update-needed"; folder: string; min: string }
-  /** `folder` on a conflict: re-pairing there is the way out. */
-  | { kind: "error"; message: string; folder?: string };
+  /** `folder`: re-pairing there is the way out (a conflict, or a join the keychain refused). `conflict`: the message is the conflict's, said in the shown language. */
+  | { kind: "error"; message: string; folder?: string; conflict?: true };
