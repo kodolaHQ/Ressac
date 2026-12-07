@@ -30,7 +30,7 @@ const SCREEN_POLL_MS = 2_000;
  * every token and tells the pages (`onLocked`).
  */
 export function createPassportSettings(o: {
-  files: Pick<PassportFiles, "list" | "load" | "save" | "update" | "count" | "state" | "remove" | "setAside" | "ensureKeyBesides">;
+  files: Pick<PassportFiles, "list" | "load" | "save" | "update" | "count" | "state" | "remove" | "setAside" | "ensureKeyBesides"> & Partial<Pick<PassportFiles, "onWritten">>;
   reauth(reason: string): Promise<boolean>;
   /** The kernel host's RPC (passport.replace, passport.drop). */
   request(method: string, params: unknown): Promise<unknown>;
@@ -367,6 +367,8 @@ export function createPassportSettings(o: {
       return (await drop(from, source.revision)) ? { ok: true } : { ok: false, error: "copied" };
     },
     lockAll,
+    /** A passport file written (a sync arrival, a save, an import): the open pages read again. */
+    onChanged: (cb: () => void): (() => void) => o.files.onWritten?.(() => cb()) ?? (() => {}),
     onLocked(cb: () => void): () => void {
       listeners.add(cb);
       return () => void listeners.delete(cb);

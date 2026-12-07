@@ -171,4 +171,21 @@ describe("Réglages › Mots de passe", () => {
     // Nor through the API: no token without Touch ID.
     expect(await inUi(m, "return ui.ressac.settings.passwords.unlock()")).toBeNull();
   });
+
+  it("the open list follows the login store (a login another device sent, one it removed)", { timeout: 60_000 }, async () => {
+    await launch("pass", [["https://alpha.test", "camille", "mot-de-passe-test-1"]]);
+    await openPasswords();
+    await has(row("alpha.test"));
+    await m.execute(
+      `return (async () => {
+        const l = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
+        l.init("https://beta.test", "https://beta.test", null, "dominique", "mot-de-passe-test-9", "", "");
+        await Services.logins.addLoginAsync(l);
+      })();`,
+    );
+    await has(row("beta.test"));
+    await m.execute("return Services.logins.searchLoginsAsync({ origin: 'https://alpha.test' }).then((l) => Services.logins.removeLoginAsync(l[0]));");
+    await gone(row("alpha.test"));
+    expect(await hosts()).toEqual(["beta.test"]);
+  });
 });

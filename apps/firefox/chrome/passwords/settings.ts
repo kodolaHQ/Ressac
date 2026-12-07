@@ -63,6 +63,8 @@ export function createPasswordSettings(o: {
   const times = o.times ?? { unlockMs: UNLOCK_MS, showMs: SHOW_MS };
   const tokens = new Map<string, number>();
   const listeners = new Set<() => void>();
+  /** Pages told when the login store changes (another device's login applied, a save here). */
+  const changes = new Set<() => void>();
   let poll: ReturnType<typeof setTimeout> | undefined;
   let clearing: ReturnType<typeof setTimeout> | undefined;
   /** The password last copied, until it is cleared. */
@@ -206,6 +208,20 @@ export function createPasswordSettings(o: {
       return l ? write(l.guid, () => o.logins.remove(l.guid)) : { ok: false, error: "missing" };
     },
     primaryPassword: () => o.logins.primaryPassword(),
+    onChanged(cb: () => void): () => void {
+      changes.add(cb);
+      return () => void changes.delete(cb);
+    },
+    /** Firefox's `passwordmgr-storage-changed`: the open pages list again (no password goes with it). */
+    storeChanged() {
+      for (const cb of changes)
+        try {
+          cb();
+        } catch {
+          // A page gone without unsubscribing (dead object): forgotten.
+          changes.delete(cb);
+        }
+    },
   };
 }
 
@@ -285,5 +301,6 @@ export function passwordSettings(): PasswordSettings {
   }));
   Services.obs.addObserver(() => s.lockAll(), "sleep_notification");
   Services.obs.addObserver(() => s.lockAll(), "quit-application");
+  Services.obs.addObserver(() => s.storeChanged(), "passwordmgr-storage-changed");
   return s;
 }

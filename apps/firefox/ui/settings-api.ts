@@ -33,7 +33,7 @@ export function createSettingsApi(o: {
   /** The shown language, read at each call. */
   locale(): string;
   /** Only in the document showing the settings page: elsewhere the API has no `passport`. */
-  passport?: Pick<PassportSettings, "passports" | "unlock" | "read" | "save" | "lock" | "onLocked" | "removePassport" | "moveTo" | "restart">;
+  passport?: Pick<PassportSettings, "passports" | "unlock" | "read" | "save" | "lock" | "onLocked" | "onChanged" | "removePassport" | "moveTo" | "restart">;
   /** Only in the document showing the settings page (the welcome's too), like `passport`: keys and « Moi / Un proche » in, never a value. */
   passportImport?: Pick<PassportImporter, "sources" | "proposals" | "add">;
   /** Only in the document showing the settings page, like `passport`. */
@@ -170,6 +170,7 @@ export function createSettingsApi(o: {
           pageTokens.clear();
         },
         onLocked: (callback) => o.untilUnload(passwords.onLocked(callback)),
+        onChanged: (callback) => o.untilUnload(passwords.onChanged(callback)),
         reveal: (token, guid) => passwords.reveal(mine(token), String(guid)),
         copyPassword: (token, guid) => passwords.copyPassword(mine(token), String(guid)),
         copyUsername: (guid) => passwords.copyUsername(String(guid)),
@@ -212,6 +213,7 @@ export function createSettingsApi(o: {
           }
         },
         onLocked: (callback) => o.untilUnload(passport.onLocked(callback)),
+        onChanged: (callback) => o.untilUnload(passport.onChanged(callback)),
         removePassport: (profile, token) => passport.removePassport(String(profile), ours(token)),
         moveTo: (from, to, token) => passport.moveTo(String(from), String(to), ours(token)).then((r) => structuredClone(r)),
         restart: (profile, token) => passport.restart(String(profile), ours(token)),

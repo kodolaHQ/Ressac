@@ -873,6 +873,8 @@ export interface PasswordsSettingsApi {
   lock(): void;
   /** The Mac slept or its screen locked: the tokens are gone. */
   onLocked(callback: () => void): () => void;
+  /** The saved logins changed (another device, another window): the list is read again. */
+  onChanged(callback: () => void): () => void;
   reveal(token: string, guid: string): Promise<string | null>;
   copyPassword(token: string, guid: string): Promise<boolean>;
   copyUsername(guid: string): Promise<boolean>;
@@ -905,6 +907,8 @@ export interface PassportSettingsApi {
   lock(profile: string, purpose?: "open" | "delete" | "move" | "restart"): void;
   /** The Mac slept or its screen locked: every passport is locked again. */
   onLocked(callback: () => void): () => void;
+  /** A passport changed on disk (another device, an import): the counts and the open passport are read again. */
+  onChanged(callback: () => void): () => void;
   /** « Supprimer ce passeport »: needs the token of an `unlock(profile, "delete")`; false when refused or not removed. */
   removePassport(profile: string, token: string): Promise<boolean>;
   /**

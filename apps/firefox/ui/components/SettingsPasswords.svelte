@@ -28,8 +28,16 @@
   /** Touch ID or the chrome is answering: the buttons wait (no second prompt). */
   let busy = $state(false);
 
-  const load = async () => (logins = await p.list());
+  /** Counts the reads: one overtaken by a newer read (a burst of store changes) is dropped. */
+  let reads = 0;
+  const load = async () => {
+    const n = ++reads;
+    const l = await p.list();
+    if (n === reads) logins = l;
+  };
   $effect(() => void load());
+  // Another device's login applied, or a change made elsewhere: the list follows (sites and usernames only).
+  $effect(() => p.onChanged(() => void load()));
 
   const shownList = $derived.by(() => {
     const q = query.trim().toLowerCase();

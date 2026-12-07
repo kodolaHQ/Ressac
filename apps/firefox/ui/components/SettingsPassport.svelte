@@ -148,6 +148,14 @@
   });
   // Relock when the Mac sleeps or its screen locks (chrome), when the page is hidden or closed. Not on a focus loss.
   $effect(() => p.onLocked(relock));
+  // An entry from another device (or an import) written behind this page: the counts and the open passport follow.
+  // Not during an action (it reads again at its end), nor under an open editor (its save's revision check decides).
+  $effect(() =>
+    p.onChanged(() => {
+      if (acting || unlocking) return;
+      void (editor ? loadProfiles() : reloadOpen());
+    }),
+  );
   $effect(() => {
     const hidden = () => document.visibilityState === "hidden" && relock();
     const gone = () => relock();
