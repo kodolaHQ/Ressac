@@ -77,13 +77,16 @@ const offRemoved = api.onChatRemoved((id) => {
   if (chat.view?.summary.id === id) void openChat();
 });
 
+// Another device's conversation came or changed: the list reads again (an open one gets its view from chat.view).
+const offSynced = api.onChatSynced(() => void (chat.listOpen && readList()));
+
 // A streaming message's text only: the other items stay as they are, so they are not drawn again.
 const offStream = api.onChatStream((id, s) => {
   if (chat.view?.summary.id === id) chat.view.streaming = s;
 });
 
 // Hot reload (development): the old module gives its subscription back.
-if (import.meta.hot) import.meta.hot.dispose(() => (off(), offStream(), offRemoved()));
+if (import.meta.hot) import.meta.hot.dispose(() => (off(), offStream(), offRemoved(), offSynced()));
 
 // The titles live apart: the sidebar's « Agent » groups use them without this window's chat state.
 export { chatTitle, maskedName } from "./title";

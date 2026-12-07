@@ -39,28 +39,7 @@ const TabSchema = z.object({
 const SpaceSchema = z.object({ id: z.string(), name: z.string(), icon: z.string(), pinned: kept(FavoriteSchema), folders: z.array(z.object({ id: z.string(), name: z.string(), collapsed: z.boolean() })).default([]), private: z.boolean(), profile: z.string().min(1), aura: z.enum(AURA_IDS).catch(DEFAULT_AURA) });
 
 /** Version 3. Any other version is unreadable: set aside like a damaged session. */
-const SchemaSession = z.object({
-  version: z.literal(3),
-  spaces: z.array(SpaceSchema).min(1),
-  profiles: z.array(z.object({ id: z.string().min(1) })),
-  essentials: kept(FavoriteSchema),
-  siteBar: z.array(z.string()).catch([]),
-  tabs: z.record(z.string(), z.unknown()).transform((r) => Object.fromEntries(Object.entries(r).flatMap(([id, v]) => { const t = TabSchema.safeParse(v); return t.success ? [[id, t.data]] : []; }))),
-  windows: z
-    .array(
-      z.object({
-        id: z.string(),
-        activeSpace: z.string(),
-        order: z.record(z.string(), z.array(z.string())),
-        active: z.record(z.string(), z.string().nullable()),
-        compact: z.boolean(),
-        agentPanelOpen: z.boolean(),
-        recentlyClosed: z.array(z.object({ url: z.string(), spaceId: z.string() })),
-        frame: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).nullable().default(null),
-      }),
-    )
-    .min(1),
-  settings: z.object({ engine: z.enum(SEARCH_ENGINE_IDS).catch("google"), customEngine: z.string().max(CUSTOM_ENGINE_MAX).refine((u) => !customEngineError(u)).nullable().catch(null).default(null), agentProfile: z.string().min(1).default("claude"), agentMode: z.enum(["browser", "workshop"]).catch("browser"), agentView: z.enum(["chat", "terminal"]).catch("chat"), agentPanelWidth: z.number().default(420), sidebarWidth: z.number().default(240), codexEngine: CodexEngineSchema.catch(() => ({ ...DEFAULT_CODEX_ENGINE })), claudeEngine: ClaudeEngineSchema.catch(() => ({ ...DEFAULT_CLAUDE_ENGINE })), ownEngine: OwnEngineSchema.catch(() => ({ ...DEFAULT_OWN_ENGINE })),
+export const SettingsSchema = z.object({ engine: z.enum(SEARCH_ENGINE_IDS).catch("google"), customEngine: z.string().max(CUSTOM_ENGINE_MAX).refine((u) => !customEngineError(u)).nullable().catch(null).default(null), agentProfile: z.string().min(1).catch("claude").default("claude"), agentMode: z.enum(["browser", "workshop"]).catch("browser"), agentView: z.enum(["chat", "terminal"]).catch("chat"), agentPanelWidth: z.number().default(420), sidebarWidth: z.number().default(240), codexEngine: CodexEngineSchema.catch(() => ({ ...DEFAULT_CODEX_ENGINE })), claudeEngine: ClaudeEngineSchema.catch(() => ({ ...DEFAULT_CLAUDE_ENGINE })), ownEngine: OwnEngineSchema.catch(() => ({ ...DEFAULT_OWN_ENGINE })),
     // A session saved before the welcome existed never welcomes.
     onboarded: z.boolean().default(true),
     // A session saved before the release notes existed comes from an older version: its next launch shows them.
@@ -116,7 +95,32 @@ const SchemaSession = z.object({
         return ok;
       })
       .catch(() => ({})),
-  }).transform((s) => ({ ...s, auraMotionChosen: s.auraMotionChosen ?? !s.auraMotion })),
+  }).transform((s) => ({ ...s, auraMotionChosen: s.auraMotionChosen ?? !s.auraMotion }));
+
+const SchemaSession = z.object({
+  version: z.literal(3),
+  spaces: z.array(SpaceSchema).min(1),
+  profiles: z.array(z.object({ id: z.string().min(1) })),
+  essentials: kept(FavoriteSchema),
+  siteBar: z.array(z.string()).catch([]),
+  tabs: z.record(z.string(), z.unknown()).transform((r) => Object.fromEntries(Object.entries(r).flatMap(([id, v]) => { const t = TabSchema.safeParse(v); return t.success ? [[id, t.data]] : []; }))),
+  windows: z
+    .array(
+      z.object({
+        id: z.string(),
+        activeSpace: z.string(),
+        order: z.record(z.string(), z.array(z.string())),
+        active: z.record(z.string(), z.string().nullable()),
+        compact: z.boolean(),
+        agentPanelOpen: z.boolean(),
+        recentlyClosed: z.array(z.object({ url: z.string(), spaceId: z.string() })),
+        frame: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).nullable().default(null),
+      }),
+    )
+    .min(1),
+  settings: SettingsSchema,
+  syncLinked: z.string().nullable().catch(null),
+  spaceRemap: z.record(z.string(), z.string()).optional().catch(undefined),
 });
 
 /** A login profile used by a space is always listed: otherwise it would be taken for a profile to erase. */
@@ -205,6 +209,9 @@ export async function loadSession(folder: string, kept?: (path: string) => void)
       locale: "en",
       aiSetup: false,
       welcomeReplay: false,
+      syncedSettingsArrived: false,
+      syncRequest: null,
+      syncSpacesChoice: null,
       tabs: Object.fromEntries(Object.entries(parsed.tabs).map(([id, o]) => [id, { ...o, ...VOLATILE }])),
     };
   } catch {
@@ -268,7 +275,7 @@ export class SessionRecorder {
       Object.entries(state.tabs).map(([id, { loading: _load, canGoBack: _back, canGoForward: _forward, crashed: _crashed, error: _error, agentSearch: _band, call: _call, sound: _sound, playback: _playback, security: _security, unloaded: _unloaded, notifies: _notifies, ...rest }]) => [id, rest]),
     );
     const target = join(this.folder, FILE);
-    const { update: _update, notices: _notices, locale: _locale, aiSetup: _aiSetup, welcomeReplay: _welcomeReplay, ...saved } = state;
+    const { update: _update, notices: _notices, locale: _locale, aiSetup: _aiSetup, welcomeReplay: _welcomeReplay, syncedSettingsArrived: _syncedSettingsArrived, syncRequest: _syncRequest, syncSpacesChoice: _syncSpacesChoice, ...saved } = state;
     const text = JSON.stringify({ ...saved, windows: saved.windows.map(({ agentChat: _chat, ...f }) => f), tabs: tabs });
     this.onDisk ??= await fs.readFile(target, "utf8").catch(() => null);
     if (text === this.onDisk) return;

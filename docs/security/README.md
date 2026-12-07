@@ -26,6 +26,7 @@ The design assumes **web pages are hostile, including the ones the agent reads**
 | [« Mots de passe »](passwords.md) | Saved logins in Réglages. |
 | [Pages and apps the agent builds](built-pages.md) | Agent pages, site apps, widgets, actions, workflows, Connexions. |
 | [Extension quarantine](extensions.md) | Your extensions on sensitive sites. |
+| [Sync between devices](sync.md) | The vault folder, sealed and signed chunks, pairing by code, removal by a new generation, the recovery key, what the cloud provider sees. |
 | [Updates and telemetry](updates-telemetry.md) | Signed updates, what telemetry sends, the local log of approvals. |
 | [Known limits](limits.md) | What stays open, by tier: Navigateur, IA, Labo; and what differs on Linux (alpha). |
 

@@ -1612,6 +1612,17 @@ test("showNotice: adds that notice once", () => {
   expect(e).toBe(before);
 });
 
+test("showNotice: a recovery join is shown once per device, a newer device replaces it", () => {
+  e = { ...e, notices: [{ id: "telemetry" }] };
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r1", name: "PC" });
+  const before = e;
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r1", name: "PC" });
+  expect(e).toBe(before);
+  ag({ type: "showNotice", id: "sync-recovery-joined", deviceId: "r2", name: "Mac" });
+  expect(e.notices).toEqual([{ id: "telemetry" }, { id: "sync-recovery-joined", deviceId: "r2", name: "Mac" }]);
+  expect(SchemaAction.safeParse({ type: "showNotice", id: "sync-recovery-joined" }).success).toBe(false);
+});
+
 test("enableLab is refused while AI is off", () => {
   e = initialState(genId);
   const before = e;
@@ -1657,4 +1668,238 @@ test("Atelier needs the lab", () => {
   ag({ type: "chooseAgentMode", mode: "workshop" });
   expect(e).toBe(off);
   expect(e.settings.agentMode).toBe("browser");
+});
+
+test("applySyncedSettings keeps only synced keys and lets the schema fix bad values", () => {
+  const before = e.settings.sidebarWidth;
+  ag({ type: "applySyncedSettings", settings: { vimMode: true, sidebarWidth: 999, appearance: "nope" } });
+  expect(e.settings.vimMode).toBe(true);
+  expect(e.settings.sidebarWidth).toBe(before);
+  expect(e.settings.appearance).toBe("system");
+});
+
+test("applySyncedSettings: an engine keeps this device's Ollama address, the rest arrives", () => {
+  e.settings.codexEngine = { ...e.settings.codexEngine, ollamaUrl: "http://127.0.0.1:11434" };
+  const mine = { claude: e.settings.claudeEngine.ollamaUrl, own: e.settings.ownEngine.ollamaUrl };
+  const far = "http://10.0.0.9:11434";
+  ag({
+    type: "applySyncedSettings",
+    settings: {
+      codexEngine: { kind: "ollama", ollamaUrl: far, ollamaModel: "qwen3:8b", apiUrl: "", apiModel: "" },
+      claudeEngine: { ...e.settings.claudeEngine, kind: "ollama", ollamaUrl: far },
+      ownEngine: { ...e.settings.ownEngine, ollamaUrl: far, ollamaModel: "gemma3" },
+    },
+  });
+  expect(e.settings.codexEngine).toEqual({ kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen3:8b", apiUrl: "", apiModel: "" });
+  expect(e.settings.claudeEngine.kind).toBe("ollama");
+  expect(e.settings.claudeEngine.ollamaUrl).toBe(mine.claude);
+  expect(e.settings.ownEngine.ollamaUrl).toBe(mine.own);
+  expect(e.settings.ownEngine.ollamaModel).toBe("gemma3");
+});
+
+test("applySyncedSettings says synced settings arrived only when it applied one", () => {
+  expect(e.syncedSettingsArrived).toBe(false);
+  ag({ type: "applySyncedSettings", settings: { unknownKey: 1 } });
+  expect(e.syncedSettingsArrived).toBe(false);
+  ag({ type: "applySyncedSettings", settings: { engine: "google" } });
+  expect(e.syncedSettingsArrived).toBe(true);
+});
+
+test("setSyncRequest shows and clears the join request", () => {
+  const r = { id: "r1", name: "PC", platform: "linux" };
+  ag({ type: "setSyncRequest", request: r });
+  expect(e.syncRequest).toEqual(r);
+  ag({ type: "setSyncRequest", request: null });
+  expect(e.syncRequest).toBeNull();
+});
+
+test("applySyncedSettings: a bad agentProfile does not throw or lose the batch", () => {
+  expect(() => ag({ type: "applySyncedSettings", settings: { agentProfile: "", vimMode: true } })).not.toThrow();
+  expect(e.settings.vimMode).toBe(true);
+  expect(e.settings.agentProfile).toBe("claude");
+});
+
+test("applySyncedSettings: aiEnabled off closes the agent panels like disableAi", () => {
+  ag({ type: "enableAi" });
+  fen().agentPanelOpen = true;
+  ag({ type: "applySyncedSettings", settings: { aiEnabled: false } });
+  expect(e.settings.aiEnabled).toBe(false);
+  expect(e.aiSetup).toBe(false);
+  expect(fen().agentPanelOpen).toBe(false);
+});
+
+test("applySyncedSettings: aiEnabled on starts the AI setup like enableAi", () => {
+  ag({ type: "disableAi" });
+  ag({ type: "applySyncedSettings", settings: { aiEnabled: true } });
+  expect(e.settings.aiEnabled).toBe(true);
+  expect(e.aiSetup).toBe(true);
+});
+
+test("applySyncedSettings: workshop without the lab stays browser", () => {
+  ag({ type: "disableAi" });
+  ag({ type: "applySyncedSettings", settings: { agentMode: "workshop" } });
+  expect(e.settings.agentMode).toBe("browser");
+});
+
+test("applySyncedSettings: engine custom with no custom engine keeps the previous engine", () => {
+  const before = e.settings.engine;
+  ag({ type: "applySyncedSettings", settings: { engine: "custom" } });
+  expect(e.settings.engine).toBe(before);
+});
+
+test("applySyncedSettings: unchanged settings leave the state as is, once their first arrival is noted", () => {
+  ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
+  expect(e.syncedSettingsArrived).toBe(true);
+  const s = e;
+  ag({ type: "applySyncedSettings", settings: { vimMode: e.settings.vimMode } });
+  expect(e).toBe(s);
+});
+
+describe("applySyncedSpaces", () => {
+  const space = (id: string, extra: Partial<BrowserState["spaces"][number]> = {}) => ({ ...initialState(genId).spaces[0]!, id, ...extra });
+  const fav = (id: string) => ({ id, url: `https://${id}.test/`, title: id, favicon: null });
+  const spaceOf = (id: string) => e.spaces.find((s) => s.id === id)!;
+
+  test("replaces both lists and leaves the open tabs alone", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { name: "Renamed" }), space("S2")], essentials: [fav("E1")] });
+    expect(e.spaces.map((s) => s.id)).toEqual([P, "S2"]);
+    expect(spaceOf(P).name).toBe("Renamed");
+    expect(e.essentials.map((x) => x.id)).toEqual(["E1"]);
+    expect(e.tabs[t]).toBeDefined();
+  });
+
+  test("merged spaces are kept for the host, chained onto the latest id, never onto themselves", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2")], essentials: [], remap: { [B]: "S2", [P]: P, F9: "F8" } });
+    expect(e.spaceRemap).toEqual({ [B]: "S2" }); // a favorite's or a self entry is not a space move
+    ag({ type: "applySyncedSpaces", spaces: [space("S3")], essentials: [], remap: { S2: "S3" } });
+    expect(e.spaceRemap).toEqual({ [B]: "S3", S2: "S3" });
+  });
+
+  test("a merged space's id that comes back as a live space leaves the moves (its data is no longer drained)", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2")], essentials: [], remap: { [B]: "S2" } });
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2"), space(B)], essentials: [] });
+    expect(e.spaceRemap).toEqual({});
+  });
+
+  test("a tab in a space no longer listed moves to the first space instead of closing", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    const t = open("https://a.test/", { spaceId: B });
+    ag({ type: "applySyncedSpaces", spaces: [space("S2"), space(P)], essentials: [] });
+    expect(e.tabs[t]!.spaceId).toBe("S2");
+    expect(fen().order[B]).toBeUndefined();
+    expect(order("S2")).toContain(t);
+  });
+
+  test("a window showing a removed space shows the first space", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space("S2")], essentials: [] });
+    expect(fen().activeSpace).toBe("S2");
+  });
+
+  test("a tab linked to a favorite no longer listed keeps its page, unlinked", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] })], essentials: [fav("E1")] });
+    const t = open("https://p.test/");
+    const u = open("https://e.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    e.tabs[u]!.link = { type: "essential", id: "E1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(e.tabs[t]!.link).toBeNull();
+    expect(e.tabs[u]!.link).toBeNull();
+    expect(e.tabs[t]!.url).toBe("https://p.test/");
+    expect(order()).toContain(t);
+    expect(order()).toContain(u);
+  });
+
+  test("remap rewrites tab spaces, links and windows' active space", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space("S2"), space("S3")], essentials: [], remap: { [P]: "S3" } });
+    expect(e.tabs[t]!.spaceId).toBe("S3");
+    expect(fen().activeSpace).toBe("S3");
+    expect(order("S3")).toContain(t);
+  });
+
+  test("remap carries a favorite link to the favorite's new id", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] })], essentials: [] });
+    const t = open("https://p.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F2")] })], essentials: [], remap: { F1: "F2" } });
+    expect(e.tabs[t]!.link).toEqual({ type: "pinned", id: "F2" });
+  });
+
+  test("no space listed leaves one fresh default space", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [], essentials: [] });
+    expect(e.spaces).toHaveLength(1);
+    expect(e.spaces[0]!.id).not.toBe(P);
+    expect(e.spaces[0]!.name).toBe(initialState(genId).spaces[0]!.name);
+    expect(e.tabs[t]!.spaceId).toBe(e.spaces[0]!.id);
+    expect(fen().activeSpace).toBe(e.spaces[0]!.id);
+  });
+
+  test("only a private space listed adds a fresh public one, where dropped tabs go", () => {
+    const t = open("https://a.test/");
+    ag({ type: "applySyncedSpaces", spaces: [space("PRIV", { private: true })], essentials: [] });
+    expect(e.spaces.map((s) => s.private)).toEqual([true, false]);
+    const pub = e.spaces[1]!.id;
+    expect(e.tabs[t]!.spaceId).toBe(pub);
+    expect(fen().activeSpace).toBe(pub);
+  });
+
+  test("spaces folded into the first keep the first one's active tab", () => {
+    ag({ type: "createSpace", name: "B", icon: "x", private: false, profile: "default", windowId: F });
+    const B = e.spaces[1]!.id;
+    const a = open("https://a.test/", { spaceId: P });
+    const b = open("https://b.test/", { spaceId: B });
+    fen().active[P] = a;
+    fen().active[B] = b;
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(active(P)).toBe(a);
+  });
+
+  test("a tab linked to a pin moved to another space follows it", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { pinned: [fav("F1")] }), space("S2")], essentials: [] });
+    const t = open("https://p.test/");
+    e.tabs[t]!.link = { type: "pinned", id: "F1" };
+    ag({ type: "applySyncedSpaces", spaces: [space(P), space("S2", { pinned: [fav("F1")] })], essentials: [] });
+    expect(e.tabs[t]!.spaceId).toBe("S2");
+    expect(e.tabs[t]!.link).toEqual({ type: "pinned", id: "F1" });
+    expect(order()).not.toContain(t);
+    expect(order("S2")).not.toContain(t);
+  });
+
+  test("the schema rejects a bad site or an oversized icon", () => {
+    const bad = (x: object) => SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [{ ...fav("E"), ...x }] }).success;
+    expect(bad({ site: "Bad Site!" })).toBe(false);
+    expect(bad({ favicon: "x".repeat(FAVICON_MAX + 1) })).toBe(false);
+    expect(bad({ site: "ok-site" })).toBe(true);
+  });
+
+  test("never drops a login profile", () => {
+    ag({ type: "applySyncedSpaces", spaces: [space(P, { profile: "work" })], essentials: [] });
+    expect(profilesInUse(e)).toContain("default");
+    expect(profilesInUse(e)).toContain("work");
+    ag({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [] });
+    expect(e.profiles.map((p) => p.id)).toEqual(expect.arrayContaining(["default", "work"]));
+  });
+
+  test("the action schema accepts it", () => {
+    expect(SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [space(P)], essentials: [fav("E")], remap: { a: "b" } }).success).toBe(true);
+    expect(SchemaAction.safeParse({ type: "applySyncedSpaces", spaces: [{ id: 1 }], essentials: [] }).success).toBe(false);
+  });
+});
+
+test("setSyncLinked and setSyncSpacesChoice set their fields", () => {
+  ag({ type: "setSyncLinked", vaultId: "v1" });
+  expect(e.syncLinked).toBe("v1");
+  ag({ type: "setSyncLinked", vaultId: null });
+  expect(e.syncLinked).toBeNull();
+  ag({ type: "setSyncSpacesChoice", choice: { spaces: 2, essentials: 1 } });
+  expect(e.syncSpacesChoice).toEqual({ spaces: 2, essentials: 1 });
+  ag({ type: "setSyncSpacesChoice", choice: null });
+  expect(e.syncSpacesChoice).toBeNull();
 });

@@ -33,6 +33,21 @@ function setup(o: { pass?: boolean; primary?: boolean; screenLocked?: () => bool
 afterEach(() => vi.useRealTimers());
 
 describe("password settings (chrome)", () => {
+  it("a login store change tells the open pages, without any value; a dead page is forgotten", () => {
+    const { s } = setup();
+    const told = vi.fn();
+    const off = s.onChanged(told);
+    s.onChanged(() => {
+      throw new TypeError("dead object");
+    });
+    s.storeChanged();
+    s.storeChanged();
+    expect(told).toHaveBeenCalledTimes(2);
+    expect(told.mock.calls[0]).toEqual([]);
+    off();
+    s.storeChanged();
+    expect(told).toHaveBeenCalledTimes(2);
+  });
   it("list: guid, origin, host and username only, sorted by host then username", async () => {
     const { s } = setup();
     const list = await s.list();

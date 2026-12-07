@@ -253,8 +253,8 @@ export interface WindowState {
   agentChat?: string;
 }
 
-export type Notice = { id: "session-set-aside"; path: string } | { id: "data-set-aside"; backup: string; reason: "format" | "reset" } | { id: "telemetry" } | { id: "no-login-password" };
-export const NOTICE_IDS = ["session-set-aside", "data-set-aside", "telemetry", "no-login-password"] as const satisfies readonly Notice["id"][];
+export type Notice = { id: "session-set-aside"; path: string } | { id: "data-set-aside"; backup: string; reason: "format" | "reset" } | { id: "telemetry" } | { id: "no-login-password" } | { id: "sync-recovery-joined"; deviceId: string; name: string };
+export const NOTICE_IDS = ["session-set-aside", "data-set-aside", "telemetry", "no-login-password", "sync-recovery-joined"] as const satisfies readonly Notice["id"][];
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "failed" | "unreachable" | "unwritable" | "disabled";
 export interface UpdateShown {
   phase: UpdatePhase;
@@ -348,6 +348,20 @@ export interface BrowserState {
   aiSetup: boolean;
   /** The welcome showing is a replay (« Revoir l'accueil »), not a first launch. Volatile, never saved. */
   welcomeReplay: boolean;
+  /** Synced settings from another device were applied since the start (the welcome skips what they answered). Volatile, never saved. */
+  syncedSettingsArrived: boolean;
+  /** A device asking to join this device's sync, for the approval dialog (chrome/sync/settings.ts). Volatile, never saved. */
+  syncRequest: { id: string; name: string; platform: string } | null;
+  /** The vault this device's spaces and essentials are linked to; null until the first sync of spaces. Saved. */
+  syncLinked: string | null;
+  /**
+   * Every space « Fusionner » merged into a vault's space, old id → new id. Saved: the host moves that space's
+   * conversations and history at each gate it hears (idempotent), so a crash before the move only delays it.
+   * shortcut: never cleared (a few ids per merge); prune once the host acknowledges a move, if it ever grows.
+   */
+  spaceRemap?: Record<string, string>;
+  /** How many spaces and essentials each side holds, for the dialog asking which to keep. Volatile, never saved. */
+  syncSpacesChoice: { spaces: number; essentials: number } | null;
 }
 
 /**

@@ -98,6 +98,26 @@ chrome-data-reset = Ressac is starting fresh. Its old data is kept in { $backup 
 chrome-data-unknown-format = Ressac doesn't recognize the format of its data: it is starting fresh and keeps them in { $backup }. Your projects haven't moved.
 chrome-telemetry-stop = Stop sending
 chrome-telemetry-ok = OK
+chrome-sync-recovery-joined = A device joined sync with the recovery key: “{ $name }”. If it isn't you, remove it, then generate a new recovery key.
+chrome-sync-request-title = New device
+chrome-sync-request = "{ $name }" wants to join your sync. Type the code shown on that device.
+chrome-sync-request-refuse = Refuse
+chrome-sync-request-close = Close
+chrome-sync-spaces-title = Your spaces
+chrome-sync-spaces = This device already has { $spaces ->
+    [one] { $spaces } space
+   *[other] { $spaces } spaces
+} and { $essentials ->
+    [one] { $essentials } essential
+   *[other] { $essentials } essentials
+}. Merge them with those from your sync, or replace them?
+chrome-sync-spaces-merge = Merge
+chrome-sync-spaces-replace = Replace
+chrome-sync-spaces-replace-confirm = This device's spaces and essentials will be deleted, permanently. Its open tabs stay, in the first space.
+chrome-sync-spaces-cancel = Cancel
+chrome-sync-spaces-failed = The choice could not be applied. Try again.
+chrome-sync-confirm = It's me
+chrome-sync-remove = Remove
 chrome-leave-title = Leave this site?
 chrome-leave-text = Changes you made may not be saved.
 chrome-leave-leave = Leave

@@ -287,3 +287,34 @@ test("profile removed during a question: the late answer counts for the request,
   expect(disk.has(`${DIR}/permissions-pro.json`)).toBe(false);
   expect(p.check("pro", meet, "notifications")).toBe(false);
 });
+
+test("sync's write: kept and mirrored, a removed key's origin keeps its other decisions in Firefox, no change signal", async () => {
+  disk.set(FILE, JSON.stringify({ [`${meet} notifications`]: "allow", [`${meet} midi`]: "deny" }));
+  const p = make();
+  const told: unknown[] = [];
+  p.onChanged((...a) => told.push(a));
+  await p.ready;
+  calls = [];
+  await p.write("default", { [`${meet} notifications`]: null, [`${meet} geolocation`]: "allow" });
+  expect(p.decisions("default")).toEqual({ [`${meet} midi`]: "deny", [`${meet} geolocation`]: "allow" });
+  expect(saved()).toEqual(p.decisions("default"));
+  expect(calls).toEqual([["set", "default", meet, "geolocation", "allow"], ["remove", "default", meet], ["set", "default", meet, "midi", "deny"], ["set", "default", meet, "geolocation", "allow"]]);
+  expect(told).toEqual([]);
+  await p.handle(req("drm"));
+  await p.forget("default", meet);
+  await p.removeProfile("pro");
+  expect(told).toEqual([["default", false], ["default", false], ["pro", true]]);
+});
+
+test("sync's write tells the pages listing the decisions; a local decision does not", async () => {
+  const p = make();
+  await p.ready;
+  let told = 0;
+  const off = p.onSynced(() => told++);
+  await p.handle(req("notifications"));
+  await p.write("default", { [`${meet} midi`]: "deny" });
+  expect(told).toBe(1);
+  off();
+  await p.write("default", { [`${meet} midi`]: null });
+  expect(told).toBe(1);
+});

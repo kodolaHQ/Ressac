@@ -17,7 +17,9 @@
   import AuraDot from "./AuraDot.svelte";
   import BrowserImport from "./BrowserImport.svelte";
   import SidebarSketch from "./SidebarSketch.svelte";
-  import { welcomeStep as step } from "./welcome-step.svelte";
+  import SyncJoin from "./SyncJoin.svelte";
+  import type { SyncStatus } from "../../shared/sync";
+  import { welcomePages, welcomeStep as step } from "./welcome-step.svelte";
 
   /**
    * The first-launch welcome: nine pages on the aura, then the browser. Nothing is saved before « Ouvrir le navigateur »,
@@ -30,11 +32,7 @@
 
   // Only a replay: a first welcome left after « IA » (AI on, nothing finished) asks again at the next launch.
   if (step.aiAtStart === undefined) step.aiAtStart = !!appState.value?.welcomeReplay && aiOn();
-  /**
-   * Page numbers shown, in order (8 the search engine and 9 the appearance were added after the others): « Navigateur » on page 4, or AI
-   * already on at a replay, skips the AI pages 5-6.
-   */
-  const pages = $derived(mode === "ai" ? [5, 6] : step.aiAtStart ? [1, 2, 3, 8, 9, 7] : aiOn() ? [1, 2, 3, 8, 9, 4, 5, 6, 7] : [1, 2, 3, 8, 9, 4, 7]);
+  const pages = $derived(welcomePages({ mode, aiAtStart: !!step.aiAtStart, aiOn: aiOn(), synced: !!step.synced, joining: !!step.joining }));
   // A first launch proposes DuckDuckGo; a replay starts on the engine in use.
   step.engine ??= untrack(() => (appState.value?.welcomeReplay ? appState.value.settings.engine : "duckduckgo"));
   const ENGINES = Object.entries(SEARCH_ENGINES) as [Exclude<SearchEngine, "custom">, { label: string }][];
@@ -149,12 +147,44 @@
   /** Page 4 before a choice: « Continuer » is disabled, so the first card takes the keyboard. */
   const focusIf = (el: HTMLElement, on: boolean) => void (on && focus(el));
 
+  /** Page 10: the join's status (the pairing code while it waits for approval), read while the page shows. */
+  let syncStatus = $state<SyncStatus | null>(null);
+  $effect(() => {
+    if (page !== 10 || !api.settings.sync) return;
+    const sync = api.settings.sync;
+    const read = () => void sync.status().then((s) => (syncStatus = s), () => {});
+    read();
+    return sync.onChanged(read);
+  });
+  const startJoin = () => {
+    step.joining = true;
+    step.page = 10;
+  };
+  /** « Continuer sans attendre »: the join goes on (Réglages shows it), the welcome takes its normal pages. */
+  const joinLater = () => {
+    step.joining = undefined;
+    step.page = 2;
+  };
+  // The other device's settings are here: its engine stands (also after « Continuer sans attendre », or finish() would
+  // send the preset back over it), and a welcome that waited for them skips their pages.
+  let tookEngine = false;
+  $effect(() => {
+    if (appState.value?.welcomeReplay || !appState.value?.syncedSettingsArrived) return;
+    if (!tookEngine) {
+      tookEngine = true;
+      step.engine = appState.value.settings.engine;
+    }
+    if (!step.joining || step.synced) return;
+    step.synced = true;
+    step.page = 3;
+  });
+
   function finish(e: SubmitEvent) {
     e.preventDefault();
     const s = space;
     const n = name.trim();
     if (s && ((n && n !== s.name) || aura !== s.aura)) api.dispatch({ type: "updateSpace", id: s.id, name: n || s.name, icon: s.icon, private: s.private, profile: s.profile, aura });
-    if (step.engine && step.engine !== appState.value?.settings.engine) api.dispatch({ type: "chooseEngine", engine: step.engine });
+    if (!step.synced && step.engine && step.engine !== appState.value?.settings.engine) api.dispatch({ type: "chooseEngine", engine: step.engine });
     api.dispatch(step.aiAtStart ? { type: "finishOnboarding" } : { type: "finishOnboarding", ai: aiOn() });
   }
 </script>
@@ -192,7 +222,34 @@
             <h1 class="brand">ressac</h1>
             <p class="lead">{t("home-welcome-tagline")}</p>
           </div>
-          {@render actions(t("home-welcome-start"), false)}
+          <!-- Joining an existing Ressac is a choice as visible as starting fresh: people who do not know of it never look for a link. -->
+          <div class="actions">
+            <span class="grow"></span>
+            {#if api.settings.sync && !appState.value?.welcomeReplay}<button type="button" data-testid="welcome-sync" onclick={startJoin}>{t("home-welcome-sync")}</button>{/if}
+            <button type="button" class="primary" data-testid="welcome-next" use:focus onclick={next}>{t("home-welcome-start")}</button>
+          </div>
+        {:else if page === 10}
+          <h2>{t("home-welcome-sync-title")}</h2>
+          <p class="note">{t("home-welcome-sync-help")}</p>
+          {#if syncStatus?.kind === "joining"}
+            <div class="sync-code appear">
+              <code class="code" data-testid="sync-code">{syncStatus.code}</code>
+              <p class="note">{t("settings-sync-code-help")}</p>
+              {#if syncStatus.refused}<p class="note" role="alert" data-testid="sync-refused">{t("settings-sync-refused")}</p>{/if}
+            </div>
+          {:else if syncStatus?.kind === "on" || syncStatus?.kind === "waiting"}
+            <p class="note appear" role="status">{t("home-welcome-sync-arriving")}</p>
+          {:else if syncStatus?.kind === "update-needed" || syncStatus?.kind === "pairing-needed" || syncStatus?.kind === "error"}
+            <!-- The engine's messages are French: its one with a folder (a conflict) is said in the shown language, as in Réglages. -->
+            <p class="note appear" role="alert" data-testid="welcome-sync-problem">{syncStatus.kind === "update-needed" ? t("settings-sync-update-needed") : syncStatus.kind === "pairing-needed" ? t("settings-sync-pairing-needed") : syncStatus.folder ? t("settings-sync-conflict") : syncStatus.message}</p>
+          {:else}
+            <SyncJoin onDone={() => void api.settings.sync?.status().then((s) => (syncStatus = s))} />
+          {/if}
+          <div class="actions">
+            <button type="button" class="quiet" data-testid="welcome-back" onclick={() => { step.joining = undefined; step.page = 1; }}>{t("home-welcome-back")}</button>
+            <span class="grow"></span>
+            <button type="button" data-testid="welcome-sync-later" onclick={joinLater}>{t("home-welcome-sync-later")}</button>
+          </div>
         {:else if page === 2}
           <h2>{t("home-welcome-import-title")}</h2>
           <BrowserImport bind:sources />
@@ -207,6 +264,7 @@
               <li><kbd>{label("command")}</kbd> {t("home-welcome-sidebar-command")}</li>
             </ul>
           </div>
+          {#if step.synced}<p class="note" data-testid="welcome-synced">{t("home-welcome-synced")}</p>{/if}
           {@render actions(t("home-welcome-next"), false)}
         {:else if page === 8}
           <h2>{t("home-welcome-engine-title")}</h2>
@@ -385,6 +443,8 @@
   h2 { margin: 0; font: 600 26px/1.15 var(--font-display); letter-spacing: -0.02em; }
   p { margin: 0; }
   .note { color: var(--text-muted); font-size: 13px; }
+  .sync-code { display: grid; gap: 8px; }
+  .code { font: 500 22px/1.2 var(--font-mono); letter-spacing: 0.06em; user-select: all; }
 
   .hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 8px 0 4px; }
   .hero img { width: 96px; height: 96px; filter: drop-shadow(var(--modal-shadow)); }

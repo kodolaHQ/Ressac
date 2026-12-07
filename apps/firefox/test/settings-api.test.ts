@@ -35,6 +35,7 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     save: vi.fn(async () => ({ ok: true as const, revision: "r", uncovered: 0 })),
     lock: vi.fn(),
     onLocked: vi.fn(() => () => {}),
+    onChanged: vi.fn(() => () => {}),
     drop: vi.fn(async () => true),
     removePassport: vi.fn(async () => true),
     moveTo: vi.fn(async () => ({ ok: true as const })),
@@ -46,6 +47,8 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     lock: vi.fn(),
     lockAll: vi.fn(),
     onLocked: vi.fn(() => () => {}),
+    onChanged: vi.fn(() => () => {}),
+    storeChanged: vi.fn(),
     reveal: vi.fn(async (_token: string, _guid: string) => "mot-de-passe-test-1"),
     copyPassword: vi.fn(async (_token: string, _guid: string) => true),
     copyUsername: vi.fn(async (_guid: string) => true),
@@ -59,6 +62,7 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     addCalendar: vi.fn(async (_p: string, _n: string, url: string) => (url.includes("bad") ? { error: "unreachable" as const } : { id: "c2", ics: "BEGIN:VCALENDAR secret-text" })),
     removeCalendar: vi.fn(async () => {}),
   };
+  const chooseSpaces = vi.fn(async (_c: string) => {});
   const spaces = [
     { id: "s1", name: "Perso", profile: "default", private: false },
     { id: "s2", name: "Privé", profile: "secret", private: true },
@@ -78,13 +82,22 @@ function setup(answers: Record<string, (p: any) => unknown> = {}, settingsPage =
     dataDir: "/u/Ressac",
     locale: () => "fr",
     untilUnload: (off) => (untilUnload.push(off), off),
+    sync: { chooseSpaces } as any,
   });
-  return { api, calls, chrome, forget, dispatched, openAgent, switchAgent, passport, passwords, calendars, untilUnload };
+  return { api, chooseSpaces, calls, chrome, forget, dispatched, openAgent, switchAgent, passport, passwords, calendars, untilUnload };
 }
 
 const row = (kind: GrantRow["kind"], key: string): GrantRow => ({ kind, key, name: key, profile: null, detail: "" });
 
 describe("settings api", () => {
+  it("chooseSpaces passes only merge or replace, and rejects anything else", async () => {
+    const { api, chooseSpaces } = setup();
+    await api.sync!.chooseSpaces("merge");
+    await expect(api.sync!.chooseSpaces("Replace" as never)).rejects.toThrow();
+    await expect(api.sync!.chooseSpaces(undefined as never)).rejects.toThrow();
+    expect(chooseSpaces.mock.calls).toEqual([["merge"]]);
+  });
+
   it("onLocked subscriptions end with the page's document", () => {
     const { api, untilUnload } = setup();
     const offPw = api.passwords!.onLocked(() => {});

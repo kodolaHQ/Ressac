@@ -3,11 +3,12 @@ import { AURA_IDS } from "./aura";
 import { HINT_IDS } from "./hints";
 import { SHORTCUT_IDS, type ShortcutId } from "./shortcuts";
 import { CUSTOM_ENGINE_MAX, SEARCH_ENGINE_IDS, customEngineError } from "./search";
-import { APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
+import { FAVICON_MAX, APPEARANCES, LANGUAGE_SETTING, NOTICE_IDS, type Decision, type PendingRequest, type AccessState, type BrowserState, type WindowId, type TabId, type Download, type Visit, type AskHit, type AskResult } from "./model";
 import { validFolder, ID_EXECUTION, ID_SITE, PROJECT_ID, type Application, type Warning, type BlockCatalogEntry, type DeclarationWidget, type DirectState, type DraftRead, type SaveResult, type AttemptResult, type DevRight, type AiState, type WidgetState, type Execution, type ResumeExecution, type ActionsState, type PageAction, type LaunchResult, type Owner, type RenderedPage, type BatchState, type ProjectId, type ExternalProject, type TrackedProject, type Comment, type DiffFile, type ModifiedFile, type InstructionChange, type ChangedFile, type LiftChoice, type QuarantinedFile, type Journee, type CalendarError, type OutlookKind } from "@ressac/kernel";
 import { ClaudeEngineSchema, CodexEngineSchema, MachineIdleSchema, OwnEngineSchema, WriterChoiceSchema, modelField, type OwnEngine, type DockerStatus, type MachineShown, type AgentAccount, type Backup, type CodexEngine, type ClaudeEngine, type LoginResult, type GrantKind, type GrantRow, type SettingsResult, type WorkshopOperation, type PullProgress } from "./settings";
 import type { WorkshopState } from "../../../packages/kernel/src/container/workshop.ts";
 import type { AskReply, ChatDraft, ChatModel, ChatSummary, ChatView } from "./chat";
+import type { SyncDevice, SyncStatus } from "./sync";
 import type { PassportEntry, PassportField } from "../../../packages/kernel/src/mask/passport-fields.ts";
 import type { ActionShown } from "./actions";
 import type { ActionSite, SiteWindowState, MessageToHome, ShownSite } from "./sites";
@@ -20,6 +21,19 @@ const frame = z.object({ x: z.number(), y: z.number(), width: z.number().positiv
 const engine = z.enum(SEARCH_ENGINE_IDS);
 /** A favorite given by its address (an import), not by an open tab. */
 const favoriteLink = z.object({ url: z.string().regex(/^https?:\/\//), title: z.string() });
+
+// As strict as the session's FavoriteSchema and SpaceSchema (core/state/persistence.ts): this data comes from another device.
+const syncedFavorite = z.object({ id, url: z.string(), title: z.string(), favicon: z.string().max(FAVICON_MAX).nullable(), folder: z.string().optional(), site: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(), keepLoaded: z.boolean().optional() });
+const syncedSpace = z.object({
+  id,
+  name: z.string(),
+  icon: z.string(),
+  pinned: z.array(syncedFavorite),
+  folders: z.array(z.object({ id, name: z.string(), collapsed: z.boolean() })),
+  private: z.boolean(),
+  profile: id,
+  aura: z.enum(AURA_IDS),
+});
 
 const SchemaOpenTab = z.object({
   type: z.literal("openTab"),
@@ -207,10 +221,24 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("dismissUpdate") }),
   /** A start-up notice's card answered: gone from every window (the telemetry one also marks the notice seen, chrome/store). */
   z.object({ type: z.literal("dismissNotice"), id: z.enum(NOTICE_IDS) }),
-  /** A Touch ID refusal worth explaining (a Mac with no login password): its card, once. Not chrome-only: a page may send it too, but the literal id caps it to that one card (reauth.ts sends it). */
-  z.object({ type: z.literal("showNotice"), id: z.literal("no-login-password") }),
+  /**
+   * A Touch ID refusal worth explaining (a Mac with no login password): its card, once (reauth.ts sends it). Another device
+   * joined sync with the recovery words: its card until it is confirmed or removed (chrome/sync/settings.ts sends it; a
+   * newer device replaces it). Not chrome-only: a page may send them too, but the ids cap them to these cards.
+   */
+  z.discriminatedUnion("id", [
+    z.object({ type: z.literal("showNotice"), id: z.literal("no-login-password") }),
+    z.object({ type: z.literal("showNotice"), id: z.literal("sync-recovery-joined"), deviceId: z.string().min(1).max(256), name: z.string().max(200) }),
+  ]),
   z.object({ type: z.literal("markHintSeen"), id: z.enum(HINT_IDS) }),
   z.object({ type: z.literal("setHintsEnabled"), enabled: z.boolean() }),
+  /** Settings that arrived from another device: only the synced keys are kept, then the schema fixes bad values. */
+  z.object({ type: z.literal("applySyncedSettings"), settings: z.record(z.string(), z.unknown()) }),
+  z.object({ type: z.literal("setSyncRequest"), request: z.object({ id: z.string(), name: z.string(), platform: z.string() }).nullable() }),
+  z.object({ type: z.literal("setSyncLinked"), vaultId: z.string().nullable() }),
+  z.object({ type: z.literal("setSyncSpacesChoice"), choice: z.object({ spaces: z.number().int(), essentials: z.number().int() }).nullable() }),
+  /** The spaces and essentials computed from the sync vault (core/sync/spaces.ts); remap sends an old space or favorite id to its new one. */
+  z.object({ type: z.literal("applySyncedSpaces"), spaces: z.array(syncedSpace), essentials: z.array(syncedFavorite), remap: z.record(z.string(), z.string()).optional() }),
   z.object({ type: z.literal("setVimMode"), enabled: z.boolean() }),
   z.object({ type: z.literal("setExtensionQuarantine"), enabled: z.boolean() }),
   z.object({ type: z.literal("chooseAgentDomains"), domains: z.array(z.string()) }),
@@ -406,6 +434,8 @@ export interface ApiRessac {
     cancel(): void;
     answer(requestId: string, reply: AskReply): void;
     retry(): void;
+    /** « Reprendre ici »: the active discussion, last written by another device (`ChatView.elsewhere`), goes on here. */
+    resume(): Promise<void>;
     /** The composer's « × » on the waiting prefix (`ChatView.prefix`). */
     dropPrefix(): void;
     /** The answer on the changed-instructions card of the starting discussion. */
@@ -427,6 +457,8 @@ export interface ApiRessac {
   onChat(callback: (v: ChatView) => void): () => void;
   /** Discussion `chatId` was deleted (from any window, this one included). */
   onChatRemoved(callback: (chatId: string) => void): () => void;
+  /** Discussion `chatId` came or changed from another device (sync): the lists read again. */
+  onChatSynced(callback: (chatId: string) => void): () => void;
   /** A message of discussion `chatId` streaming in this window grew: its text so far. */
   onChatStream(callback: (chatId: string, streaming: { messageId: string; text: string }) => void): () => void;
   /** The agent's access to tabs (badges and bubble to cut it). */
@@ -710,6 +742,8 @@ export interface SettingsApi {
   pullInBackground(names: string[]): Promise<SettingsResult>;
   ollamaModels(url: string): Promise<{ ok: true; models: { name: string; size?: string; cloud?: string }[] } | { ok: false; error: string }>;
   grants(): Promise<GrantRow[]>;
+  /** Another device's site decisions applied here: the list reads again. Unsubscribes. */
+  onGrantsChanged(callback: () => void): () => void;
   revoke(kind: GrantKind, key: string): Promise<void>;
   dataDir(): string;
   /** Slow with big backups (their size is measured): loaded apart from the data folder. */
@@ -762,6 +796,45 @@ export interface SettingsApi {
   connections?: ConnectionsSettingsApi;
   /** Réglages › Agent's signed-in sites (base domains): only in the document showing ressac://settings, like `passwords`. */
   agentSites?: { list(): Promise<string[]>; signOut(site: string): Promise<string[]> };
+  /** Réglages › Synchronisation and the recovery-join notice: only in the document showing ressac://settings, like `passwords`. */
+  sync?: SyncSettingsApi;
+}
+
+/**
+ * Réglages › Synchronisation: the host's sync engine. Approving, removing, confirming, the recovery key and turning sync
+ * off ask reauth first (`"cancelled"` when refused). The pairing code and the recovery words pass through, never kept.
+ */
+export interface SyncSettingsApi {
+  status(): Promise<SyncStatus>;
+  devices(): Promise<SyncDevice[]>;
+  /** Devices asking to join, waiting for an approval with their code. */
+  requests(): Promise<{ id: string; name: string; platform: string }[]>;
+  /** The cloud drives' folders found on this machine. */
+  suggestions(): Promise<{ label: string; path: string }[]>;
+  /** The native folder picker: null when cancelled. */
+  pick(): Promise<string | null>;
+  inspect(folder: string): Promise<"empty" | "vault" | "unreadable">;
+  enable(folder: string): Promise<SyncStatus>;
+  join(folder: string): Promise<SyncStatus>;
+  recover(folder: string, words: string[]): Promise<SyncStatus | "bad-words">;
+  approve(deviceId: string, code: string): Promise<"ok" | "bad-code" | "unknown" | "cancelled">;
+  remove(deviceId: string): Promise<"ok" | "refused" | "cancelled">;
+  /** A device that joined with the recovery words is one the user knows. */
+  confirm(deviceId: string): Promise<"ok" | "refused" | "cancelled">;
+  /** The 24 words, to show once: the page keeps them only while it shows them. */
+  createRecovery(): Promise<string[] | "cancelled">;
+  regenerateRecovery(): Promise<string[] | "cancelled">;
+  disable(): Promise<null | "cancelled">;
+  /** « Refuser » in the join dialog: that request is not raised again on this device until restart. */
+  refuse(deviceId: string): void;
+  /** « Fusionner » or « Remplacer » when this device's spaces meet a vault's (`syncSpacesChoice`). */
+  chooseSpaces(choice: "merge" | "replace"): Promise<void>;
+  /** A Firefox primary password is set: saved passwords do not sync. */
+  passwordsBlocked(): Promise<boolean>;
+  /** The open tabs of the vault's other devices (public spaces only), for the command bar: empty when sync is off. */
+  otherTabs(): Promise<{ device: string; url: string; title: string; space: string }[]>;
+  /** Each change the engine announces (status, devices, requests). */
+  onChanged(callback: () => void): () => void;
 }
 
 /** A calendar as Réglages › Connexions lists it: never its address, only its host. */
@@ -802,6 +875,8 @@ export interface PasswordsSettingsApi {
   lock(): void;
   /** The Mac slept or its screen locked: the tokens are gone. */
   onLocked(callback: () => void): () => void;
+  /** The saved logins changed (another device, another window): the list is read again. */
+  onChanged(callback: () => void): () => void;
   reveal(token: string, guid: string): Promise<string | null>;
   copyPassword(token: string, guid: string): Promise<boolean>;
   copyUsername(guid: string): Promise<boolean>;
@@ -834,6 +909,8 @@ export interface PassportSettingsApi {
   lock(profile: string, purpose?: "open" | "delete" | "move" | "restart"): void;
   /** The Mac slept or its screen locked: every passport is locked again. */
   onLocked(callback: () => void): () => void;
+  /** A passport changed on disk (another device, an import): the counts and the open passport are read again. */
+  onChanged(callback: () => void): () => void;
   /** « Supprimer ce passeport »: needs the token of an `unlock(profile, "delete")`; false when refused or not removed. */
   removePassport(profile: string, token: string): Promise<boolean>;
   /**

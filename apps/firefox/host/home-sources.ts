@@ -82,6 +82,42 @@ const fluxFile = async (folder: string): Promise<FluxFile> => {
   return { feeds, data: articles ? { articles } : null, ...(typeof j?.at === "string" ? { at: j.at } : {}) };
 };
 
+/** The choices that sync for a source: the place, or the feed list. */
+export type SyncedSource = { place: Place | null } | { feeds: Feed[] };
+
+/** This device's current choice for a source, read from its file. */
+export async function sourceSettings(folder: string, id: SourceId): Promise<SyncedSource> {
+  return id === "meteo-ressac" ? { place: (await meteoFile(folder)).place } : { feeds: (await fluxFile(folder)).feeds };
+}
+
+/** Another device's record checked before use, with the caps `addFeed` applies; null when anything is off. */
+export function syncedSource(id: SourceId, data: unknown): SyncedSource | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as { place?: unknown; feeds?: unknown };
+  if (id === "meteo-ressac") {
+    if (d.place === null) return { place: null };
+    const place = asPlace(d.place);
+    return place ? { place } : null;
+  }
+  if (!Array.isArray(d.feeds) || d.feeds.length > MAX_FEEDS) return null;
+  const feeds: Feed[] = [];
+  for (const f of d.feeds as Partial<Feed>[]) {
+    if (!f || typeof f !== "object" || typeof f.url !== "string" || feedAddress(f.url) !== f.url || !isText(f.title, 200)) return null;
+    if (feeds.some((x) => x.url === f.url)) return null;
+    feeds.push({ url: f.url, title: f.title });
+  }
+  return { feeds };
+}
+
+/** Writes another device's choice into the source's file: the old city's forecast goes, the articles stay until the refetch (none when no feed is left). */
+export function writeSynced(folder: string, id: SourceId, s: SyncedSource): Promise<void> {
+  const file = join(folder, FILES[id]);
+  return queued(file, async () => {
+    const next = "place" in s ? { ...(await meteoFile(folder)), place: s.place, data: null } : { ...(await fluxFile(folder)), feeds: s.feeds, ...(s.feeds.length ? {} : { data: null }) };
+    await writeAtomic(file, JSON.stringify(next));
+  });
+}
+
 /** The address of the feed a page declares (`<link rel="alternate" type="application/rss+xml|atom+xml">`), first one. */
 export function findFeedLink(html: string, base: string): string | null {
   for (const [tag] of html.matchAll(/<link\b[^<>]*>/gi)) {
@@ -171,6 +207,8 @@ export function startHomeSources(o: {
   say: (id: string, args?: Record<string, string>) => string;
   clock?: () => Date;
   onChange: () => void;
+  /** A choice made here, once written (sync): changed, a feed added, or Flux removed from this home. */
+  chose?: (id: SourceId, how: "changed" | "added" | "removed") => void;
   shown: (id: SourceId) => Promise<boolean>;
 }) {
   const clock = o.clock ?? (() => new Date());
@@ -297,12 +335,12 @@ export function startHomeSources(o: {
     return failed(id, o.say(id === "meteo-ressac" ? "host-sources-meteo-failed" : "host-sources-feeds-failed")).catch(() => {});
   };
   const running = new Map<SourceId, Promise<void>>();
-  /** One source's run, never doubled, never rejected; nothing is read while its widget is off the home. */
-  const run = (id: SourceId) => {
+  /** One source's run, never doubled, never rejected; nothing is read while its widget is off the home, unless `always`. */
+  const run = (id: SourceId, always = false) => {
     const r =
       running.get(id) ??
       (async () => {
-        if (!(await o.shown(id))) return;
+        if (!always && !(await o.shown(id))) return;
         await (id === "meteo-ressac" ? meteo() : flux());
       })()
         .catch(logged(id))
@@ -311,14 +349,23 @@ export function startHomeSources(o: {
     return r;
   };
 
+  /**
+   * After a change of choice: a run already reading the old one writes nothing for the new one, so this one starts after it.
+   * Read even with the widget off this home (a choice received from another device): its data is ready once it is added.
+   */
+  const refetch = async (id: SourceId): Promise<void> => {
+    await running.get(id);
+    await run(id, true);
+  };
+
   const timers = SOURCE_IDS.map((id) => setInterval(() => void run(id), EVERY_MS));
   for (const t of timers) t.unref?.();
-  const started = Promise.all(SOURCE_IDS.map(run)).then(() => {});
+  const started = Promise.all(SOURCE_IDS.map((id) => run(id))).then(() => {});
 
   return {
     /** At launch, every 30 min, and on a change of settings or a « Mettre à jour ». */
     async refresh(id?: SourceId): Promise<void> {
-      await Promise.all((id ? [id] : SOURCE_IDS).map(run));
+      await Promise.all((id ? [id] : SOURCE_IDS).map((id) => run(id)));
     },
     /** « Votre ville ? »: up to 5 places; a query under 2 or over 100 characters asks nothing. */
     async searchCity(query: unknown): Promise<Place[]> {
@@ -331,17 +378,19 @@ export function startHomeSources(o: {
       if (!place) throw new Error("invalid place");
       // The last forecast is another city's: it goes with the old place.
       await changeMeteo((m) => ({ ...m, place, data: null }));
-      // A run already reading the old city writes nothing for the new one: this one starts after it.
-      await running.get("meteo-ressac");
-      await run("meteo-ressac");
+      // Told before the forecast is read: a record arriving during the read must not override this choice.
+      o.chose?.("meteo-ressac", "changed");
+      await refetch("meteo-ressac");
     },
+    refetch,
     /** A feed's address or a site's (its declared feed is found). Its articles join at once. */
     async addFeed(v: unknown): Promise<{ ok: true; feed: Feed } | { ok: false; error: string }> {
       const address = feedAddress(v);
       if (!address) return { ok: false, error: o.say("host-sources-feed-none") };
       const { feeds } = await fluxFile(o.folder);
       const known = feeds.find((f) => f.url === address);
-      if (known) return { ok: true, feed: known };
+      // Known (received from another device, its widget off this home): read now, so the widget the host adds shows it.
+      if (known) return await refetch("flux"), { ok: true, feed: known };
       if (feeds.length >= MAX_FEEDS) return { ok: false, error: o.say("host-sources-feed-limit") };
       let url = address;
       let text: string;
@@ -361,25 +410,31 @@ export function startHomeSources(o: {
       const feed: Feed = { url, title: cap(feedTitle(text), 200) || new URL(url).hostname };
       const articles = articlesOf(text, feed, clock());
       let result: { ok: true; feed: Feed } | { ok: false; error: string } = { ok: true, feed };
+      let written = false;
       await changeFlux((m) => {
         const same = m.feeds.find((f) => f.url === url);
         if (same) return (result = { ok: true, feed: same }), null;
         if (m.feeds.length >= MAX_FEEDS) return (result = { ok: false, error: o.say("host-sources-feed-limit") }), null;
+        written = true;
         return { ...m, feeds: [...m.feeds, feed], data: { articles: merged([...articles, ...(m.data?.articles ?? [])]) } };
       });
+      if (written) o.chose?.("flux", "added");
       return result;
     },
     /** « Retirer »: the feed and its articles go. */
     async removeFeed(url: unknown): Promise<void> {
       if (typeof url !== "string") return;
       let last = false;
+      let removed = false;
       await changeFlux((m) => {
         if (!m.feeds.some((f) => f.url === url)) return null;
+        removed = true;
         const feeds = m.feeds.filter((f) => f.url !== url);
         last = !feeds.length;
         // No feed left: no data, so Flux hides under the tile again; its old failure goes with it.
         return { ...m, feeds, data: last ? null : { articles: (m.data?.articles ?? []).filter((a) => a.feed !== url) } };
       });
+      if (removed) o.chose?.("flux", "changed");
       if (last) {
         unread.clear();
         await succeeded("flux");
@@ -394,6 +449,7 @@ export function startHomeSources(o: {
     /** The Flux widget « Retirer »: its feeds and articles go too, so a new first feed starts alone. */
     async forgetFeeds(): Promise<void> {
       await changeFlux((m) => (m.feeds.length || m.data ? { feeds: [], data: null } : null));
+      o.chose?.("flux", "removed");
       unread.clear();
       await succeeded("flux");
     },

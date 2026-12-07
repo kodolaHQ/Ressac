@@ -9,11 +9,17 @@ const run = promisify(execFile);
 export const CODEX_KEY = { service: "ressac-codex-api", account: "default" };
 export const CLAUDE_KEY = { service: "ressac-claude-api", account: "default" };
 export const OWN_KEY = { service: "ressac-own-api", account: "default" };
+export const SYNC_KEY = { service: "ressac-sync-vault", account: "default" };
+/** The local key sealing saved passwords and the passport in the sync state (host/sync/seal.ts). */
+export const SYNC_SEAL_KEY = { service: "ressac-sync-seal", account: "default" };
 /** `security`'s exit code for an item not found. */
 const ABSENT = 44;
 /** How long a `security` call may take (a locked keychain asks for the password). */
 export const KEYCHAIN_DELAY_MS = 10_000;
 export const KEY_PATTERN = /^[A-Za-z0-9._~+/=:-]{1,512}$/;
+/** The sync keyring (base64 of JSON: epochs and the device identity) outgrows an API key's 512 characters. On macOS the value goes as one stdin line to `security -i`, which cuts lines over 4096 bytes (silent keyring loss): capped below that. */
+export const SYNC_KEY_MAX = 3800;
+const SYNC_KEY_PATTERN = new RegExp(`^[A-Za-z0-9+/=]{1,${SYNC_KEY_MAX}}$`);
 export const INVALID_KEY = () => hostSay("host-invalid-key");
 
 export interface Keychain {
@@ -57,7 +63,7 @@ export function keychain(o: KeychainOptions = {}): Keychain {
   const service = o.service ?? CODEX_KEY.service;
   const account = o.account ?? CODEX_KEY.account;
   const testFile = (o.env ?? process.env).RESSAC_TEST_KEYCHAIN;
-  const file = testFile && (service === CLAUDE_KEY.service ? `${testFile}.claude` : service === OWN_KEY.service ? `${testFile}.own` : testFile);
+  const file = testFile && (service === CLAUDE_KEY.service ? `${testFile}.claude` : service === OWN_KEY.service ? `${testFile}.own` : service === SYNC_KEY.service ? `${testFile}.sync` : service === SYNC_SEAL_KEY.service ? `${testFile}.seal` : testFile);
   if (!file && (o.platform ?? process.platform) !== "darwin") {
     if (!o.sealed) throw new Error("keychain: no sealed store outside macOS");
     return sealedKeychain({ ...o.sealed, service, account });
@@ -85,7 +91,7 @@ export function keychain(o: KeychainOptions = {}): Keychain {
       return found !== "absent" && found !== null;
     },
     async write(key, origin) {
-      if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      if (!(service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       if (file) {
         await writeFile(file, key, { mode: 0o600 });
         return origin === undefined ? rm(`${file}.origin`, { force: true }) : writeFile(`${file}.origin`, origin);
@@ -145,7 +151,7 @@ export function sealedKeychain(o: { dir: string; sealer: Sealer; service: string
       return (await this.read()) !== null;
     },
     async write(key, origin) {
-      if (!KEY_PATTERN.test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
+      if (!(o.service === SYNC_KEY.service ? SYNC_KEY_PATTERN : KEY_PATTERN).test(key) || (origin !== undefined && !ORIGIN.test(origin))) throw new Error(INVALID_KEY());
       let sealed: string;
       try {
         sealed = await o.sealer.seal(key);

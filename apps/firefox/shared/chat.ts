@@ -74,6 +74,8 @@ export interface ChatView {
   waiting?: number;
   /** Ressac's text waiting to go before the next message (the page's context, an app's prefix): masked then, never typed. */
   prefix?: string;
+  /** Sync: the conversation's last item came from another device: read-only here until « Reprendre ici » (`chat.resume`). */
+  elsewhere?: { device: string; running: boolean };
   /** The window's panel shows the terminal on this conversation (« Mode avancé »), whatever the UI last knew. */
   advanced?: true;
   /** Own model behind a non-loopback API: its host (the « en ligne » mark). */

@@ -43,6 +43,14 @@ test("round trip: identical, apart from volatile fields reset to defaults", asyn
   expect(reviewed).toEqual(expected);
 });
 
+test("the spaces merged into a vault's are kept across a relaunch (the host moves their data from it)", async () => {
+  const d = folder();
+  const recorder = new SessionRecorder(d);
+  recorder.schedule({ ...richState(), spaceRemap: { old: "new" } });
+  await recorder.clear();
+  expect((await loadSession(d)).spaceRemap).toEqual({ old: "new" });
+});
+
 test("a session reloaded has no agent search band", async () => {
   const d = folder();
   const state = richState();
@@ -144,12 +152,19 @@ test("AI: an existing session keeps it on, a new install starts off, aiSetup is 
   writeFileSync(join(bad, "session.json"), JSON.stringify({ spaces: 3, settings: { aiEnabled: "no" } }));
   expect((await loadSession(bad)).settings.aiEnabled).toBe(true);
   const recorder = new SessionRecorder(d, 10_000);
-  recorder.schedule({ ...initialState(), aiSetup: true, welcomeReplay: true, notices: [{ id: "telemetry" }] });
+  recorder.schedule({ ...initialState(), aiSetup: true, welcomeReplay: true, syncedSettingsArrived: true, syncRequest: { id: "r", name: "PC", platform: "linux" }, syncLinked: "v1", syncSpacesChoice: { spaces: 1, essentials: 1 }, notices: [{ id: "telemetry" }] });
   await recorder.clear();
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).aiSetup).toBeUndefined();
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).welcomeReplay).toBeUndefined();
   expect((await loadSession(d)).aiSetup).toBe(false);
   expect((await loadSession(d)).welcomeReplay).toBe(false);
+  expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).syncedSettingsArrived).toBeUndefined();
+  expect((await loadSession(d)).syncedSettingsArrived).toBe(false);
+  expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).syncRequest).toBeUndefined();
+  expect((await loadSession(d)).syncRequest).toBeNull();
+  expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).syncSpacesChoice).toBeUndefined();
+  expect((await loadSession(d)).syncSpacesChoice).toBeNull();
+  expect((await loadSession(d)).syncLinked).toBe("v1");
   expect(JSON.parse(readFileSync(join(d, "session.json"), "utf8")).notices).toBeUndefined();
   expect((await loadSession(d)).notices).toEqual([]);
 });
@@ -319,6 +334,14 @@ test("a session saved without agentProfile loads with claude", async () => {
   const e = await loadSession(d);
   expect(e.settings.agentProfile).toBe("claude");
   expect(set_aside(d, ".corrupt")).toEqual([]);
+});
+
+test("a session saved without syncLinked loads with null", async () => {
+  const d = folder();
+  const old = structuredClone(initialState()) as unknown as Record<string, unknown>;
+  delete old.syncLinked;
+  writeFileSync(join(d, "session.json"), JSON.stringify(old));
+  expect((await loadSession(d)).syncLinked).toBeNull();
 });
 
 test("a session saved without codexEngine loads with the default; an unknown one too", async () => {

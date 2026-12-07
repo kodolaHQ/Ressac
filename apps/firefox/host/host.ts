@@ -7,6 +7,7 @@ import type { AgentAccount, ClaudeEngine, CodexEngine, DockerStatus, OwnEngine, 
 import type { BuilderSelection, TerminalSize } from "../shared/api.ts";
 import { hostLocale, hostSay, setHostLocale } from "./locale.ts";
 import type { OwnKey } from "./own-model.ts";
+import type { z } from "zod";
 
 // The agent host: Firefox spawns it and talks JSON-RPC over stdin/stdout, one JSON message per line.
 // stdout carries only the RPC: anything else written there would corrupt it, so it goes to stderr.
@@ -32,6 +33,7 @@ if (typeof __RESSAC_PACKAGED__ !== "undefined" && __RESSAC_PACKAGED__)
   for (const k of Object.keys(process.env)) if (k.startsWith("RESSAC_TEST_") || DEV_OVERRIDES.includes(k)) delete process.env[k];
 
 const { join } = await import("node:path");
+const { hostname } = await import("node:os");
 const { createInterface } = await import("node:readline");
 const { appendFileSync, existsSync, readFileSync } = await import("node:fs");
 const { mkdir, rm, stat, writeFile } = await import("node:fs/promises");
@@ -71,14 +73,14 @@ const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
 const { removeAgentExtensions } = await import("./extensions-removal.ts");
-const { CLAUDE_KEY, OWN_KEY, keychain } = await import("./keychain.ts");
+const { CLAUDE_KEY, OWN_KEY, SYNC_KEY, SYNC_SEAL_KEY, keychain } = await import("./keychain.ts");
 const { startRelay } = await import("./relay.ts");
 const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
 const { claudeEngineEnv, withoutV1 } = await import("./claude-engine.ts");
 const { ClaudeEngineSchema, CodexEngineSchema, DEFAULT_CLAUDE_ENGINE, DEFAULT_CODEX_ENGINE, DEFAULT_OWN_ENGINE, OwnEngineSchema, apiUrlProblem, isOnMac, onLan, remoteHost, MachineIdleSchema, WriterChoiceSchema, modelField, SEARCH_MODEL, cleanAgentDomains } = await import("../shared/settings.ts");
 const { CONNECTION_KINDS, builtinShown, connectionsView, countEvents, profileOf, startConnections } = await import("./connections.ts");
-const { SOURCE_IDS, sourcesView, startHomeSources } = await import("./home-sources.ts");
+const { SOURCE_IDS, sourcesView, startHomeSources, sourceSettings, writeSynced } = await import("./home-sources.ts");
 const { addBuiltinWidget, agentMeteoView, meteoLeftOut, copyBuiltinWidget, ensureBrowserHome, browserHomeView, addJournee, executionWidget, executionsWidget, pinJournee, placeWidgets, removeWidget, setJourneePeriod, setOnHome, setShowData, validatePlacements, toShownWidgets, hiddenIds, oldStyleIds, migrationPrompt, migrationDismissed, dismissMigration, invitesDismissed, dismissInvite, JOURNEE_ID } = await import("./widgets.ts");
 const { ACTION_ALREADY_RUNNING } = await import("../shared/actions.ts");
 const {
@@ -167,7 +169,10 @@ const hist = (() => {
     return undefined;
   }
 })();
-const purge = setInterval(() => hist?.purge(), 6 * 60 * 60 * 1000);
+const purge = setInterval(() => {
+  hist?.purge();
+  void historySync.refresh();
+}, 6 * 60 * 60 * 1000);
 purge.unref();
 const duckduckgo = process.env.RESSAC_TEST_DUCKDUCKGO_URL;
 // Shown when the widgets service has no kernel.
@@ -375,6 +380,71 @@ let chatModels = { claude: "", codex: "" };
 // Outside macOS the keys are sealed by the OS key store, which the chrome holds (chrome/store/sealed-secrets.ts).
 const sealed = { dir: join(dataDir, "secrets"), sealer: { seal: (plain: string) => rpc.request("secrets.seal", [plain]) as Promise<string>, open: (s: string) => rpc.request("secrets.open", [s]) as Promise<string> } };
 const keys = { codex: keychain({ sealed }), claude: keychain({ ...CLAUDE_KEY, sealed }), own: keychain({ ...OWN_KEY, sealed }) };
+const syncKey = keychain({ ...SYNC_KEY, sealed });
+const { createSync, inspectFolder } = await import("./sync/engine.ts");
+const { SyncPutSchema, SyncRecordsSchema, SyncFolderSchema, SyncDeviceSchema, SyncApproveSchema, SyncRecoverSchema } = await import("../shared/sync.ts");
+const { createChatsSync } = await import("./sync-chats.ts");
+const { CHAT_KINDS } = await import("../core/sync/chats.ts");
+/** Conversations through the vault: made once the chat store and the chats exist; until the chrome's gate, it does nothing. */
+let chatsSync: ReturnType<typeof createChatsSync> | null = null;
+const { createHistorySync } = await import("./sync-history.ts");
+const { HISTORY_KINDS } = await import("../core/sync/history.ts");
+/** Visits through the vault; until the chrome's gate, it does nothing. Made after `sync` (below): `apply` only runs once the host is up. */
+let historySync: ReturnType<typeof createHistorySync>;
+const { createHomeSourcesSync, HOME_SOURCE_KIND } = await import("./sync-home-sources.ts");
+/** The home's Météo place and Flux feeds; made after `sync`, like `historySync`. */
+let homeSourcesSync: ReturnType<typeof createHomeSourcesSync>;
+// A host started without its version gets 0.0.0: the vault's minWriter then refuses every write.
+const sync = createSync({
+  dataDir,
+  appVersion: process.env.RESSAC_VERSION || "0.0.0",
+  key: syncKey,
+  seal: keychain({ ...SYNC_SEAL_KEY, sealed }),
+  apply: (records) => {
+    const isChat = (r: (typeof records)[number]) => (CHAT_KINDS as readonly string[]).includes(r.kind);
+    const isVisit = (r: (typeof records)[number]) => (HISTORY_KINDS as readonly string[]).includes(r.kind);
+    const chat = records.filter(isChat);
+    const visits = records.filter(isVisit);
+    const homeSourceRecords = records.filter((r) => r.kind === HOME_SOURCE_KIND);
+    const rest = records.filter((r) => !isChat(r) && !isVisit(r) && r.kind !== HOME_SOURCE_KIND);
+    // Before the bridge exists nothing is linked yet: the gate's refresh installs what came meanwhile.
+    if (chat.length) void chatsSync?.arrived(chat);
+    if (visits.length) void historySync?.arrived(visits);
+    if (homeSourceRecords.length) void homeSourcesSync?.arrived(homeSourceRecords);
+    if (rest.length) rpc.notify("sync.apply", rest);
+  },
+  // RESSAC_TEST_DEVICE_NAME: two test devices on one machine would both show its hostname.
+  device: { name: process.env.RESSAC_TEST_DEVICE_NAME || hostname(), platform: process.platform },
+  onChange: () => {
+    rpc.notify("sync.changed");
+    void chatsSync?.refresh();
+    void homeSourcesSync?.retry();
+  },
+});
+// RESSAC_TEST_VISITS_EVERY_MS (e2e): a shorter batch window.
+historySync = createHistorySync({
+  sync,
+  history: () => hist ?? null,
+  dir: join(dataDir, "history-sync"),
+  ...(Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) > 0 ? { everyMs: Number(process.env.RESSAC_TEST_VISITS_EVERY_MS) } : {}),
+});
+homeSourcesSync = createHomeSourcesSync({
+  sync,
+  local: (id) => sourceSettings(connectionsFolder, id),
+  apply: async (id, s) => {
+    // Only the settings file: where the widgets sit on the home is each device's own.
+    await writeSynced(connectionsFolder, id, s);
+    rpc.notify("home.change");
+    // Read even with its widget off this home: the data is ready once the widget is added.
+    void homeSourcesNow().refetch(id);
+  },
+  dir: join(dataDir, "home-sources-sync"),
+});
+/** A sync RPC whose params pass `schema`; reauth for approve, remove and the recovery key is the chrome's. Params and results are never logged: they carry the pairing code and the recovery words. */
+const syncRpc = <S extends z.ZodType, R>(schema: S, f: (p: z.infer<S>) => Promise<R>) => (p: unknown) => {
+  const r = schema.safeParse(p);
+  return r.success ? f(r.data) : INVALID_ARGUMENT();
+};
 const cachedKeys: { codex?: string; claude?: string; own?: OwnKey } = {};
 /** Bumped by forgetKey: a read that started before a key was written or removed is not cached, it reads again. */
 let keysChanged = 0;
@@ -639,6 +709,7 @@ const relay = await startRelay({ readKey });
 let stopping: Promise<void> | undefined;
 const stop = () =>
   (stopping ??= (async () => {
+    sync.stop();
     // First: nothing else needs them, and a slow stop below must not leave them running when Firefox kills the host.
     void ai.stopServers().catch(() => {});
     // Detached, after a short grace for the sessions and apps in it: the machine's stop outlives Firefox's kill.
@@ -861,6 +932,22 @@ const viewOf = (win: string) => {
 };
 /** Each window's active space, as its UI last said: where a discussion made for it belongs. */
 const windowSpaces = new Map<string, string>();
+/** Gates in the order they came: each waits for the previous one's moves. */
+let gateTurn: Promise<unknown> = Promise.resolve();
+/**
+ * Spaces « Fusionner » merged into a vault's (the state's `spaceRemap`): their history and conversations follow.
+ * Idempotent, and run at every gate (rare: a change of spaces or link), so a late save under an old id moves at the next.
+ */
+async function moveSpaces(remap: [string, string][]): Promise<void> {
+  for (const [from, to] of remap) {
+    if (from === to) continue; // would rewrite and put again every chat of the space
+    hist?.moveSpace(from, to);
+    const moved = await chats.moveSpace(from, to);
+    for (const [win, space] of windowSpaces) if (space === from) windowSpaces.set(win, to);
+    // Every window's list reads again.
+    if (moved.length) rpc.notify("chat.synced", { chatId: moved[0] });
+  }
+}
 /** Page titles the agent saw (list_tabs), for its read_tab lines. */
 const tabTitles = new Map<string, string>();
 const rememberTabs = (l: readonly TabInfo[]) => {
@@ -877,7 +964,10 @@ let chatReviews = 0;
 /** Accounts seen signed in by their status command: the next opens skip the check (a later sign-out shows at its turn). */
 const signedIn = new Set<"claude" | "codex">();
 const chatStore = new ChatStore(join(dataDir, "chats"));
-void chatStore.sweep(Date.now()).catch((e) => console.error("[ressac] old discussions not removed:", e));
+void chatStore
+  .sweep(Date.now())
+  .then((ids) => void chatsSync?.swept(ids))
+  .catch((e) => console.error("[ressac] old discussions not removed:", e));
 /** Deleted discussions' histories inside the engines (not `.json`: the store reads every `.json` there as a discussion). */
 const engineHistory = createEngineHistory({ file: join(dataDir, "chats", "engine-history.pending"), workshop });
 
@@ -1174,6 +1264,9 @@ const chats = new Chats({
   store: chatStore,
   open: openChat,
   mode: () => agentMode,
+  forget: (h) => engineHistory.forget(h),
+  saved: (rec, turnEnded) => chatsSync?.saved(rec, turnEnded),
+  removed: (chatId) => void chatsSync?.removed(chatId),
   notify: (win, view) => {
     // Pushed before the flush: a prompt it sends pushes a newer view, which must arrive last.
     pushChat(win, view);
@@ -1187,6 +1280,31 @@ const chats = new Chats({
     if (v) v.view = { ...v.view, streaming };
     rpc.notify("chat.stream", { window: win, chatId, streaming });
   },
+});
+
+/** A discussion leaves every window: its drafts, its start in flight (`drop` waits for it), its views; null from `drop`: it was unknown. */
+async function dropChat<T>(id: string, drop: () => Promise<T>): Promise<T> {
+  chatSend.drop(id);
+  abortChatOpen(id);
+  const r = await drop();
+  chatViews.delete(id);
+  chatPrep.delete(id);
+  // Every window (window null): one showing it moves on, the lists and the sidebar's « Agent » groups drop it.
+  if (r !== null) rpc.notify("chat.removed", { window: null, chatId: id });
+  return r;
+}
+chatsSync = createChatsSync({
+  sync,
+  store: chatStore,
+  chats: {
+    install: (rec) => chats.install(rec),
+    dropRemote: (chatId) => dropChat(chatId, () => chats.dropRemote(chatId)),
+  },
+  deviceName: async (id) => (await sync.devices()).find((d) => d.id === id)?.name ?? null,
+  // Every window's list reads again, once per pull: conversations came or changed from another device.
+  installed: (ids) => rpc.notify("chat.synced", { chatId: ids[0] }),
+  hiddenFile: join(dataDir, "chats", "sync-hidden.ids"),
+  deletesFile: join(dataDir, "chats", "sync-deletes.ids"),
 });
 
 const chatSend = createChatSend({
@@ -1732,7 +1850,10 @@ const rpc = createRpc({
     "sites.closed": (p: { id?: unknown }) => {
       if (typeof p?.id === "string") sites.closed(p.id);
     },
-    "history.record": (p: Parameters<InstanceType<typeof History>["note"]>[0]) => hist?.note(p),
+    "history.record": (p: Parameters<InstanceType<typeof History>["note"]>[0]) => {
+      hist?.note(p);
+      if (!p.private && p.byAgent === false) historySync.touched(p.url, p.spaceId);
+    },
     "history.import": (p: { visits?: unknown }) => {
       // No history (unreadable database): a failure, so the importer says the history did not come in.
       if (!hist) throw new Error("history.import: no history");
@@ -1746,15 +1867,26 @@ const rpc = createRpc({
       }
       return { count: hist.importVisits(visits) };
     },
-    "history.title": (p: { url: string; spaceId: string; title: string }) => hist?.updateTitle(p.url, p.spaceId, p.title),
+    "history.title": (p: { url: string; spaceId: string; title: string }) => {
+      hist?.updateTitle(p.url, p.spaceId, p.title);
+      historySync.touched(p.url, p.spaceId);
+    },
     "history.icon": (p: { url: string; spaceId: string; icon: string }) => hist?.noteIcon(p.url, p.spaceId, p.icon),
     "history.keep": (p: { url: string; spaceId: string; title: string; text: string; byAgent: boolean }) => {
       if (keepable(p.url)) hist?.keep({ ...p, text: String(p.text) });
     },
-    "history.makePrivate": (p: { spaceId: string }) => hist?.makePrivate(p.spaceId),
+    "history.makePrivate": (p: { spaceId: string }) => {
+      hist?.makePrivate(p.spaceId);
+      void historySync.refresh();
+    },
     "history.search": (p: { text: string; limit?: number; distinct?: boolean }) => hist?.search(p.text, p.limit, p.distinct) ?? [],
     "history.recent": () => hist?.recents() ?? [],
-    "history.clear": (p: { since?: string }) => hist?.erase(p.since ? new Date(p.since) : undefined),
+    "history.clear": (p: { since?: string }) => {
+      const since = p.since ? new Date(p.since) : null;
+      if (!hist) return;
+      hist.erase(since ?? undefined);
+      void historySync.cleared(since);
+    },
     "history.forgetText": (p: { url: string; spaceId: string }) => hist?.forgetText(p.url, p.spaceId),
     "ask.usable": () => aiOn && ask.usable(),
     "ask.warm": () => void (aiOn && ask.warm()),
@@ -1781,6 +1913,29 @@ const rpc = createRpc({
       // (the same value gets the same label in the session's table).
       sessions.prefill(win, handOffText(question, shown, hostSay("host-ask-shown-pages")), () => kernel?.outflow.typed(win, maskForAgent(win, question) + "\r"), true);
     }),
+    "sync.status": () => sync.status(),
+    "sync.enable": (p: { folder?: unknown }) => (typeof p?.folder === "string" && p.folder ? sync.enable(p.folder) : INVALID_ARGUMENT()),
+    "sync.disable": async () => {
+      await sync.disable();
+      return null;
+    },
+    "sync.devices": () => sync.devices(),
+    "sync.requests": () => sync.requests(),
+    "sync.records": syncRpc(SyncRecordsSchema, (p) => sync.records(p.kinds)),
+    "sync.inspect": syncRpc(SyncFolderSchema, (p) => inspectFolder(p.folder)),
+    "sync.join": syncRpc(SyncFolderSchema, (p) => sync.join(p.folder)),
+    "sync.approve": syncRpc(SyncApproveSchema, (p) => sync.approve(p.deviceId, p.code)),
+    "sync.remove": syncRpc(SyncDeviceSchema, (p) => sync.remove(p.deviceId)),
+    "sync.confirm": syncRpc(SyncDeviceSchema, (p) => sync.confirm(p.deviceId)),
+    "sync.recovery.create": () => sync.createRecovery(),
+    "sync.recovery.regenerate": () => sync.regenerateRecovery(),
+    "sync.recover": syncRpc(SyncRecoverSchema, (p) => sync.recover(p.folder, p.words)),
+    "sync.put": async (p: { changes?: unknown; ifAbsent?: unknown }) => {
+      const r = SyncPutSchema.safeParse(p);
+      if (!r.success) return INVALID_ARGUMENT();
+      await sync.put(r.data.changes, { ifAbsent: r.data.ifAbsent });
+      return null;
+    },
     stop: async () => {
       try {
         await stop();
@@ -1881,6 +2036,18 @@ const rpc = createRpc({
         });
     },
     privateTabs: (p: { privateTabs: string[]; activePrivate: boolean }) => bridge.setPrivate(p),
+    syncChatsGate: (p: { vaultId?: unknown; spaces?: unknown; remap?: unknown }) => {
+      const spaces = Array.isArray(p?.spaces) ? p.spaces.filter((s): s is string => typeof s === "string") : [];
+      const remap = p?.remap && typeof p.remap === "object" ? Object.entries(p.remap).filter((e): e is [string, string] => typeof e[1] === "string") : [];
+      // The merged spaces' data moves before the gate opens: their conversations then go out under the new ids.
+      gateTurn = gateTurn
+        .then(() => moveSpaces(remap))
+        .catch((e) => console.error("[ressac] merged space not moved:", e))
+        .then(() => {
+          const g = { vaultId: typeof p?.vaultId === "string" ? p.vaultId : null, spaces };
+          return Promise.all([historySync.gate(g), chatsSync?.gate(g), homeSourcesSync.gate(g.vaultId)]);
+        });
+    },
     "policy.navigated": (p: { id: string; url: string }) => { kernel?.policy.tabNavigated(p.id, p.url); kernel?.search.tabNavigated(p.id, p.url); },
     "policy.closed": (p: { id: string }) => { kernel?.policy.tabClosed(p.id); kernel?.search.tabClosed(p.id); },
     "search.continue": (p: { id: string }) => kernel?.search.continue(p.id),
@@ -1917,18 +2084,16 @@ const rpc = createRpc({
       if (!chat) return { ok: false, error: "Aucune discussion n'est ouverte." };
       return chatSend.send(p.window as string, chat.id, draft);
     }),
+    // « Reprendre ici »: the window's discussion, last written by another device, goes on here.
+    "chat.resume": aiOnly(async (p: { window?: unknown }) => {
+      const chat = activeChat(p?.window);
+      if (chat) await chats.resume(p.window as string, chat.id);
+    }),
     // « Supprimer »: the discussion goes from Ressac; with `engineHistory`, the engine's own session files in the workshop too.
     "chat.remove": async (p: { window?: unknown; chatId?: unknown; engineHistory?: unknown }) => {
       if (typeof p?.window !== "string" || typeof p.chatId !== "string" || !/^[\w-]{1,100}$/.test(p.chatId)) throw new Error(hostSay("host-invalid-params"));
       const id = p.chatId;
-      chatSend.drop(id);
-      // Its start in flight (a build, a review card) ends now: remove() waits for it.
-      abortChatOpen(id);
-      const removed = await chats.remove(id);
-      chatViews.delete(id);
-      chatPrep.delete(id);
-      // Every window (window null): one showing it moves on, the lists and the sidebar's « Agent » groups drop it.
-      if (removed) rpc.notify("chat.removed", { window: null, chatId: id });
+      const removed = await dropChat(id, () => chats.remove(id));
       if (p.engineHistory !== true || !removed?.historyIds.length || removed.engine === "own") return { history: null };
       const results = [];
       for (const hid of removed.historyIds) results.push(await engineHistory.forget({ engine: removed.engine, id: hid }));
@@ -2120,6 +2285,7 @@ const homeSourcesNow = () =>
     say: hostSay,
     clock: homeNow,
     onChange: () => rpc.notify("home.change"),
+    chose: (id, how) => void homeSourcesSync.changed(id, how),
     shown: async (id) => (await builtinShown(paths, widgetsFolder, id)) && !(id === "meteo-ressac" && aiOn && (await meteoLeftOut(paths, widgetsFolder))),
   }));
 /** « Ajouter … » a built-in: copied and shown, then read at once (it was not read without its widget). */
@@ -2299,6 +2465,7 @@ const settings = createSettingsHandlers({
 // The chrome may not answer yet (its handlers come up later): it calls "sites.ready" once it does.
 void sites.resync().catch(() => {});
 
+void sync.start().catch((e) => console.error("[ressac] sync did not start:", e));
 createInterface({ input: process.stdin, crlfDelay: Infinity })
   .on("line", (l) => rpc.receive(l))
   .on("close", () => {

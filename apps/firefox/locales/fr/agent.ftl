@@ -414,6 +414,10 @@ chat-question-validate = Valider
 chat-question-ignored = Question ignorée
 chat-queued = En attente d'une discussion libre : trois discussions travaillent déjà.
 chat-paused = Discussion en pause : elle reprend à votre prochain message.
+chat-elsewhere-started = Démarrée sur { $device }
+chat-elsewhere-running = En cours sur { $device }
+chat-elsewhere-unknown-device = un autre appareil
+chat-resume = Reprendre ici
 chat-waiting = { $count ->
         [one] Un message attend le démarrage de l'agent.
        *[other] { $count } messages attendent le démarrage de l'agent.

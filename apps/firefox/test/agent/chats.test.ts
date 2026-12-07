@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import type { AskReply, ChatView, SessionUpdate } from "../../shared/chat";
 import type { EngineConversation } from "../../core/agent/chat/engine";
-import { ChatStore } from "../../core/agent/chat-store";
+import { ChatStore, type ChatRecord } from "../../core/agent/chat-store";
 import { Chats, LIVE_MAX, ResumeError, SignedOutError, type OpenOptions } from "../../core/agent/chats";
+import { createChatSend } from "../../host/chat-send";
+import { chatChanges } from "../../core/sync/chats";
+import { Masker } from "../../../../packages/kernel/src/mask/masker.ts";
 
 class FakeConv implements EngineConversation {
   prompts: string[] = [];
@@ -77,10 +80,16 @@ function prepare(auto = true, mode?: () => "browser" | "workshop") {
   const opens: Opened[] = [];
   const views: [string, ChatView][] = [];
   const streams: [string, string, { messageId: string; text: string }][] = [];
+  const saved: [ChatRecord, boolean][] = [];
+  const removed: string[] = [];
+  const forgotten: { engine: string; id: string }[] = [];
   let clock = 1000;
   const chats = new Chats({
     store,
     now: () => ++clock,
+    saved: (rec, turnEnded) => saved.push([rec, turnEnded]),
+    removed: (id) => removed.push(id),
+    forget: async (h) => void forgotten.push(h),
     ...(mode ? { mode } : {}),
     notify: (w, v) => views.push([w, v]),
     stream: (w, chatId, s) => streams.push([w, chatId, s]),
@@ -96,7 +105,7 @@ function prepare(auto = true, mode?: () => "browser" | "workshop") {
   managers.push(chats);
   const state = (id: string) => views.filter(([, v]) => v.summary.id === id).at(-1)?.[1].summary.state;
   const onDisk = (id: string) => JSON.parse(readFileSync(join(dir, "chats", `${id}.json`), "utf8"));
-  return { chats, store, opens, views, streams, state, onDisk };
+  return { chats, store, opens, views, streams, state, onDisk, saved, removed, forgotten };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -831,4 +840,398 @@ test("messages kept by a failed open (signed out, error) do not hold the machine
   chats.prompt(b.summary.id, "deux", "deux");
   expect(state(b.summary.id)).toBe("error");
   expect(chats.busy()).toBe(false);
+});
+
+test("saved fires after each write, turnEnded on the turn's end write", async () => {
+  const { chats, store, opens, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  expect(saved.map(([r, t]) => [r.id, t])).toEqual([[a.summary.id, false]]);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.emit({ type: "agent_message", messageId: "m1", text: "Bonjour" });
+  opens[0]!.conv.endTurn();
+  await chats.notice(a.summary.id, "note");
+  expect(saved.map(([, t]) => t)).toEqual([false, true, false]);
+  // Called once the write landed: the store already holds what it reports.
+  expect(saved[1]![0].items.map((i) => i.id)).toContain("m1");
+  expect((await store.read(a.summary.id))!.items.at(-1)).toMatchObject({ kind: "notice", text: "note" });
+});
+
+test("install updates a live entry and pushes its view, without saved", async () => {
+  const { chats, store, opens, views, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.endTurn();
+  await expect.poll(() => saved.at(-1)?.[1]).toBe(true); // the turn's end write landed
+  const n = saved.length;
+  const local = (await store.read(a.summary.id))!;
+  const items = [...local.items, { kind: "agent" as const, id: "far", text: "Vu ailleurs" }];
+  await chats.install({ ...local, title: "Renommée", items, remote: ["far"], syncedFrom: "Mac de bureau", engineSessionId: "stale" });
+  expect(saved).toHaveLength(n);
+  const v = views.at(-1)!;
+  expect(v[0]).toBe("w1");
+  expect(v[1].summary.title).toBe("Renommée");
+  expect(v[1].items.at(-1)).toEqual({ kind: "agent", id: "far", text: "Vu ailleurs" });
+  // The engine conversation stays: the next message goes to it, and the memory keeps its own engine id.
+  expect(chats.sessionIdOf(a.summary.id)).toBe("kernel-1");
+  expect(chats.resumeIdOf(a.summary.id)).toBe(local.engineSessionId);
+  const disk = (await store.read(a.summary.id))!;
+  expect(disk).toMatchObject({ title: "Renommée", remote: ["far"], syncedFrom: "Mac de bureau", engineSessionId: local.engineSessionId });
+  // A later save keeps the sync fields.
+  await chats.notice(a.summary.id, "note");
+  expect(saved.at(-1)![0]).toMatchObject({ remote: ["far"], syncedFrom: "Mac de bureau" });
+});
+
+test("install of a paused conversation only writes the store", async () => {
+  const { chats, store, views, saved } = prepare();
+  const rec: ChatRecord = { id: "c-remote", title: "D'ailleurs", ...opts, state: "paused", updatedAt: 5, messages: 1, windowId: null, items: [{ kind: "user", id: "u1", text: "Hé" }], remote: ["u1"], syncedFrom: "iMac" };
+  const n = views.length;
+  await chats.install(rec);
+  expect(views).toHaveLength(n);
+  expect(saved).toEqual([]);
+  expect(await store.read("c-remote")).toMatchObject({ title: "D'ailleurs", remote: ["u1"], syncedFrom: "iMac" });
+  expect((await chats.list("perso")).map((s) => s.id)).toEqual(["c-remote"]);
+});
+
+test("dropRemote stops the running turn and erases the engine memory, without removed", async () => {
+  const { chats, store, opens, removed, forgotten } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "travaille", "travaille");
+  await chats.dropRemote(a.summary.id);
+  expect(opens[0]!.conv.closed).toBe(true);
+  expect(chats.sessionIdOf(a.summary.id)).toBeNull();
+  expect(chats.active("w1")).toBeNull();
+  expect(await store.read(a.summary.id)).toBeNull();
+  expect(forgotten).toEqual([{ engine: "claude", id: opens[0]!.o.sessionId }]);
+  expect(removed).toEqual([]);
+  // A user removal reports itself.
+  const b = await chats.create("w1", opts);
+  await chats.remove(b.summary.id);
+  expect(removed).toEqual([b.summary.id]);
+});
+
+test("sweep returns the ids it removed", async () => {
+  const { store } = prepare();
+  const day = 24 * 60 * 60 * 1000;
+  const old: ChatRecord = { id: "old", title: "x", ...opts, state: "paused", updatedAt: 1, messages: 0, windowId: null, items: [] };
+  await store.write(old);
+  await store.write({ ...old, id: "young", updatedAt: 40 * day });
+  expect(await store.sweep(40 * day)).toEqual(["old"]);
+});
+
+test("install keeps the items this device wrote that the vault does not have yet", async () => {
+  const { chats, store, opens, views, saved } = prepare();
+  const a = await chats.create("w1", opts);
+  await tick();
+  chats.prompt(a.summary.id, "salut", "salut");
+  opens[0]!.conv.endTurn();
+  await expect.poll(() => saved.at(-1)?.[1]).toBe(true);
+  const local = (await store.read(a.summary.id))!;
+  const mine = local.items[0]!.id;
+  // The vault lacks this device's message (its put is still batched) but has one from elsewhere.
+  await chats.install({ ...local, items: [{ kind: "agent", id: "far", text: "Vu ailleurs" }], remote: ["far"] });
+  expect(views.at(-1)![1].items.map((i) => i.id)).toEqual(["far", mine]);
+  expect((await store.read(a.summary.id))!.items.map((i) => i.id)).toEqual(["far", mine]);
+  await chats.notice(a.summary.id, "note");
+  expect(saved.at(-1)![0].items.map((i) => i.id).slice(0, 2)).toEqual(["far", mine]);
+  // Not in memory: the file is the local side.
+  const rec: ChatRecord = { id: "c-file", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 1, windowId: null, items: [{ kind: "user", id: "own", text: "à moi" }] };
+  await store.write(rec);
+  await chats.install({ ...rec, items: [{ kind: "agent", id: "r1", text: "d'ailleurs" }], remote: ["r1"] });
+  expect((await store.read("c-file"))!.items.map((i) => i.id)).toEqual(["r1", "own"]);
+});
+
+/** A conversation another device wrote, as the sync installs it (store only). */
+const fromMac = (items: ChatRecord["items"], o: Partial<ChatRecord> = {}): ChatRecord => ({
+  id: "c-mac",
+  title: "Sur le Mac",
+  ...opts,
+  state: "paused",
+  // Over 2 minutes before the test's clock: a turn over on the Mac, not running.
+  updatedAt: -200_000,
+  messages: items.length,
+  windowId: null,
+  items,
+  remote: items.map((i) => i.id),
+  syncedFrom: "Mac",
+  ...o,
+});
+
+test("an installed conversation shows elsewhere and refuses a send", async () => {
+  const { chats, opens } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  const v = (await chats.select("w1", "c-mac"))!;
+  expect(v.elsewhere).toEqual({ device: "Mac", running: false });
+  // Read-only here: no engine opens for it, and a send is refused.
+  expect(opens).toEqual([]);
+  chats.prompt("c-mac", "encore", "encore");
+  expect(chats.active("w1")!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+  expect(opens).toEqual([]);
+  // A tool still going on the Mac: running there.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "tool", id: "t1", title: "Lit la page", toolKind: "read", status: "in_progress" }]));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: true });
+  // An agent message just written there: running too.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a2", text: "Je cherche" }], { updatedAt: 990 }));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: true });
+});
+
+test("install keeps the newer local updatedAt and title", async () => {
+  const { chats, store, views } = prepare();
+  const a = await chats.create("w1", opts);
+  const local = (await store.read(a.summary.id))!;
+  await chats.install({ ...local, title: "Ancien titre", updatedAt: 1 });
+  expect(views.at(-1)![1].summary).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
+  expect(await store.read(a.summary.id)).toMatchObject({ title: local.title, updatedAt: local.updatedAt });
+  // Not in memory: the file is the local side.
+  const rec: ChatRecord = { id: "c-file", title: "Neuf", ...opts, state: "paused", updatedAt: 50, messages: 0, windowId: null, items: [] };
+  await store.write(rec);
+  await chats.install({ ...rec, title: "Vieux", updatedAt: 5 });
+  expect(await store.read("c-file")).toMatchObject({ title: "Neuf", updatedAt: 50 });
+  // The vault's newer copy wins.
+  await chats.install({ ...rec, title: "Plus neuf", updatedAt: 60 });
+  expect(await store.read("c-file")).toMatchObject({ title: "Plus neuf", updatedAt: 60 });
+});
+
+test("a remote turn after this device's keeps the vault's time: the banner says started, not running", async () => {
+  const { chats } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  await chats.select("w1", "c-mac");
+  await chats.resume("w1", "c-mac");
+  await tick();
+  chats.prompt("c-mac", "ici", "ici"); // this device's turn: its updatedAt is now
+  const mine = chats.active("w1")!.items.at(-1)!;
+  // The Mac carries on; its header's time is older than this device's last save.
+  const theirs: ChatRecord["items"] = [{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }, { kind: "agent", id: "a2", text: "Suite" }];
+  await chats.install(fromMac([...theirs.slice(0, 2), mine, theirs[2]!], { remote: theirs.map((i) => i.id) }));
+  expect(chats.active("w1")!.elsewhere).toEqual({ device: "Mac", running: false });
+});
+
+test("an installed conversation is not re-put after refresh when the app's mode differs", async () => {
+  const { chats, store } = prepare(true, () => "workshop");
+  const first = fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]);
+  await chats.install(first);
+  await chats.select("w1", "c-mac"); // in memory, not live
+  const next = fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]);
+  await chats.install(next);
+  const disk = (await store.read("c-mac"))!;
+  expect(disk.mode).toBe("browser");
+  // The vault as the Mac wrote it: this device's next refresh puts no header.
+  const vault = new Map(chatChanges(next, "mac", new Map()).map((c) => [`${c.kind}/${c.id}`, { data: c.data as Record<string, unknown> }]));
+  expect(chatChanges(disk, "me", vault).filter((c) => c.kind === "chat")).toEqual([]);
+});
+
+test("an install landing while select reads the file reaches the memory copy", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  // select's read returns the old file, and is held until the install wrote the new one.
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const selecting = chats.select("w1", "c-mac");
+  const installing = chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  // Unserialized, the install's write lands here, under the held read; serialized, it waits for select (the 50 ms only
+  // lets the unserialized write land, the pass never depends on it).
+  await Promise.race([installing, new Promise((r) => setTimeout(r, 50))]);
+  release();
+  await Promise.all([selecting, installing]);
+  expect(chats.active("w1")!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+  await chats.notice("c-mac", "ici"); // a later save keeps the remote turn
+  expect((await read("c-mac"))!.items.map((i) => i.id).slice(0, 2)).toEqual(["u1", "a1"]);
+});
+
+test("an install queued behind select leaves the file to the memory copy's own saves", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const write = store.write.bind(store);
+  let writes = 0;
+  store.write = (rec) => (writes++, write(rec));
+  const selecting = chats.select("w1", "c-mac");
+  const installing = chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  release();
+  await Promise.all([selecting, installing]);
+  // One writer: the entry's quiet save, never the install's file write beside it.
+  expect(writes).toBe(1);
+  expect((await read("c-mac"))!.items.map((i) => i.id)).toEqual(["u1", "a1"]);
+});
+
+test("a select racing a removal builds nothing, so no later save brings the file back", async () => {
+  const { chats, store } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }]));
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  store.read = async (id) => {
+    const r = await read(id);
+    if (++reads === 1) await held;
+    return r;
+  };
+  const selecting = chats.select("w1", "c-mac");
+  const removing = chats.remove("c-mac");
+  release();
+  const [view] = await Promise.all([selecting, removing]);
+  expect(view).toBeNull();
+  await chats.notice("c-mac", "tard");
+  expect(await read("c-mac")).toBeNull();
+});
+
+test("an install racing a removal never brings the file back", async () => {
+  const { chats, store } = prepare();
+  const rec: ChatRecord = { id: "c-race", title: "x", ...opts, state: "paused", updatedAt: 5, messages: 0, windowId: null, items: [] };
+  await store.write(rec);
+  // The install's read is held until the removal is done.
+  const read = store.read.bind(store);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  let installRead!: () => void;
+  const installReading = new Promise<void>((r) => (installRead = r));
+  let removalRead!: () => void;
+  const removalReading = new Promise<void>((r) => (removalRead = r));
+  store.read = async (id) => {
+    const first = ++reads === 1;
+    if (first) installRead();
+    const r = await read(id);
+    if (first) await held;
+    else removalRead();
+    return r;
+  };
+  const installing = chats.install({ ...rec, title: "d'ailleurs", updatedAt: 9 });
+  await installReading;
+  const removing = chats.remove("c-race");
+  await removalReading;
+  release();
+  await Promise.all([installing, removing]);
+  expect(await read("c-race")).toBeNull();
+});
+
+test("resume opens a fresh session and sends the transcript once, ahead of the next message", async () => {
+  const { chats, opens, store } = prepare();
+  const EMAIL = "camille.aubrac@example.com";
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "[contexte] Bonjour", display: "Bonjour" }, { kind: "agent", id: "a1", text: `Écrivez à ${EMAIL}` }]));
+  await chats.resume("w1", "c-mac");
+  await tick();
+  expect(opens).toHaveLength(1);
+  expect(opens[0]!.o.resumeId).toBeUndefined();
+  const v = chats.active("w1")!;
+  expect(v.elsewhere).toBeUndefined();
+  // Through the send pipeline: masked like a prefix, ahead of the user's words, never in the bubble.
+  const m = new Masker();
+  m.open("kernel-1", "w1");
+  const send = createChatSend({ chats, masker: () => m, outflow: () => ({ typed: () => {} }), interacted: () => {}, create: async () => v });
+  expect(await send.send("w1", "c-mac", { text: "et ensuite ?", pasted: [], clear: [] })).toEqual({ ok: true });
+  const sent = opens[0]!.conv.prompts[0]!;
+  expect(sent.startsWith("Conversation reprise depuis Mac :\nVous : Bonjour\nAgent : Écrivez à ⟨email-")).toBe(true);
+  expect(sent).not.toContain("camille.aubrac");
+  expect(sent.endsWith("et ensuite ?")).toBe(true);
+  const mine = chats.active("w1")!.items.at(-1)!;
+  expect(mine).toMatchObject({ kind: "user", display: "et ensuite ?" });
+  // Once: the next message goes alone.
+  opens[0]!.conv.endTurn();
+  await send.send("w1", "c-mac", { text: "merci", pasted: [], clear: [] });
+  expect(opens[0]!.conv.prompts[1]).toBe("merci");
+  await chats.stopAll();
+  expect((await store.read("c-mac"))!.items.at(-2)).toMatchObject({ kind: "user", display: "et ensuite ?" });
+});
+
+test("missed turns only", async () => {
+  const { chats, store } = prepare();
+  // Items 1-2 ran here (this device's engine has them), 3-4 came from the Mac.
+  const items: ChatRecord["items"] = [
+    { kind: "user", id: "i1", text: "un" },
+    { kind: "agent", id: "i2", text: "deux" },
+    { kind: "user", id: "i3", text: "trois" },
+    { kind: "agent", id: "i4", text: "quatre" },
+  ];
+  await store.write(fromMac(items, { remote: ["i3", "i4"], engineSessionId: "sess-here" }));
+  expect((await chats.select("w1", "c-mac"))!.elsewhere).toEqual({ device: "Mac", running: false });
+  await chats.resume("w1", "c-mac");
+  expect(chats.carryOf("c-mac")).toBe("Conversation reprise depuis Mac :\nVous : trois\nAgent : quatre\n\n");
+});
+
+test("a transcript never nests a previous transcript", async () => {
+  const { chats } = prepare();
+  // The Mac's own message carried a transcript in its text; its bubble (display) is the user's words.
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Conversation reprise depuis iMac :\nVous : vieux\n\nnouveau", display: "nouveau" }, { kind: "agent", id: "a1", text: "ok" }]));
+  await chats.resume("w1", "c-mac");
+  const carry = chats.carryOf("c-mac")!;
+  expect(carry).toBe("Conversation reprise depuis Mac :\nVous : nouveau\nAgent : ok\n\n");
+  expect(carry).not.toContain("iMac");
+});
+
+test("a ⌘T hand-off to a conversation shown elsewhere is refused, not lost", async () => {
+  const { chats, opens } = prepare();
+  await chats.install(fromMac([{ kind: "user", id: "u1", text: "Bonjour" }, { kind: "agent", id: "a1", text: "Salut" }]));
+  await chats.select("w1", "c-mac");
+  const typed: string[] = [];
+  const send = createChatSend({ chats, masker: () => new Masker(), outflow: () => ({ typed: (_w: string, d: string) => void typed.push(d) }), interacted: () => {}, create: async () => chats.active("w1")!, say: (id) => id });
+  await expect(send.handOff("w1", "une question", "")).rejects.toThrow("host-chat-elsewhere");
+  await expect(send.prefill("w1", "remarque", { submit: true })).rejects.toThrow("host-chat-elsewhere");
+  expect(await send.send("w1", "c-mac", { text: "encore", pasted: [], clear: [] })).toEqual({ ok: false, error: "host-chat-elsewhere" });
+  expect(send.waiting("c-mac")).toBe(0);
+  expect(typed).toEqual([]);
+  expect(opens).toEqual([]);
+});
+
+test("a draft queued before a remote item lands is kept", async () => {
+  const { chats, opens, store } = prepare(false);
+  const a = await chats.create("w1", opts);
+  const id = a.summary.id;
+  const m = new Masker();
+  m.open("kernel-1", "w1");
+  const typed: string[] = [];
+  const send = createChatSend({ chats, masker: () => m, outflow: () => ({ typed: (_w: string, d: string) => void typed.push(d) }), interacted: () => {}, create: async () => chats.active("w1")! });
+  // Sent while the engine opens: it waits for the session.
+  expect(await send.send("w1", id, { text: "ma question", pasted: [], clear: [] })).toEqual({ ok: true });
+  // Meanwhile the Mac wrote to this conversation.
+  const rec = (await store.read(id))!;
+  await chats.install({ ...rec, items: [{ kind: "agent", id: "far", text: "Vu sur le Mac" }], remote: ["far"], syncedFrom: "Mac", updatedAt: -200_000 });
+  opens[0]!.resolve();
+  await tick();
+  send.flush(id);
+  // Kept, never typed nor sent: it waits for « Reprendre ici ».
+  expect(opens[0]!.conv.prompts).toEqual([]);
+  expect(typed).toEqual([]);
+  expect(send.waiting(id)).toBe(1);
+  await chats.resume("w1", id);
+  send.flush(id);
+  expect(opens[0]!.conv.prompts).toEqual(["Conversation reprise depuis Mac :\nAgent : Vu sur le Mac\n\nma question"]);
+  expect(send.waiting(id)).toBe(0);
+});
+
+test("moveSpace moves the space's discussions, in memory and on disk, and reports each as saved", async () => {
+  const { chats, store, saved, onDisk } = prepare();
+  const live = await chats.create("w1", opts);
+  const base = (await store.read(live.summary.id))!;
+  await store.write({ ...base, id: "disk-only", windowId: null });
+  await store.write({ ...base, id: "elsewhere", windowId: null, spaceId: "travail" });
+  saved.length = 0;
+  expect((await chats.moveSpace("perso", "vault")).sort()).toEqual(["disk-only", live.summary.id].sort());
+  expect((await chats.list("perso"))).toEqual([]);
+  expect((await chats.list("vault")).map((s) => s.id).sort()).toEqual(["disk-only", live.summary.id].sort());
+  expect(onDisk(live.summary.id).spaceId).toBe("vault");
+  expect(onDisk("disk-only").spaceId).toBe("vault");
+  expect(onDisk("elsewhere").spaceId).toBe("travail");
+  expect(saved.map(([r]) => `${r.id} ${r.spaceId}`).sort()).toEqual([`disk-only vault`, `${live.summary.id} vault`].sort());
+  // The live one's next save keeps the new space.
+  await chats.notice(live.summary.id, "note");
+  expect(onDisk(live.summary.id).spaceId).toBe("vault");
+  expect(await chats.moveSpace("perso", "vault")).toEqual([]); // nothing left: idempotent
 });

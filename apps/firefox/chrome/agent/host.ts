@@ -115,7 +115,7 @@ export function createHost(o: {
     const proc = await Subprocess.call({
       command: cmd.command,
       arguments: cmd.arguments,
-      environment: { ...hostEnvironment(Subprocess.getEnvironment()), ...cmd.environment, RESSAC_DATA_DIR: o.dataDir },
+      environment: { ...hostEnvironment(Subprocess.getEnvironment()), ...cmd.environment, RESSAC_DATA_DIR: o.dataDir, RESSAC_VERSION: __RESSAC_VERSION__ },
       stderr: "pipe",
     });
     const rpc = createRpc({ send: (line) => void proc.stdin.write(line + "\n").catch(() => {}), handlers });

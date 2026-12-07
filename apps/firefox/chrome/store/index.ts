@@ -13,7 +13,8 @@ import { passportFiles, passportShown } from "../passport/store";
 import { pagePassport, passportSettings, type PagePassport, type PassportSettings } from "../passport/settings";
 import { installFormCapture } from "../passport/form-capture";
 import { tabInfos } from "../../core/agent/bridge";
-import { passwordSettings, type PasswordSettings } from "../passwords/settings";
+import { firefoxLogins, passwordSettings, type PasswordSettings } from "../passwords/settings";
+import { syncSettings, type SyncSettings } from "../sync/settings";
 import { calendars, type Calendars } from "../connections/store";
 import { createAgentView, type AgentView } from "../agent/agent-view";
 import { readHtml, readPage } from "../agent/invisible";
@@ -40,13 +41,20 @@ import { format } from "../../shared/i18n";
 import type { BrowserImportApi, ImportSourceId } from "../../shared/api";
 import { searchBookmarks } from "./bookmarks";
 import { registerHomeNotifications } from "./notifications";
-import { containerFor, existingContainer, isAppContainer, isSiteContainer, removeContainer } from "./containers";
+import { containerFor, existingContainer, isAppContainer, isSiteContainer, onContainerCreated, removeContainer } from "./containers";
 import { chromeHandedSites, type HandedSites } from "../agent/handed-sites";
 import { installCallPlayer } from "./call-player";
 import { registerPermissionHooks } from "./permission-hooks";
 import { createSitePermissions, fileOf, parse as parseDecisions, type SitePermission, type SitePermissions } from "./site-permissions";
 import { bindSites, relabelSiteWindows, sites, type SiteApps } from "./sites";
 import { labOn } from "../../shared/tiers";
+import type { SyncRecord } from "../../shared/sync";
+import { createSettingsSync } from "./sync";
+import { createSpacesSync } from "./sync-spaces";
+import { createTabsSync } from "./sync-tabs";
+import { createLoginsSync } from "./sync-logins";
+import { createPassportSync } from "./sync-passport";
+import { createPermissionsSync } from "./sync-permissions";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -104,6 +112,8 @@ export interface RessacStore extends Store {
   readonly passportImport: PassportImporter;
   /** Réglages › Mots de passe: Firefox's saved logins behind Touch ID, for the settings page only (never the agent). */
   readonly passwords: PasswordSettings;
+  /** Réglages › Synchronisation: the host's sync RPCs, approvals, removals and the recovery key behind reauth (chrome/sync/settings.ts). */
+  readonly sync: SyncSettings;
   /** Réglages › Connexions: list, add, remove; never a calendar's address, and never `readCalendars` (the host's harvest). */
   readonly calendars: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** Réglages › Agent: the sites the user browsed with the hand on an agent tab, and their « Se déconnecter ». */
@@ -339,7 +349,8 @@ async function start(): Promise<RessacStore> {
     // A deleted app's permissions go with it (sites.erase dispatches this before it wipes the container).
     if (action?.type === "forgetSite") void sitePermissions.removeProfile(siteProfile(action.id));
     const used = profilesInUse(state);
-    for (const id of profilesInUse(previous)) if (!used.has(id)) {
+    // A profile left by sync keeps its logins: the space may come back.
+    if (action?.type !== "applySyncedSpaces") for (const id of profilesInUse(previous)) if (!used.has(id)) {
         try {
           void sitePermissions.removeProfile(id);
           removeContainer(id);
@@ -653,6 +664,9 @@ async function start(): Promise<RessacStore> {
       notify("settings.machineIdle", { minutes: store.state.settings.machineIdleMinutes });
       notify("settings.writer", { writer: store.state.settings.writer, model: store.state.settings.writerModel });
       notify("settings.saveMemory", { on: store.state.settings.saveMemory });
+      // Everything synced goes up once per host start (the engine drops what it holds): settings changed while no host ran are caught.
+      // onStart's own request: agent.request rejects until the spawn has returned.
+      createSettingsSync({ request, dispatch: store.dispatch }).all(store.state);
       // A rendrePrive sent while no host ran was dropped: replayed (idempotent) so no private space stays searchable.
       for (const e of store.state.spaces) if (e.private) notify("history.makePrivate", { spaceId: e.id });
       // Its sites handlers are up: the host asks which app windows are open (sites.ouvertes).
@@ -722,6 +736,74 @@ async function start(): Promise<RessacStore> {
       unloading = false;
     }
   });
+  // Synced settings and spaces: before agent.ensure() spawns the host, so a sync.apply sent at its start finds its listener (events with none are dropped).
+  const settingsSync = createSettingsSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch });
+  store.subscribe(settingsSync.changed);
+  const spacesSync = createSpacesSync({ request: (m, p) => agent.request(m, p), dispatch: store.dispatch, state: () => store.state });
+  store.subscribe(spacesSync.changed);
+  const tabsSync = createTabsSync({ request: (m, p) => agent.request(m, p), state: () => store.state });
+  store.subscribe(tabsSync.changed);
+  const logins = firefoxLogins();
+  const loginsSync = createLoginsSync({ request: (m, p) => agent.request(m, p), logins, state: () => store.state });
+  // The process's one passport instance: Réglages' pages and « Cacher pour l'agent » share its tokens and writes.
+  const passport = passportSettings((method, params) => agent.request(method, params));
+  // It hears every passport write itself (passportFiles().onWritten).
+  const passportSync = createPassportSync({ request: (m, p) => agent.request(m, p), files: passportFiles(), push: (p) => passport.push(p), state: () => store.state });
+  // It hears every local decision itself (sitePermissions.onChanged); sync creates no container.
+  const looksFile = PathUtils.join(dataDir, "sync-permissions.json");
+  const permissionsSync = createPermissionsSync({
+    request: (m, p) => agent.request(m, p),
+    perms: sitePermissions,
+    hasContainer: (p) => existingContainer(p) !== null,
+    looks: { read: () => IOUtils.readUTF8(looksFile).catch(() => null), write: (text) => IOUtils.writeUTF8(looksFile, text, { tmpPath: `${looksFile}.tmp` }).then(() => {}) },
+    state: () => store.state,
+  });
+  // A space's first tab here creates its container: the vault's decisions for it land before its sites ask.
+  onContainerCreated(() => void permissionsSync.refresh());
+  const publicProfiles = (s: BrowserState) => [...new Set(s.spaces.filter((x) => !x.private).map((x) => x.profile))].sort().join("\n");
+  store.subscribe((state: BrowserState, previous: BrowserState) => {
+    if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice) {
+      void loginsSync.refresh();
+      void passportSync.refresh();
+      void permissionsSync.refresh();
+    } else if (state.spaces !== previous.spaces && publicProfiles(state) !== publicProfiles(previous)) {
+      void passportSync.refresh();
+      void permissionsSync.refresh();
+    }
+  });
+  // Firefox's own signals for every login change, the ones the bridge writes included (its flush drops those echoes).
+  Services.obs.addObserver((subject: any, _t: string, change: string) => {
+    const guid = (l: any) => l.QueryInterface(Ci.nsILoginMetaInfo).guid as string;
+    const list = (a: any): any[] => Array.from({ length: a.QueryInterface(Ci.nsIArray).length }, (_, i) => a.queryElementAt(i, Ci.nsILoginInfo));
+    if (change === "addLogin") loginsSync.changed("add", [guid(subject)]);
+    else if (change === "removeLogin") loginsSync.changed("remove", [guid(subject)]);
+    // [old, new]: the new one carries the guid now.
+    else if (change === "modifyLogin") loginsSync.changed("modify", [guid(list(subject)[1])]);
+    else if (change === "removeAllLogins") loginsSync.changed("remove", list(subject).map(guid));
+    // A CSV import sends no per-login signal.
+    else if (change === "importLogins") void loginsSync.refresh();
+  }, "passwordmgr-storage-changed");
+  agent.on("sync.apply", (records: SyncRecord[]) => {
+    settingsSync.arrived(records);
+    spacesSync.arrived(records);
+    void loginsSync.arrived(records);
+    void passportSync.arrived(records);
+    void permissionsSync.arrived(records);
+  });
+  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c), primaryPassword: () => logins.primaryPassword() });
+  // Sent by Firefox's preferences when the primary password dialog closes (set, changed or removed): logins may sync again, the pane's notice follows.
+  Services.obs.addObserver(() => {
+    void loginsSync.refresh();
+    void sync.changed();
+  }, "passwordmgr-primary-pw-changed");
+  agent.on("sync.changed", () => {
+    void sync.changed();
+    void spacesSync.refresh();
+    tabsSync.refresh();
+    void loginsSync.refresh();
+    void passportSync.refresh();
+    void permissionsSync.refresh();
+  });
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
   agent.on("telemetryError", (e: ReportedError) => telemetry.report({ ...e, source: "host" }));
@@ -733,11 +815,15 @@ async function start(): Promise<RessacStore> {
   });
   // After the `access` listener above: it reads the access just received.
   const agentView = createAgentView({ store, host: agent, access: () => access, windows });
-  agent.ensure().catch((e) => console.error("[agent] the kernel did not start:", e));
+  agent.ensure().then(() => {
+    void spacesSync.refresh();
+    tabsSync.refresh();
+    void loginsSync.refresh();
+    void passportSync.refresh();
+    void permissionsSync.refresh();
+  }, (e) => console.error("[agent] the kernel did not start:", e));
   // No `node … host.ts` may outlive the app: its sessions and MCP server stop with it.
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: stop the agent host", () => agent.stop());
-  // The process's one passport instance: Réglages' pages and « Cacher pour l'agent » share its tokens and writes.
-  const passport = passportSettings((method, params) => agent.request(method, params));
   // Before any form is sent: Firefox's address prompt becomes Ressac's passport bar.
   installFormCapture({
     about: (browser) => {
@@ -781,6 +867,7 @@ async function start(): Promise<RessacStore> {
     hidePassport: { hide: (h) => passport.hide(h), unhide: (u) => passport.unhide(u) },
     passportShown: (refs) => passportShown(passportFiles(), refs),
     passwords: passwordSettings(),
+    sync,
     calendars: (({ listCalendars, addCalendar, removeCalendar }) => ({ listCalendars, addCalendar, removeCalendar }))(calendars()),
     handedSites: { list: handed.list, signOut: handed.signOut },
     history,

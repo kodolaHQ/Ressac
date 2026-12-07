@@ -8,6 +8,7 @@ import type { SitePermissions } from "../chrome/store/site-permissions";
 import type { PassportSettings } from "../chrome/passport/settings";
 import type { PassportImporter } from "../chrome/passport/import";
 import type { PasswordSettings } from "../chrome/passwords/settings";
+import type { SyncSettings } from "../chrome/sync/settings";
 import type { Calendars } from "../chrome/connections/store";
 import type { HandedSites } from "../chrome/agent/handed-sites";
 import { passportName, type Space } from "../shared/model";
@@ -23,7 +24,7 @@ export const settingsPageDocument = (url: { pathname: string; search: string }) 
 export function createSettingsApi(o: {
   host: Pick<AgentHost, "request" | "notify">;
   chrome: SettingsChrome;
-  sitePermissions: Pick<SitePermissions, "list" | "forget">;
+  sitePermissions: Pick<SitePermissions, "list" | "forget" | "onSynced">;
   dispatch(a: Action): void;
   windowId: WindowId;
   openAgent(): void;
@@ -32,11 +33,13 @@ export function createSettingsApi(o: {
   /** The shown language, read at each call. */
   locale(): string;
   /** Only in the document showing the settings page: elsewhere the API has no `passport`. */
-  passport?: Pick<PassportSettings, "passports" | "unlock" | "read" | "save" | "lock" | "onLocked" | "removePassport" | "moveTo" | "restart">;
+  passport?: Pick<PassportSettings, "passports" | "unlock" | "read" | "save" | "lock" | "onLocked" | "onChanged" | "removePassport" | "moveTo" | "restart">;
   /** Only in the document showing the settings page (the welcome's too), like `passport`: keys and « Moi / Un proche » in, never a value. */
   passportImport?: Pick<PassportImporter, "sources" | "proposals" | "add">;
   /** Only in the document showing the settings page, like `passport`. */
   passwords?: PasswordSettings;
+  /** Only in the document showing the settings page, like `passwords`. */
+  sync?: SyncSettings;
   /** Only in the document showing the settings page, like `passwords`: list, add, remove (never the calendars' reads). */
   calendars?: Pick<Calendars, "listCalendars" | "addCalendar" | "removeCalendar">;
   /** Only in the document showing the settings page, like `passwords`. */
@@ -80,9 +83,37 @@ export function createSettingsApi(o: {
   const importer = o.passportImport;
   const cal = o.calendars;
   const handed = o.handedSites;
+  const sync = o.sync;
+  /** A sync answer copied into this realm; a folder or a device id the page passes is a string. */
+  const copy = <T>(p: Promise<T>): Promise<T> => p.then((r) => structuredClone(r));
   /** A profile's connections changed: harvested again in the background. */
   const refresh = (profile: string) => void ask("connections.refresh", { profile }, undefined);
   return {
+    ...(sync && {
+      sync: {
+        status: () => copy(sync.status()),
+        devices: () => copy(sync.devices()),
+        requests: () => copy(sync.requests()),
+        suggestions: () => copy(sync.suggestions()),
+        pick: () => sync.pick(),
+        inspect: (folder) => sync.inspect(String(folder)),
+        enable: (folder) => copy(sync.enable(String(folder))),
+        join: (folder) => copy(sync.join(String(folder))),
+        recover: (folder, words) => copy(sync.recover(String(folder), (Array.isArray(words) ? words : []).map(String))),
+        approve: (deviceId, code) => sync.approve(String(deviceId), String(code)),
+        remove: (deviceId) => sync.remove(String(deviceId)),
+        confirm: (deviceId) => sync.confirm(String(deviceId)),
+        createRecovery: () => copy(sync.createRecovery()),
+        regenerateRecovery: () => copy(sync.regenerateRecovery()),
+        disable: () => sync.disable(),
+        refuse: (deviceId) => sync.refuse(String(deviceId)),
+        // Exactly one of the two: anything else must not fall to a destructive default.
+        chooseSpaces: (choice) => (choice === "merge" || choice === "replace" ? sync.chooseSpaces(choice) : Promise.reject(new Error("chooseSpaces: merge or replace"))),
+        otherTabs: () => copy(sync.otherTabs()),
+        passwordsBlocked: () => sync.passwordsBlocked(),
+        onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
+      },
+    }),
     ...(handed && {
       agentSites: {
         list: async () => structuredClone(handed.list()),
@@ -139,6 +170,7 @@ export function createSettingsApi(o: {
           pageTokens.clear();
         },
         onLocked: (callback) => o.untilUnload(passwords.onLocked(callback)),
+        onChanged: (callback) => o.untilUnload(passwords.onChanged(callback)),
         reveal: (token, guid) => passwords.reveal(mine(token), String(guid)),
         copyPassword: (token, guid) => passwords.copyPassword(mine(token), String(guid)),
         copyUsername: (guid) => passwords.copyUsername(String(guid)),
@@ -181,6 +213,7 @@ export function createSettingsApi(o: {
           }
         },
         onLocked: (callback) => o.untilUnload(passport.onLocked(callback)),
+        onChanged: (callback) => o.untilUnload(passport.onChanged(callback)),
         removePassport: (profile, token) => passport.removePassport(String(profile), ours(token)),
         moveTo: (from, to, token) => passport.moveTo(String(from), String(to), ours(token)).then((r) => structuredClone(r)),
         restart: (profile, token) => passport.restart(String(profile), ours(token)),
@@ -239,6 +272,7 @@ export function createSettingsApi(o: {
       const clients: GrantRow[] = (external?.clients ?? []).map((c) => ({ kind: "external", key: c.id, name: c.name, profile: null, detail: say("agent-grants-external") }));
       return [...sites, ...host, ...clients];
     },
+    onGrantsChanged: (callback) => o.untilUnload(o.sitePermissions.onSynced(callback)),
     async revoke(kind: GrantKind, key) {
       if (kind === "site") {
         const i = key.indexOf("\n");

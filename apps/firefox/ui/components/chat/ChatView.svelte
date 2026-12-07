@@ -18,6 +18,16 @@
   const view = $derived(chat.view);
   const phase = $derived(view?.summary.state);
 
+  let resuming = $state(false);
+  async function resume() {
+    resuming = true;
+    try {
+      await api.chat.resume();
+    } finally {
+      resuming = false;
+    }
+  }
+
   export const focus = (): void => composer?.focus();
   export const hasFocus = (): boolean => composer?.hasFocus() ?? false;
 </script>
@@ -43,14 +53,24 @@
       <p class="line turn-error" role="alert" data-testid="chat-turn-error" out:fade={{ duration: chat.visible ? 150 : 0 }}>{view.error}</p>
     {:else if phase === "queued"}
       <p class="line" role="status" out:fade={{ duration: chat.visible ? 150 : 0 }}>{t("chat-queued")}</p>
-    {:else if phase === "paused"}
+    {:else if phase === "paused" && !view?.elsewhere}
       <p class="line" role="status" out:fade={{ duration: chat.visible ? 150 : 0 }}>{t("chat-paused")}</p>
     {/if}
     {#if view?.waiting}
       <p class="line" role="status" out:fade={{ duration: chat.visible ? 150 : 0 }}>{t("chat-waiting", { count: view.waiting })}</p>
     {/if}
   </div>
-  <ChatComposer bind:this={composer} {profiles} {onAdvanced} />
+  {#if view?.elsewhere}
+    <!-- Last written by another device: read-only here, « Reprendre ici » in place of the composer. -->
+    <div class="line elsewhere" data-testid="chat-elsewhere" out:fade={{ duration: chat.visible ? 150 : 0 }}>
+      <p role="status">{t(view.elsewhere.running ? "chat-elsewhere-running" : "chat-elsewhere-started", { device: view.elsewhere.device || t("chat-elsewhere-unknown-device") })}</p>
+      <button data-testid="chat-resume" disabled={resuming} onclick={resume}>{t("chat-resume")}</button>
+    </div>
+  {:else}
+    <div class="composer-slot" in:fade={{ duration: chat.visible ? 150 : 0 }} out:fade={{ duration: chat.visible ? 150 : 0 }}>
+      <ChatComposer bind:this={composer} {profiles} {onAdvanced} />
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -60,7 +80,10 @@
   .line { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   .line p { flex: 1; margin: 0; }
   .turn-error { color: var(--in-error); }
+  .elsewhere { flex: none; margin: 0; padding: 12px 14px; border-top: 1px solid var(--border); }
+  .composer-slot { flex: none; display: flex; flex-direction: column; }
   button { flex: none; padding: 5px 12px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap); }
-  button:active { transform: scale(0.97); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.5; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

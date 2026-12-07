@@ -61,6 +61,7 @@ function startHost(env: Record<string, string> = {}, prepare?: (dataDir: string)
       RESSAC_EMBED_URL: "http://127.0.0.1:9/embed.gguf",
       // The fake tools stand in for the agents' CLIs: never downloaded here.
       RESSAC_TEST_CLI_PRESENT: "1",
+      RESSAC_VERSION: "1.0.0",
       ...env,
     },
   });
@@ -1476,5 +1477,43 @@ describe("« Votre modèle » in the host", { timeout: 30_000 }, () => {
     expect(await h.rpc.request("settings.ownCheck", undefined)).toEqual({ ok: false, error: "127.0.0.1:9 ne répond pas. Vérifiez l'adresse et que le serveur est lancé." });
     h.rpc.notify("ai.enabled", { on: false });
     await expect.poll(() => h.rpc.request("settings.ownCheck", undefined).then(() => "", (e: Error) => e.message)).toContain("ai-off");
+  });
+});
+
+describe("sync", { timeout: 60_000 }, () => {
+  it("a setting put on a host lands sealed in the folder; a second host must pair, then gets it through sync.join and sync.approve", async () => {
+    const keyDir = mkdtempSync(join(tmpdir(), "ressac-key-"));
+    const folder = mkdtempSync(join(tmpdir(), "ressac-sync-"));
+    const applied: unknown[] = [];
+    let changed = 0;
+    const a = startHost({ RESSAC_TEST_KEYCHAIN: join(keyDir, "a") });
+    const b = startHost({ RESSAC_TEST_KEYCHAIN: join(keyDir, "b") }, undefined, {
+      handlers: { "sync.apply": (r: unknown[]) => void applied.push(...r), "sync.changed": () => void changed++ },
+    });
+    expect(await a.rpc.request("sync.inspect", { folder })).toBe("empty");
+    expect(await a.rpc.request("sync.enable", { folder })).toMatchObject({ kind: "on" });
+    expect(await a.rpc.request("sync.inspect", { folder })).toBe("vault");
+    await a.rpc.request("sync.put", { changes: [{ kind: "setting", id: "theme", data: "dark-secret-value" }] });
+    const chunks = (readdirSync(join(folder, "Ressac Sync", "gens"), { recursive: true }) as string[]).filter((f) => f.endsWith(".chunk"));
+    // The device record, then the setting.
+    expect(chunks).toHaveLength(2);
+    for (const f of chunks) expect(readFileSync(join(folder, "Ressac Sync", "gens", f)).includes("dark-secret-value")).toBe(false);
+    // Enabling alone makes no member.
+    expect(await b.rpc.request("sync.enable", { folder })).toEqual({ kind: "pairing-needed", folder });
+    expect(await b.rpc.request("sync.status", {})).toMatchObject({ kind: "pairing-needed" });
+    const before = changed;
+    const joining = await b.rpc.request<{ kind: string; code: string }>("sync.join", { folder });
+    expect(joining).toMatchObject({ kind: "joining" });
+    let req: { id: string } | undefined;
+    await expect.poll(async () => ([req] = await a.rpc.request<{ id: string }[]>("sync.requests", {})).length).toBe(1);
+    expect(await a.rpc.request("sync.approve", { deviceId: req!.id, code: joining.code })).toBe("ok");
+    await expect.poll(() => b.rpc.request("sync.status", {}), { timeout: 40_000, interval: 250 }).toMatchObject({ kind: "on" });
+    await expect.poll(() => applied, { timeout: 10_000 }).toContainEqual(expect.objectContaining({ kind: "setting", id: "theme", data: "dark-secret-value" }));
+    // B's status went joining → on after the join: each change is announced.
+    await expect.poll(() => changed).toBeGreaterThanOrEqual(before + 2);
+    expect((await a.rpc.request<{ id: string }[]>("sync.devices", {})).map((d) => d.id)).toContain(req!.id);
+    expect(await a.rpc.request("sync.put", { changes: [{ kind: "x".repeat(65), id: "a" }] })).toMatchObject({ ok: false });
+    expect(await b.rpc.request("sync.recover", { folder, words: Array(23).fill("abandon") })).toMatchObject({ ok: false });
+    expect(await a.rpc.request("sync.approve", { deviceId: 1, code: "x" })).toMatchObject({ ok: false });
   });
 });

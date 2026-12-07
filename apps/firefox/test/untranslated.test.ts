@@ -6,6 +6,7 @@ const TRANSLATED = [
   "ui/components/Settings.svelte",
   "ui/components/SettingsEngine.svelte",
   "ui/components/SettingsData.svelte",
+  "ui/components/SettingsSync.svelte",
   "ui/components/SettingsPrivacy.svelte",
   "ui/components/SettingsGeneral.svelte",
   "ui/components/SettingsAgent.svelte",

@@ -1,7 +1,9 @@
 import { format } from "../../shared/i18n";
 import { RELEASE_NOTES } from "../../shared/release-notes";
 import { customEngineError } from "../../shared/search";
-import { cleanAgentDomains } from "../../shared/settings";
+import { SYNCED_SETTINGS, cleanAgentDomains, withOllamaUrl } from "../../shared/settings";
+import { SettingsSchema } from "./persistence";
+import { initialState } from "./initial-state";
 import { labOn } from "../../shared/tiers";
 import { randomUUID } from "node:crypto";
 import type { Action } from "../../shared/api";
@@ -816,8 +818,9 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       return true;
     }
     case "showNotice": {
-      if (d.notices.some((n) => n.id === a.id)) return false;
-      d.notices.push({ id: a.id });
+      const { type: _, ...notice } = a;
+      if (d.notices.some((n) => JSON.stringify(n) === JSON.stringify(notice))) return false;
+      d.notices = [...d.notices.filter((n) => n.id !== a.id), notice];
       return true;
     }
     case "dismissNotice": {
@@ -861,6 +864,97 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
     case "chooseMachineIdle": {
       if (d.settings.machineIdleMinutes === a.minutes) return false;
       d.settings.machineIdleMinutes = a.minutes;
+      return true;
+    }
+    case "setSyncLinked": {
+      if (d.syncLinked === a.vaultId) return false;
+      d.syncLinked = a.vaultId;
+      return true;
+    }
+    case "setSyncSpacesChoice": {
+      if (JSON.stringify(d.syncSpacesChoice) === JSON.stringify(a.choice)) return false;
+      d.syncSpacesChoice = a.choice;
+      return true;
+    }
+    case "applySyncedSpaces": {
+      const remap = a.remap ?? {};
+      // Never without a public space: the agent and the tabs of dropped spaces need one.
+      const spaces = a.spaces.some((e) => !e.private) ? a.spaces : [...a.spaces, initialState(genId).spaces[0]!];
+      const first = spaces.find((e) => !e.private)!.id;
+      // The host moves a merged space's conversations and history (chrome/agent/bridge.ts chatsGate); an earlier move onto it follows.
+      const moved = Object.entries(remap).filter(([id, to]) => id !== to && d.spaces.some((e) => e.id === id));
+      if (moved.length) d.spaceRemap = { ...Object.fromEntries(Object.entries(d.spaceRemap ?? {}).map(([k, v]) => [k, remap[v] ?? v])), ...Object.fromEntries(moved) };
+      // An id that is a live space again keeps its own data: the host must not drain it into another space at each gate.
+      if (d.spaceRemap) d.spaceRemap = Object.fromEntries(Object.entries(d.spaceRemap).filter(([id]) => !spaces.some((e) => e.id === id)));
+      d.spaces = spaces;
+      d.essentials = a.essentials;
+      // Every profile a space uses stays listed, and none is dropped: a space gone elsewhere may come back with its logins.
+      for (const e of spaces) if (!d.profiles.some((p) => p.id === e.profile)) d.profiles.push({ id: e.profile });
+      const target = (id: SpaceId) => remap[id] ?? id;
+      const listed = (id: SpaceId) => spaces.some((e) => e.id === id);
+      for (const o of Object.values(d.tabs)) {
+        const to = target(o.spaceId);
+        o.spaceId = listed(to) ? to : first;
+        if (o.link && remap[o.link.id]) o.link = { ...o.link, id: remap[o.link.id]! };
+      }
+      const favorites = new Set([...a.essentials, ...spaces.flatMap((e) => e.pinned)].map((x) => x.id));
+      for (const o of Object.values(d.tabs)) if (o.link && !favorites.has(o.link.id)) o.link = null;
+      // A tab linked to a pinned tab stays in its pin's space, wherever that pin sits now.
+      for (const o of Object.values(d.tabs)) {
+        const pin = o.link?.type === "pinned" ? spaces.find((e) => e.pinned.some((x) => x.id === o.link!.id)) : undefined;
+        if (pin) o.spaceId = pin.id;
+      }
+      for (const f of d.windows) {
+        const activeSpace = target(f.activeSpace);
+        f.activeSpace = listed(activeSpace) ? activeSpace : first;
+        const order: WindowState["order"] = Object.fromEntries(spaces.map((e) => [e.id, []]));
+        const active: WindowState["active"] = Object.fromEntries(spaces.map((e) => [e.id, null]));
+        // Each tab goes to the list of its space (its place within the old list kept), a linked one stays out of the lists.
+        for (const ids of Object.values(f.order))
+          for (const id of ids) {
+            const o = d.tabs[id];
+            if (o && o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(id)) order[o.spaceId]!.push(id);
+          }
+        for (const o of Object.values(d.tabs)) if (o.windowId === f.id && !o.link && !order[o.spaceId]!.includes(o.id)) order[o.spaceId]!.push(o.id);
+        const own = { ...f.active };
+        for (const [space, id] of Object.entries(f.active)) {
+          const to = listed(target(space)) ? target(space) : first;
+          // A space folded into another never replaces what the other showed.
+          if (to !== space && to in own) continue;
+          const o = id ? d.tabs[id] : undefined;
+          if (o && (o.spaceId === to || o.link || spaceKey(d, o.spaceId) === spaceKey(d, to))) active[to] = id;
+        }
+        f.order = order;
+        f.active = active;
+        f.recentlyClosed = f.recentlyClosed.map((x) => ({ ...x, spaceId: listed(target(x.spaceId)) ? target(x.spaceId) : first }));
+      }
+      return true;
+    }
+    case "setSyncRequest": {
+      if (JSON.stringify(d.syncRequest) === JSON.stringify(a.request)) return false;
+      d.syncRequest = a.request;
+      return true;
+    }
+    case "applySyncedSettings": {
+      // An arriving engine keeps this device's Ollama address.
+      const local = d.settings as unknown as Record<string, { ollamaUrl?: string }>;
+      const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)).map(([k, v]) => [k, withOllamaUrl(k, v, local[k]?.ollamaUrl)]));
+      const parsed = SettingsSchema.safeParse({ ...d.settings, ...kept });
+      if (!parsed.success) return false;
+      const next = parsed.data, prev = d.settings;
+      // The per-action rules, since the settings arrive whole: AI on/off (enableAi, disableAi), workshop needs the lab, custom needs an address.
+      if (prev.aiEnabled !== next.aiEnabled) {
+        d.aiSetup = next.aiEnabled;
+        if (!next.aiEnabled) for (const f of d.windows) f.agentPanelOpen = false;
+      }
+      if (next.agentMode === "workshop" && !labOn(next)) next.agentMode = "browser";
+      if (next.engine === "custom" && !next.customEngine) next.engine = prev.engine;
+      // Arrived even when they equal ours: the welcome waits on the arrival, not on a change.
+      const first = Object.keys(kept).length > 0 && !d.syncedSettingsArrived;
+      if (first) d.syncedSettingsArrived = true;
+      // Key order differs between the schema and the state, so compare field by field.
+      if (Object.keys(next).every((k) => JSON.stringify(next[k as keyof typeof next]) === JSON.stringify(prev[k as keyof typeof prev]))) return first;
+      d.settings = next;
       return true;
     }
     case "setVimMode": {

@@ -6,6 +6,10 @@ const { ContextualIdentityService } = ChromeUtils.importESModule("moz-src:///too
 // Stored format kept across the rename to Ressac: the key of every container in the profile's containers.json.
 export const internalName = (id: ProfileId) => `userContextIdInternal.webaios-${id}`;
 
+const created = new Set<(profile: ProfileId) => void>();
+/** Told when a login profile's container is first created here (sync waits for it to write that profile's decisions). */
+export const onContainerCreated = (listener: (profile: ProfileId) => void): void => void created.add(listener);
+
 /**
  * userContextId of a login profile: 0 for the default one, else a private container (invisible to add-ons) created on first use.
  * Not a policy identity: Firefox's enterprise policies (SitePolicies) wipe every policy identity they do not list.
@@ -20,6 +24,7 @@ export function containerFor(profile: ProfileId): number {
   const userContextId = ++ContextualIdentityService._lastUserContextId;
   ContextualIdentityService._identities.push({ userContextId, public: false, name });
   ContextualIdentityService.saveSoon();
+  for (const l of created) l(profile);
   return userContextId;
 }
 

@@ -238,6 +238,26 @@ describe("passport files", () => {
     expect((await files.load("default")).entries.map((e) => e.id)).toEqual(["a"]);
   });
 
+  it("onWritten: (p, false) after a save, an empty save and a remove, (p, true) after setAside; never after a refused save; a throwing listener is swallowed", async () => {
+    const files = createPassportFiles({ dir, cipher: fakeCipher(), now: () => new Date(2026, 10, 24, 9) });
+    const seen: [string, boolean][] = [];
+    files.onWritten(() => {
+      throw new Error("listener");
+    });
+    const off = files.onWritten((p, aside) => seen.push([p, aside]));
+    await files.save("default", [entry("a")], "");
+    expect(await files.save("default", [entry("b", "Martin")], "")).toEqual({ ok: false, error: "stale" });
+    await files.update("default", () => []);
+    await files.save("work", [entry("a")], "");
+    await files.remove("work");
+    await files.save("work", [entry("a")], "");
+    await files.setAside("work");
+    expect(seen).toEqual([["default", false], ["default", false], ["work", false], ["work", false], ["work", false], ["work", true]]);
+    off();
+    await files.save("default", [entry("a")], "");
+    expect(seen).toHaveLength(6);
+  });
+
   it("two concurrent saves on one profile run one after the other", async () => {
     const files = createPassportFiles({ dir, cipher: fakeCipher() });
     const [a, b] = await Promise.all([files.save("default", [entry("a")], ""), files.save("default", [entry("b", "Martin")], "")]);

@@ -290,6 +290,10 @@ describe("Réglages › Passeport", () => {
     await launch({ files: { default: [entry("a1", "tel", { text: PHONE })] } });
     await openPassport();
     await unlock();
+    // The editor open first: the page does not read again under it (a live refresh would make the draft fresh).
+    await click(m, tid("passport-add"));
+    await chooseType("piece");
+    await fill(tid("passport-value"), "X4RTBPFW4");
     // Another page saves first, from its own Touch ID.
     await m.execute(
       `return (async () => {
@@ -301,13 +305,26 @@ describe("Réglages › Passeport", () => {
       [entry("b1", "email", { text: "camille@exemple.fr" })],
     );
     await expect.poll(() => readPassport("default").map((e) => e.id)).toEqual(["a1", "b1"]);
-    await click(m, tid("passport-add"));
-    await chooseType("piece");
-    await fill(tid("passport-value"), "X4RTBPFW4");
     await click(m, tid("passport-save"));
     await shows("passport-error", "Ce passeport a changé dans une autre fenêtre : rouvrez-le.");
     await has(tid("passport-editor"));
     expect(readPassport("default").map((e) => e.id)).toEqual(["a1", "b1"]);
+  });
+
+  it("an open passport follows a write made behind it (another device's entry, another window)", async () => {
+    await launch({ files: { default: [entry("a1", "tel", { text: PHONE })] } });
+    await openPassport();
+    await unlock();
+    await m.execute(
+      `return (async () => {
+        const p = (await ChromeUtils.importESModule("${STORE}").ready).passport;
+        const u = await p.unlock("default", "test");
+        const r = await p.read("default", u.token);
+        return p.save("default", u.token, [...r.entries, arguments[0]], r.revision);
+      })();`,
+      [entry("b1", "email", { text: "camille@exemple.fr" })],
+    );
+    await has(tid("passport-row-email"));
   });
 
   it("« non couverte »: an entry added while a conversation has read a page marks it; one that read nothing stays covered", async () => {

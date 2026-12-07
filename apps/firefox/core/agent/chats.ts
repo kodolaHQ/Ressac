@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AskReply, ChatItem, ChatState, ChatSummary, ChatView, SessionUpdate } from "../../shared/chat";
 import type { EngineConversation } from "./chat/engine";
 import { TITLE_MAX, type ChatRecord, type ChatStore } from "./chat-store";
+import { withLocal } from "../sync/chats";
 
 /** Chat engine processes alive at once in the app (R7): terminals count separately. */
 export const LIVE_MAX = 3;
@@ -59,6 +60,8 @@ interface Entry {
   /** Created and not yet started: its first open keeps the mode it was created with. */
   fresh?: boolean;
   unsubs: (() => void)[];
+  /** « Reprendre ici » pressed: the next message carries what this device's engine missed (carryOf). */
+  resumed?: true;
   /** Last use, for the least recently used pause. */
   used: number;
   /** Writes of one record run in order (they share a temporary file). */
@@ -69,6 +72,10 @@ interface Entry {
 export class Chats {
   private entries = new Map<string, Entry>();
   private actives = new Map<string, string>();
+  /** Removed during this run: a vault install that was already under way never writes them back. */
+  private gone = new Set<string>();
+  /** Per conversation not in memory: select's read and an install's write take turns; a removal waits for them. */
+  private fileTurns = new Map<string, Promise<void>>();
   /** Discussions waiting for a free conversation, in order. */
   private queue: Entry[] = [];
   private readonly now: () => number;
@@ -85,6 +92,12 @@ export class Chats {
       liveMax?: number;
       /** The app's current mode: a discussion reopens in it (the workshop is shaped for it). */
       mode?: () => "browser" | "workshop";
+      /** After each store write of this device's own change; `turnEnded` for the write after `turn_end`. */
+      saved?: (rec: ChatRecord, turnEnded: boolean) => void;
+      /** After a user removal (not a remote one). */
+      removed?: (chatId: string) => void;
+      /** Erases an engine's own memory of a conversation (dropRemote). */
+      forget?: (h: { engine: "claude" | "codex"; id: string }) => Promise<unknown>;
     },
   ) {
     this.now = o.now ?? Date.now;
@@ -119,10 +132,11 @@ export class Chats {
   async select(windowId: string, chatId: string): Promise<ChatView | null> {
     let e = this.entries.get(chatId);
     if (!e) {
-      const rec = await this.o.store.read(chatId);
-      if (!rec) return null;
-      // A card saved unanswered belongs to a turn that is over: it never takes an answer again.
-      endQuestions(rec);
+      const rec = await this.inTurn(chatId, () => this.o.store.read(chatId));
+      // Removed while it read: an entry would bring the file back at its next save.
+      if (!rec || this.gone.has(chatId)) return null;
+      // A card saved unanswered belongs to a turn that is over: it never takes an answer again (unless it runs elsewhere).
+      if (!elsewhereOf(rec, this.now())) endQuestions(rec);
       e = this.entries.get(chatId) ?? this.entry(rec, "paused");
     }
     const was = e.rec.windowId;
@@ -134,9 +148,43 @@ export class Chats {
     e.rec.windowId = windowId;
     e.used = this.now();
     this.actives.set(windowId, chatId);
-    if (e.state === "paused") this.live(e);
+    // Last written by another device: read-only here until « Reprendre ici », no engine for it.
+    if (e.state === "paused" && !this.elsewhere(e)) this.live(e);
     this.push(e);
     return this.view(e);
+  }
+
+  /** « Reprendre ici »: the conversation goes on here; what this device's engine missed goes ahead of the next message. */
+  async resume(windowId: string, chatId: string): Promise<void> {
+    if (!(await this.select(windowId, chatId))) return;
+    const e = this.entries.get(chatId)!;
+    e.resumed = true;
+    endQuestions(e.rec); // the other device's turn never takes an answer from here
+    if (e.state === "paused") this.live(e);
+    this.push(e);
+  }
+
+  /**
+   * The transcript the next message carries after « Reprendre ici », from what the bubbles show (never a previous
+   * transcript): the items after this device's last own one when its engine has a conversation to resume, else all.
+   * The own model gets the whole discussion at every open: nothing.
+   */
+  carryOf(chatId: string): string | undefined {
+    const e = this.entries.get(chatId);
+    if (!e?.resumed || e.rec.engine === "own") return undefined;
+    const remote = new Set(e.rec.remote);
+    const items = e.rec.items;
+    const from = e.rec.engineSessionId ? items.findLastIndex((i) => !remote.has(i.id)) + 1 : 0;
+    const lines = items.slice(from).flatMap((i) =>
+      i.kind === "user" && !i.unsent ? [`Vous : ${i.display ?? i.text}`] : i.kind === "agent" ? [`Agent : ${i.text}`] : i.kind === "tool" ? [`Agent : ${i.title}`] : [],
+    );
+    return lines.length ? `Conversation reprise depuis ${e.rec.syncedFrom ?? "un autre appareil"} :\n${lines.join("\n")}\n\n` : undefined;
+  }
+
+  /** Last written by another device and not resumed here: a message waits for « Reprendre ici ». */
+  readOnly(chatId: string): boolean {
+    const e = this.entries.get(chatId);
+    return !!e && !!this.elsewhere(e);
   }
 
   /**
@@ -145,7 +193,9 @@ export class Chats {
    */
   prompt(chatId: string, sentText: string, userItemText: string, own?: { text: string; title: string; pages: { title: string; url: string }[] }): void {
     const e = this.entries.get(chatId);
-    if (!e) return;
+    // Read-only while another device's turn is the last: « Reprendre ici » first.
+    if (!e || this.elsewhere(e)) return;
+    e.resumed = undefined;
     if (!e.rec.items.some((i) => i.kind === "user")) e.rec.title = (own ? own.title.trim() || own.pages[0]?.title || own.text : userItemText).slice(0, TITLE_MAX) || NEW_TITLE;
     const itemId = randomUUID();
     e.rec.items.push({ kind: "user", id: itemId, text: userItemText, ...(own && own.text !== userItemText ? { display: own.text } : {}), ...(own?.pages.length ? { pages: own.pages } : {}) });
@@ -204,7 +254,7 @@ export class Chats {
   /** The user types in a paused discussion: it reopens ahead of the send (the machine resumes meanwhile). */
   warm(chatId: string): void {
     const e = this.entries.get(chatId);
-    if (e?.state === "paused") this.live(e);
+    if (e?.state === "paused" && !this.elsewhere(e)) this.live(e);
   }
 
   /** The app's mode changed: idle discussions pause, and every one not live shows the mode it will reopen in. */
@@ -282,6 +332,79 @@ export class Chats {
    * null when unknown.
    */
   async remove(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
+    const r = await this.drop(chatId);
+    if (r) this.o.removed?.(chatId);
+    return r;
+  }
+
+  /** Deleted on another device: gone here too with its engine's memory, and never reported back. */
+  async dropRemote(chatId: string): Promise<void> {
+    const r = await this.drop(chatId);
+    if (!r || r.engine === "own") return;
+    for (const id of r.historyIds) await this.o.forget?.({ engine: r.engine, id }).catch((err) => console.error("[chat] history not erased:", err));
+  }
+
+  /**
+   * A record from the vault: its header and other devices' items replace ours, this device's own items not yet put stay;
+   * in memory, the engine conversation stays.
+   */
+  async install(rec: ChatRecord): Promise<void> {
+    // A local copy newer than the vault's (a change not put yet) keeps its title and time, unless the other device wrote
+    // the last item: its time then dates that item (the banner's « En cours » estimate reads it).
+    const merged = (local: ChatRecord | null): ChatRecord => {
+      const r = withLocal(rec, local);
+      const theirsLast = !!r.remote?.includes(r.items.at(-1)?.id ?? "");
+      return local && local.updatedAt > rec.updatedAt && !theirsLast ? { ...r, title: local.title, updatedAt: local.updatedAt } : r;
+    };
+    const e = this.entries.get(rec.id);
+    if (!e) {
+      await this.inTurn(rec.id, async () => {
+        // In memory (select's turn came first): the entry's own saves write the file, the hand-off below merges into it.
+        if (this.gone.has(rec.id) || this.entries.has(rec.id)) return;
+        const local = await this.o.store.read(rec.id);
+        if (!this.gone.has(rec.id)) await this.o.store.write(merged(local));
+      });
+      // A select built its memory copy before this write: it takes the install too (its next save would undo it).
+      if (this.entries.has(rec.id)) return this.install(rec);
+      return;
+    }
+    // Local only: this device's window, engine ids and model.
+    const { windowId, engineSessionId, historyIds, model } = e.rec;
+    e.rec = { ...merged(e.rec), windowId, engineSessionId, historyIds, model };
+    this.push(e);
+    await this.save(e, false, true);
+  }
+
+  /**
+   * The space `from` was merged into `to` (sync « Fusionner »): its discussions move there, each reported to `saved`
+   * (it then syncs under `to`). Returns the ids moved; idempotent.
+   */
+  async moveSpace(from: string, to: string): Promise<string[]> {
+    const moved: string[] = [];
+    const ids = new Set([...(await this.o.store.list(from)).map((r) => r.id), ...[...this.entries.values()].filter((e) => e.rec.spaceId === from).map((e) => e.rec.id)]);
+    for (const id of ids) {
+      await this.inTurn(id, async () => {
+        if (this.gone.has(id)) return;
+        const e = this.entries.get(id);
+        if (e) {
+          if (e.rec.spaceId !== from) return;
+          e.rec.spaceId = to;
+          moved.push(id);
+          return void (await this.save(e));
+        }
+        const rec = await this.o.store.read(id);
+        if (rec?.spaceId !== from) return;
+        rec.spaceId = to;
+        await this.o.store.write(rec);
+        moved.push(id);
+        this.o.saved?.(rec, false);
+      });
+    }
+    return moved;
+  }
+
+  private async drop(chatId: string): Promise<{ engine: "claude" | "codex" | "own"; historyIds: string[]; windows: string[] } | null> {
+    this.gone.add(chatId);
     const e = this.entries.get(chatId);
     const rec = e?.rec ?? (await this.o.store.read(chatId));
     const historyIds = rec ? [...new Set([rec.engineSessionId, e?.conv?.engineSessionId, ...(rec.historyIds ?? [])])].filter((x): x is string => !!x) : [];
@@ -298,13 +421,30 @@ export class Chats {
       await this.close(e);
       await starting;
       this.wake();
-    } else await this.o.store.remove(chatId);
+    } else {
+      await this.fileTurns.get(chatId);
+      await this.o.store.remove(chatId);
+    }
     return rec ? { engine: rec.engine, historyIds, windows } : null;
   }
 
   /** App quit: messages still waiting are marked never sent. */
   async stopAll(): Promise<void> {
     await Promise.all([...this.entries.values()].map((e) => (unsend(e), this.close(e))));
+  }
+
+  /** Runs `f` after the conversation's file steps already queued; select builds its entry before the next step starts. */
+  private inTurn<T>(id: string, f: () => Promise<T>): Promise<T> {
+    const p = (this.fileTurns.get(id) ?? Promise.resolve()).then(f);
+    const tail = p.then(
+      () => {},
+      () => {},
+    );
+    this.fileTurns.set(id, tail);
+    void tail.then(() => {
+      if (this.fileTurns.get(id) === tail) this.fileTurns.delete(id);
+    });
+    return p;
   }
 
   private entry(rec: ChatRecord, state: ChatState): Entry {
@@ -478,7 +618,7 @@ export class Chats {
         // A turn that failed (turn/start refused) may leave an empty Codex thread: never resumed.
         if (u.stopReason !== "error") e.rec.engineSessionId = conv.engineSessionId;
         e.used = e.rec.updatedAt = this.now();
-        void this.save(e);
+        void this.save(e, true);
         this.pump(e);
         this.push(e);
         this.wake();
@@ -540,11 +680,18 @@ export class Chats {
     await Promise.all([conv?.close().catch((err) => console.error("[chat] close:", err)), this.save(e)]);
   }
 
-  private save(e: Entry): Promise<void> {
+  /** `quiet`: an installed remote change, never reported to `saved` (it would go back out). */
+  private save(e: Entry, turnEnded = false, quiet = false): Promise<void> {
     // Removed: a late write (turn end, death, notice) never brings its file back.
     if (this.entries.get(e.rec.id) !== e) return e.saving;
-    const rec: ChatRecord = { ...e.rec, ...this.summary(e), items: [...e.rec.items] };
-    e.saving = e.saving.then(() => this.o.store.write(rec)).catch((err) => console.error("[chat] not saved:", err));
+    // Quiet: the vault's mode stays (the app's mode would differ from the header and put it again as this device's).
+    const rec: ChatRecord = { ...e.rec, ...this.summary(e), ...(quiet ? { mode: e.rec.mode } : {}), items: [...e.rec.items] };
+    e.saving = e.saving
+      .then(async () => {
+        await this.o.store.write(rec);
+        if (!quiet) this.o.saved?.(rec, turnEnded);
+      })
+      .catch((err) => console.error("[chat] not saved:", err));
     return e.saving;
   }
 
@@ -554,13 +701,29 @@ export class Chats {
     return { ...summaryOf(e.rec), mode, state: e.state, messages: e.rec.items.filter((i) => i.kind === "user" || i.kind === "agent").length };
   }
 
+  private elsewhere(e: Entry): ChatView["elsewhere"] {
+    return e.resumed ? undefined : elsewhereOf(e.rec, this.now());
+  }
+
   private view(e: Entry): ChatView {
-    return { summary: this.summary(e), items: [...e.rec.items], ...(e.streaming ? { streaming: { ...e.streaming } } : {}), ...(e.error ? { error: e.error } : {}) };
+    const elsewhere = this.elsewhere(e);
+    return { summary: this.summary(e), items: [...e.rec.items], ...(elsewhere ? { elsewhere } : {}), ...(e.streaming ? { streaming: { ...e.streaming } } : {}), ...(e.error ? { error: e.error } : {}) };
   }
 
   private push(e: Entry): void {
     if (e.rec.windowId) this.o.notify(e.rec.windowId, this.view(e));
   }
+}
+
+/** shortcut: the vault holds no turn state, so « running » is a guess (a tool still going, or an agent message within 2 minutes of the last update); put the turn state in the header if it misleads. */
+const RUNNING_MS = 2 * 60_000;
+
+/** The last item came from another device (this device's engine missed it); `device` is that device's name when known. */
+function elsewhereOf(r: ChatRecord, now: number): ChatView["elsewhere"] {
+  const last = r.items.at(-1);
+  if (!last || !r.remote?.includes(last.id)) return undefined;
+  const going = (last.kind === "tool" && (last.status === "pending" || last.status === "in_progress")) || (last.kind === "agent" && now - r.updatedAt < RUNNING_MS);
+  return { device: r.syncedFrom ?? "", running: !!r.syncedFrom && going };
 }
 
 const idle = (e: Entry): boolean => !!e.conv && !e.turn && !e.pending.length;

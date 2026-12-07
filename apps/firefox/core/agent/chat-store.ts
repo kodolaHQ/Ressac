@@ -15,6 +15,10 @@ export type ChatRecord = ChatSummary & {
   /** Claude, Codex: the model chosen in the chat, from the engine's own list; absent: the engine's default. */
   model?: string;
   items: ChatItem[];
+  /** Sync: the ids of the items another device wrote. */
+  remote?: string[];
+  /** Sync: the device that last wrote it, when not this one. */
+  syncedFrom?: string;
 };
 
 /** A discussion's title: the start of its first message. */
@@ -99,8 +103,11 @@ export class ChatStore {
     await fs.rm(this.path(id), { force: true });
   }
 
-  async sweep(now: number): Promise<void> {
+  /** Returns the ids it removed. */
+  async sweep(now: number): Promise<string[]> {
     const limit = now - CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-    await Promise.all((await this.all()).filter((r) => r.updatedAt < limit).map((r) => this.remove(r.id)));
+    const old = (await this.all()).filter((r) => r.updatedAt < limit).map((r) => r.id);
+    await Promise.all(old.map((id) => this.remove(id)));
+    return old;
   }
 }

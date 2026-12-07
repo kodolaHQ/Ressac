@@ -11,7 +11,7 @@ const action = (id: string, name: string): ActionShown => ({ id, name: name, des
 const tab = (id: string, title: string, url = `https://${id}.fr/`): SourceTab => ({ id, title: title, url, favicon: null });
 const visit = (url: string, title = url): Visit => ({ url, title: title, lastVisit: "2026-01-01T00:00:00Z", visits: 1, spaceId: "e", private: false, kept: false, favicon: null });
 const app = (id: string, name: string): SiteApp => ({ kind: "site", id, name: name, action: "open", favicon: null });
-const EMPTY: CommandSources = { actions: [], commands: [], tabs: [], siteApps: [], history: [], bookmarks: [] };
+const EMPTY: CommandSources = { actions: [], commands: [], tabs: [], siteApps: [], history: [], bookmarks: [], remote: [] };
 
 test("empty text without sources: a single default line « Page d'accueil »", () => {
   expect(commandLines("", EMPTY, null)).toEqual([{ type: "default", text: "", label: "Page d'accueil" }]);
@@ -194,4 +194,14 @@ test("commandBarCommands: the apps and design shortcuts only while the effective
     expect(ids(settings)).not.toContain("design");
     expect(ids(settings)).toContain("settings");
   }
+});
+
+test("other devices' tabs: after the local tabs, at most 3, titled « Sur <appareil> » again when the device changes", () => {
+  const remote = (device: string, n: number) => ({ device, url: `https://${device}${n}.fr/`, title: `exemple ${n}`, space: "Perso" });
+  const S: CommandSources = { ...EMPTY, tabs: [tab("o", "exemple")], siteApps: [app("p", "Exemple appli")], remote: [remote("Mac", 1), { ...remote("Mac", 2), title: "autre" }, remote("Mac", 3), remote("PC", 4), remote("PC", 5)] };
+  const l = commandLines("exemple", S, null);
+  expect(l.map((x) => x.type)).toEqual(["default", "tab", "remote", "remote", "remote", "app"]);
+  expect(l[2]).toEqual({ type: "remote", url: "https://Mac1.fr/", title: "exemple 1", device: "Mac", space: "Perso" });
+  expect(l.map((_, i) => titleBefore(l, i))).toEqual([null, "Onglets ouverts", "Sur Mac", null, "Sur PC", "Applis"]);
+  expect(commandLines("", S, null).some((x) => x.type === "remote")).toBe(false);
 });

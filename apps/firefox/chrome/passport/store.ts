@@ -39,6 +39,16 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
   /** Profiles whose file, at the last load, must not be overwritten. */
   const readOnly = new Map<string, "unreadable" | "newer">();
   const queues = new Map<string, Promise<unknown>>();
+  /** Told after each write that changed the file (the sync bridge): `aside` when it was set aside, the passport now empty. */
+  const written = new Set<(profile: string, aside: boolean) => void>();
+  const wrote = (profile: string, aside = false) => {
+    for (const cb of written)
+      try {
+        cb(profile, aside);
+      } catch (e) {
+        logName("write listener", e);
+      }
+  };
   const path = (profile: string) => PathUtils.join(dir, `${profile}.json`);
   /** Makes the key when it is missing and `none()` still holds, after any key creation under way. */
   const keyWhen = (none: () => Promise<boolean>) =>
@@ -154,6 +164,7 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
         await IOUtils.remove(path(profile), { ignoreAbsent: true });
         counts.set(profile, 0);
         known(profile, []);
+        wrote(profile);
         return { ok: true, revision: "" };
       }
       // A new key only when none exists and no passport file does: a missing key over existing files could be a
@@ -167,6 +178,7 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
       counts.set(profile, entries.length);
       known(profile, entries);
       readOnly.delete(profile);
+      wrote(profile);
       return { ok: true, revision: await sha256(text) };
     } catch (e) {
       logName("save", e);
@@ -194,6 +206,7 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
       unread.delete(profile);
       readOnly.delete(profile);
       known(profile, []);
+      wrote(profile);
     });
   }
 
@@ -211,6 +224,7 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
       for (let n = 2; taken.has(name); n++) name = `${profile}.illisible-${day}~${n}.json`;
       // noOverwrite: a file of that name made meanwhile is never replaced (the move fails instead, nothing lost).
       await IOUtils.move(path(profile), PathUtils.join(dir, name), { noOverwrite: true });
+      wrote(profile, true);
       return name;
     });
   }
@@ -233,7 +247,12 @@ export function createPassportFiles(o: { dir: string; cipher: PassportCipher; no
   /** The last load's or save's state, without a read; null when this profile was never loaded nor saved. */
   const state = (profile: string): LoadResult["state"] | null => readOnly.get(profile) ?? (counts.has(profile) ? "ok" : null);
 
-  return { list, load, save, update, remove, setAside, ensureKeyBesides, count: (profile: string) => counts.get(profile) ?? 0, state, shownEntry };
+  const onWritten = (cb: (profile: string, aside: boolean) => void): (() => void) => {
+    written.add(cb);
+    return () => void written.delete(cb);
+  };
+
+  return { list, load, save, update, remove, setAside, ensureKeyBesides, count: (profile: string) => counts.get(profile) ?? 0, state, shownEntry, onWritten };
 }
 
 export type PassportFiles = ReturnType<typeof createPassportFiles>;
