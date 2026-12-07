@@ -14,7 +14,7 @@ A way around one of the protections is a vulnerability, even when it needs a cra
 
 ## Supported versions
 
-Only the latest released version gets fixes. On macOS Ressac updates itself; the Linux AppImage (alpha) updates only through an external tool, such as AppImageUpdate or Gear Lever.
+Only the latest released version gets fixes. On macOS Ressac updates itself; the Linux AppImage (alpha) updates only through an external tool, such as AppImageUpdate or Gear Lever; on Windows (alpha) it does not update itself yet: install the next version over it.
 
 ## What Ressac protects
 
@@ -27,7 +27,7 @@ The design assumes **web pages are hostile**, including the ones the agent reads
 - **What leaves is checked.** Searches and addresses the agent writes are checked for secrets and for data it read.
 - **Your identifiers are masked.** The agent gets a label (`⟨iban-…⟩`) instead of your IBAN, phone or name, and Ressac puts the real value back when it fills a field, with your consent.
 - **Your extensions are kept off sensitive sites**, such as your mail and your bank.
-- **macOS updates are signed** (the Linux AppImage's are not yet, [see its limits](docs/security/limits.md#linux-alpha)), and telemetry sends nothing until you say yes.
+- **macOS updates are signed** (the Linux AppImage's are not yet, [see its limits](docs/security/limits.md#linux-alpha); the Windows installer is not signed and has no updates yet, [see its limits](docs/security/limits.md#windows-alpha)), and telemetry sends nothing until you say yes.
 
 Every protection has known limits. They are published.
 
@@ -43,7 +43,7 @@ The full documentation is in [docs/security/](docs/security/README.md):
 - [Pages and apps the agent builds](docs/security/built-pages.md).
 - [Extension quarantine](docs/security/extensions.md).
 - [Updates and telemetry](docs/security/updates-telemetry.md).
-- [Known limits](docs/security/limits.md), by tier: [Navigateur](docs/security/limits.md#tier-1-navigateur), [IA](docs/security/limits.md#tier-2-ia), [Labo](docs/security/limits.md#tier-3-labo-experimental), and [what differs on Linux](docs/security/limits.md#linux-alpha).
+- [Known limits](docs/security/limits.md), by tier: [Navigateur](docs/security/limits.md#tier-1-navigateur), [IA](docs/security/limits.md#tier-2-ia), [Labo](docs/security/limits.md#tier-3-labo-experimental), [what differs on Linux](docs/security/limits.md#linux-alpha) and [on Windows](docs/security/limits.md#windows-alpha).
 
 How these protections were tested, and what is not tested yet: [docs/security-testing.md](docs/security-testing.md).
 
