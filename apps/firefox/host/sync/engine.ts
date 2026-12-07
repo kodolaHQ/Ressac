@@ -157,12 +157,14 @@ const pinOf = (x: { del?: true; data?: unknown } | undefined): Pin | null => {
   return { sig: d.sig, pub: d.pub };
 };
 
+/** A device id that may be a member: never under the recovery member's prefix, whose key file (`keys/recovery-<fp>.key`) it would take. */
+const memberId = (id: string) => DEVICE.test(id) && !id.startsWith("recovery-");
 /** A table of members' keys (a pair file's, a gen record's, the saved state's), or null unless every entry is a device id with both keys. */
 const parsePins = (j: unknown): Pins | null => {
   if (!plain(j)) return null;
   const pins: Pins = {};
   for (const [id, p] of Object.entries(j)) {
-    if (!DEVICE.test(id) || !plain(p) || !b64of(p.sig, 32) || !b64of(p.pub, 32)) return null;
+    if (!memberId(id) || !plain(p) || !b64of(p.sig, 32) || !b64of(p.pub, 32)) return null;
     pins[id] = { sig: p.sig, pub: p.pub };
   }
   return pins;
@@ -222,7 +224,7 @@ const NAME_MAX = 64;
 /** A device's join.json, or null unless it is `{ pub, name, platform }` strings with pub 32 bytes of base64. It is written by an unknown device through the cloud: nothing in it is trusted beyond that shape, and its name and platform are cut to `NAME_MAX`. */
 const readRequest = async (vault: string, id: string): Promise<JoinRequest | null> => {
   // Never under a recovery member's name: its key file would be taken for the member's.
-  if (!DEVICE.test(id) || id.startsWith("recovery-")) return null;
+  if (!memberId(id)) return null;
   const j = await readJson(join(vault, "devices", id, "join.json"));
   if (!plain(j) || typeof j.pub !== "string" || typeof j.name !== "string" || typeof j.platform !== "string") return null;
   const pub = Buffer.from(j.pub, "base64");
@@ -328,6 +330,8 @@ export function createSync(o: {
     return (state = s);
   };
   const forget = () => { state = null; key = null; joining = null; held = false; reread = false; };
+  /** The state file as it was before a keyring the keychain refused, byte for byte: parsed and saved again, entries sealed with a key not in hand would be lost. Best effort: the refusal is the error to show. */
+  const restoreState = (raw: string | null) => (raw === null ? rm(stateFile, { force: true }) : writeAtomic(stateFile, raw)).catch(() => {});
 
   /** The keyring, kept as base64 of JSON (the key stores only take plain characters); null when absent, damaged or of another vault, so a key is never used on another vault. */
   const loadKey = async (vaultId: string): Promise<Keyring | null> => {
@@ -401,7 +405,8 @@ export function createSync(o: {
         // The device record is pending before anything is saved: a crash or a vault not "on" yet leaves it for the next pass to send.
         await writeAtomic(stateFile, JSON.stringify({ folder, vaultId: header.vaultId, deviceId, counter: 0, known: {}, gen, seq: 0, cursors: {}, pins: { [deviceId]: pin },
           pending: [{ kind: "device", id: deviceId, data: { name: o.device.name, platform: o.device.platform, ...pin, joined: "creator" } }] } satisfies State));
-        await o.key.write(encodeKeyring({ vaultId: header.vaultId, gens: { [gen]: newVaultKey() }, identity: id.priv, sign: signer.priv }));
+        // A refused keyring leaves no state behind: no vault was made, and a restart must find sync off.
+        await o.key.write(encodeKeyring({ vaultId: header.vaultId, gens: { [gen]: newVaultKey() }, identity: id.priv, sign: signer.priv })).catch(async (e) => { await restoreState(null); throw e; });
         await writeDurable(join(vaultOf(folder), "vault.json"), JSON.stringify(header));
       }
       await resume({ folder, vaultId: header.vaultId });
@@ -511,6 +516,7 @@ export function createSync(o: {
       const self: Pin = { pub: j.identity.pub.toString("base64"), sig: j.signer.pub.toString("base64") };
       // Its own record goes out only now, once it has opened the key, in its first chunk: the approver vouches for it on reading that chunk, and until then this device is `waiting`. A wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       // A device pairing again (left out, in conflict) keeps the changes that never went out; what it carried from older generations is another device's to say now.
+      const raw = await readFile(stateFile, "utf8").catch(() => null);
       const old = (await readState(stateFile, sealKey))?.s;
       const kept = old?.folder === j.folder && old.vaultId === j.vaultId ? old.pending!.filter((c) => !c.v && c.kind !== "device") : [];
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, known: {}, gen: got.gen, seq: 0, cursors: {}, pins: { ...got.pins, [j.id]: self }, waiting: true,
@@ -524,9 +530,8 @@ export function createSync(o: {
         // Written all the same (the error came after): the join stands.
         if ((await o.key.read().catch(() => null)) === ring) throw e;
         // A refusal, not a crash: the join is undone (state as before, request taken back) so the device can join again once its keychain answers, and the members stop listing a device that will never come.
-        if (old) await save(old);
-        else await rm(stateFile, { force: true });
-        await rm(join(vault, "devices", j.id, "join.json"), { force: true });
+        await restoreState(raw);
+        await rm(join(vault, "devices", j.id, "join.json"), { force: true }).catch(() => {});
         await rmdir(join(vault, "devices", j.id)).catch(() => {});
         forget();
         status = { kind: "error", message: (e as Error).message, folder: j.folder };
@@ -863,7 +868,7 @@ export function createSync(o: {
     const recovered = (dev: string, records: SyncRecord[]): { pin: Pin; r: SyncRecord } | null => {
       const r = records.find((r) => valid(r) && r.kind === "device" && r.id === dev && r.v.d === dev), data = r?.data, pin = pinOf({ data });
       // Never one that says it is confirmed already: that is another device's to say, later.
-      return proofKey && r && pin && plain(data) && data.joined === "recovery" && data.confirmedBy === undefined && !known[`device/${dev}`]?.del && vouchOk(proofKey, dev, pin.pub, pin.sig, data.proof) ? { pin, r } : null;
+      return proofKey && memberId(dev) && r && pin && plain(data) && data.joined === "recovery" && data.confirmedBy === undefined && !known[`device/${dev}`]?.del && vouchOk(proofKey, dev, pin.pub, pin.sig, data.proof) ? { pin, r } : null;
     };
     /** Who may have signed a chunk of `dev`: its pin, checked before opening; for a device this one approved or one that proves the recovery words, the key its first chunk carries; nobody else. */
     const signers = (dev: string, records?: SyncRecord[]): Buffer[] | null => {
@@ -1113,8 +1118,18 @@ export function createSync(o: {
         pending: [{ kind: "device", id: deviceId, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "recovery", proof: vouchProof(recoveryProofKey(r.salt), deviceId, self.pub, self.sig).toString("base64") } }] };
       // Applied before the state is saved, and state before keyring, as for a join.
       if (c.records.length) o.apply(c.records);
+      const raw = await readFile(stateFile, "utf8").catch(() => null);
       await save(s);
-      await o.key.write(encodeKeyring((key = { vaultId: h.vaultId, gens: { [c.id]: c.key }, identity: identity.priv, sign: signer.priv, recovery: { pub: r.pub, salt: r.salt } })));
+      const k: Keyring = { vaultId: h.vaultId, gens: { [c.id]: c.key }, identity: identity.priv, sign: signer.priv, recovery: { pub: r.pub, salt: r.salt } };
+      try {
+        await o.key.write(encodeKeyring(k));
+      } catch (e) {
+        // As a refused join: the state as before, nothing held in memory, so no poll writes with a key that was never kept.
+        await restoreState(raw);
+        forget();
+        throw e;
+      }
+      key = k;
       status = await statusOf(s);
       await pass();
       return status;
@@ -1131,7 +1146,10 @@ export function createSync(o: {
     settled = true;
   }).catch((e) => { loadFailed = true; status = { kind: "error", message: String(e) }; });
 
-  const poll = async () => {
+  /** A poll slower than the interval (a slow cloud folder, a join's scrypt) is not stacked behind by the next ticks. */
+  let polling: Promise<void> | null = null;
+  const poll = () => (polling ??= pollOnce().finally(() => { polling = null; }));
+  const pollOnce = async () => {
     if (joining) await joinCheck().catch((e) => { status = { kind: "error", message: String(e) }; });
     if (loadFailed && !state) await load();
     await scan().catch((e) => { status = { kind: "error", message: String(e) }; });

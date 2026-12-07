@@ -435,6 +435,14 @@ The x86_64 AppImage keeps every protection above, except these. Where a limit ab
 - **Keys without a secret service** (seen on a Linux desktop with no Secret Service running, December 2026). API keys, the passport and the sync keyring are sealed with a key Gecko keeps in the desktop's secret service (GNOME Keyring, KWallet, through libsecret). Gecko does not fall back when none answers, so Ressac seals them with the profile's NSS database instead, next to what it seals: anyone who can read your profile folder can open them. A Firefox primary password set afterwards makes opening them ask for it; cancelled, they count as missing (the keys asked again, the sync device paired again).
 - **virtiofsd may run without its sandbox.** The program that shares the Ressac folder with the agent's machine runs in its own namespaces, so a guest that took it over would see only that folder and no network. Where unprivileged user namespaces are closed (Ubuntu 24.04 and later, by an AppArmor rule), it runs without them, with your user's rights; Ressac logs a warning. Breaking out of the VM is still needed first.
 
+## Windows (alpha)
+
+The installer keeps every protection above, except these and those of [the workshop machine on Windows](#the-workshop-machine-on-windows).
+
+- **The installer is not signed** (not yet fixed). It carries no Authenticode signature: SmartScreen warns before it runs, and nothing but its SHA-256, shown next to it on the GitHub release page, says it is the one Ressac published. You can: compare that SHA-256 before running it.
+- **No automatic updates** (not yet fixed). Firefox's updater is off in it: Ressac stays on its version until you install the next one over it, from the GitHub release page.
+- **A locked session is not seen.** Réglages › Passeport and « Mots de passe » lock again when you leave them, hide or close the page, or after their delay, but not when you lock your Windows session. A copied password stays on the clipboard for its full 60 s.
+
 [t-agent]: ../security-testing.md#limits-the-agents-tools-and-files
 [t-lab]: ../security-testing.md#limits-the-lab
 [t-links]: ../security-testing.md#limits-followed-links

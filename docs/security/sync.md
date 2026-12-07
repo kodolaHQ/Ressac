@@ -2,7 +2,7 @@
 
 Part of [Ressac's security documentation](README.md).
 
-Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs, agent conversations, browsing history (visits) and the home's Météo place and Flux feeds: see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
+Ressac can keep some of your data the same on several devices through a folder you choose, usually one a cloud provider already syncs (iCloud Drive, Dropbox, a NAS). Ressac talks to no server of its own for this: it writes encrypted, signed files into that folder and reads the other devices' files from it. This page covers the vault, adding a device (pairing), removing one, and the recovery key. What it syncs today is the synced settings, spaces, open tabs, agent conversations, browsing history (visits), the home's Météo place and Flux feeds, saved passwords, the passport and your answers to sites' permission requests: see [What syncs today](#what-syncs-today). The open limits are at the end, in [Known limits](#known-limits).
 
 ## Who this protects against
 
