@@ -14,7 +14,8 @@ const time = (x: unknown) => typeof x === "string" && TIME.test(x) && !Number.is
 
 export const passportRecordId = (profile: string, id: string) => `${profile}:${id}`;
 export function parsePassportRecordId(id: string): { profile: string; entryId: string } | null {
-  const at = typeof id === "string" ? id.indexOf(":") : -1;
+  if (typeof id !== "string") return null;
+  const at = id.indexOf(":");
   const profile = id.slice(0, at), entryId = id.slice(at + 1);
   return at > 0 && PASSPORT_PROFILE.test(profile) && entryId.length >= 1 && entryId.length <= 128 ? { profile, entryId } : null;
 }
@@ -118,12 +119,11 @@ export function createPassportSync(o: {
   const setTimer = o.setTimer ?? setTimeout;
   let chain: Promise<void> = Promise.resolve();
   const run = (f: () => Promise<void>) => (chain = chain.then(f).catch(failed("a pass")));
-  /** Per profile, the entry ids here at the last look with the gate open: one gone since is a local delete not sent yet. */
-  const lastLocal = new Map<string, Set<string>>();
-  /** What the bridge last wrote here per record id: an entry equal to it is no local edit. */
-  const applied = new Map<string, string>();
-  /** Profiles written here whose pass has not run yet. */
-  const dirty = new Set<string>();
+  /**
+   * Per profile, each entry as the vault was last told or as the bridge last wrote it (JSON), at a look with the gate
+   * open. An entry differing from it is a real local edit; an id gone from the file is a local delete not sent yet.
+   */
+  const lastLocal = new Map<string, Map<string, string>>();
   let retrying = false;
   let retries = 0;
   const later = () => {
@@ -141,11 +141,10 @@ export function createPassportSync(o: {
     if (o.state().syncLinked === linked) return;
     linked = o.state().syncLinked;
     lastLocal.clear();
-    applied.clear();
   };
-  const ours = (profile: string, e: PassportEntry) => applied.get(passportRecordId(profile, e.id)) === json(e);
   /** The default profile and every public space's: a profile only private spaces use stays here. */
   const synced = () => new Set([DEFAULT_PROFILE, ...o.state().spaces.filter((s) => !s.private).map((s) => s.profile)]);
+  const snapshot = (entries: readonly PassportEntry[]) => new Map(entries.map((e) => [e.id, json(e)]));
 
   async function vault(): Promise<Vault | null> {
     const r = (await o.request("sync.records", { kinds: ["passport"] }).catch(() => null)) as { vaultId: string; records: SyncRecord[] } | null | "unready";
@@ -165,18 +164,26 @@ export function createPassportSync(o: {
     }
     return { live, dead };
   }
-  /** Puts the changes; on failure the deletes they carried wait for the next pass (under the same link only). */
-  const send = (profile: string, changes: Change[], deleted: string[]) => {
+  /**
+   * Puts the changes and records `next` as the profile's last look; on failure (same link only) the ids they carried
+   * get back their old look, so the next pass sees them as local edits or deletes again.
+   */
+  const send = async (profile: string, changes: Change[], next: Map<string, string>) => {
+    const old = lastLocal.get(profile);
+    lastLocal.set(profile, next);
+    if (!changes.length) return;
     const at = linked;
-    return (changes.length ? o.request("sync.put", { changes }) : Promise.resolve()).catch((e) => {
-      if (o.state().syncLinked === at) for (const id of deleted) lastLocal.get(profile)?.add(id);
+    try {
+      await o.request("sync.put", { changes });
+    } catch (e) {
+      if (o.state().syncLinked === at && lastLocal.get(profile) === next)
+        for (const c of changes) {
+          const id = parsePassportRecordId(c.id)!.entryId, was = old?.get(id);
+          if (was === undefined) next.delete(id);
+          else next.set(id, was);
+        }
       throw e;
-    });
-  };
-  /** Marks what this pass wrote (entries other than the file's own copy) as the bridge's. */
-  const wrote = (profile: string, before: readonly PassportEntry[], after: readonly PassportEntry[]) => {
-    const was = new Map(before.map((e) => [e.id, e]));
-    for (const e of after) if (!was.has(e.id) || !same(was.get(e.id)!, e)) applied.set(passportRecordId(profile, e.id), json(e));
+    }
   };
 
   /** Both sides of one profile merged (the link, a restart, a passport set aside, the re-put after a lost seal key). */
@@ -184,22 +191,21 @@ export function createPassportSync(o: {
     if ((await o.files.load(profile)).state !== "ok") return;
     const rid = (id: string) => passportRecordId(profile, id);
     const seen = lastLocal.get(profile);
-    let before: PassportEntry[] = [], after: PassportEntry[] = [], deleted: string[] = [], tombs: string[] = [];
+    let after: PassportEntry[] = [], deleted: string[] = [], tombs: string[] = [];
     const u = await o.files.update(profile, (entries) => {
-      before = entries;
       const local = new Set(entries.map((e) => e.id));
       // Deleted here since the last look (the gate was shut): tombstoned, never written back.
-      deleted = seen ? [...seen].filter((id) => !local.has(id)) : [];
+      deleted = seen ? [...seen.keys()].filter((id) => !local.has(id)) : [];
       const list: PassportEntry[] = [];
       for (const l of entries) {
-        const x = v.live.get(rid(l.id));
+        const x = v.live.get(rid(l.id)), was = seen?.get(l.id);
         if (v.dead.has(rid(l.id))) continue;
         if (!x || same(l, x)) list.push(l);
-        // Written by the bridge, the vault moved on since: the vault's.
-        else if (ours(profile, l)) list.push(x);
-        // A local edit whose pass is queued: it goes then.
-        else if (dirty.has(profile)) list.push(l);
-        // Changed on both sides (the link, missed signals): the dates decide.
+        // Not edited here since the last look: the vault moved on, its version.
+        else if (was === json(l)) list.push(x);
+        // Edited here since the last look: it goes.
+        else if (was !== undefined) list.push(l);
+        // No look yet (the link, a restart): the dates decide.
         else list.push(mergeEntry(l, x));
       }
       for (const [id, x] of v.live) if (id.startsWith(`${profile}:`) && !local.has(x.id) && !deleted.includes(x.id)) list.push(x);
@@ -209,7 +215,6 @@ export function createPassportSync(o: {
       return unchanged(after, entries) ? entries : after;
     });
     if (!u.ok) return;
-    if (u.written) wrote(profile, before, after);
     const changes: Change[] = [];
     for (const e of after) {
       const x = v.live.get(rid(e.id));
@@ -217,8 +222,7 @@ export function createPassportSync(o: {
     }
     for (const id of deleted) if (v.live.has(rid(id))) changes.push(tombOf(profile, id));
     for (const id of tombs) if (!deleted.includes(id) && !after.some((e) => e.id === id)) changes.push(tombOf(profile, id));
-    lastLocal.set(profile, new Set(after.map((e) => e.id)));
-    await send(profile, changes, deleted);
+    await send(profile, changes, snapshot(after));
     if (u.written) await o.push(profile);
   }
 
@@ -232,26 +236,24 @@ export function createPassportSync(o: {
     for (const p of profiles) await reconcile(v, p);
   }
 
-  /** A local write: entries differing from the vault go, ids gone since the last look are tombstoned. */
+  /** A local write: entries edited or added since the last look go, ids gone since are tombstoned. */
   async function out(profile: string) {
-    dirty.delete(profile);
     if (!synced().has(profile)) return;
-    // Gate shut: the next reconcile covers it (lastLocal keeps the deletes).
+    // Gate shut: the next reconcile covers it (the last look still holds the old copies).
     const v = await vault();
     if (!v) return;
     const r = await o.files.load(profile);
     if (r.state !== "ok") return;
+    const seen = lastLocal.get(profile);
     const changes: Change[] = [];
     for (const e of r.entries) {
       const x = v.live.get(passportRecordId(profile, e.id));
-      // Equal to the vault's copy, or to what the bridge wrote (its echo, even if the vault moved on): no local edit.
-      if ((!x || !same(e, x)) && !ours(profile, e)) changes.push(putOf(profile, e));
+      // Unchanged since the last look (an entry the bridge wrote, even if the vault moved on since), or equal to the vault's copy: nothing.
+      if (seen?.get(e.id) !== json(e) && (!x || !same(e, x))) changes.push(putOf(profile, e));
     }
     const now = new Set(r.entries.map((e) => e.id));
-    const deleted = [...(lastLocal.get(profile) ?? [])].filter((id) => !now.has(id));
-    for (const id of deleted) if (v.live.has(passportRecordId(profile, id))) changes.push(tombOf(profile, id));
-    lastLocal.set(profile, now);
-    await send(profile, changes, deleted);
+    for (const id of seen?.keys() ?? []) if (!now.has(id) && v.live.has(passportRecordId(profile, id))) changes.push(tombOf(profile, id));
+    await send(profile, changes, snapshot(r.entries));
   }
 
   async function apply(records: SyncRecord[]) {
@@ -283,9 +285,9 @@ export function createPassportSync(o: {
           const x = v.live.get(rec.id);
           // Not in the vault (invalid, or gone since); or deleted here, its tombstone not sent yet.
           if (!x || (i < 0 && seen?.has(id))) continue;
-          const l = list[i];
-          // Same, or a real local edit whose pass is queued (the engine orders the two then); else the engine's version wins.
-          if (l && (same(l, x) || (dirty.has(profile) && !ours(profile, l)))) continue;
+          const l = list[i], was = l && seen?.get(id);
+          // Same, or edited here since the last look (its pass puts it, the engine orders the two); else the engine's version wins.
+          if (l && (same(l, x) || (was !== undefined && was !== json(l)))) continue;
           if (i >= 0) list[i] = x;
           else list.push(x);
         }
@@ -294,29 +296,26 @@ export function createPassportSync(o: {
         return unchanged(after, entries) ? entries : after;
       });
       if (!u.ok) continue;
-      if (u.written) wrote(profile, before, after);
-      const changes: Change[] = [];
-      for (const id of tombs) changes.push(tombOf(profile, id));
+      // The new look: what the bridge wrote and removed; a local edit or delete not sent yet keeps its old look.
+      const next = new Map(seen ?? snapshot(before));
+      const was = snapshot(before);
+      for (const e of after) if (was.get(e.id) !== json(e)) next.set(e.id, json(e));
+      for (const id of was.keys()) if (!after.some((e) => e.id === id)) next.delete(id);
+      const changes: Change[] = tombs.map((id) => tombOf(profile, id));
       // A fold's kept entry the vault does not hold as is.
       if (tombs.length)
         for (const e of after) {
           const x = v.live.get(passportRecordId(profile, e.id));
           if (!x || !same(e, x)) changes.push(putOf(profile, e));
         }
-      // Deletes not sent yet stay noted; the rest is what the file holds now.
-      const pending = seen ? [...seen].filter((id) => !before.some((e) => e.id === id)) : [];
-      lastLocal.set(profile, new Set([...after.map((e) => e.id), ...pending]));
-      await send(profile, changes, []);
+      await send(profile, changes, next);
       if (u.written) await o.push(profile);
     }
   }
 
   o.files.onWritten((profile, aside) => {
     follow();
-    if (!aside) {
-      dirty.add(profile);
-      return void run(() => out(profile));
-    }
+    if (!aside) return void run(() => out(profile));
     // Set aside: an empty passport, never a delete of what the unreadable file held.
     lastLocal.delete(profile);
     void run(async () => {
