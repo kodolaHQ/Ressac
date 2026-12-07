@@ -22,7 +22,7 @@ vi.mock("node:fs/promises", async (orig) => {
 });
 
 const h = harness("ressac-engine-");
-const { engine, two, pair, state, stateFile, ring, got, stores, chunksOf } = h;
+const { engine, two, three, pair, state, stateFile, ring, got, stores, chunksOf } = h;
 const header = async () => JSON.parse(await readFile(join(h.vault, "vault.json"), "utf8"));
 const setHeader = (j: unknown) => writeFile(join(h.vault, "vault.json"), JSON.stringify(j));
 const vim = (data: unknown = true) => ({ kind: "setting", id: "vimMode", data });
@@ -517,4 +517,85 @@ it("a pending change shows in records as it will be written", async () => {
     const by = Object.fromEntries((await spaces(A))!.records.map((r) => [r.id, r.data]));
     expect(by).toEqual({ s1: { name: "Neuf", icon: "x" }, s2: { name: "Old" } });
   } finally { await chmod(dir, 0o700); }
+});
+
+const login = (id: string, password: string) => ({ kind: "login", id, data: { origin: "https://a.test", username: "me", password } });
+const logins = async (s: Sync) => { const r = await s.records(["login"]); return r === "unready" || r === null ? r : r.records; };
+/** Restart `name` with its seal key gone (a reset keychain): loaded while the folder is away, so no pass has run yet. */
+const restartSealLost = async (old: Sync, name: string) => {
+  old.stop();
+  await h.seals[name]!.remove();
+  const away = join(h.root, "away");
+  await rename(h.folder, away);
+  const s = engine(name);
+  await s.start();
+  s.stop();
+  return { s, back: () => rename(away, h.folder) };
+};
+
+it("a login's data never lands in state.json in clear, pending or written", async () => {
+  const { A, aId, g } = await two();
+  const dir = join(h.vault, "gens", g, "devices", aId);
+  await chmod(dir, 0o500);
+  try {
+    await expect(A.put([login("g1", "pw-seal-test-1")])).rejects.toThrow();
+  } finally { await chmod(dir, 0o700); }
+  expect((await state("A")).pending).toHaveLength(1);
+  expect(await readFile(stateFile("A"), "utf8")).not.toContain("pw-seal-test-1");
+  await A.put([]);
+  expect((await state("A")).known["login/g1"]).toBeDefined();
+  expect(await readFile(stateFile("A"), "utf8")).not.toContain("pw-seal-test-1");
+  // Still clear in memory: records gives the value back.
+  expect(await logins(A)).toMatchObject([{ id: "g1", data: { password: "pw-seal-test-1" } }]);
+});
+
+it("a device whose seal key is lost reads the others' logins again from the vault, and sends nothing for them", async () => {
+  const { A, B } = await two();
+  await A.put([login("g1", "pw-seal-test-1")]);
+  await expect.poll(async () => { await B.scan(); return (await logins(B) as SyncRecord[]).length; }, { timeout: 10_000 }).toBe(1);
+  const v = (await state("A")).known["login/g1"]!.v;
+  const { s: B2, back } = await restartSealLost(B, "B");
+  expect(await logins(B2)).toBe("unready");
+  await back();
+  await B2.scan();
+  expect(await logins(B2)).toMatchObject([{ id: "g1", v, data: { password: "pw-seal-test-1" } }]);
+  expect(await readFile(stateFile("B"), "utf8")).not.toContain("pw-seal-test-1");
+  await A.scan();
+  expect(got.A!.filter((r) => r.kind === "login")).toEqual([]);
+});
+
+it("a device whose seal key is lost gets its own logins back from its chunks, version kept", async () => {
+  const { A, B } = await two();
+  await B.put([login("g2", "pw-seal-test-2")]);
+  const v = (await state("B")).known["login/g2"]!.v;
+  const { s: B2, back } = await restartSealLost(B, "B");
+  expect(await logins(B2)).toBe("unready");
+  await back();
+  await B2.scan();
+  expect(await logins(B2)).toMatchObject([{ id: "g2", v, data: { password: "pw-seal-test-2" } }]);
+  await A.scan();
+  expect(got.A!.filter((r) => r.kind === "login")).toHaveLength(1);
+});
+
+it("a device whose seal key is lost gets back, from a new generation's snapshot, logins written before it", async () => {
+  const { A, B, C, cId } = await three();
+  await C.put([login("g3", "pw-seal-test-3")]);
+  await A.scan();
+  expect(await A.remove(cId)).toBe("ok");
+  await B.scan();
+  expect((await state("B")).gen).toBe((await state("A")).gen);
+  const v = (await state("A")).known["login/g3"]!.v;
+  const { s: B2, back } = await restartSealLost(B, "B");
+  await back();
+  await B2.scan();
+  expect(await logins(B2)).toMatchObject([{ id: "g3", v, data: { password: "pw-seal-test-3" } }]);
+});
+
+it("without a seal key store, a login is saved as an empty seal, never in clear", async () => {
+  const A = engine("A", { seal: false });
+  await A.enable(h.folder);
+  await A.put([login("g1", "pw-seal-test-1")]);
+  const text = await readFile(stateFile("A"), "utf8");
+  expect(text).not.toContain("pw-seal-test-1");
+  expect(JSON.parse(text).known["login/g1"].sealed).toBe("");
 });

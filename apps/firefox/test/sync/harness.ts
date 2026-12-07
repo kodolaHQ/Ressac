@@ -28,25 +28,29 @@ export const newStore = (): Store => {
 /** A fresh cloud folder per test and engines named "A", "B"…, each with its own data folder and key store: a key reaches a device only through pairing or a new generation. */
 export function harness(prefix: string) {
   const stores: Record<string, Store> = {};
+  /** Each device's seal key store (state.json's sealed kinds). */
+  const seals: Record<string, Store> = {};
   const got: Record<string, SyncRecord[]> = {};
   const running: Sync[] = [];
   const h = {
-    root: "", folder: "", vault: "", stores, got,
+    root: "", folder: "", vault: "", stores, seals, got,
     set lead(x: string) { uuid.lead = x; },
     /** A new cloud folder (also run before each test): for one more run of a scenario. */
     async fresh() {
       running.splice(0).forEach((s) => s.stop());
       for (const k of Object.keys(stores)) delete stores[k];
+      for (const k of Object.keys(seals)) delete seals[k];
       uuid.lead = "";
       h.root = await mkdtemp(join(tmpdir(), prefix));
       h.folder = join(h.root, "cloud");
       h.vault = join(h.folder, "Ressac Sync");
     },
-    /** `store` reuses a key store (a restart of the same device). */
-    engine(name: string, o: { store?: Store; appVersion?: string; pollMs?: number; onChange?: () => void } = {}) {
+    /** `store` reuses a key store (a restart of the same device). `seal: false`: no seal key store. */
+    engine(name: string, o: { store?: Store; seal?: false; appVersion?: string; pollMs?: number; onChange?: () => void } = {}) {
       got[name] = [];
       stores[name] = o.store ?? stores[name] ?? newStore();
-      const s = createSync({ dataDir: join(h.root, name), appVersion: o.appVersion ?? "1.0.0", key: stores[name], apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device" && x.kind !== "alive")), pollMs: o.pollMs ?? 20, device: { name, platform: "linux" }, onChange: o.onChange });
+      const seal = o.seal === false ? undefined : (seals[name] ??= newStore());
+      const s = createSync({ dataDir: join(h.root, name), appVersion: o.appVersion ?? "1.0.0", key: stores[name], seal, apply: (r) => got[name]!.push(...r.filter((x) => x.kind !== "device" && x.kind !== "alive")), pollMs: o.pollMs ?? 20, device: { name, platform: "linux" }, onChange: o.onChange });
       running.push(s);
       return s;
     },

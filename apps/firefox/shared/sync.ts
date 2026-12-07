@@ -6,6 +6,9 @@ export type Version = { c: number; d: string };
 /** One synced item. `del` is a tombstone; `data` is absent on it. */
 export type SyncRecord = { kind: string; id: string; v: Version; del?: true; data?: unknown };
 
+/** Kinds whose data the engine keeps sealed with a local key in state.json (saved passwords, the passport). */
+export const SEALED_KINDS = ["login", "passport"] as const;
+
 /** What the chrome hands `sync.put`: bounded, so a bad caller cannot grow the log without limit. */
 export const SyncChangesSchema = z.array(z.object({ kind: z.string().max(64).regex(/^[^/]*$/), id: z.string().max(256), del: z.literal(true).optional(), data: z.unknown().optional() })).max(1000);
 

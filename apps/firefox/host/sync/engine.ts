@@ -3,12 +3,13 @@ import { readdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
-import type { SyncDevice, SyncRecord, SyncStatus, Version } from "../../shared/sync.ts";
+import { SEALED_KINDS, type SyncDevice, type SyncRecord, type SyncStatus, type Version } from "../../shared/sync.ts";
 import { SYNC_KEY_MAX } from "../keychain.ts";
 import { fromWords, toWords } from "./bip39.ts";
 import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
 import { CHUNK, DEVICE, type Gen, readChunk, readNewChunks, writeChunk, writeDurable } from "./log.ts";
+import { openEntries, sealEntries } from "./seal.ts";
 import { newer, tick } from "./version.ts";
 import { fingerprint, identityFromSeed, newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
 
@@ -247,8 +248,12 @@ async function readHeader(folder: string): Promise<Header | null> {
 /** What `folder` holds, for the pane to say « Rejoindre » or « Créer » before anything is written. */
 export const inspectFolder = (folder: string): Promise<"empty" | "vault" | "unreadable"> => readHeader(rootOf(folder)).then((h) => (h ? "vault" : "empty"), () => "unreadable");
 
-const readState = async (path: string): Promise<State | null> => {
+const sealedKind = (kind: string) => (SEALED_KINDS as readonly string[]).includes(kind);
+
+/** The saved state, its sealed entries opened with `sealKey`; `dropped` when some did not open (a lost seal key): they are read again from the vault. */
+const readState = async (path: string, sealKey: Buffer | null): Promise<{ s: State; dropped: boolean } | null> => {
   const s = (await readJson(path)) as State | null;
+  const dropped = plain(s) && plain(s.known) ? openEntries(s, sealKey) : false;
   const pins = plain(s) ? parsePins(s.pins) : null;
   if (!(plain(s) && pins && typeof s.folder === "string" && typeof s.vaultId === "string" && typeof s.deviceId === "string" && typeof s.gen === "string" && GEN.test(s.gen) &&
     typeof s.counter === "number" && typeof s.seq === "number" && plain(s.cursors) && plain(s.known))) return null;
@@ -258,8 +263,8 @@ const readState = async (path: string): Promise<State | null> => {
   const parent = plain(s.parent) && typeof s.parent.gen === "string" && GEN.test(s.parent.gen) ? parsePins(s.parent.pins) : null;
   const c = s.creating;
   const older = (Array.isArray(s.older) ? s.older : []).flatMap((a) => { const p = plain(a) && typeof a.gen === "string" && GEN.test(a.gen) ? parsePins(a.pins) : null; return p ? [{ gen: a.gen, pins: p }] : []; });
-  return { ...s, pins, words: typeof s.words === "string" ? s.words : undefined, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
-    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.redraw ? { redraw: true as const } : {}), ...(c.auto ? { auto: true as const } : {}) } : undefined };
+  return { dropped, s: { ...s, pins, words: typeof s.words === "string" ? s.words : undefined, parent: parent ? { gen: s.parent!.gen, pins: parent } : undefined, older, seen: Array.isArray(s.seen) ? s.seen.filter((x) => typeof x === "string") : [],
+    creating: plain(c) && typeof c.gen === "string" && GEN.test(c.gen) && Array.isArray(c.exclude) ? { gen: c.gen, exclude: c.exclude.filter((x) => typeof x === "string"), ...(c.redraw ? { redraw: true as const } : {}), ...(c.auto ? { auto: true as const } : {}) } : undefined } };
 };
 
 /** Fold back this device's chunks written after its last saved state (a crash between chunk and state): the next chunk must reuse neither their name nor their versions. Only chunks it signed count: anything else there was planted, and the next write replaces it. */
@@ -292,6 +297,8 @@ export function createSync(o: {
   device: { name: string; platform: string };
   /** Called when the status, the devices or the join requests may look different (a poll, an RPC). */
   onChange?: () => void;
+  /** Where the local key sealing `SEALED_KINDS` in state.json lives (the OS key store): base64 of 32 bytes. */
+  seal?: { read(): Promise<string | null>; write(v: string): Promise<void> };
 }): Sync {
   const stateFile = join(o.dataDir, "sync", "state.json");
   // One queue for every state read or write, so a poll never interleaves with a put.
@@ -304,8 +311,21 @@ export function createSync(o: {
   /** Why this device writes nothing for now, where a removed device may still read: a member opened the next generation and left it out ("pairing-needed"), or what settles it is not all there yet ("waiting"). Set when the state is loaded, until a pass has looked; never saved. */
   let held: false | "waiting" | "pairing-needed" = false;
 
-  const save = async (s: State) => { await writeAtomic(stateFile, JSON.stringify(s)); return (state = s); };
-  const forget = () => { state = null; key = null; joining = null; held = false; };
+  /** The seal key, read by `resume`; made by the first save that has something to seal. */
+  let sealKey: Buffer | null = null;
+  /** Sealed entries were dropped on load (seal key lost): read again from the vault by the next live pass; until then `records` of those kinds is unready. Never saved. */
+  let reread = false;
+  const holdsSealed = (s: State) => Object.entries(s.known).some(([item, x]) => !x.del && sealedKind(item.slice(0, item.indexOf("/")))) || !!s.pending?.some((c) => c.data !== undefined && sealedKind(c.kind));
+  // The sealed kinds' data goes to disk sealed; without a seal key (none given, key store locked) as `sealed: ""`, dropped and read again at the next load.
+  const save = async (s: State) => {
+    if (!sealKey && o.seal && holdsSealed(s)) {
+      const k = randomBytes(32);
+      await o.seal.write(k.toString("base64")).then(() => { sealKey = k; }, () => {});
+    }
+    await writeAtomic(stateFile, JSON.stringify(sealEntries(s, sealKey)));
+    return (state = s);
+  };
+  const forget = () => { state = null; key = null; joining = null; held = false; reread = false; };
 
   /** The keyring, kept as base64 of JSON (the key stores only take plain characters); null when absent, damaged or of another vault, so a key is never used on another vault. */
   const loadKey = async (vaultId: string): Promise<Keyring | null> => {
@@ -345,7 +365,9 @@ export function createSync(o: {
   let settled = false;
   /** Take up the saved state with the key store's keyring. A keyring whose state is gone (or is another vault's) is no member any more: its pins and cursors cannot be rebuilt from a folder anyone may write to, so it pairs again. */
   const resume = async (want?: { folder: string; vaultId: string }): Promise<void> => {
-    const s = await readState(stateFile);
+    const v = await o.seal?.read().catch(() => null);
+    sealKey = b64of(v, 32) ? Buffer.from(v, "base64") : null;
+    const r = await readState(stateFile, sealKey), s = r?.s;
     if (!s || (want && (s.folder !== want.folder || s.vaultId !== want.vaultId))) {
       if (want) status = { kind: "pairing-needed", folder: want.folder };
       return;
@@ -357,6 +379,7 @@ export function createSync(o: {
     if (k.next && k.next.pub.toString("base64") !== s.words) delete k.next;
     state = s;
     key = k;
+    reread = r!.dropped;
     held = "waiting";
     status = await statusOf(s);
   };
@@ -414,7 +437,7 @@ export function createSync(o: {
   const records = (kinds: string[]) => queued(lane, async () => {
     const s = state;
     if (!s) return settled && status.kind === "off" ? null : "unready";
-    if (s.readBy !== s.deviceId) return "unready";
+    if (s.readBy !== s.deviceId || (reread && kinds.some(sealedKind))) return "unready";
     const all = new Map(Object.entries(s.known).map(([k, x]) => [k, recordOf(k, x)]));
     // As flush will write it; pending holds one change per key (put merges by item), so order does not matter. A carried change (`v` set) goes as it is.
     // The version of a new change is a display guess (carried, else previous, else next counter): never use it for ordering.
@@ -485,7 +508,7 @@ export function createSync(o: {
       const self: Pin = { pub: j.identity.pub.toString("base64"), sig: j.signer.pub.toString("base64") };
       // Its own record goes out only now, once it has opened the key, in its first chunk: the approver vouches for it on reading that chunk, and until then this device is `waiting`. A wrong code or a swapped pub never makes a member. Pending, so this poll's scan sends it.
       // A device pairing again (left out, in conflict) keeps the changes that never went out; what it carried from older generations is another device's to say now.
-      const old = await readState(stateFile);
+      const old = (await readState(stateFile, sealKey))?.s;
       const kept = old?.folder === j.folder && old.vaultId === j.vaultId ? old.pending!.filter((c) => !c.v && c.kind !== "device") : [];
       const s: State = { folder: j.folder, vaultId: j.vaultId, deviceId: j.id, counter: 0, known: {}, gen: got.gen, seq: 0, cursors: {}, pins: { ...got.pins, [j.id]: self }, waiting: true,
         pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev, proof: vouchProof(vouchKey(salt), j.id, self.pub, self.sig).toString("base64") } }, ...kept, ...j.puts] };
@@ -906,6 +929,25 @@ export function createSync(o: {
     }
   };
 
+  /** After a lost seal key: the sealed kinds' records again from the chunks this device has already read in the current generation (its creator's snapshot holds what came before), newest version kept. Not applied again: the stores had them. A chunk that does not read leaves `reread` set for the next pass. */
+  const rereadSealed = async (): Promise<void> => {
+    const s = state!, g = genOf(s, s.gen, key!.gens[s.gen]!), known = { ...s.known };
+    // Up to the cursors only: what lies beyond is read()'s to take and apply.
+    for (const [dev, n] of Object.entries({ ...s.cursors, [s.deviceId]: s.seq })) {
+      const pin = s.pins[dev];
+      for (let seq = 1; seq <= n; seq++) {
+        const records = await readChunk(g, dev, seq, () => (pin ? [sigOf(pin)] : []));
+        if (!records) throw new Error("Coffre incomplet : relecture reportée");
+        for (const r of records) {
+          const item = valid(r) && sealedKind(r.kind) ? `${r.kind}/${r.id}` : null;
+          if (item && (!known[item] || newer(r.v, known[item].v))) known[item] = knownOf(r);
+        }
+      }
+    }
+    await save({ ...s, known });
+    reread = false;
+  };
+
   /** One pass: move with the vault, read the others, send what waits (changes, carried records, vouches). A step that fails does not stop the next ones: the first error is raised at the end. `held` is `follow`'s to say: when it fails, the last verdict stands. */
   const pass = async (): Promise<void> => {
     if (!state || !key) return;
@@ -914,6 +956,8 @@ export function createSync(o: {
     if (!live()) return;
     let failed: unknown = null;
     const step = (f: () => Promise<void>) => f().catch((e) => { failed ??= e; });
+    // Before follow: a generation entered carries what `known` holds.
+    if (reread) await step(rereadSealed);
     await step(follow);
     if (!state.conflict) {
       await step(async () => {

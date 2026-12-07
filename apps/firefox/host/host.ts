@@ -73,7 +73,7 @@ const { copyLogins, createEngines } = await import("./engines.ts");
 const { createApplicationsHost } = await import("./applications.ts");
 const { createActionsHost } = await import("./actions.ts");
 const { removeAgentExtensions } = await import("./extensions-removal.ts");
-const { CLAUDE_KEY, OWN_KEY, SYNC_KEY, keychain } = await import("./keychain.ts");
+const { CLAUDE_KEY, OWN_KEY, SYNC_KEY, SYNC_SEAL_KEY, keychain } = await import("./keychain.ts");
 const { startRelay } = await import("./relay.ts");
 const { codexEngineArgs } = await import("./codex-engine.ts");
 const { listOllamaModels, ollamaRelayTarget } = await import("./ollama-models.ts");
@@ -399,6 +399,7 @@ const sync = createSync({
   dataDir,
   appVersion: process.env.RESSAC_VERSION || "0.0.0",
   key: syncKey,
+  seal: keychain({ ...SYNC_SEAL_KEY, sealed }),
   apply: (records) => {
     const isChat = (r: (typeof records)[number]) => (CHAT_KINDS as readonly string[]).includes(r.kind);
     const isVisit = (r: (typeof records)[number]) => (HISTORY_KINDS as readonly string[]).includes(r.kind);
