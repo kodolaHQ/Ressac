@@ -85,7 +85,7 @@ export function createLoginsSync(o: {
   let chain: Promise<void> = Promise.resolve();
   const run = (f: () => Promise<void>) => (chain = chain.then(f).catch(failed("a pass")));
   const marked = new Set<string>();
-  /** Local removes not tombstoned yet: kept across a shut gate (guids only), so the reconcile does not write them back. */
+  /** Local removes not tombstoned yet, made under the current link: kept across a shut gate (guids only), so the reconcile does not write them back. */
   const removed = new Set<string>();
   /** What the bridge last wrote here per guid: a login equal to it is no local edit (its signal, or the vault moved on since). */
   const applied = new Map<string, LoginData>();
@@ -102,6 +102,14 @@ export function createLoginsSync(o: {
       retrying = false;
       void run(reconcile);
     }, RETRY_MS);
+  };
+  let linked = o.state().syncLinked;
+  /** Called at every entry, synchronously: a link change (store listener → refresh) clears what belonged to the old link, so the next link merges both ways and its dates decide. */
+  const follow = () => {
+    if (o.state().syncLinked === linked) return;
+    linked = o.state().syncLinked;
+    removed.clear();
+    applied.clear();
   };
   const ours = (l: LocalLogin) => {
     const a = applied.get(l.guid);
@@ -245,13 +253,13 @@ export function createLoginsSync(o: {
     for (const rec of records) {
       // A local remove not tombstoned yet wins over it.
       if (!validGuid(rec.id) || removed.has(rec.id)) continue;
+      // The vault's current copy, not the record: a flush ahead in the chain may have put a newer one since.
       if (rec.del) {
-        if (local.has(rec.id)) await remove(rec.id);
+        if (v.dead.has(rec.id) && local.has(rec.id)) await remove(rec.id);
         continue;
       }
-      const d = validLogin(rec.data);
-      if (!d) continue;
-      const x = { ...d, guid: rec.id }, l = local.get(rec.id);
+      const x = v.live.get(rec.id), l = local.get(rec.id);
+      if (!x) continue;
       // Same, or a real local edit waiting for its flush (the engine orders the two then); else the engine's version wins.
       if (l && (same(l, x) || (marked.has(l.guid) && !ours(l)))) continue;
       await adopt(x, v.live, changes);
@@ -261,17 +269,24 @@ export function createLoginsSync(o: {
 
   return {
     /** At start, on each `sync.changed` and when the link changes: both sides merged (the link's merge, and the re-put after a lost seal key). */
-    refresh: () => run(reconcile),
+    refresh() {
+      follow();
+      return run(reconcile);
+    },
     /** The host's `sync.apply`: other devices' logins written here. */
     arrived(records: SyncRecord[]): Promise<void> {
+      follow();
       const logins = records.filter((r) => r.kind === "login");
       return logins.length ? run(() => apply(logins)) : Promise.resolve();
     },
     /** Firefox's `passwordmgr-storage-changed`: the guids go out with the next flush. */
     changed(kind: "add" | "modify" | "remove", guids: string[]) {
+      follow();
       for (const g of guids) {
         (kind === "remove" ? marked : removed).delete(g);
-        (kind === "remove" ? removed : marked).add(g);
+        // A remove made while unlinked belongs to no vault: never sent.
+        if (kind !== "remove") marked.add(g);
+        else if (linked) removed.add(g);
       }
       if (timer) return;
       timer = true;

@@ -239,7 +239,8 @@ it("LOGINS_FLUSH_MS is a second", () => expect(LOGINS_FLUSH_MS).toBe(1000));
 
 it("steady state: an arriving login wins over the local copy whatever the dates, unless a local edit waits to go out", async () => {
   put(login("g1", { password: "here", timePasswordChanged: 9 }), login("g2", { password: "here", timePasswordChanged: 1 }));
-  host.vault = [rec(login("g1")), rec(login("g2"))];
+  // The engine holds what it applies.
+  host.vault = [rec(login("g1", { password: "there", timePasswordChanged: 5 })), rec(login("g2", { password: "there", timePasswordChanged: 5 }))];
   await sync.arrived([rec(login("g1", { password: "there", timePasswordChanged: 5 }))]);
   expect(local.get("g1")!.password).toBe("there");
   local.set("g2", login("g2", { password: "edited", timePasswordChanged: 1 }));
@@ -298,4 +299,37 @@ it("a write failing for another reason than a twin folds nothing and is retried 
   expect(local.has("g5")).toBe(true);
   expect(local.has("g1")).toBe(true);
   expect(host.puts).toEqual([]);
+});
+
+it("a remove noted while unlinked, or under a link that changed since, is never sent: the link merges both ways", async () => {
+  host.vault = [rec(login("g1")), rec(login("g2", { username: "b" }))];
+  put(login("g1"), login("g2", { username: "b" }));
+  state = { ...state, syncLinked: null };
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  await tick();
+  primary = true;
+  state = { ...state, syncLinked: "V" };
+  local.delete("g2");
+  sync.changed("remove", ["g2"]);
+  await tick();
+  state = { ...state, syncLinked: null };
+  await sync.refresh();
+  state = { ...state, syncLinked: "V" };
+  primary = false;
+  await sync.refresh();
+  expect(host.puts).toEqual([]);
+  expect(local.has("g1") && local.has("g2")).toBe(true);
+});
+
+it("an arrival queued behind a flush writes the vault's current copy, not its older record", async () => {
+  put(login("g1"));
+  host.vault = [rec(login("g1"))];
+  local.set("g1", login("g1", { password: "edit", timePasswordChanged: 2 }));
+  sync.changed("modify", ["g1"]);
+  for (const f of timers.splice(0)) f();
+  const done = sync.arrived([rec(login("g1", { password: "old", timePasswordChanged: 1 }))]);
+  await done;
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", data: dataOf(login("g1", { password: "edit", timePasswordChanged: 2 })) }]);
+  expect(local.get("g1")!.password).toBe("edit");
 });
