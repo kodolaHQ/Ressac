@@ -54,6 +54,7 @@ import { createSpacesSync } from "./sync-spaces";
 import { createTabsSync } from "./sync-tabs";
 import { createLoginsSync } from "./sync-logins";
 import { createPassportSync } from "./sync-passport";
+import { createPermissionsSync } from "./sync-permissions";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -748,12 +749,18 @@ async function start(): Promise<RessacStore> {
   const passport = passportSettings((method, params) => agent.request(method, params));
   // It hears every passport write itself (passportFiles().onWritten).
   const passportSync = createPassportSync({ request: (m, p) => agent.request(m, p), files: passportFiles(), push: (p) => passport.push(p), state: () => store.state });
+  // It hears every local decision itself (sitePermissions.onChanged); sync creates no container.
+  const permissionsSync = createPermissionsSync({ request: (m, p) => agent.request(m, p), perms: sitePermissions, hasContainer: (p) => existingContainer(p) !== null, state: () => store.state });
   const publicProfiles = (s: BrowserState) => [...new Set(s.spaces.filter((x) => !x.private).map((x) => x.profile))].sort().join("\n");
   store.subscribe((state: BrowserState, previous: BrowserState) => {
     if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice) {
       void loginsSync.refresh();
       void passportSync.refresh();
-    } else if (state.spaces !== previous.spaces && publicProfiles(state) !== publicProfiles(previous)) void passportSync.refresh();
+      void permissionsSync.refresh();
+    } else if (state.spaces !== previous.spaces && publicProfiles(state) !== publicProfiles(previous)) {
+      void passportSync.refresh();
+      void permissionsSync.refresh();
+    }
   });
   // Firefox's own signals for every login change, the ones the bridge writes included (its flush drops those echoes).
   Services.obs.addObserver((subject: any, _t: string, change: string) => {
@@ -772,6 +779,7 @@ async function start(): Promise<RessacStore> {
     spacesSync.arrived(records);
     void loginsSync.arrived(records);
     void passportSync.arrived(records);
+    void permissionsSync.arrived(records);
   });
   const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c), primaryPassword: () => logins.primaryPassword() });
   // Sent by Firefox's preferences when the primary password dialog closes (set, changed or removed): logins may sync again, the pane's notice follows.
@@ -785,6 +793,7 @@ async function start(): Promise<RessacStore> {
     tabsSync.refresh();
     void loginsSync.refresh();
     void passportSync.refresh();
+    void permissionsSync.refresh();
   });
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
@@ -802,6 +811,7 @@ async function start(): Promise<RessacStore> {
     tabsSync.refresh();
     void loginsSync.refresh();
     void passportSync.refresh();
+    void permissionsSync.refresh();
   }, (e) => console.error("[agent] the kernel did not start:", e));
   // No `node … host.ts` may outlive the app: its sessions and MCP server stop with it.
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: stop the agent host", () => agent.stop());

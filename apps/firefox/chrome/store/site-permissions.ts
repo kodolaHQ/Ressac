@@ -24,6 +24,12 @@ export interface SitePermissions {
   list(): Promise<{ profile: ProfileId; origin: string; permissions: Partial<Record<SitePermission, Decision>> }[]>;
   forget(profile: ProfileId, origin: string): Promise<void>;
   removeProfile(profile: ProfileId): Promise<void>;
+  /** Synchronous, after `ready`: a copy of the profile's decisions, by "<origin> <permission>". */
+  decisions(profile: ProfileId): Record<string, Decision>;
+  /** Synchronous, after `ready`: sync's writes, each key set or (null) removed, mirrored into Firefox. No `onChanged`. */
+  write(profile: ProfileId, changes: Record<string, Decision | null>): Promise<void>;
+  /** A local change: a decision kept, a site forgotten, or (`removed`) the whole profile; told synchronously. */
+  onChanged(listener: (profile: ProfileId, removed: boolean) => void): void;
 }
 
 interface Files {
@@ -101,6 +107,8 @@ export function createSitePermissions(o: {
       console.warn("[site-permissions] not mirrored into Firefox:", e);
     }
   };
+  const listeners: ((profile: ProfileId, removed: boolean) => void)[] = [];
+  const changed = (profile: ProfileId, removed = false) => listeners.forEach((l) => l(profile, removed));
   const of = (profile: ProfileId) => memo.get(profile) ?? memo.set(profile, {}).get(profile)!;
 
   // Writes are chained so two decisions never race on the temporary file.
@@ -163,6 +171,7 @@ export function createSitePermissions(o: {
           if (memo.get(r.profile) !== decisions) return;
           for (const p of fresh) mirror(() => o.firefox.set(r.profile, origin, p, d));
           void save(r.profile);
+          changed(r.profile);
         }, done);
       }
       await Promise.all(unknown.map((p) => pending.get(k(p))));
@@ -190,14 +199,38 @@ export function createSitePermissions(o: {
       const decisions = of(profile);
       for (const k of Object.keys(decisions)) if (k.startsWith(`${origin} `)) delete decisions[k];
       mirror(() => o.firefox.remove(profile, origin));
+      changed(profile);
       await save(profile);
     },
     async removeProfile(profile) {
       // Synchronously, before the caller removes the container: Firefox's entries are found through it.
       memo.delete(profile);
       mirror(() => o.firefox.remove(profile, null));
+      changed(profile, true);
       await ready;
       await (writes = writes.then(() => files.remove(fileOf(o.dataDir, profile))).catch((e) => console.error("[site-permissions] remove failed:", e)));
     },
+    decisions: (profile) => ({ ...memo.get(profile) }),
+    write(profile, changes) {
+      const decisions = of(profile);
+      const touched = new Set<string>();
+      for (const [k, d] of Object.entries(changes)) {
+        const i = k.lastIndexOf(" ");
+        if (d) {
+          decisions[k] = d;
+          mirror(() => o.firefox.set(profile, k.slice(0, i), k.slice(i + 1) as SitePermission, d));
+        } else if (k in decisions) {
+          delete decisions[k];
+          touched.add(k.slice(0, i));
+        }
+      }
+      // Firefox removes per origin: the origin's other decisions go back in.
+      for (const origin of touched) {
+        mirror(() => o.firefox.remove(profile, origin));
+        for (const [k, d] of Object.entries(decisions)) if (k.startsWith(`${origin} `)) mirror(() => o.firefox.set(profile, origin, k.slice(origin.length + 1) as SitePermission, d));
+      }
+      return save(profile);
+    },
+    onChanged: (listener) => void listeners.push(listener),
   };
 }

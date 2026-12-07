@@ -272,6 +272,13 @@ The passport (`apps/firefox/chrome/store/sync-passport.ts`), only once this devi
 - Deleting an entry tombstones it on every device, « Supprimer ce passeport » when deleting a space included (the whole passport of that profile). Moving entries to a profile that does not sync (used only by private spaces) removes them from the other devices.
 - What never goes: passports of profiles used only by private spaces, the passport's form-bar preferences, and its key.
 
+Site permissions (`apps/firefox/chrome/store/sync-permissions.ts`), only once this device is linked to the vault and no merge choice waits:
+- `site-permission`: one record per decision, record id `<profile>|<origin>|<permission>`, holding only `{ value: "allow" | "deny" }`, for the default profile and the profiles of public spaces. Permissions: camera, microphone, notifications, location, DRM and MIDI. Not sealed: it holds no secret, but the vault (readable by every member) lists the sites you answered.
+- On arrival, the decision is written into this device's permission file and Firefox's permission manager, in the profile's own container. Sync never creates a container: a profile whose container does not exist here yet (a space never opened on this device) waits. Another device's record is read as untrusted: an http or https origin only, a known permission, an id of at most 256 characters, exactly the `value` field; anything else is skipped and left in the vault.
+- **Allow against deny, at a link, is deny on both devices**: when the two sides disagree and neither has seen the other (the first link, a restart, a new link), the refusal wins, the same way on every device. At worst a site asks again. After that, the latest decision wins, whichever it is.
+- « Oublier les autorisations de ce site » tombstones its decisions on every device; a profile removed here (its space deleted) tombstones the decisions it synced. A decision missing from the vault is never a deletion: it is put again.
+- What never goes: `screen-share` and `open-app` (asked every time, never kept), site apps' profiles (`site-…`), profiles used only by private spaces, the agent's profile, site apps' trust (`site-grants.json`), and Firefox's permission manager itself (rebuilt from Ressac's decisions).
+
 Never synced: the API keys you type for Claude, Codex or your own model (they stay in this device's key store; type them again on each device), paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
 
 ## Known limits
@@ -318,6 +325,13 @@ What is open, its effect, and what you can do.
 - A login deleted while a primary password is set comes back once the primary password is removed: delete it again.
 - A passport delete made while sync is shut before the session's first look (just after launch while the engine is not ready, during the re-read after a lost seal key, a merge choice waiting) is undone by the next check: the vault's copy comes back. Nothing is lost; delete it again.
 - « Supprimer tous les identifiants » removes the synced logins on every device. Firefox's « Réinitialiser le mot de passe principal » empties the store too, but its removals come while the store was locked at the bridge's last look: they are not sent, and the vault's logins come back on this device. The rare exception: a sync check running between the reset and the removals sees the store unlocked, and those removals then go to every device.
+
+**Site permissions**
+
+- A decision that arrives for a space whose container does not exist here yet is applied at the next sync change or restart after the space's first tab opens: that site may ask once more meanwhile.
+- A permission file that cannot be read (hand-edited) holds no decision for Ressac; sync fills it with the vault's decisions and overwrites it, as the next answer to a site would.
+- Réglages › Confidentialité lists decisions as they were when the page opened: reopen it to see those that arrived.
+- « Oublier » made while sync is shut before the session's first look is undone by the next check: the vault's decisions come back. Forget the site again.
 
 **Pairing**
 
