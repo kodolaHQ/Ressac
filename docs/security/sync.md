@@ -58,7 +58,7 @@ Each device keeps one **keyring** in the system's key store:
 Where it is stored:
 
 - **macOS:** the keychain (service `ressac-sync-vault`).
-- **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager) when there is one. Where there is none, Gecko keeps the sealing key in the profile's NSS database, a weaker protection: whoever can read the profile can unseal it.
+- **Linux and Windows:** a file in `<data dir>/secrets`, readable by this user only, sealed by Gecko's `nsIOSKeyStore`. That store uses the system's secret store (libsecret, Credential Manager). Where it does not answer (a Linux desktop with no Secret Service running, such as a bare Hyprland or Sway), Gecko fails instead of falling back, so Ressac seals the file with the profile's NSS database itself, as Firefox does its saved passwords: a weaker protection, whoever can read the profile can unseal it. Not under a Firefox primary password, which would prompt: the join then fails with « Écriture au trousseau impossible ».
 
 Rules:
 
