@@ -254,5 +254,11 @@ export interface PullProgress {
   status: string;
 }
 
+/** Synced engines whose `ollamaUrl` stays on each device: it names that machine's Ollama. An older device still applies the whole object. */
+export const ENGINE_SETTINGS = ["codexEngine", "claudeEngine", "ownEngine"] as const;
+/** A synced setting as devices share it: an engine with its local Ollama address set to `url` (blank to compare). */
+export const withOllamaUrl = (key: string, value: unknown, url = ""): unknown =>
+  (ENGINE_SETTINGS as readonly string[]).includes(key) && value && typeof value === "object" && !Array.isArray(value) ? { ...value, ollamaUrl: url } : value;
+
 /** Settings that follow the user across devices. Local on purpose: agentPanelWidth, sidebarWidth (this screen), onboarded, seenVersion, lab (this install), shortcuts (⌘/Ctrl bindings), hints (an older build drops the hint ids it does not know, so a seen tip would come back). */
 export const SYNCED_SETTINGS = ["engine", "customEngine", "agentProfile", "agentMode", "agentView", "codexEngine", "claudeEngine", "ownEngine", "sidebarSide", "vimMode", "extensionQuarantine", "agentDomains", "machineIdleMinutes", "writer", "writerModel", "chatModels", "aiEnabled", "startOnHome", "auraMotion", "auraMotionChosen", "saveMemory", "saveMemoryChosen", "appearance", "language"] as const;

@@ -60,3 +60,13 @@ it("all sends every synced key, and a rejected request is swallowed", async () =
   expect((request.mock.calls[0] as unknown[])[1]).toMatchObject({ changes: expect.arrayContaining([{ kind: "setting", id: "engine", data: base.settings.engine }]) });
   await new Promise((r) => setTimeout(r, 0)); // no unhandled rejection
 });
+
+it("an engine's Ollama address stays on this device: changing only it puts nothing", () => {
+  const { sync, request } = setup();
+  const local = withSettings({ ownEngine: { ...base.settings.ownEngine, ollamaUrl: "http://127.0.0.1:9999" } });
+  sync.changed(local, base, { type: "setVimMode", enabled: false });
+  expect(request).not.toHaveBeenCalled();
+  const next = withSettings({ ownEngine: { ...local.settings.ownEngine, ollamaModel: "gemma3" } });
+  sync.changed(next, local, { type: "setVimMode", enabled: false });
+  expect(request).toHaveBeenCalledWith("sync.put", { changes: [{ kind: "setting", id: "ownEngine", data: next.settings.ownEngine }] });
+});

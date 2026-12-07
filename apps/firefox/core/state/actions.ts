@@ -1,7 +1,7 @@
 import { format } from "../../shared/i18n";
 import { RELEASE_NOTES } from "../../shared/release-notes";
 import { customEngineError } from "../../shared/search";
-import { SYNCED_SETTINGS, cleanAgentDomains } from "../../shared/settings";
+import { SYNCED_SETTINGS, cleanAgentDomains, withOllamaUrl } from "../../shared/settings";
 import { SettingsSchema } from "./persistence";
 import { initialState } from "./initial-state";
 import { labOn } from "../../shared/tiers";
@@ -936,7 +936,9 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       return true;
     }
     case "applySyncedSettings": {
-      const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)));
+      // An arriving engine keeps this device's Ollama address.
+      const local = d.settings as unknown as Record<string, { ollamaUrl?: string }>;
+      const kept = Object.fromEntries(Object.entries(a.settings).filter(([k]) => (SYNCED_SETTINGS as readonly string[]).includes(k)).map(([k, v]) => [k, withOllamaUrl(k, v, local[k]?.ollamaUrl)]));
       const parsed = SettingsSchema.safeParse({ ...d.settings, ...kept });
       if (!parsed.success) return false;
       const next = parsed.data, prev = d.settings;

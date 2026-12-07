@@ -1678,6 +1678,25 @@ test("applySyncedSettings keeps only synced keys and lets the schema fix bad val
   expect(e.settings.appearance).toBe("system");
 });
 
+test("applySyncedSettings: an engine keeps this device's Ollama address, the rest arrives", () => {
+  e.settings.codexEngine = { ...e.settings.codexEngine, ollamaUrl: "http://127.0.0.1:11434" };
+  const mine = { claude: e.settings.claudeEngine.ollamaUrl, own: e.settings.ownEngine.ollamaUrl };
+  const far = "http://10.0.0.9:11434";
+  ag({
+    type: "applySyncedSettings",
+    settings: {
+      codexEngine: { kind: "ollama", ollamaUrl: far, ollamaModel: "qwen3:8b", apiUrl: "", apiModel: "" },
+      claudeEngine: { ...e.settings.claudeEngine, kind: "ollama", ollamaUrl: far },
+      ownEngine: { ...e.settings.ownEngine, ollamaUrl: far, ollamaModel: "gemma3" },
+    },
+  });
+  expect(e.settings.codexEngine).toEqual({ kind: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen3:8b", apiUrl: "", apiModel: "" });
+  expect(e.settings.claudeEngine.kind).toBe("ollama");
+  expect(e.settings.claudeEngine.ollamaUrl).toBe(mine.claude);
+  expect(e.settings.ownEngine.ollamaUrl).toBe(mine.own);
+  expect(e.settings.ownEngine.ollamaModel).toBe("gemma3");
+});
+
 test("applySyncedSettings says synced settings arrived only when it applied one", () => {
   expect(e.syncedSettingsArrived).toBe(false);
   ag({ type: "applySyncedSettings", settings: { unknownKey: 1 } });

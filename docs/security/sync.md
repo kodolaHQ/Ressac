@@ -219,7 +219,7 @@ The exception is the data of `login` and `passport` records (saved passwords and
 
 ## What syncs today
 
-The synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences.
+The synced settings, listed in `SYNCED_SETTINGS` (`apps/firefox/shared/settings.ts`): engine, agent choices, sidebar side, Vim mode, extension quarantine, language, appearance and similar preferences. The agent engines' choices (Claude, Codex, « Votre modèle »: kind, model names, API address) sync, but each engine's Ollama address stays on each device: it names that machine's Ollama. A change of it alone puts nothing, and an arriving engine keeps this device's address. An older Ressac still applies the whole engine record, the sender's address included.
 
 Spaces and what they hold, one record per item (`apps/firefox/core/sync/spaces.ts`), each with an `order` key so moving one item rewrites one record:
 - `space`: its name, icon, aura and cookie profile id (never the agent's nor a site app's: another device's agent or `site-` profile is read as the default one).
@@ -272,7 +272,7 @@ The passport (`apps/firefox/chrome/store/sync-passport.ts`), only once this devi
 - Deleting an entry tombstones it on every device, « Supprimer ce passeport » when deleting a space included (the whole passport of that profile). Moving entries to a profile that does not sync (used only by private spaces) removes them from the other devices.
 - What never goes: passports of profiles used only by private spaces, the passport's form-bar preferences, and its key.
 
-Never synced: paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
+Never synced: the API keys you type for Claude, Codex or your own model (they stay in this device's key store; type them again on each device), paths, window sizes, shortcuts, the tips already seen (`hints`: an older Ressac would drop the ids it does not know), and whether the Labo is on (`lab`, this install only). The agent mode does sync, « workshop » included. Keys, history beyond the visits above and the open tabs' content (pages, cookies, form data) are not part of it.
 
 ## Known limits
 

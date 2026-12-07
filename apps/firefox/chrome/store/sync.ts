@@ -1,6 +1,6 @@
 import type { Action } from "../../shared/api";
 import type { BrowserState } from "../../shared/model";
-import { SYNCED_SETTINGS } from "../../shared/settings";
+import { SYNCED_SETTINGS, withOllamaUrl } from "../../shared/settings";
 import type { SyncRecord } from "../../shared/sync";
 
 // Settings are plain JSON, so JSON equality is a deep equal (no node:util in the chrome).
@@ -20,7 +20,8 @@ export function createSettingsSync(o: Options) {
     changed(state: BrowserState, previous: BrowserState, action?: Action) {
       if (action?.type === "applySyncedSettings" || state.settings === previous.settings) return;
       const s = state.settings as Record<string, unknown>, p = previous.settings as Record<string, unknown>;
-      put(state, SYNCED_SETTINGS.filter((k) => !same(s[k], p[k])));
+      // An engine's Ollama address alone is this machine's: no put (it still goes along with the engine's other changes, for older devices).
+      put(state, SYNCED_SETTINGS.filter((k) => !same(withOllamaUrl(k, s[k]), withOllamaUrl(k, p[k]))));
     },
     arrived(records: SyncRecord[]) {
       const settings = Object.fromEntries(records.filter((r) => r.kind === "setting" && !r.del).map((r) => [r.id, r.data]));
