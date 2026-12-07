@@ -13,7 +13,7 @@ import { passportFiles, passportShown } from "../passport/store";
 import { pagePassport, passportSettings, type PagePassport, type PassportSettings } from "../passport/settings";
 import { installFormCapture } from "../passport/form-capture";
 import { tabInfos } from "../../core/agent/bridge";
-import { passwordSettings, type PasswordSettings } from "../passwords/settings";
+import { firefoxLogins, passwordSettings, type PasswordSettings } from "../passwords/settings";
 import { syncSettings, type SyncSettings } from "../sync/settings";
 import { calendars, type Calendars } from "../connections/store";
 import { createAgentView, type AgentView } from "../agent/agent-view";
@@ -52,6 +52,7 @@ import type { SyncRecord } from "../../shared/sync";
 import { createSettingsSync } from "./sync";
 import { createSpacesSync } from "./sync-spaces";
 import { createTabsSync } from "./sync-tabs";
+import { createLoginsSync } from "./sync-logins";
 import { createStore, type Store } from "./store";
 import { installUpdates } from "./updates";
 import { installPreferencesCleanup } from "./preferences-cleanup";
@@ -740,15 +741,34 @@ async function start(): Promise<RessacStore> {
   store.subscribe(spacesSync.changed);
   const tabsSync = createTabsSync({ request: (m, p) => agent.request(m, p), state: () => store.state });
   store.subscribe(tabsSync.changed);
+  const logins = firefoxLogins();
+  const loginsSync = createLoginsSync({ request: (m, p) => agent.request(m, p), logins, state: () => store.state });
+  store.subscribe((state: BrowserState, previous: BrowserState) => {
+    if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice) void loginsSync.refresh();
+  });
+  // Firefox's own signals for every login change, the ones the bridge writes included (its flush drops those echoes).
+  Services.obs.addObserver((subject: any, _t: string, change: string) => {
+    const guid = (l: any) => l.QueryInterface(Ci.nsILoginMetaInfo).guid as string;
+    const list = (a: any): any[] => Array.from({ length: a.QueryInterface(Ci.nsIArray).length }, (_, i) => a.queryElementAt(i, Ci.nsILoginInfo));
+    if (change === "addLogin") loginsSync.changed("add", [guid(subject)]);
+    else if (change === "removeLogin") loginsSync.changed("remove", [guid(subject)]);
+    // [old, new]: the new one carries the guid now.
+    else if (change === "modifyLogin") loginsSync.changed("modify", [guid(list(subject)[1])]);
+    else if (change === "removeAllLogins") loginsSync.changed("remove", list(subject).map(guid));
+    // A CSV import sends no per-login signal.
+    else if (change === "importLogins") void loginsSync.refresh();
+  }, "passwordmgr-storage-changed");
   agent.on("sync.apply", (records: SyncRecord[]) => {
     settingsSync.arrived(records);
     spacesSync.arrived(records);
+    void loginsSync.arrived(records);
   });
-  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c) });
+  const sync = syncSettings({ request: (m, p) => agent.request(m, p), reauth: (purpose) => reauth(format(store.state.locale, `settings-sync-reauth-${purpose}`)), dispatch: store.dispatch, resend: () => settingsSync.all(store.state), chooseSpaces: (c) => spacesSync.choose(c), primaryPassword: () => logins.primaryPassword() });
   agent.on("sync.changed", () => {
     void sync.changed();
     void spacesSync.refresh();
     tabsSync.refresh();
+    void loginsSync.refresh();
   });
   // Registered before any UI listener: the UI reads `access` once it is updated.
   agent.on("access", (e: AccessState) => (access = e));
@@ -764,6 +784,7 @@ async function start(): Promise<RessacStore> {
   agent.ensure().then(() => {
     void spacesSync.refresh();
     tabsSync.refresh();
+    void loginsSync.refresh();
   }, (e) => console.error("[agent] the kernel did not start:", e));
   // No `node … host.ts` may outlive the app: its sessions and MCP server stop with it.
   AsyncShutdown.profileBeforeChange.addBlocker("Ressac: stop the agent host", () => agent.stop());

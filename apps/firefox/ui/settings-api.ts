@@ -110,6 +110,7 @@ export function createSettingsApi(o: {
         // Exactly one of the two: anything else must not fall to a destructive default.
         chooseSpaces: (choice) => (choice === "merge" || choice === "replace" ? sync.chooseSpaces(choice) : Promise.reject(new Error("chooseSpaces: merge or replace"))),
         otherTabs: () => copy(sync.otherTabs()),
+        passwordsBlocked: () => sync.passwordsBlocked(),
         onChanged: (callback) => o.untilUnload(sync.onChanged(callback)),
       },
     }),

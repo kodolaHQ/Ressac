@@ -1,0 +1,233 @@
+import { beforeEach, expect, it } from "vitest";
+import { CONNECTIONS_ORIGIN } from "../../chrome/passwords/settings";
+import { createLoginsSync, loginKey, LOGINS_FLUSH_MS, validLogin, type LocalLogin } from "../../chrome/store/sync-logins";
+import { initialState } from "../../core/state/initial-state";
+import type { BrowserState } from "../../shared/model";
+import type { SyncRecord } from "../../shared/sync";
+
+type Change = { kind: string; id: string; del?: true; data?: unknown };
+const v = { c: 1, d: "other" };
+
+const login = (guid: string, extra: Partial<LocalLogin> = {}): LocalLogin => ({
+  guid,
+  origin: "https://exemple.fr",
+  formActionOrigin: "https://exemple.fr",
+  httpRealm: null,
+  username: `user-${guid}`,
+  password: "pw",
+  usernameField: "u",
+  passwordField: "p",
+  timeCreated: 1,
+  timePasswordChanged: 1,
+  ...extra,
+});
+const dataOf = ({ guid: _, ...d }: LocalLogin) => d;
+const rec = (l: LocalLogin): SyncRecord => ({ kind: "login", id: l.guid, v, data: dataOf(l) });
+const tomb = (id: string): SyncRecord => ({ kind: "login", id, v, del: true });
+
+let state: BrowserState;
+let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[] };
+let local: Map<string, LocalLogin>;
+let calls: { syncAll: number; syncPut: string[]; remove: string[] };
+let primary: boolean;
+let timers: (() => void)[];
+let sync: ReturnType<typeof createLoginsSync>;
+
+beforeEach(() => {
+  state = { ...initialState(() => "x"), syncLinked: "V" };
+  host = { answer: "on", vault: [], puts: [] };
+  local = new Map();
+  calls = { syncAll: 0, syncPut: [], remove: [] };
+  primary = false;
+  timers = [];
+  const request = async (method: string, params?: unknown): Promise<unknown> => {
+    if (method === "sync.records") return host.answer === "on" ? { vaultId: "V", self: "me", records: structuredClone(host.vault) } : host.answer;
+    if (method === "sync.put") {
+      const changes = (params as { changes: Change[] }).changes;
+      host.puts.push(...changes);
+      for (const c of changes) host.vault = [...host.vault.filter((r) => r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
+      return null;
+    }
+    throw new Error(method);
+  };
+  sync = createLoginsSync({
+    request,
+    state: () => state,
+    // Each timer runs when the test calls tick().
+    setTimer: ((f: () => void) => (timers.push(f), 0)) as unknown as typeof setTimeout,
+    logins: {
+      async syncAll() {
+        calls.syncAll++;
+        return [...local.values()].map((l) => ({ ...l }));
+      },
+      // As Firefox: a login of another guid for the same origin, realm and username is refused.
+      async syncPut(l) {
+        calls.syncPut.push(l.guid);
+        if ([...local.values()].some((x) => x.guid !== l.guid && loginKey(x) === loginKey(l))) throw new Error("This login already exists.");
+        local.set(l.guid, { ...l });
+      },
+      async remove(guid) {
+        calls.remove.push(guid);
+        if (!local.delete(guid)) throw new Error("missing");
+      },
+      primaryPassword: () => primary,
+    },
+  });
+});
+
+// The fakes answer at once: a few macrotasks let the bridge's chain finish.
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const tick = async () => {
+  for (const f of timers.splice(0)) f();
+  await settle();
+};
+const put = (...ls: LocalLogin[]) => ls.forEach((l) => local.set(l.guid, l));
+
+it("gate shut (not linked, or a merge choice pending): nothing goes out nor in", async () => {
+  put(login("g1"));
+  for (const s of [{ ...state, syncLinked: null }, { ...state, syncSpacesChoice: { spaces: 1, essentials: 0 } }]) {
+    state = s;
+    await sync.refresh();
+    sync.changed("add", ["g1"]);
+    await tick();
+    await sync.arrived([rec(login("g9", { username: "other" }))]);
+  }
+  expect(host.puts).toEqual([]);
+  expect(calls.syncPut).toEqual([]);
+});
+
+it("linking with an empty vault puts every local login once, never the calendar ones nor a non-web origin", async () => {
+  put(login("g1"), login("g2", { username: "b" }), login("cal", { origin: CONNECTIONS_ORIGIN, formActionOrigin: null, httpRealm: "x" }), login("js", { origin: "javascript:x" }));
+  await sync.refresh();
+  await sync.refresh();
+  expect(host.puts.map((c) => c.id).sort()).toEqual(["g1", "g2"]);
+  expect(host.puts[0]).toEqual({ kind: "login", id: "g1", data: dataOf(login("g1")) });
+});
+
+it("same guid on both sides: the later password change wins, the vault on a tie", async () => {
+  put(login("g1", { password: "new", timePasswordChanged: 9 }), login("g2", { password: "old", timePasswordChanged: 1 }), login("g3", { username: "here" }));
+  host.vault = [rec(login("g1", { password: "old", timePasswordChanged: 5 })), rec(login("g2", { password: "new", timePasswordChanged: 5 })), rec(login("g3", { username: "there" }))];
+  await sync.refresh();
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", data: dataOf(login("g1", { password: "new", timePasswordChanged: 9 })) }]);
+  expect(local.get("g2")!.password).toBe("new");
+  expect(local.get("g3")!.username).toBe("there");
+});
+
+it("same origin and username under two guids: the later one is kept on both sides, the other tombstoned and removed", async () => {
+  put(login("g1", { username: "a", timePasswordChanged: 5 }));
+  host.vault = [rec(login("g2", { username: "a", timePasswordChanged: 9 }))];
+  await sync.refresh();
+  expect([...local.keys()]).toEqual(["g2"]);
+  expect(host.puts).toContainEqual({ kind: "login", id: "g1", del: true });
+});
+
+it("the mirror fold: the local login is later, it stays and the vault's twin is tombstoned", async () => {
+  put(login("g1", { username: "a", timePasswordChanged: 9 }));
+  host.vault = [rec(login("g2", { username: "a", timePasswordChanged: 5 }))];
+  await sync.refresh();
+  expect([...local.keys()]).toEqual(["g1"]);
+  expect(host.puts).toContainEqual({ kind: "login", id: "g2", del: true });
+  expect(host.puts).toContainEqual({ kind: "login", id: "g1", data: dataOf(login("g1", { username: "a", timePasswordChanged: 9 })) });
+});
+
+it("a vault tombstone removes the local login, and nothing is put", async () => {
+  put(login("g1"));
+  host.vault = [tomb("g1")];
+  await sync.refresh();
+  expect(local.size).toBe(0);
+  expect(host.puts).toEqual([]);
+});
+
+it("echo: a login applied from the vault is not put back when its add signal comes", async () => {
+  const g3 = login("g3");
+  host.vault = [rec(g3)];
+  await sync.arrived([rec(g3)]);
+  expect(calls.syncPut).toEqual(["g3"]);
+  sync.changed("add", ["g3"]);
+  await tick();
+  expect(host.puts).toEqual([]);
+});
+
+it("three modifies within the window are one put; a remove is a tombstone", async () => {
+  put(login("g1"));
+  host.vault = [rec(login("g1"))];
+  for (const p of ["a", "b", "c"]) {
+    local.set("g1", login("g1", { password: p, timePasswordChanged: 2 }));
+    sync.changed("modify", ["g1"]);
+  }
+  expect(timers.length).toBe(1);
+  await tick();
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", data: dataOf(login("g1", { password: "c", timePasswordChanged: 2 })) }]);
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  await tick();
+  expect(host.puts.at(-1)).toEqual({ kind: "login", id: "g1", del: true });
+});
+
+it("an unready vault (seal key lost, re-read running): nothing put, nothing removed", async () => {
+  put(login("g1"));
+  host.vault = [tomb("g1")];
+  host.answer = "unready";
+  await sync.refresh();
+  sync.changed("add", ["g1"]);
+  await tick();
+  expect(host.puts).toEqual([]);
+  expect(calls.remove).toEqual([]);
+  expect(local.has("g1")).toBe(true);
+});
+
+it("once ready again, a local login the vault lost is put back, never removed (the bridge asks again by itself)", async () => {
+  put(login("g1"));
+  host.answer = "unready";
+  await sync.refresh();
+  host.answer = "on";
+  await tick();
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", data: dataOf(login("g1")) }]);
+  expect(local.has("g1")).toBe(true);
+});
+
+it("a Firefox primary password: no read, no apply, no put", async () => {
+  primary = true;
+  put(login("g1"));
+  await sync.refresh();
+  await sync.arrived([rec(login("g9", { username: "z" }))]);
+  sync.changed("add", ["g1"]);
+  await tick();
+  expect(calls.syncAll).toBe(0);
+  expect(calls.syncPut).toEqual([]);
+  expect(host.puts).toEqual([]);
+});
+
+it("an invalid arriving record is skipped, the valid one applied", async () => {
+  const bad = rec(login("bad", { password: "x".repeat(5000) }));
+  const good = rec(login("ok", { username: "fine" }));
+  host.vault = [bad, good];
+  await sync.arrived([bad, good]);
+  expect(calls.syncPut).toEqual(["ok"]);
+});
+
+it("an arriving login refused as a twin of a local one folds: the later one stays", async () => {
+  put(login("g1", { username: "a", timePasswordChanged: 2 }));
+  host.vault = [rec(login("g1", { username: "a", timePasswordChanged: 2 })), rec(login("g2", { username: "a", timePasswordChanged: 7 }))];
+  await sync.arrived([rec(login("g2", { username: "a", timePasswordChanged: 7 }))]);
+  expect([...local.keys()]).toEqual(["g2"]);
+  expect(host.puts).toEqual([{ kind: "login", id: "g1", del: true }]);
+});
+
+it("validLogin: a form login and an http-auth login pass; both kinds, extra keys or a negative time do not", () => {
+  const form = dataOf(login("g"));
+  const auth = { ...form, formActionOrigin: null, httpRealm: "Zone" };
+  expect(validLogin(form)).toEqual(form);
+  expect(validLogin(auth)).toEqual(auth);
+  expect(validLogin({ ...form, formActionOrigin: "" })).not.toBeNull();
+  expect(validLogin({ ...form, httpRealm: "Zone" })).toBeNull();
+  expect(validLogin({ ...form, extra: 1 })).toBeNull();
+  expect(validLogin({ ...form, timePasswordChanged: -1 })).toBeNull();
+  expect(validLogin({ ...form, origin: "https://exemple.fr/path" })).toBeNull();
+  expect(validLogin({ ...form, password: "" })).toBeNull();
+  expect(validLogin(null)).toBeNull();
+});
+
+it("LOGINS_FLUSH_MS is a second", () => expect(LOGINS_FLUSH_MS).toBe(1000));

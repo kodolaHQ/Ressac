@@ -1,4 +1,5 @@
 import type { PasswordResult, SavedLogin } from "../../shared/api";
+import type { LocalLogin } from "../store/sync-logins";
 import { reauth } from "../agent/reauth";
 import { macScreenLocked, testTimes } from "../passport/settings";
 import { testEnv } from "../test-env";
@@ -233,6 +234,22 @@ export function firefoxLogins(origin?: string) {
       await Services.logins.removeLoginAsync(await byGuid(guid));
     },
     primaryPassword: (): boolean => LoginHelper.isPrimaryPasswordSet(),
+    /** Every login with its sync meta, calendar addresses left out (chrome/store/sync-logins.ts). */
+    syncAll: async (): Promise<LocalLogin[]> =>
+      (await Services.logins.getAllLogins())
+        .filter((l: any) => l.origin !== CONNECTIONS_ORIGIN)
+        .map((l: any) => {
+          l.QueryInterface(Ci.nsILoginMetaInfo);
+          const { guid, origin, formActionOrigin, httpRealm, username, password, usernameField, passwordField, timeCreated, timePasswordChanged } = l;
+          return { guid, origin, formActionOrigin, httpRealm, username, password, usernameField, passwordField, timeCreated, timePasswordChanged };
+        }),
+    /** A vault login written under its own guid; `timePasswordChanged` is passed so Firefox does not stamp now. */
+    async syncPut(l: LocalLogin) {
+      const [old] = await Services.logins.searchLoginsAsync({ guid: l.guid });
+      const { guid: _, ...data } = l;
+      if (old) await Services.logins.modifyLoginAsync(old, LoginHelper.newPropertyBag(data));
+      else await Services.logins.addLoginAsync(LoginHelper.vanillaObjectToLogin({ ...l }));
+    },
   };
 }
 

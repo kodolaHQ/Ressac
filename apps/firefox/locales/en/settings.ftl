@@ -507,6 +507,7 @@ settings-sync-refused = Code refused or request expired, type the code again
 settings-sync-state = Status
 settings-sync-waiting = Waiting for the other devices…
 settings-sync-update-needed = Update Ressac to keep syncing
+settings-sync-passwords-primary = Passwords not synced: a Firefox primary password is set
 settings-sync-pairing-needed = This device is no longer part of the sync
 settings-sync-repair = Pair this device again
 settings-sync-recovery = Recovery key

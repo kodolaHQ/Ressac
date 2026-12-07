@@ -39,6 +39,8 @@ export function createSyncSettings(o: {
   resend(): void;
   /** The spaces bridge's answer to the merge-or-replace question. */
   chooseSpaces(choice: "merge" | "replace"): Promise<void>;
+  /** A Firefox primary password locks the saved logins: they do not sync. */
+  primaryPassword(): boolean;
 }) {
   const call = <T>(method: string, params?: unknown): Promise<T> =>
     o.request(method, params).then(
@@ -91,6 +93,7 @@ export function createSyncSettings(o: {
       raise();
     },
     chooseSpaces: (choice: "merge" | "replace") => o.chooseSpaces(choice),
+    passwordsBlocked: async () => o.primaryPassword(),
     /** The open tabs the other current members publish (sync-tabs.ts), named by their device; none when sync is off or not read yet. */
     async otherTabs(): Promise<{ device: string; url: string; title: string; space: string }[]> {
       const [r, devices] = await Promise.all([o.request("sync.records", { kinds: ["tabs"] }).catch(() => null), o.request("sync.devices").catch(() => null)]);
@@ -152,7 +155,7 @@ async function pickFolder(): Promise<string | null> {
 }
 
 /** The chrome's instance, wired to Gecko: the home folder, IOUtils and the native picker. */
-export function syncSettings(o: Pick<Parameters<typeof createSyncSettings>[0], "request" | "reauth" | "dispatch" | "resend" | "chooseSpaces">): SyncSettings {
+export function syncSettings(o: Pick<Parameters<typeof createSyncSettings>[0], "request" | "reauth" | "dispatch" | "resend" | "chooseSpaces" | "primaryPassword">): SyncSettings {
   const home = Services.dirsvc.get("Home", Ci.nsIFile).path;
   const fs: Fs = { exists: (p) => IOUtils.exists(p), children: (p) => IOUtils.getChildren(p) };
   return createSyncSettings({ ...o, pick: pickFolder, suggestions: () => syncSuggestions(home, platform(), fs) });

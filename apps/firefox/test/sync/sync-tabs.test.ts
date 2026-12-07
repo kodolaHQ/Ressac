@@ -151,7 +151,7 @@ it("otherTabs: another device's list is capped: 200 tabs, long titles cut, too l
   const many = Array.from({ length: 250 }, (_, i) => ({ url: `https://x.fr/${i}`, title: "t".repeat(400), space: "Perso" }));
   const records: SyncRecord[] = [{ kind: "tabs", id: "mac", v: { c: 1, d: "x" }, data: { tabs: [{ url: `https://x.fr/${"a".repeat(2100)}`, title: "long", space: "Perso" }, ...many] } }];
   const request = async (method: string) => (method === "sync.records" ? { vaultId: "V", self: "me", records } : [{ id: "mac", name: "Mac", self: false }]);
-  const s = createSyncSettings({ request, reauth: async () => true, dispatch: () => {}, resend: () => {}, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [] });
+  const s = createSyncSettings({ request, reauth: async () => true, dispatch: () => {}, resend: () => {}, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [], primaryPassword: () => false });
   const out = await s.otherTabs();
   expect(out).toHaveLength(199);
   expect(out[0]).toEqual({ device: "Mac", url: "https://x.fr/0", title: "t".repeat(300), space: "Perso" });
@@ -170,7 +170,7 @@ it("otherTabs: the tabs records of the other current members, named by their dev
     if (method === "sync.devices") return [{ id: "me", name: "Moi", self: true }, { id: "mac", name: "Mac", self: false }, { id: "pc", name: "PC", self: false }];
     throw new Error(method);
   };
-  const s = createSyncSettings({ request, reauth: async () => true, dispatch: () => {}, resend: () => {}, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [] });
+  const s = createSyncSettings({ request, reauth: async () => true, dispatch: () => {}, resend: () => {}, chooseSpaces: async () => {}, pick: async () => null, suggestions: async () => [], primaryPassword: () => false });
   expect(await s.otherTabs()).toEqual([{ device: "Mac", url: "https://exemple.fr/", title: "Exemple", space: "Travail" }]);
   on = "unready";
   expect(await s.otherTabs()).toEqual([]);

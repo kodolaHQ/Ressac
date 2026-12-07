@@ -827,6 +827,8 @@ export interface SyncSettingsApi {
   refuse(deviceId: string): void;
   /** « Fusionner » or « Remplacer » when this device's spaces meet a vault's (`syncSpacesChoice`). */
   chooseSpaces(choice: "merge" | "replace"): Promise<void>;
+  /** A Firefox primary password is set: saved passwords do not sync. */
+  passwordsBlocked(): Promise<boolean>;
   /** The open tabs of the vault's other devices (public spaces only), for the command bar: empty when sync is off. */
   otherTabs(): Promise<{ device: string; url: string; title: string; space: string }[]>;
   /** Each change the engine announces (status, devices, requests). */

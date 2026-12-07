@@ -27,6 +27,8 @@
   let renewWords = $state(false);
   let codes = $state<Record<string, string>>({});
   let approved = $state<Record<string, string>>({});
+  /** A Firefox primary password is set: saved passwords do not sync, said while sync is on. */
+  let passwordsBlocked = $state(false);
   /** A page message: `alert` for a refusal or a failure. */
   let notice = $state<{ key: string; alert: boolean } | null>(null);
   /** The chrome or reauth is answering: the buttons wait (no second prompt). */
@@ -38,8 +40,10 @@
     const n = ++reads;
     const s = await sync.status();
     const lists = s.kind === "on" || s.kind === "waiting" ? await Promise.all([sync.devices(), sync.requests()]) : null;
+    const blocked = s.kind === "on" && (await sync.passwordsBlocked());
     if (n !== reads) return;
     status = s;
+    passwordsBlocked = blocked;
     if (lists) [devices, requests] = lists;
     // Turned off here or elsewhere: nothing of the old vault may come back at the next enable (its words above all).
     if (s.kind === "off") {
@@ -243,6 +247,9 @@
         </div>
       {/if}
     </div>
+    {#if status.kind === "on" && passwordsBlocked}
+      <p class="status appear" out:fade={{ duration: 150 }}><span class="pill" data-tone="warn" data-testid="sync-passwords-primary">{t("settings-sync-passwords-primary")}</span></p>
+    {/if}
 
     {#if offer && !recovery}
       <div class="group appear" data-testid="sync-recovery-offer" out:fade={{ duration: 150 }}>
