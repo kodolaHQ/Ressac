@@ -13,9 +13,16 @@ const entry = (id: string, family = FAMILY): PassportEntry => ({
 function setup(o: { pass?: boolean; save?: unknown; uncovered?: number; screenLocked?: () => boolean } = {}) {
   let clock = 1_000_000;
   const order: string[] = [];
+  /** What each successful save left on disk: later loads (push's included) read it. */
+  const disk = new Map<string, PassportEntry[]>();
   const files = {
-    load: vi.fn(async (profile: string) => ({ profile, state: "ok" as "ok" | "unreadable" | "newer", entries: [entry("a")], dropped: 1, revision: "r1" })),
-    save: vi.fn(async (_profile: string, _entries: PassportEntry[], _revision: string) => (order.push("write"), (o.save ?? { ok: true, revision: "r2" }) as any)),
+    load: vi.fn(async (profile: string) => ({ profile, state: "ok" as "ok" | "unreadable" | "newer", entries: disk.get(profile) ?? [entry("a")], dropped: 1, revision: "r1" })),
+    save: vi.fn(async (profile: string, entries: PassportEntry[], _revision: string) => {
+      order.push("write");
+      const r = (o.save ?? { ok: true, revision: "r2" }) as any;
+      if (r.ok) disk.set(profile, entries);
+      return r;
+    }),
     list: vi.fn(async () => ["default", "work"]),
     count: vi.fn((profile: string) => (profile === "default" ? 1 : 0)),
     state: vi.fn((profile: string): "ok" | "unreadable" | "newer" | null => (profile === "default" ? "newer" : null)),
@@ -34,7 +41,7 @@ function setup(o: { pass?: boolean; save?: unknown; uncovered?: number; screenLo
   const reauth = vi.fn(async () => o.pass ?? true);
   const request = vi.fn(async (method: string) => (order.push(method), { ok: true, uncovered: o.uncovered ?? 0 }));
   const s = createPassportSettings({ files, reauth, request, now: () => clock, ...(o.screenLocked ? { screenLocked: o.screenLocked } : {}) });
-  return { s, files, reauth, request, order, tick: (ms: number) => (clock += ms) };
+  return { s, files, reauth, request, order, disk, tick: (ms: number) => (clock += ms) };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -100,6 +107,36 @@ describe("passport settings (chrome)", () => {
     expect(files.save).toHaveBeenCalledWith("default", [entry("a")], "r1");
     expect(request).toHaveBeenCalledWith("passport.replace", { profile: "default", entries: [entry("a")] });
     expect(order).toEqual(["write", "passport.replace"]);
+  });
+
+  it("push: one at a time per profile, each sends what the file holds then, so the last replace has an entry written meanwhile", async () => {
+    const { s, files, request } = setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    // The first push's load is slow and answers what the file held when it was called.
+    files.load.mockImplementationOnce(async (profile: string) => {
+      const snapshot = [entry("a")];
+      await held;
+      return { profile, state: "ok", entries: snapshot, dropped: 0, revision: "r1" };
+    });
+    const first = s.push("default");
+    await vi.waitFor(() => expect(files.load).toHaveBeenCalledTimes(1));
+    await files.update("default", (all) => [...all, entry("x", "Martin")]);
+    const second = s.push("default");
+    release();
+    await Promise.all([first, second]);
+    const replaces = request.mock.calls.filter((c) => c[0] === "passport.replace").map((c) => ((c as unknown[])[1] as { entries: PassportEntry[] }).entries.map((e) => e.id));
+    expect(replaces.at(-1)).toEqual(["a", "x"]);
+  });
+
+  it("push: an unreadable passport sends nothing (null); a newer one is sent as read", async () => {
+    const { s, files, request } = setup({ uncovered: 3 });
+    files.load.mockResolvedValueOnce({ profile: "default", state: "unreadable", entries: [], dropped: 0, revision: "" });
+    expect(await s.push("default")).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+    files.load.mockResolvedValueOnce({ profile: "default", state: "newer", entries: [entry("a")], dropped: 0, revision: "r1" });
+    expect(await s.push("default")).toEqual({ uncovered: 3 });
+    expect(request).toHaveBeenCalledWith("passport.replace", { profile: "default", entries: [entry("a")] });
   });
 
   it("a host that does not answer: saved, nothing uncovered (it reads the file at its next start)", async () => {
@@ -295,7 +332,7 @@ describe("moveTo (« Déplacer vers… », a kept passport)", () => {
       gone: { state: "ok", entries: o.source ?? [entry("a"), entry("b", "Martin")], revision: "rg", dropped: o.sourceDropped ?? 0 },
       default: { state: o.targetState ?? "ok", entries: o.target ?? [entry("a", "Leroy"), entry("c", "Martin")], revision: "rd", dropped: 0 },
     };
-    t.files.load.mockImplementation(async (profile: string) => ({ profile, ...by[profile]! }));
+    t.files.load.mockImplementation(async (profile: string) => ({ profile, ...by[profile]!, entries: t.disk.get(profile) ?? by[profile]!.entries }));
     return { ...t, move: async (to = "default") => t.s.moveTo("gone", to, (await t.s.unlock("gone", "r", "move"))!.token) };
   }
 

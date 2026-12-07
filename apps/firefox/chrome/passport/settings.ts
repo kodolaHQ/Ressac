@@ -79,6 +79,30 @@ export function createPassportSettings(o: {
     poll = setTimeout(tick, SCREEN_POLL_MS);
   };
 
+  /** Per profile, the kernel's pushes and drops in turn: a slow one never lands after a later one. */
+  const turns = new Map<string, Promise<unknown>>();
+  function inTurn<T>(profile: string, run: () => Promise<T>): Promise<T> {
+    const next = (turns.get(profile) ?? Promise.resolve()).catch(() => {}).then(run);
+    turns.set(profile, next);
+    return next;
+  }
+  /**
+   * Sends the kernel what the profile's file holds now (`passport.replace`); its count of conversations left uncovered,
+   * or null when the file is unreadable or the host does not answer (it reads the files at its next start, design § 5.2).
+   */
+  const push = (profile: string): Promise<{ uncovered: number } | null> =>
+    inTurn(profile, async () => {
+      try {
+        const r = await o.files.load(profile);
+        if (r.state === "unreadable") return null;
+        const host = (await o.request("passport.replace", { profile, entries: r.entries })) as { uncovered?: unknown } | undefined;
+        return { uncovered: typeof host?.uncovered === "number" ? host.uncovered : 0 };
+      } catch (e) {
+        console.error("[ressac] passport push failed:", (e as Error)?.name);
+        return null;
+      }
+    });
+
   /**
    * Deletes a profile's passport (design § 4.4): its file and set-aside copies, then the kernel's copy; false when the
    * file could not be removed (the kernel then keeps masking with it).
@@ -93,7 +117,7 @@ export function createPassportSettings(o: {
       return false;
     }
     // A host that does not answer reads the files at its next start (design § 5.2): the file is gone by then.
-    await o.request("passport.drop", { profile }).catch((e) => void console.error("[ressac] passport drop push failed:", (e as Error)?.name));
+    await inTurn(profile, () => o.request("passport.drop", { profile })).catch((e) => void console.error("[ressac] passport drop push failed:", (e as Error)?.name));
     return true;
   }
 
@@ -124,10 +148,7 @@ export function createPassportSettings(o: {
       const r = await o.files.save(profile, entries, revision);
       if (!r.ok) return r;
       // A host that does not answer reads the file at its next start (design § 5.2): no conversation to mark meanwhile.
-      const host = (await o.request("passport.replace", { profile, entries }).catch((e) => void console.error("[ressac] passport push after a save failed:", (e as Error)?.name))) as
-        | { uncovered?: unknown }
-        | undefined;
-      return { ok: true, revision: r.revision, uncovered: typeof host?.uncovered === "number" ? host.uncovered : 0 };
+      return { ok: true, revision: r.revision, uncovered: (await push(profile))?.uncovered ?? 0 };
     },
     /**
      * « Retenir ce site » on a fill card (task 13b): the page's cleaned host joins that entry's « Remplissable sur », on
@@ -147,7 +168,7 @@ export function createPassportSettings(o: {
         if (!r.ok) return false;
         if (!r.written) return true;
         // Origins only: the kernel marks no conversation (design § 4.3).
-        await o.request("passport.replace", { profile, entries: r.entries }).catch((err) => void console.error("[ressac] passport push after a remembered site failed:", (err as Error)?.name));
+        await push(profile);
         return true;
       } catch (err) {
         console.error("[ressac] passport remembered site failed:", (err as Error)?.name);
@@ -190,7 +211,7 @@ export function createPassportSettings(o: {
           return [...all, fresh];
         });
         if (!r.ok) return out.ok ? { ok: false, error: "write" } : out;
-        if (r.written) await o.request("passport.replace", { profile: h.profile, entries: r.entries }).catch((err) => void console.error("[ressac] passport push after a hide failed:", (err as Error)?.name));
+        if (r.written) await push(h.profile);
         return out;
       } catch (err) {
         console.error("[ressac] passport hide failed:", (err as Error)?.name);
@@ -244,7 +265,7 @@ export function createPassportSettings(o: {
           return list;
         });
         if (!r.ok) return { ok: false, error: ran ? "write" : "unreadable" };
-        if (r.written) await o.request("passport.replace", { profile: h.profile, entries: r.entries }).catch((err) => void console.error("[ressac] passport push after an import failed:", (err as Error)?.name));
+        if (r.written) await push(h.profile);
         return { ok: true, ...n };
       } catch (err) {
         console.error("[ressac] passport addMany failed:", (err as Error)?.name);
@@ -271,7 +292,7 @@ export function createPassportSettings(o: {
           });
         });
         if (!r.ok) return false;
-        if (r.written) await o.request("passport.replace", { profile: u.profile, entries: r.entries }).catch((err) => void console.error("[ressac] passport push after an unhide failed:", (err as Error)?.name));
+        if (r.written) await push(u.profile);
         return true;
       } catch (err) {
         console.error("[ressac] passport unhide failed:", (err as Error)?.name);
@@ -282,6 +303,7 @@ export function createPassportSettings(o: {
       tokens.delete(token);
     },
     drop,
+    push,
     /** « Supprimer ce passeport » (design § 4.4), behind Touch ID: a `delete` token of this profile, asked just before. */
     async removePassport(profile: string, token: string): Promise<boolean> {
       return spend(profile, token, "delete") && drop(profile);
@@ -304,7 +326,7 @@ export function createPassportSettings(o: {
       // A key that cannot be made now: the first save fails and says so, the old file is already safe.
       await o.files.ensureKeyBesides(profile).catch((e) => void console.error("[ressac] passport key after a restart failed:", (e as Error)?.name));
       if ((await o.files.load(profile)).state !== "ok") return false;
-      await o.request("passport.replace", { profile, entries: [] }).catch((e) => void console.error("[ressac] passport push after a restart failed:", (e as Error)?.name));
+      await push(profile);
       return true;
     },
     /**
@@ -341,7 +363,7 @@ export function createPassportSettings(o: {
       const r = await o.files.save(to, kept, target.revision);
       if (!r.ok) return { ok: false, error: r.error === "full" ? "full" : "write" };
       // Pushed before the source goes: the kernel never lacks a value between the two, and marks nothing (ruling F8).
-      await o.request("passport.replace", { profile: to, entries: kept }).catch((e) => void console.error("[ressac] passport push after a move failed:", (e as Error)?.name));
+      await push(to);
       return (await drop(from, source.revision)) ? { ok: true } : { ok: false, error: "copied" };
     },
     lockAll,
