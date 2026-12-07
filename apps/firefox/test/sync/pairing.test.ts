@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { codeSalt, pairInfo, pairSalt } from "../../host/sync/code.ts";
 import { inspectFolder, type Sync } from "../../host/sync/engine.ts";
 import { newIdentity, unwrap, wrap } from "../../host/sync/wrap.ts";
-import { harness } from "./harness.ts";
+import { harness, newStore } from "./harness.ts";
 
 const h = harness("ressac-pairing-");
 const { engine, ring, selfId, requestId, got, stores } = h;
@@ -85,6 +85,42 @@ it("a request left by a device that went away (its join.json untouched for an ho
   }
   expect((await stat(file)).mtimeMs).toBeGreaterThan(old.getTime() + 3600_000);
   expect((await A.requests()).map((r) => r.id)).toEqual([id]);
+});
+
+it("requests list the freshest first: the dialog shows the device that just asked, not one left from an earlier try", async () => {
+  const A = engine("A"), B = engine("B"), C = engine("C");
+  await A.enable(h.folder);
+  await B.join(h.folder);
+  const b = await requestId();
+  const old = new Date(Date.now() - 20 * 60_000);
+  await utimes(join(h.vault, "devices", b, "join.json"), old, old);
+  await C.join(h.folder);
+  const c = (await h.files(join(h.vault, "devices"))).filter((f) => f.endsWith("join.json")).map((f) => f.split("/").at(-2)!).find((x) => x !== b)!;
+  expect((await A.requests()).map((r) => r.id)).toEqual([c, b]);
+});
+
+it("a keychain refusing the key undoes the join: no state, the request taken back, and a later join works", async () => {
+  const A = engine("A");
+  await A.enable(h.folder);
+  let refuse = true;
+  const store = newStore();
+  const B = engine("B", { store: { get v() { return store.v; }, read: store.read, remove: store.remove, write: (x) => (refuse ? Promise.reject(new Error("Écriture au trousseau impossible")) : store.write(x)) } });
+  await B.join(h.folder);
+  const id = await requestId();
+  expect(await A.approve(id, codeOf(B))).toBe("ok");
+  await B.start();
+  await expect.poll(() => B.status(), { timeout: 10_000 }).toEqual({ kind: "error", message: "Écriture au trousseau impossible", folder: h.folder });
+  await expect(stat(h.stateFile("B"))).rejects.toThrow();
+  expect(await A.requests()).toEqual([]);
+  await expect(stat(join(h.vault, "devices", id))).rejects.toThrow();
+  B.stop();
+  refuse = false;
+  await B.join(h.folder);
+  const again = (await h.files(join(h.vault, "devices"))).find((f) => f.endsWith("join.json"))!.split("/").at(-2)!;
+  expect(again).not.toBe(id);
+  expect(await A.approve(again, codeOf(B))).toBe("ok");
+  await B.start();
+  await joined(A, B);
 });
 
 it("the vault's own folder picked instead of the one holding it joins that vault, never a second one inside it", async () => {

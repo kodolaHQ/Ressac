@@ -489,7 +489,7 @@ it("a removed device's competing generation that leaves its remover out is a con
       await B.scan();
     }
     // With its folder: the pane's « Rejumeler cet appareil » joins there.
-    expect(B.status()).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder });
+    expect(B.status()).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder, conflict: true });
     const at = (await state("B")).gen;
     await writesNothing(at, bId, async () => {
       await B.put([setting("secret", 42)]);
@@ -724,6 +724,37 @@ it("a device left out of the next generation writes nothing where the removed on
     await together(["A", A], ["B", again.s]);
     expect(ids("A")).toEqual(expect.arrayContaining(["secret", "resent"]));
   });
+});
+
+it("a device left out whose keychain refuses the new key on pairing again keeps its old state and waiting changes, and pairs again later", async () => {
+  const { A, aId, B, bId, cId } = await three();
+  expect(await A.remove(cId)).toBe("ok");
+  await rm(join(h.vault, "gens", `2-${aId}`, "keys", `${bId}.key`));
+  await B.scan();
+  expect(B.status().kind).toBe("pairing-needed");
+  await B.put([setting("secret")]);
+  B.stop();
+  const store = h.stores.B!, write = store.write;
+  store.write = () => Promise.reject(new Error("Écriture au trousseau impossible"));
+  const J = engine("B", { store }), st = await J.join(h.folder);
+  if (st.kind !== "joining") throw new Error(st.kind);
+  const id = await h.requestId();
+  expect(await A.approve(id, st.code)).toBe("ok");
+  await J.start();
+  await expect.poll(() => J.status().kind, { timeout: 10_000 }).toBe("error");
+  J.stop();
+  expect(await A.requests()).toEqual([]);
+  // The state as it was before the join: the same device id, its change still waiting.
+  const kept = await state("B");
+  expect(kept.deviceId).toBe(bId);
+  expect(kept.pending).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "setting", id: "secret" })]));
+  store.write = write;
+  const B2 = engine("B", { store });
+  await B2.start(); B2.stop();
+  expect(B2.status().kind).toBe("pairing-needed");
+  const again = await pair(A, "B");
+  await together(["A", A], ["B", again.s]);
+  expect(ids("A")).toContain("secret");
 });
 
 it("a device in conflict that is paired again joins as a new device", async () => {

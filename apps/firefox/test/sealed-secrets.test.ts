@@ -26,3 +26,27 @@ it("two first seals at once make one key: both sealed texts open", async () => {
   expect(await h["secrets.open"]!([a])).toBe("codex");
   expect(await h["secrets.open"]!([b])).toBe("claude");
 });
+
+it("with no OS key store answering, secrets are sealed by the profile's NSS database, never under a primary password", async () => {
+  const down = () => Promise.reject(new Error("no Secret Service"));
+  const ks = { asyncSecretAvailable: down, asyncGenerateSecret: down, asyncEncryptBytes: down, asyncDecryptBytes: down };
+  const sdr = { encryptString: (s: string) => btoa(s), decryptString: (s: string) => atob(s) };
+  let primary = false;
+  vi.stubGlobal("Cc", { "@mozilla.org/security/oskeystore;1": { getService: () => ks }, "@mozilla.org/security/sdr;1": { getService: () => sdr } });
+  vi.stubGlobal("Ci", { nsIOSKeyStore: {}, nsISecretDecoderRing: {} });
+  vi.stubGlobal("ChromeUtils", { importESModule: () => ({ LoginHelper: { isPrimaryPasswordSet: () => primary } }) });
+  const h = sealedSecretsHandlers();
+  const sealed = await h["secrets.seal"]!(["clé-é"]);
+  expect(sealed.startsWith("nss:")).toBe(true);
+  expect(sealed).not.toContain("clé");
+  expect(await h["secrets.open"]!([sealed])).toBe("clé-é");
+  primary = true;
+  await expect(h["secrets.seal"]!(["codex"])).rejects.toThrow("no Secret Service");
+});
+
+it("a store that answers but refuses (locked, dismissed) is an error, never a fallback", async () => {
+  const ks = { asyncSecretAvailable: async () => true, asyncEncryptBytes: () => Promise.reject(new Error("locked")) };
+  vi.stubGlobal("Cc", { "@mozilla.org/security/oskeystore;1": { getService: () => ks } });
+  vi.stubGlobal("Ci", { nsIOSKeyStore: {} });
+  await expect(sealedSecretsHandlers()["secrets.seal"]!(["codex"])).rejects.toThrow("locked");
+});

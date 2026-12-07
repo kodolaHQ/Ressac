@@ -645,6 +645,6 @@ it("words that open two generations leaving out each other's creator: a conflict
   await rename(away, ga);
   const R = engine("R");
   // The pane's « Rejumeler cet appareil » joins in that folder.
-  expect(await R.recover(h.folder, words)).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder });
+  expect(await R.recover(h.folder, words)).toEqual({ kind: "error", message: "Conflit entre appareils retirés : rejumelez cet appareil", folder: h.folder, conflict: true });
   expect(R.status()).toMatchObject({ kind: "error", folder: h.folder });
 });

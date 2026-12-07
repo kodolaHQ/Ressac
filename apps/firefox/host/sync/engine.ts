@@ -1,5 +1,5 @@
 import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile, rm, stat, utimes } from "node:fs/promises";
+import { readdir, readFile, rm, rmdir, stat, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { queued, writeAtomic } from "../../../../packages/kernel/src/index.ts";
@@ -359,7 +359,7 @@ export function createSync(o: {
   const statusOf = async (s: State, hold = held): Promise<SyncStatus> => {
     const h = await headerStatus(s.folder, s.vaultId);
     if (h.kind !== "on") return h;
-    return s.conflict ? { kind: "error", message: CONFLICT, folder: s.folder } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
+    return s.conflict ? { kind: "error", message: CONFLICT, folder: s.folder, conflict: true } : hold ? { kind: hold, folder: s.folder } : s.waiting ? { kind: "waiting", folder: s.folder } : h;
   };
   /** Neither below minWriter, on another vault nor in conflict. A device not vouched for yet still writes: its first chunk is what its approver vouches on. */
   const live = () => status.kind === "on" || status.kind === "waiting";
@@ -517,7 +517,21 @@ export function createSync(o: {
         pending: [{ kind: "device", id: j.id, data: { name: o.device.name, platform: o.device.platform, ...self, joined: "pairing", by: dev, proof: vouchProof(vouchKey(salt), j.id, self.pub, self.sig).toString("base64") } }, ...kept, ...j.puts] };
       // State before keyring: a crash between them leaves a state with no key (pairing-needed, join again), never a keyring with no state.
       await save(s);
-      await o.key.write(encodeKeyring(k));
+      const ring = encodeKeyring(k);
+      try {
+        await o.key.write(ring);
+      } catch (e) {
+        // Written all the same (the error came after): the join stands.
+        if ((await o.key.read().catch(() => null)) === ring) throw e;
+        // A refusal, not a crash: the join is undone (state as before, request taken back) so the device can join again once its keychain answers, and the members stop listing a device that will never come.
+        if (old) await save(old);
+        else await rm(stateFile, { force: true });
+        await rm(join(vault, "devices", j.id, "join.json"), { force: true });
+        await rmdir(join(vault, "devices", j.id)).catch(() => {});
+        forget();
+        status = { kind: "error", message: (e as Error).message, folder: j.folder };
+        return;
+      }
       await rm(join(vault, "devices", j.id, "join.json"), { force: true });
       joining = null;
       key = k;
@@ -532,15 +546,16 @@ export function createSync(o: {
     const s = state;
     if (!s) return [];
     const vault = vaultOf(s.folder);
-    const out: { id: string; name: string; platform: string }[] = [];
+    const out: { id: string; name: string; platform: string; touched: number }[] = [];
     for (const id of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
       if (s.pins[id] || s.known[`device/${id}`]) continue;
       const r = await readRequest(vault, id);
-      // UI-level clock: whether to still show the request, never ordering.
+      // UI-level clock: whether to still show the request and which first, never ordering of records.
       const touched = await stat(join(vault, "devices", id, "join.json")).then((st) => st.mtimeMs, () => 0);
-      if (r && Date.now() - touched < REQUEST_TTL) out.push({ id, name: r.name, platform: r.platform });
+      if (r && Date.now() - touched < REQUEST_TTL) out.push({ id, name: r.name, platform: r.platform, touched });
     }
-    return out;
+    // The freshest first: the dialog shows the first, and the device the user is joining now is the one that just asked.
+    return out.sort((a, b) => b.touched - a.touched).map(({ touched: _, ...r }) => r);
   };
 
   /** Hand the current generation's key to a requesting device, wrapped to its public key and salted with the code it shows: the cloud, which sees the request but not the code, can open nothing, and a swapped public key gets nothing either. It does not make the device a member. */
@@ -1090,7 +1105,7 @@ export function createSync(o: {
       }
       if (!found.length) return "bad-words";
       const c = pick(found);
-      if (c === "conflict") return (status = { kind: "error", message: CONFLICT, folder });
+      if (c === "conflict") return (status = { kind: "error", message: CONFLICT, folder, conflict: true });
       forget();
       const identity = newIdentity(), signer = newSigner(), deviceId = randomUUID();
       const self: Pin = { pub: identity.pub.toString("base64"), sig: signer.pub.toString("base64") };
