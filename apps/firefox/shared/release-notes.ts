@@ -10,6 +10,26 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.40",
+    date: "décembre 2026",
+    items: [
+      "Synchronisation entre vos appareils (Réglages › Synchronisation) : vos espaces, onglets épinglés et essentiels, réglages, conversations avec l'agent, historique, la ville de Météo et les sources de Flux vous suivent d'un Mac ou d'un PC à l'autre. Tout passe chiffré de bout en bout par un dossier que vous choisissez (iCloud Drive, Dropbox…) : Ressac n'a aucun serveur, et les espaces privés ne partent jamais.",
+      "Vos mots de passe enregistrés et votre passeport se synchronisent aussi, chiffrés de bout en bout puis rechiffrés sur chaque appareil. Si un mot de passe principal Firefox est défini, les mots de passe ne se synchronisent pas.",
+      "Vos réponses « Autoriser » ou « Refuser » aux sites (caméra, micro, notifications, position…) suivent vos appareils. Si deux appareils ont répondu différemment au même site, le refus l'emporte.",
+      "Les clés d'API (Claude, Codex, votre modèle) ne se synchronisent jamais, et l'adresse Ollama de chaque moteur reste propre à chaque appareil.",
+      "Votre modèle : l'adresse en http est acceptée sur le réseau local (https reste exigé sur Internet), la clé d'API s'enregistre dès que vous quittez le champ, et une nouvelle discussion s'ouvre sur le premier moteur configuré.",
+      "L'aura de fond ne bouge plus que 10 secondes après un changement d'onglet, de page ou d'aura, puis s'immobilise : bien moins de travail pour la carte graphique.",
+    ],
+    en: [
+      "Sync between your devices (Settings › Sync): your spaces, pinned tabs and essentials, settings, agent conversations, history, the Météo city and the Flux sources follow you from one Mac or PC to another. Everything travels end-to-end encrypted through a folder you choose (iCloud Drive, Dropbox…): Ressac has no server, and private spaces never leave.",
+      "Your saved passwords and your passport sync too, end-to-end encrypted, then re-encrypted on each device. When a Firefox primary password is set, passwords do not sync.",
+      "Your \"Allow\" or \"Deny\" answers to sites (camera, microphone, notifications, location…) follow your devices. When two devices answered the same site differently, deny wins.",
+      "API keys (Claude, Codex, your own model) never sync, and each engine's Ollama address stays on each device.",
+      "Your own model: an http address is accepted on the local network (https is still required across the Internet), the API key saves as soon as you leave its field, and a new discussion opens on the first engine set up.",
+      "The background aura now drifts only for 10 seconds after a change of tab, page or aura, then stays still: far less work for the graphics card.",
+    ],
+  },
+  {
     version: "0.1.39",
     date: "décembre 2026",
     items: [
