@@ -142,11 +142,14 @@ export function createLoginsSync(o: {
     return o.logins.remove(guid).catch(failed("a remove"));
   };
   /** Puts the changes; on failure the removes they carried wait for the next flush or reconcile. */
-  const send = (changes: Change[], gone: string[] = []) =>
-    (changes.length ? o.request("sync.put", { changes }) : Promise.resolve()).catch((e) => {
-      for (const g of gone) removed.add(g);
+  const send = (changes: Change[], gone: string[] = []) => {
+    const at = linked;
+    return (changes.length ? o.request("sync.put", { changes }) : Promise.resolve()).catch((e) => {
+      // Relinked meanwhile: the old link's removes are not the new vault's.
+      if (o.state().syncLinked === at) for (const g of gone) removed.add(g);
       throw e;
     });
+  };
   const write = async (x: LocalLogin) => {
     await o.logins.syncPut(x);
     applied.set(x.guid, dataOf(x));

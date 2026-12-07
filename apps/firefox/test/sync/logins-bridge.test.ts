@@ -26,7 +26,7 @@ const rec = (l: LocalLogin): SyncRecord => ({ kind: "login", id: l.guid, v, data
 const tomb = (id: string): SyncRecord => ({ kind: "login", id, v, del: true });
 
 let state: BrowserState;
-let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[] };
+let host: { answer: "on" | "unready" | null; vault: SyncRecord[]; puts: Change[]; vaultId?: string; onPut?: () => void };
 let local: Map<string, LocalLogin>;
 let calls: { syncAll: number; syncPut: string[]; remove: string[] };
 let primary: boolean;
@@ -43,8 +43,9 @@ beforeEach(() => {
   failWrite = new Set();
   timers = [];
   const request = async (method: string, params?: unknown): Promise<unknown> => {
-    if (method === "sync.records") return host.answer === "on" ? { vaultId: "V", self: "me", records: structuredClone(host.vault) } : host.answer;
+    if (method === "sync.records") return host.answer === "on" ? { vaultId: host.vaultId ?? "V", self: "me", records: structuredClone(host.vault) } : host.answer;
     if (method === "sync.put") {
+      host.onPut?.();
       const changes = (params as { changes: Change[] }).changes;
       host.puts.push(...changes);
       for (const c of changes) host.vault = [...host.vault.filter((r) => r.id !== c.id), { kind: c.kind, id: c.id, v, ...(c.del ? { del: true as const } : { data: c.data }) }];
@@ -332,4 +333,22 @@ it("an arrival queued behind a flush writes the vault's current copy, not its ol
   await done;
   expect(host.puts).toEqual([{ kind: "login", id: "g1", data: dataOf(login("g1", { password: "edit", timePasswordChanged: 2 })) }]);
   expect(local.get("g1")!.password).toBe("edit");
+});
+
+it("a remove whose put failed during a relink is not requeued under the new link", async () => {
+  put(login("g1"));
+  host.vault = [rec(login("g1"))];
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  host.onPut = () => {
+    host.onPut = undefined;
+    state = { ...state, syncLinked: "W" };
+    host.vaultId = "W";
+    void sync.refresh();
+    throw new Error("vault away");
+  };
+  await tick();
+  await sync.refresh();
+  expect(host.puts).toEqual([]);
+  expect(local.has("g1")).toBe(true);
 });
