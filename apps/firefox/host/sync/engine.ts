@@ -315,12 +315,14 @@ export function createSync(o: {
   let sealKey: Buffer | null = null;
   /** Sealed entries were dropped on load (seal key lost): read again from the vault by the next live pass; until then `records` of those kinds is unready. Never saved. */
   let reread = false;
+  /** The key store refused the new seal key: not asked again this session (each try can take seconds or prompt), saves write `sealed: ""`. */
+  let sealRefused = false;
   const holdsSealed = (s: State) => Object.entries(s.known).some(([item, x]) => !x.del && sealedKind(item.slice(0, item.indexOf("/")))) || !!s.pending?.some((c) => c.data !== undefined && sealedKind(c.kind));
   // The sealed kinds' data goes to disk sealed; without a seal key (none given, key store locked) as `sealed: ""`, dropped and read again at the next load.
   const save = async (s: State) => {
-    if (!sealKey && o.seal && holdsSealed(s)) {
+    if (!sealKey && !sealRefused && o.seal && holdsSealed(s)) {
       const k = randomBytes(32);
-      await o.seal.write(k.toString("base64")).then(() => { sealKey = k; }, () => {});
+      await o.seal.write(k.toString("base64")).then(() => { sealKey = k; }, () => { sealRefused = true; });
     }
     await writeAtomic(stateFile, JSON.stringify(sealEntries(s, sealKey)));
     return (state = s);
@@ -365,6 +367,7 @@ export function createSync(o: {
   let settled = false;
   /** Take up the saved state with the key store's keyring. A keyring whose state is gone (or is another vault's) is no member any more: its pins and cursors cannot be rebuilt from a folder anyone may write to, so it pairs again. */
   const resume = async (want?: { folder: string; vaultId: string }): Promise<void> => {
+    // shortcut: Keychain.read gives null both for an absent key and a locked or slow key store, so a locked one at load counts as a reset (entries dropped and re-read, and the next save writes a new seal key); tell them apart in keychain.ts if that shows up in use.
     const v = await o.seal?.read().catch(() => null);
     sealKey = b64of(v, 32) ? Buffer.from(v, "base64") : null;
     const r = await readState(stateFile, sealKey), s = r?.s;
@@ -937,6 +940,7 @@ export function createSync(o: {
       const pin = s.pins[dev];
       for (let seq = 1; seq <= n; seq++) {
         const records = await readChunk(g, dev, seq, () => (pin ? [sigOf(pin)] : []));
+        // A chunk gone for good (outside damage to the vault) keeps the sealed kinds "unready" until the device pairs again.
         if (!records) throw new Error("Coffre incomplet : relecture reportée");
         for (const r of records) {
           const item = valid(r) && sealedKind(r.kind) ? `${r.kind}/${r.id}` : null;

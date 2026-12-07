@@ -591,6 +591,19 @@ it("a device whose seal key is lost gets back, from a new generation's snapshot,
   expect(await logins(B2)).toMatchObject([{ id: "g3", v, data: { password: "pw-seal-test-3" } }]);
 });
 
+it("a key store that refuses the seal key is asked once per session, and nothing goes to disk in clear", async () => {
+  const { A } = await two();
+  let writes = 0;
+  h.seals.A!.write = async () => { writes++; throw new Error("locked"); };
+  await A.put([login("g1", "pw-seal-test-1")]);
+  await A.put([login("g2", "pw-seal-test-2")]);
+  await A.scan();
+  expect(writes).toBe(1);
+  const text = await readFile(stateFile("A"), "utf8");
+  expect(text).not.toContain("pw-seal-test");
+  expect(JSON.parse(text).known["login/g2"].sealed).toBe("");
+});
+
 it("without a seal key store, a login is saved as an empty seal, never in clear", async () => {
   const A = engine("A", { seal: false });
   await A.enable(h.folder);
