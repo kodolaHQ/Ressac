@@ -30,15 +30,17 @@ export function sealedSecretsHandlers(): Record<string, (params: [string]) => Pr
   return {
     "secrets.seal": async ([plain]) => {
       if (typeof plain !== "string") throw new Error("invalid secret");
-      try {
-        const ks = keystore();
-        await ensureKey(ks);
-        return await ks.asyncEncryptBytes(label, Array.from(new TextEncoder().encode(plain)));
-      } catch (e) {
+      const ks = keystore();
+      // Only a store that does not answer at all falls back: a locked one or a refusal stays an error, never a quiet downgrade.
+      const silent = await ks.asyncSecretAvailable(label).then(() => null, (e: unknown) => e);
+      if (silent) {
         const { LoginHelper } = ChromeUtils.importESModule("resource://gre/modules/LoginHelper.sys.mjs");
-        if (LoginHelper.isPrimaryPasswordSet()) throw e;
+        if (LoginHelper.isPrimaryPasswordSet()) throw silent;
+        console.warn("Ressac: no OS key store answering, secret sealed by the profile's NSS database");
         return NSS + sdr().encryptString(utf8(plain));
       }
+      await ensureKey(ks);
+      return ks.asyncEncryptBytes(label, Array.from(new TextEncoder().encode(plain)));
     },
     "secrets.open": async ([sealed]) => {
       if (typeof sealed !== "string") throw new Error("invalid sealed secret");

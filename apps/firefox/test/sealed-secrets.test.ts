@@ -43,3 +43,10 @@ it("with no OS key store answering, secrets are sealed by the profile's NSS data
   primary = true;
   await expect(h["secrets.seal"]!(["codex"])).rejects.toThrow("no Secret Service");
 });
+
+it("a store that answers but refuses (locked, dismissed) is an error, never a fallback", async () => {
+  const ks = { asyncSecretAvailable: async () => true, asyncEncryptBytes: () => Promise.reject(new Error("locked")) };
+  vi.stubGlobal("Cc", { "@mozilla.org/security/oskeystore;1": { getService: () => ks } });
+  vi.stubGlobal("Ci", { nsIOSKeyStore: {} });
+  await expect(sealedSecretsHandlers()["secrets.seal"]!(["codex"])).rejects.toThrow("locked");
+});
