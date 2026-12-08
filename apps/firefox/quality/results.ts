@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { it } from "vitest";
+import { screenArea, screenOf } from "./continuity/screen-areas.ts";
 
 export type Status = "ok" | "flaky" | "broken" | "unverified" | "to-accept";
 export type Result = { id: string; area: string; status: Status; reason?: string; shots: string[] };
@@ -37,7 +38,7 @@ export function fillMissing(results: Result[], report: Report | null): Result[] 
     for (const a of t.assertionResults ?? []) {
       if (a.status !== "failed" || out.some((r) => r.id === a.title)) continue;
       const why = (a.failureMessages ?? [])[0]?.split("\n")[0];
-      out.push({ id: a.title, area: a.title.split("/")[0]!, status: "broken", reason: `aucun résultat (délai dépassé ou plantage)${why ? ` : ${why}` : ""}`, shots: [] });
+      out.push({ id: a.title, area: screenArea(screenOf(a.title) ?? "") ?? a.title.split("/")[0]!, status: "broken", reason: `aucun résultat (délai dépassé ou plantage)${why ? ` : ${why}` : ""}`, shots: [] });
     }
   }
   return out;

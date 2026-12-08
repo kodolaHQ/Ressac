@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PNG } from "pngjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { accept } from "../../quality/continuity/accept.ts";
 import { compare } from "../../quality/continuity/compare.ts";
 
@@ -33,15 +33,37 @@ describe("compare", () => {
 });
 
 describe("accept", () => {
-  it("copies the named captures (by screen id, both themes, or all) over the references, never the diffs", () => {
-    const run = fs.mkdtempSync(path.join(os.tmpdir(), "q-run-"));
-    const refs = fs.mkdtempSync(path.join(os.tmpdir(), "q-refs-"));
-    fs.mkdirSync(path.join(run, "continuity"));
-    for (const f of ["home-light.png", "home-dark.png", "home-light-diff.png", "sidebar-light.png"]) fs.writeFileSync(path.join(run, "continuity", f), f);
-    expect(accept(run, ["home"], refs).sort()).toEqual(["home-dark.png", "home-light.png"]);
+  function run() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "q-run-"));
+    fs.mkdirSync(path.join(dir, "continuity"));
+    for (const f of ["home-light.png", "home-dark.png", "home-light-diff.png", "sidebar-light.png", "welcome-light.png"]) fs.writeFileSync(path.join(dir, "continuity", f), f);
+    const results = [
+      { id: "continuity/home-light", status: "to-accept" },
+      { id: "continuity/home-dark", status: "to-accept" },
+      { id: "continuity/sidebar-light", status: "broken" },
+      { id: "continuity/welcome-light", status: "ok" },
+    ];
+    fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify({ area: "x", shots: [], ...r })).join("\n") + "\n");
+    return { dir, refs: fs.mkdtempSync(path.join(os.tmpdir(), "q-refs-")) };
+  }
+
+  it("copies the named captures (by screen id, both themes) over the references, never the diffs", () => {
+    const { dir, refs } = run();
+    expect(accept(dir, ["home"], refs).sort()).toEqual(["home-dark.png", "home-light.png"]);
     expect(fs.readdirSync(refs).sort()).toEqual(["home-dark.png", "home-light.png"]);
-    expect(accept(run, ["continuity/sidebar-light"], refs)).toEqual(["sidebar-light.png"]);
-    expect(accept(run, ["all"], refs).sort()).toEqual(["home-dark.png", "home-light.png", "sidebar-light.png"]);
-    expect(() => accept(run, ["nope"], refs)).toThrow(/nope/);
+    expect(() => accept(dir, ["nope"], refs)).toThrow(/nope/);
+  });
+
+  it("all takes only the screens to accept, never a broken or ok one", () => {
+    const { dir, refs } = run();
+    expect(accept(dir, ["all"], refs).sort()).toEqual(["home-dark.png", "home-light.png"]);
+  });
+
+  it("a broken screen named on purpose is copied, with a French warning", () => {
+    const { dir, refs } = run();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(accept(dir, ["continuity/sidebar-light"], refs)).toEqual(["sidebar-light.png"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/sidebar-light\.png.*Cassé/));
+    warn.mockRestore();
   });
 });

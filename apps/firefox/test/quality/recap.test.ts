@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recap } from "../../quality/recap.ts";
+import { noScriptAreas, recap } from "../../quality/recap.ts";
 import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
@@ -44,5 +44,20 @@ describe("report handling", () => {
   it("fail then unverified keeps both reasons", () => {
     const out = merge([{ id: "x", area: "a", status: "broken", reason: "r1", shots: [] }], [{ id: "x", area: "a", status: "unverified", reason: "r2", shots: [] }]);
     expect(out[0]).toMatchObject({ status: "unverified", reason: "1er essai : r1 ; 2e : r2" });
+  });
+});
+
+describe("continuity in the recap", () => {
+  it("screens do not count as a journey script: an area with only screens is still listed", () => {
+    const r: Result[] = [
+      { id: "continuity/settings-general-light", area: "settings", status: "ok", shots: [] },
+      { id: "agent/read", area: "agent", status: "ok", shots: [] },
+    ];
+    expect(noScriptAreas(["settings", "agent", "sync"], r)).toEqual(["settings", "sync"]);
+  });
+
+  it("an unrecorded continuity failure gets its screen's area", () => {
+    const out = fillMissing([], { testResults: [{ status: "failed", assertionResults: [{ title: "continuity/settings-about-dark", status: "failed" }, { title: "continuity/access-card-light", status: "failed" }, { title: "continuity/stable-capture", status: "failed" }] }] });
+    expect(out.map((r) => r.area)).toEqual(["settings", "agent", "continuity"]);
   });
 });

@@ -21,3 +21,6 @@ export function recap(results: Result[], o: { branch: string; areas: string[]; u
   if (o.noScript?.length) out.push("## Pas vérifié (pas encore de script)", "", ...o.noScript.map((a) => `- ${a}`), "");
   return out.join("\n");
 }
+
+// Areas of the run with no journey script: continuity screens are not journeys, an area with only screens still shows here.
+export const noScriptAreas = (areas: string[], results: Result[]): string[] => areas.filter((a) => !results.some((r) => r.area === a && !r.id.startsWith("continuity/")));

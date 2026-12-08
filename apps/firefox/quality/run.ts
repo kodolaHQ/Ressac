@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
-import { recap } from "./recap.ts";
+import { noScriptAreas, recap } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 
@@ -97,7 +97,7 @@ try {
     }
     if (failedLaunch) code = 1;
   }
-  const noScript = areas.filter((a) => !results.some((r) => r.area === a));
+  const noScript = noScriptAreas(areas, results);
   const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: process.platform === "darwin" ? "mac" : process.platform, noScript, launchError: failedLaunch ?? undefined });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
   // The whole « À tester par toi » section, then a few more lines.

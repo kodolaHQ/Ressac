@@ -7,6 +7,7 @@ import { SETTINGS_SECTIONS } from "../../shared/commands.ts";
 import type { Session } from "../session.ts";
 import type { Rect } from "./compare.ts";
 import { PAGE_TITLES } from "./fixed-data.ts";
+import { screenArea } from "./screen-areas.ts";
 
 export type Screen = { id: string; area: string; theme: "light" | "dark"; open(s: Session): Promise<void>; masks?: Rect[] };
 
@@ -59,10 +60,9 @@ async function settings(s: Session, section: string): Promise<void> {
   await waitUi(s.m, "const t = doc.querySelector(arguments[0])?.textContent ?? ''; return !!t && !/Vérification…|Démarrage…|Chargement…/.test(t)", [tid(`settings-${section}`)], 20_000);
 }
 
-const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
+const SCREENS_ONE_THEME: Omit<Screen, "theme" | "area">[] = [
   {
     id: "home",
-    area: "home-widgets",
     async open(s) {
       await base(s, "home");
       // The tile on today with both widgets' lines (the widgets themselves stay under it, as on a new home).
@@ -71,12 +71,10 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
   },
   {
     id: "sidebar",
-    area: "spaces",
     open: (s) => base(s, "tab"),
   },
   {
     id: "command-bar",
-    area: "command-bar",
     async open(s) {
       await base(s, "tab");
       await pressKeys(s.m, "Meta+t");
@@ -85,7 +83,6 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
   },
   {
     id: "command-bar-text",
-    area: "command-bar",
     async open(s) {
       await base(s, "tab");
       await pressKeys(s.m, "Meta+t");
@@ -95,11 +92,10 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
       await waitUi(s.m, "const t = [...doc.querySelectorAll(arguments[0])].map((r) => r.textContent).join(); return t.includes('Marées de la semaine') && t.includes('Personnaliser Firefox')", [tid("command-row")]);
     },
   },
-  { id: "agent-panel-wide", area: "agent", open: (s) => agentPanel(s, 480) },
-  { id: "agent-panel-narrow", area: "agent", open: (s) => agentPanel(s, 320) },
+  { id: "agent-panel-wide", open: (s) => agentPanel(s, 480) },
+  { id: "agent-panel-narrow", open: (s) => agentPanel(s, 320) },
   {
     id: "access-card",
-    area: "agent",
     // The agent's composer, under the card: whether the card takes the keyboard from it in a headless window varies
     // (measured: 2 runs in 3), and its focus ring with it.
     masks: [{ x: 960, y: 768, width: 480, height: 56 }],
@@ -114,11 +110,10 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
       await waitUi(s.m, "return doc.querySelector(arguments[0])?.querySelector('button[data-main]')", [CARD], 20_000);
     },
   },
-  ...SETTINGS_SECTIONS.map((section) => ({ id: `settings-${section}`, area: "settings", open: (s: Session) => settings(s, section) })),
+  ...SETTINGS_SECTIONS.map((section) => ({ id: `settings-${section}`, open: (s: Session) => settings(s, section) })),
   {
     // Last: its layer stays over the window.
     id: "welcome",
-    area: "first-launch",
     async open(s) {
       await settings(s, "about");
       await click(s.m, tid("settings-replay-welcome"));
@@ -127,7 +122,13 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme">[] = [
   },
 ];
 
-export const SCREENS: Screen[] = (["light", "dark"] as const).flatMap((theme) => SCREENS_ONE_THEME.map((sc) => ({ ...sc, theme })));
+export const SCREENS: Screen[] = (["light", "dark"] as const).flatMap((theme) =>
+  SCREENS_ONE_THEME.map((sc) => {
+    const area = screenArea(sc.id);
+    if (!area) throw new Error(`screen ${sc.id} has no area in screen-areas.ts`);
+    return { ...sc, area, theme };
+  }),
+);
 
 /**
  * The window as a PNG, once the window and its UI frames have their fonts and have ended their finite animations (a
