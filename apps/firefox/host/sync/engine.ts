@@ -8,7 +8,7 @@ import { SYNC_KEY_MAX } from "../keychain.ts";
 import { fromWords, toWords } from "./bip39.ts";
 import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, DEVICE, type Gen, readCapped, readChunk, SMALL_MAX, readNewChunks, writeChunk, writeDurable } from "./log.ts";
+import { CHUNK, chunkName, DEVICE, type Gen, readCapped, readChunk, SMALL_MAX, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { openEntries, sealEntries } from "./seal.ts";
 import { newer, tick } from "./version.ts";
 import { fingerprint, identityFromSeed, newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
@@ -196,6 +196,8 @@ const samePin = (a: Pin, b: Pin) => a.sig === b.sig && a.pub === b.pub;
 const keyInfo = (vaultId: string, gen: string, member: string) => `ressac-gen/${vaultId}/${gen}/${member}`;
 /** What a key file's signature covers besides the file: its binding, and the generation the new one comes from, so the file tells any device on that generation, key or no key, that its creator opened the next one. */
 const signedInfo = (info: string, from: string) => `${info}/from/${from}`;
+/** How many chunks past another device's cursor `lastActive` looks at: what it wrote since this device's last read. */
+const AHEAD = 16;
 const genDir = (folder: string, gen: string) => join(vaultOf(folder), "gens", gen);
 const genOf = (s: { folder: string; vaultId: string }, id: string, key: Buffer): Gen => ({ dir: genDir(s.folder, id), vaultId: s.vaultId, id, key });
 
@@ -418,12 +420,25 @@ export function createSync(o: {
     }
   });
 
-  /** The newest mtime among a device's chunks in this generation and the one before (a device that has not moved yet is not shown as never seen), or null. */
+  /**
+   * The newest date of a device's chunks in this generation and the one before (a device that has not moved yet is not
+   * shown as never seen), or null. In this generation it starts from the chunk this device wrote or verified last (`seq`,
+   * `cursors`), plus the next few in a row for another device (written, not read yet): a file planted far past it is never
+   * looked at, and a new one planted right after it, however old its date, cannot hide that verified chunk's (re-dating
+   * that chunk itself still can: file dates are the folder's, see sync.md's Known limits).
+   */
   const lastActive = async (s: State, id: string, gens = [s.gen, ...(s.parent ? [s.parent.gen] : [])]): Promise<number | null> => {
-    const dirs = gens.map((g) => join(genDir(s.folder, g), "devices", id));
-    // Only the highest-numbered chunk of each folder: chunks are only appended, and a folder may hold any number of planted files.
     const times: number[] = [];
-    for (const dir of dirs) {
+    const at = (dir: string, n: number) => stat(join(dir, chunkName(n))).then((t) => t.mtimeMs, () => null);
+    for (const g of gens) {
+      const dir = join(genDir(s.folder, g), "devices", id);
+      if (g === s.gen) {
+        const from = id === s.deviceId ? s.seq : (s.cursors[id] ?? 0);
+        if (from) times.push((await at(dir, from)) ?? 0);
+        if (id !== s.deviceId) for (let n = from + 1, t; n <= from + AHEAD && (t = await at(dir, n)) !== null; n++) times.push(t);
+        continue;
+      }
+      // shortcut: the parent generation keeps no cursor, so its highest name is taken; a file planted there can only age a device that has not written in this generation yet. Upgrade: keep the parent's cursors when moving.
       let last = "";
       for (const f of await readdir(dir).catch(() => [] as string[])) if (CHUNK.test(f) && f > last) last = f;
       if (last) times.push(await stat(join(dir, last)).then((t) => t.mtimeMs, () => 0));

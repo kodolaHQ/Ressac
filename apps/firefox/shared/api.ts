@@ -826,6 +826,8 @@ export interface SyncSettingsApi {
   createRecovery(): Promise<string[] | "cancelled">;
   regenerateRecovery(): Promise<string[] | "cancelled">;
   disable(): Promise<null | "cancelled">;
+  /** « Mots de passe et passeport »: ticking it asks reauth. */
+  secrets(on: boolean): Promise<"ok" | "cancelled">;
   /** « Refuser » in the join dialog: that request is not raised again on this device until restart. */
   refuse(deviceId: string): void;
   /** « Fusionner » or « Remplacer » when this device's spaces meet a vault's (`syncSpacesChoice`). */
