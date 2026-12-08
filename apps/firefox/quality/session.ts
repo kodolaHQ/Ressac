@@ -6,6 +6,8 @@ import { waitFor } from "../e2e/firefox.ts";
 import { launchRessac, type LaunchedRessac } from "../e2e/launch.ts";
 import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
+import { HOME_NOW } from "../e2e/journee.ts";
+import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { APP } from "./paths.ts";
 
 export interface Session {
@@ -52,12 +54,16 @@ const wipeMachine = () => spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
  * running, ppid 1). Waits for the worker to go, then kills Ressac's group and wipes.
  */
-const REAPER = [
-  `while kill -0 "$Q_WORKER" 2>/dev/null; do sleep 1; done`,
-  `for p in $(pgrep -f -- "--profile $Q_PROFILE"); do kill -9 -"$p" "$p" 2>/dev/null; done`,
-  WIPE,
-  `rm -rf "$Q_PROFILE" "$Q_DATA"`,
-].join("\n");
+const reaperScript = (machine: boolean) =>
+  [
+    `while kill -0 "$Q_WORKER" 2>/dev/null; do sleep 1; done`,
+    `for p in $(pgrep -f -- "--profile $Q_PROFILE"); do kill -9 -"$p" "$p" 2>/dev/null; done`,
+    machine ? WIPE : "",
+    `rm -rf "$Q_PROFILE" "$Q_DATA"`,
+  ].join("\n");
+
+// Fixed data never reaches the web: any page but the local ones fails on a dead proxy (localhost is never proxied).
+const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 1 };
 
 /** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). A `Default=` is relative to the folder, or absolute (IsRelative=0): `resolve` takes both. */
 function ownerProfile(): string | undefined {
@@ -88,12 +94,23 @@ const terminal = (m: Marionette) =>
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const CARD = '[data-testid="permission-request"]';
 
-/** Ressac on the dev build with real tools, its own machine (created fresh) and a throwaway profile carrying the owner's site cookies. `fixedData` is accepted and ignored until the fixed test profile exists (Ruling R4). */
-export async function openSession(o: { headed?: boolean; fixedData?: boolean } = {}): Promise<Session> {
-  wipeMachine();
+/**
+ * Ressac on the dev build with real tools, its own machine (created fresh) and a throwaway profile carrying the owner's site cookies.
+ * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
+ * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
+ */
+export async function openSession(o: { headed?: boolean; fixedData?: boolean; theme?: "light" | "dark" } = {}): Promise<Session> {
+  const fixed = !!o.fixedData;
+  if (!fixed) wipeMachine();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-data-"));
-  const reaper = spawn("/bin/sh", ["-c", REAPER], {
+  // Fixed data: a fixed folder, as Réglages › Données shows its path.
+  const dataDir = fixed ? path.join(os.tmpdir(), "ressac-quality-fixed-data") : fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-data-"));
+  if (fixed) {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir);
+  }
+  let pages: Awaited<ReturnType<typeof startPages>> | undefined;
+  const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed)], {
     detached: true,
     stdio: "ignore",
     env: { ...process.env, ...WIPE_ENV, Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
@@ -106,14 +123,30 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean } =
       try {
         await w?.close();
       } finally {
-        wipeMachine();
+        await pages?.close();
+        if (!fixed) wipeMachine();
         for (const dir of [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
         reaper.kill();
       }
     })());
   try {
-    const cookies = copyCookies(profile);
-    w = await launchRessac({
+    const cookies = !fixed && copyCookies(profile);
+    if (fixed) {
+      pages = await startPages();
+      await seedHome(dataDir);
+    }
+    w = await launchRessac(fixed ? {
+      headed: o.headed,
+      width: 1440,
+      height: 900,
+      profile,
+      dataDir,
+      agentView: "chat",
+      // The fake Claude Code signed in: the agent panel shows a discussion, not its sign-in.
+      writer: "claude",
+      prefs: { ...NO_WEB, "ui.prefersReducedMotion": 1, "ui.systemUsesDarkTheme": o.theme === "dark" ? 1 : 0, "ui.caretBlinkTime": 0 },
+      env: { RESSAC_TEST_HOME_NOW: HOME_NOW, RESSAC_OLLAMA_URL: "http://127.0.0.1:9" },
+    } : {
       headed: o.headed,
       width: 1440,
       height: 900,
@@ -138,6 +171,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean } =
     await m.setContext("chrome");
     await waitFor(m, "return !!window.ressacWindow", (v) => v === true, 60_000);
     await waitUi(m, "return !!doc.querySelector('[data-testid=\"sidebar\"]')");
+    if (pages) await seedTabs(m, pages.url);
     let shots = process.env.RESSAC_QUALITY_RUN_DIR;
     let agentReady = false;
     // The question's typing (after the agent is ready): answerCard's wait starts once it is sent.

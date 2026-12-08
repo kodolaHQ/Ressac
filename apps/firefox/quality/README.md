@@ -86,6 +86,10 @@ A step that would break one of these rules is not done: the journey says « Pas 
 
 Screen ids for the `continuity` field. Each is captured per platform, light and dark, on the dev build with the fixed
 test profile (fake tabs, spaces, widgets, frozen dates, reduced motion, fixed window size).
+The screens scripted so far are in `continuity/screens.ts`; each run compares them with
+`<RESSAC_QUALITY_DIR>/references/<platform>/<screen>-<theme>.png`. A screen with no reference yet, or that changed on an
+area the branch touches, is « Changement à valider »: `corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>`
+makes the run's captures the new references.
 
 | Id | Screen |
 | --- | --- |
@@ -93,7 +97,8 @@ test profile (fake tabs, spaces, widgets, frozen dates, reduced motion, fixed wi
 | `sidebar-agent-section` | the sidebar's « Agent » section with an agent tab |
 | `tab-context-menu` | the right-click menu of a tab |
 | `space-modal` | « Nouvel espace » / « Réglages de l'espace » |
-| `command-bar` | ⌘T open, empty field and with results |
+| `command-bar` | ⌘T open, empty field |
+| `command-bar-text` | ⌘T with a few letters typed and their results |
 | `command-bar-ask` | ⌘T in « Demander » |
 | `home` | the home page: « Votre journée », weather, widgets |
 | `home-ai-off` | the home page in Navigateur mode |

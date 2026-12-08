@@ -58,8 +58,10 @@ export type Ctx = { shots: string[]; session?: { shot(name: string): Promise<str
 
 // A journey is a vitest test named by its id; it records ok, or broken with the failure message and a screenshot when a session exists.
 // `fn` sets ctx.session once opened, and may return an unverified reason (French) instead of asserting.
+// A run (RESSAC_QUALITY_AREAS set) skips the journeys of the areas it does not replay.
 export function journey(id: string, area: string, opts: { timeout: number }, fn: (ctx: Ctx) => Promise<string | void>): void {
-  it(id, { timeout: opts.timeout }, async () => {
+  const areas = process.env.RESSAC_QUALITY_AREAS;
+  (areas !== undefined && !areas.split(",").includes(area) ? it.skip : it)(id, { timeout: opts.timeout }, async () => {
     const ctx: Ctx = { shots: [] };
     try {
       const unverified = await fn(ctx);
