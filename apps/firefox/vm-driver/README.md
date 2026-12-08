@@ -15,7 +15,9 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
 - `LICENSE` (Apache-2.0).
 
 `main.go` is Lima's `cmd/lima-driver-vz/main_darwin.go` with the version line. `go.mod` requires only
-`github.com/lima-vm/lima/v2 v2.3.0`, so every dependency (`github.com/Code-Hex/vz/v3 v3.8.0`…) is at Lima's version.
+`github.com/lima-vm/lima/v2 v2.3.0`, so every dependency (`github.com/Code-Hex/vz/v3 v3.8.0`…) is at Lima's version,
+except `github.com/insomniacslk/dhcp` and `golang.org/x/crypto` (with the `golang.org/x` modules they pulled), raised
+past security advisories GO-2026-6237 and GO-2026-5932.
 
 ## Every change
 
@@ -51,7 +53,7 @@ From Lima v2.3.0 (`https://github.com/lima-vm/lima/archive/refs/tags/v2.3.0.tar.
    over `vz/` (drop `register.go`), and its `LICENSE`.
 2. Apply every change above again (check `git diff` on `vz/` against the previous copy).
 3. Set the new version in `go.mod`, run `GOTOOLCHAIN=local go mod tidy` with the pinned Go, check that the versions in
-   `go.mod` match Lima's own `go.mod`, and bump `lima_version` and `-X main.version=<lima>-ressac-` in `scripts/vm-tools.sh`.
+   `go.mod` match Lima's own `go.mod` (never below the raised ones above: run `govulncheck ./...`), and bump `lima_version` and `-X main.version=<lima>-ressac-` in `scripts/vm-tools.sh`.
 4. Build, then boot and stop a machine with the matching stock `limactl`.
 
 # lima-driver-ressac-hcs (Windows)
