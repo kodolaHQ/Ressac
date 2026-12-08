@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { mkdir, open as openFile, readdir, rename } from "node:fs/promises";
+import { mkdir, open as openFile, readdir, rename, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { open, seal } from "./crypto.ts";
@@ -67,9 +67,8 @@ export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, 
 
 /** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
 export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
-  // Nobody may sign here: never read, a planted 256 MiB file would be loaded at every poll. shortcut: a folder that may hold a
-  // joining or recovered device's first chunk (signers() null) is still read in full at each poll while it does not open;
-  // upgrade: skip a failed chunk until its size or date changes.
+  // Nobody may sign here: never read, a planted 256 MiB file would be loaded at every poll (readNewChunks also skips a
+  // chunk refused before, see Refused).
   const pre = signers();
   if (pre && !pre.length) return null;
   const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch(() => null);
@@ -84,7 +83,14 @@ export async function readChunk(g: Gen, dev: string, seq: number, signers: Signe
 }
 
 /** The new chunks of every other device in a generation, in order. A device is read up to its first chunk that is missing or does not open (still syncing, or not signed by it): its cursor stays before it so the next pass retries. */
-export async function readNewChunks(g: Gen, cursors: Record<string, number>, self: string, signers: (dev: string, records?: SyncRecord[]) => Buffer[] | null): Promise<{ chunks: { dev: string; records: SyncRecord[] }[]; cursors: Record<string, number> }> {
+/**
+ * Chunks refused before, by path: the file (inode, size, date) and `context(dev)` (what its signer depends on: a pin, an
+ * approval, the recovery key) when it was. Such a chunk is not read again until one of them changes, so a planted one
+ * costs a stat per pass, not a read of up to 256 MiB.
+ */
+export type Refused = { refused: Map<string, string>; context: (dev: string) => string };
+
+export async function readNewChunks(g: Gen, cursors: Record<string, number>, self: string, signers: (dev: string, records?: SyncRecord[]) => Buffer[] | null, memo?: Refused): Promise<{ chunks: { dev: string; records: SyncRecord[] }[]; cursors: Record<string, number> }> {
   const chunks: { dev: string; records: SyncRecord[] }[] = [];
   const next = { ...cursors };
   for (const dev of await readdir(join(g.dir, "devices")).catch(() => [] as string[])) {
@@ -95,8 +101,15 @@ export async function readNewChunks(g: Gen, cursors: Record<string, number>, sel
     for (const seq of seqs) {
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
       if (seq !== (next[dev] ?? 0) + 1) break;
+      const file = path(g, dev, seq);
+      const seen = memo && (await stat(file).then((t) => `${t.ino}:${t.size}:${t.mtimeMs}:${memo.context(dev)}`, () => null));
+      if (seen && memo.refused.get(file) === seen) break;
       const records = await readChunk(g, dev, seq, (r) => signers(dev, r));
-      if (!records) break;
+      if (!records) {
+        if (seen) memo.refused.set(file, seen);
+        break;
+      }
+      if (memo) memo.refused.delete(file);
       chunks.push({ dev, records });
       next[dev] = seq;
     }

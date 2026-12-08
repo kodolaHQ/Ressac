@@ -870,6 +870,8 @@ export function createSync(o: {
     }
   };
 
+  /** Chunks the read below refused, skipped until their file or what decides their signer changes (log.ts, Refused). */
+  const refused = new Map<string, string>();
   /** Read the others' new chunks in the current generation. A folder is read only when its signer is pinned: a member of the generation, or a device one of them vouched for in it. Nothing read here removes a member or changes its keys: that takes a new generation. */
   const read = async (): Promise<void> => {
     const st = state!, g = genOf(st, st.gen, key!.gens[st.gen]!);
@@ -954,7 +956,7 @@ export function createSync(o: {
     let cursors = st.cursors;
     for (let n = -1; n !== Object.keys(pins).length;) {
       n = Object.keys(pins).length;
-      const got = await readNewChunks(g, cursors, st.deviceId, signers);
+      const got = await readNewChunks(g, cursors, st.deviceId, signers, { refused, context: (dev) => [pins[dev]?.sig, approvals[dev]?.pub, approvals[dev]?.proof, proofKey && proofKey.toString("base64")].join("|") });
       for (const c of got.chunks) take(c.dev, c.records);
       cursors = got.cursors;
       release();
