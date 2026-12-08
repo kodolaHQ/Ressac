@@ -18,6 +18,7 @@ catches: []
 2. Windows : lancer l'installateur, puis Ressac.
 
 ## À voir
-- Mac : pas de « Ouvrir quand même » : l'appli est signée et notariée ; `spctl -a` l'accepte.
+- Mac : aucun blocage de Gatekeeper, pas besoin de « Ouvrir quand même » (texte de macOS, Réglages Système ›
+  Confidentialité et sécurité) : l'appli est signée et notariée ; `spctl -a` l'accepte.
 - Windows : l'avertissement SmartScreen attendu (installateur non signé), puis Ressac démarre.
 - La fenêtre du DMG montre son fond et la flèche vers Applications.

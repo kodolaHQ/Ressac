@@ -20,4 +20,4 @@ catches: []
 ## À voir
 - Le titre de l'onglet contient « Boîte de réception » (ou « Inbox ») : seul le titre est vérifié.
 - L'icône de l'onglet est celle de Gmail avec le nombre de non-lus, pas une lettre.
-- Ressac reste réactif : ⌘T s'ouvre en moins d'une seconde pendant le chargement.
+- Ressac reste réactif : pendant le chargement, ⌘T s'ouvre (attendre que son champ soit affiché), Échap le ferme.

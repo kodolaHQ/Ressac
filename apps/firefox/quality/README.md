@@ -9,7 +9,7 @@ the fast gate; these journeys catch what only shows in real use.
 - `areas.json`: which source files belong to which area, so a branch run replays only the areas it touches.
 - Scripts come later, one per stable card: `quality/<area>/<id>.quality.ts`, named in the card's `script` field.
 
-Screenshots and recaps never go in this repository (it is public): they live in `../Ressac-docs/quality/`.
+Screenshots and recaps never go in this repository (it is public): they live outside the repository, in the folder `RESSAC_QUALITY_DIR` names.
 
 ## A card
 
