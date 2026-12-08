@@ -12,7 +12,7 @@ on:
         description: "Pretend Mozilla ships this version (empty: ask Mozilla)"
         required: false
       build_ref:
-        description: "Only build this branch, skip the check"
+        description: "Run the tests, patches and build on this branch instead of checking Mozilla (no new branch, no issue)"
         required: false
 
 permissions: read-all
