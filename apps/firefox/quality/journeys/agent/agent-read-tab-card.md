@@ -3,6 +3,7 @@ id: agent-read-tab-card
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: agent/agent-read-tab-card.quality.ts
 continuity: [access-card]
 priority: true
 catches: []
