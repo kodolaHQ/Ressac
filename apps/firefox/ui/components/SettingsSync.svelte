@@ -185,7 +185,7 @@
 </script>
 
 <section data-testid="settings-sync" aria-label={t("settings-section-sync")}>
-  <p class="status"><span class="pill" data-tone="warn" data-testid="sync-experimental">{t("settings-sync-experimental")}</span> <span class="help">{t("settings-sync-experimental-help")}</span></p>
+  <p class="status"><span class="pill" data-tone="warn" data-testid="sync-experimental">{t("settings-sync-experimental")}</span></p>
   {#if notice}
     <p class="status appear" role={notice.alert ? "alert" : "status"} out:fade={{ duration: 150 }}>
       <span class="pill" data-tone={notice.alert ? "error" : "ok"} data-testid="sync-notice">{t(notice.key)}</span>

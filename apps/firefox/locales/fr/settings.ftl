@@ -509,7 +509,6 @@ settings-sync-waiting = En attente des autres appareils…
 settings-sync-update-needed = Mettez Ressac à jour pour continuer la synchronisation
 settings-sync-passwords-primary = Mots de passe non synchronisés : un mot de passe principal Firefox est défini
 settings-sync-experimental = Expérimental
-settings-sync-experimental-help = Le protocole de synchronisation n'a pas encore été relu par un regard extérieur.
 settings-sync-secrets = Mots de passe et passeport
 settings-sync-secrets-box = Les synchroniser depuis cet appareil
 settings-sync-secrets-help = Décoché, vos mots de passe enregistrés et votre passeport restent sur cet appareil : ils ne partent pas dans le dossier et n'arrivent pas des autres appareils. Le reste se synchronise.

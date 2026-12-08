@@ -509,7 +509,6 @@ settings-sync-waiting = Waiting for the other devices…
 settings-sync-update-needed = Update Ressac to keep syncing
 settings-sync-passwords-primary = Passwords not synced: a Firefox primary password is set
 settings-sync-experimental = Experimental
-settings-sync-experimental-help = The sync protocol has not yet been reviewed by anyone outside the project.
 settings-sync-secrets = Passwords and passport
 settings-sync-secrets-box = Sync them from this device
 settings-sync-secrets-help = Unchecked, your saved passwords and your passport stay on this device: they do not go into the folder and do not arrive from the other devices. Everything else syncs.
