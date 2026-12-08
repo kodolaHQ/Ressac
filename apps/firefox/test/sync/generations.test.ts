@@ -869,7 +869,8 @@ it("a device held by a fork it cannot weigh can pair again", async () => {
   expect((await B.join(h.folder)).kind).toBe("joining");
 });
 
-it("a removed device that answers the generation that won with a chain of its own keeping everyone does not put off its removal: the redo is opened beside its chain, never after it", async () => {
+// 8.5 s alone (several generations, each with its key files and snapshots): the default 15 s timed out under load.
+it("a removed device that answers the generation that won with a chain of its own keeping everyone does not put off its removal: the redo is opened beside its chain, never after it", { timeout: 60_000 }, async () => {
   // A chain one pass can follow to its end, then one longer than a pass follows, kept ahead.
   for (const length of [4, 70]) {
     await h.fresh();
