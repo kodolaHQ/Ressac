@@ -118,7 +118,8 @@ it("a typed address of an agent page that redirects to the web does not leave; o
   // The redirect was answered and the load is over (blocked: the tab stays; let through: the web page).
   await expect.poll(() => agent.paths.slice(asked)).toContain("/r");
   await waitFor(m, "return !gBrowser.selectedBrowser.webProgress.isLoadingDocument", (v) => v === true);
-  expect(web.paths.slice(before)).toEqual([]);
+  // Only the redirect's target: an earlier test's web tab can still fetch its /favicon.ico meanwhile.
+  expect(web.paths.slice(before).filter((p) => p.startsWith("/typed-redirect"))).toEqual([]);
   await typed(`http://localhost:${agent.port}/r?to=${encodeURIComponent(`http://localhost:${agent.port}/link?after`)}`);
   await waitFor(m, "return gBrowser.selectedBrowser.currentURI.spec", (v) => v === `http://localhost:${agent.port}/link?after`);
 });
