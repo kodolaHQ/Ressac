@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO, qualityRoot, runDir } from "../../quality/paths.ts";
@@ -9,6 +11,24 @@ describe("qualityRoot", () => {
   });
   it("takes an absolute override", () => {
     expect(qualityRoot({ RESSAC_QUALITY_DIR: "/somewhere/else" })).toBe("/somewhere/else");
+  });
+});
+
+describe("qualityRoot and symlinks", () => {
+  it("judges real paths", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "q-"));
+    const inRepo = path.join(tmp, "into-repo");
+    fs.symlinkSync(REPO, inRepo);
+    expect(() => qualityRoot({ RESSAC_QUALITY_DIR: path.join(inRepo, "out") })).toThrow(/outside the repo/);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "q-out-"));
+    const link = fs.mkdtempSync(path.join(REPO, "apps/firefox/quality/.tmp-"));
+    try {
+      fs.rmSync(link, { recursive: true });
+      fs.symlinkSync(outside, link);
+      expect(qualityRoot({ RESSAC_QUALITY_DIR: path.join(link, "out") })).toBe(path.join(link, "out"));
+    } finally {
+      fs.rmSync(link, { force: true });
+    }
   });
 });
 

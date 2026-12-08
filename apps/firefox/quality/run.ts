@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { takeLock } from "./lock.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 
@@ -17,31 +18,25 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
+// The omni jars are what build:ui rewrites; the .app directory's own mtime does not move.
 function buildTime(): number | null {
-  const obj = fs.readdirSync(path.join(APP, "engine")).find((d) => d.startsWith("obj-"));
-  if (!obj) return null;
-  try {
-    return Math.floor(fs.statSync(path.join(APP, "engine", obj, "dist/Ressac.app")).mtimeMs / 1000);
-  } catch {
-    return null;
-  }
+  const engine = path.join(APP, "engine");
+  if (!fs.existsSync(engine)) return null;
+  const times = fs.readdirSync(engine).filter((d) => d.startsWith("obj-")).flatMap((obj) =>
+    ["Contents/Resources/omni.ja", "Contents/Resources/browser/omni.ja"].flatMap((j) => {
+      try {
+        return [Math.floor(fs.statSync(path.join(engine, obj, "dist/Ressac.app", j)).mtimeMs / 1000)];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return times.length ? Math.max(...times) : null;
 }
 
-function takeLock(root: string): () => void {
-  const lock = path.join(root, "run.lock");
-  try {
-    const pid = Number(fs.readFileSync(lock, "utf8"));
-    try {
-      process.kill(pid, 0);
-      fail(`Une passe qualité tourne déjà (pid ${pid}). Attends qu'elle finisse.`);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "EPERM") fail(`Une passe qualité tourne déjà (pid ${pid}). Attends qu'elle finisse.`);
-    }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-  }
-  fs.writeFileSync(lock, String(process.pid));
-  return () => fs.rmSync(lock, { force: true });
+function lockOrRefuse(root: string): () => void {
+  const got = takeLock(path.join(root, "run.lock"));
+  return typeof got === "function" ? got : fail(`Une passe qualité tourne déjà (pid ${got}). Attends qu'elle finisse.`);
 }
 
 if (arg("scope") !== "branch") fail("Usage : quality --scope branch [--areas a,b|none]");
@@ -59,12 +54,13 @@ if (override !== undefined) {
   ({ areas, unmapped } = areasFor(git("diff", "--name-only", "main...HEAD").split("\n").filter(Boolean), map));
 }
 
-const lastSource = Number(git("log", "-1", "--format=%ct", "main...HEAD", "--", "apps/firefox/src", "apps/firefox/ui", "apps/firefox/chrome") || 0);
+// host/core/shared/kernel changes need no build (the dev build runs them from source), hence only src ui chrome.
+const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", "apps/firefox/src", "apps/firefox/ui", "apps/firefox/chrome") || 0);
 if (areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
 
 const root = qualityRoot();
 fs.mkdirSync(root, { recursive: true });
-const release = takeLock(root);
+const release = lockOrRefuse(root);
 try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });

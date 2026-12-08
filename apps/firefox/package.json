@@ -19,7 +19,7 @@
     "release:finish": "zsh scripts/env.sh zsh scripts/finish.sh",
     "release:publish": "zsh scripts/env.sh zsh scripts/publish.sh",
     "release:invite": "node scripts/invite-link.mjs",
-    "quality": "node quality/run.ts",
+    "quality": "node --disable-warning=ExperimentalWarning quality/run.ts",
     "feeds:check": "node scripts/check-feed-catalogue.ts",
     "vm-driver": "zsh -c 'source scripts/vm-tools.sh && build_vm_driver dist/cache/vm-tools'"
   },
