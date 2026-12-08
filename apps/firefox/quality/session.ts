@@ -59,7 +59,7 @@ const REAPER = [
   `rm -rf "$Q_PROFILE" "$Q_DATA"`,
 ].join("\n");
 
-/** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). */
+/** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). A `Default=` is relative to the folder, or absolute (IsRelative=0): `resolve` takes both. */
 function ownerProfile(): string | undefined {
   if (process.env.RESSAC_QUALITY_PROFILE) return process.env.RESSAC_QUALITY_PROFILE;
   const root = path.join(os.homedir(), "Library/Application Support/Ressac");
@@ -70,7 +70,7 @@ function ownerProfile(): string | undefined {
     return undefined;
   }
   const cookiesTime = (dir: string) => fs.statSync(path.join(dir, "cookies.sqlite"), { throwIfNoEntry: false })?.mtimeMs ?? -1;
-  const dirs = [...new Set([...ini.matchAll(/^Default=(.+)$/gm)].map((d) => path.join(root, d[1]!.trim())))].filter((d) => cookiesTime(d) >= 0);
+  const dirs = [...new Set([...ini.matchAll(/^Default=(.+)$/gm)].map((d) => path.resolve(root, d[1]!.trim())))].filter((d) => cookiesTime(d) >= 0);
   return dirs.sort((a, b) => cookiesTime(b) - cookiesTime(a))[0];
 }
 
