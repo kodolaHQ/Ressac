@@ -762,7 +762,7 @@ async function start(): Promise<RessacStore> {
   onContainerCreated(() => void permissionsSync.refresh());
   const publicProfiles = (s: BrowserState) => [...new Set(s.spaces.filter((x) => !x.private).map((x) => x.profile))].sort().join("\n");
   store.subscribe((state: BrowserState, previous: BrowserState) => {
-    if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice) {
+    if (state.syncLinked !== previous.syncLinked || state.syncSpacesChoice !== previous.syncSpacesChoice || state.syncSecrets !== previous.syncSecrets) {
       void loginsSync.refresh();
       void passportSync.refresh();
       void permissionsSync.refresh();

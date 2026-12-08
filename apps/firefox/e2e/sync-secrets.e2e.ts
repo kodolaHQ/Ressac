@@ -92,8 +92,8 @@ async function launch(root: string, folder: string) {
   await waitUi(m, "return !!doc.querySelector('[data-testid=\"sidebar\"]')");
 }
 
-/** Réglages › Synchronisation › the folder › « Clé de secours » (as in sync-history.e2e.ts); in once « Travail » is here. */
-async function joinWithWords(words: string[]) {
+/** Réglages › Synchronisation › the folder › « Clé de secours » (as in sync-history.e2e.ts); in once « Travail » is here. `secrets`: then ticks « Mots de passe et passeport » (a joining device starts unchecked). */
+async function joinWithWords(words: string[], secrets = true) {
   await click(m, tid("settings-button"));
   await has(tid("settings-page"));
   await click(m, tid("settings-nav-sync"));
@@ -104,6 +104,9 @@ async function joinWithWords(words: string[]) {
   await click(m, tid("sync-recover"));
   await shows(`${tid("sync-device")}[data-self="true"]`, "Clé de secours, non confirmé", 30_000);
   await shows(tid("space-title"), "Travail", 60_000);
+  if (!secrets) return;
+  await click(m, tid("sync-secrets"));
+  await waitUi(m, "return doc.querySelector(arguments[0])?.checked === true", [tid("sync-secrets")]);
 }
 
 /** The saved logins of one origin, as Firefox has them. */
@@ -177,6 +180,21 @@ describe("sync: passwords and passport", () => {
     await click(m, tid("passport-save"));
     await gone(tid("passport-editor"));
     await macGot((r) => r.kind === "passport" && r.id.startsWith(`${DEFAULT_PROFILE}:`) && (dataOf(r).value as { text?: string })?.text === "Dossier fake 85");
+  });
+
+  it("a joining device starts with its passwords box unchecked: nothing comes in until it is ticked", { timeout: 240_000 }, async () => {
+    const { root, folder, words } = await macVault();
+    await launch(root, folder);
+    await joinWithWords(words, false);
+    expect(await inUi(m, "return doc.querySelector(arguments[0])?.checked", [tid("sync-secrets")])).toBe(false);
+    await has(tid("sync-experimental"));
+    // « Must not happen » window, started once the spaces (sent with the login and the passport) are here.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await saved(ORIGIN)).toEqual([]);
+    expect(await passportTexts()).not.toContain(MAC_EMAIL);
+    await click(m, tid("sync-secrets"));
+    await expect.poll(async () => (await saved(ORIGIN)).map((l) => l.password), { timeout: 60_000 }).toEqual([MAC_PASS]);
+    await expect.poll(passportTexts, { timeout: 60_000 }).toContain(MAC_EMAIL);
   });
 
   it("a primary password here: the pane says so and the other device's login stays out", { timeout: 240_000 }, async () => {

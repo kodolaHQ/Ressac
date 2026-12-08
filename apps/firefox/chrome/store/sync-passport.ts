@@ -151,7 +151,8 @@ export function createPassportSync(o: {
     if (r === "unready") later();
     if (!r || r === "unready") return null;
     const st = o.state();
-    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId) return null;
+    // Passwords and the passport move only when this device's box says so.
+    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId || !st.syncSecrets) return null;
     const live = new Map<string, PassportEntry>(), dead = new Set<string>();
     for (const rec of r.records) {
       const id = rec.kind === "passport" ? parsePassportRecordId(rec.id) : null;

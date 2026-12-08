@@ -871,6 +871,11 @@ function handle(d: Draft, a: Action, genId: () => string): boolean {
       d.syncLinked = a.vaultId;
       return true;
     }
+    case "setSyncSecrets": {
+      if (d.syncSecrets === a.on) return false;
+      d.syncSecrets = a.on;
+      return true;
+    }
     case "setSyncSpacesChoice": {
       if (JSON.stringify(d.syncSpacesChoice) === JSON.stringify(a.choice)) return false;
       d.syncSpacesChoice = a.choice;

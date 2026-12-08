@@ -236,6 +236,7 @@ export const SchemaAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("applySyncedSettings"), settings: z.record(z.string(), z.unknown()) }),
   z.object({ type: z.literal("setSyncRequest"), request: z.object({ id: z.string(), name: z.string(), platform: z.string() }).nullable() }),
   z.object({ type: z.literal("setSyncLinked"), vaultId: z.string().nullable() }),
+  z.object({ type: z.literal("setSyncSecrets"), on: z.boolean() }),
   z.object({ type: z.literal("setSyncSpacesChoice"), choice: z.object({ spaces: z.number().int(), essentials: z.number().int() }).nullable() }),
   /** The spaces and essentials computed from the sync vault (core/sync/spaces.ts); remap sends an old space or favorite id to its new one. */
   z.object({ type: z.literal("applySyncedSpaces"), spaces: z.array(syncedSpace), essentials: z.array(syncedFavorite), remap: z.record(z.string(), z.string()).optional() }),
