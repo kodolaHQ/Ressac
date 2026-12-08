@@ -44,6 +44,47 @@ describe("profile containers", () => {
     }
   });
 
+  // Firefox 162 keeps containers in a Rust store that containerFor swaps (chrome/store/containers.ts): it must reach disk.
+  it("a profile container keeps its id, its privacy and its cookies across a restart", async () => {
+    const profile = await mkdtemp(path.join(os.tmpdir(), "ressac-firefox-"));
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-data-"));
+    const look = `return (async () => {
+      const store = await ChromeUtils.importESModule("${STORE}").ready;
+      const cis = ${CIS};
+      const id = store.containerFor("p1");
+      return { id, private: !cis.getPublicIdentities().some((i) => i.userContextId === id), cookies: Services.cookies.getCookiesFromHost("127.0.0.1", { userContextId: id }).length };
+    })();`;
+    try {
+      let w = await launchRessac({ profile, dataDir });
+      let m = w.marionette;
+      await m.setContext("chrome");
+      await waitReady(m);
+      await m.execute(`return (async () => {
+        const store = await ChromeUtils.importESModule("${STORE}").ready;
+        const id = store.containerFor("p1");
+        const tab = gBrowser.addTab("${server.url}/cookie", { userContextId: id, triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+        const cookies = () => Services.cookies.getCookiesFromHost("127.0.0.1", { userContextId: id }).length;
+        // Until the response's cookie is stored, not a fixed pause.
+        for (let i = 0; i < 100 && !cookies(); i++) await new Promise((r) => setTimeout(r, 100));
+        gBrowser.removeTab(tab);
+      })();`);
+      const before = await m.execute<{ id: number; private: boolean; cookies: number }>(look);
+      expect(before).toMatchObject({ private: true, cookies: 1 });
+      await w.close();
+      w = await launchRessac({ profile, dataDir });
+      m = w.marionette;
+      await m.setContext("chrome");
+      await waitReady(m);
+      try {
+        expect(await m.execute(look)).toEqual(before);
+      } finally {
+        await w.close();
+      }
+    } finally {
+      await Promise.all([rm(profile, { recursive: true, force: true }), rm(dataDir, { recursive: true, force: true })]);
+    }
+  });
+
   it("a public ressac container whose internal name exists is left untouched at start", async () => {
     const profile = await mkdtemp(path.join(os.tmpdir(), "ressac-firefox-"));
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "ressac-data-"));
