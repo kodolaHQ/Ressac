@@ -65,13 +65,18 @@ export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, 
   return writeDurable(path(g, deviceId, seq), Buffer.concat([body, signBytes(sign, Buffer.concat([Buffer.from(a), body]))]));
 }
 
-/** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
-export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
+/**
+ * One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it;
+ * undefined when it could not be read this time (an I/O error, a cloud file not downloaded yet): only null is a verdict on
+ * the file. A known signer is checked before anything is opened.
+ */
+export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null | undefined> {
   // Nobody may sign here: never read, a planted 256 MiB file would be loaded at every poll (readNewChunks also skips a
   // chunk refused before, see Refused).
   const pre = signers();
   if (pre && !pre.length) return null;
-  const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch(() => null);
+  const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch((e: NodeJS.ErrnoException) => (String(e.message).startsWith("refused:") || e.code === "ENOENT" ? null : undefined));
+  if (got === undefined) return undefined;
   if (!got || got.length < SIG) return null;
   const a = aad(g, dev, seq), body = got.subarray(0, -SIG);
   const ok = (pubs: Buffer[] | null) => !!pubs?.some((p) => verifyBytes(p, Buffer.concat([Buffer.from(a), body]), got.subarray(-SIG)));
@@ -102,11 +107,13 @@ export async function readNewChunks(g: Gen, cursors: Record<string, number>, sel
       // A gap (chunk not yet synced) stops the device like an unreadable chunk does.
       if (seq !== (next[dev] ?? 0) + 1) break;
       const file = path(g, dev, seq);
-      const seen = memo && (await stat(file).then((t) => `${t.ino}:${t.size}:${t.mtimeMs}:${memo.context(dev)}`, () => null));
+      // ctime too: no program can set it, and any write to the file moves it (a cloud client filling it in place).
+      const seen = memo && (await stat(file).then((t) => `${t.ino}:${t.size}:${t.mtimeMs}:${t.ctimeMs}:${memo.context(dev)}`, () => null));
       if (seen && memo.refused.get(file) === seen) break;
       const records = await readChunk(g, dev, seq, (r) => signers(dev, r));
       if (!records) {
-        if (seen) memo.refused.set(file, seen);
+        // Only a read file refused is remembered: an I/O error is tried again next pass.
+        if (seen && records === null) memo.refused.set(file, seen);
         break;
       }
       if (memo) memo.refused.delete(file);
