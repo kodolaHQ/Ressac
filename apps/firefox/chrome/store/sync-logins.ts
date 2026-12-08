@@ -104,12 +104,14 @@ export function createLoginsSync(o: {
     }, RETRY_MS);
   };
   let linked = o.state().syncLinked;
+  let secrets = o.state().syncSecrets;
   /** A primary password at the last look: a removal signalled then is no user delete (Firefox's reset empties the store after clearing it). */
   let locked = o.logins.primaryPassword();
   /** Called at every entry, synchronously: a link change (store listener → refresh) clears what belonged to the old link, so the next link merges both ways and its dates decide. */
   const follow = () => {
-    if (o.state().syncLinked === linked) return;
+    if (o.state().syncLinked === linked && o.state().syncSecrets === secrets) return;
     linked = o.state().syncLinked;
+    secrets = o.state().syncSecrets;
     removed.clear();
     applied.clear();
   };

@@ -108,6 +108,20 @@ it("gate shut (not linked, a merge choice pending, the engine silent): nothing g
   expect(calls.update).toEqual([]);
 });
 
+it("an entry deleted while this device's passwords box is unchecked is never tombstoned: ticked again, it comes back", async () => {
+  disk.set("default", { state: "ok", entries: [person("a", "Durand")] });
+  host.vault = [rec("default", person("a", "Durand"))];
+  await sync.refresh();
+  await settle();
+  state = { ...state, syncSecrets: false };
+  save("default", []);
+  await settle();
+  state = { ...state, syncSecrets: true };
+  await sync.refresh();
+  await settle();
+  expect(tombs()).toEqual([]);
+});
+
 it("link: the same entry on both sides takes the later value, with both sides' sites", async () => {
   disk.set("default", { state: "ok", entries: [person("a", "Durand", { origins: ["a.example"] })] });
   host.vault = [rec("default", person("a", "Martin", { updated: T2, origins: ["b.example"] }))];

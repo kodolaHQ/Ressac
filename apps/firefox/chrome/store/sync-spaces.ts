@@ -154,6 +154,8 @@ export function createSpacesSync(o: { request(method: string, params?: unknown):
         vault = new Map();
         base = null;
         if (o.state().syncLinked !== null) o.dispatch({ type: "setSyncLinked", vaultId: null });
+        // Sync started again later starts with passwords unchecked, as on a new device.
+        if (o.state().syncSecrets) o.dispatch({ type: "setSyncSecrets", on: false });
         o.dispatch({ type: "setSyncSpacesChoice", choice: null });
         return;
       }

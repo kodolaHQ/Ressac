@@ -212,11 +212,12 @@ it("a linked refresh applies the vault and never deletes from it", async () => {
   expect(host.puts).toEqual([]);
 });
 
-it("sync off clears the link", async () => {
-  setup({ ...fresh(), syncLinked: "V1" });
+it("sync off clears the link and unticks the passwords box", async () => {
+  setup({ ...fresh(), syncLinked: "V1", syncSecrets: true });
   host.on = false;
   await sync.refresh();
   expect(store.state.syncLinked).toBe(null);
+  expect(store.state.syncSecrets).toBe(false);
 });
 
 it("a failing host is never thrown out, keeps the link, and a failed put is sent again with the next change", async () => {
