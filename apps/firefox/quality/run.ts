@@ -18,19 +18,17 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-// The omni jars are what build:ui rewrites; the .app directory's own mtime does not move.
+// The dev build has no omni.ja; dev-policy.sh rewrites policies.json as the last step of every build:ui, so its mtime is the build's end.
 function buildTime(): number | null {
   const engine = path.join(APP, "engine");
   if (!fs.existsSync(engine)) return null;
-  const times = fs.readdirSync(engine).filter((d) => d.startsWith("obj-")).flatMap((obj) =>
-    ["Contents/Resources/omni.ja", "Contents/Resources/browser/omni.ja"].flatMap((j) => {
-      try {
-        return [Math.floor(fs.statSync(path.join(engine, obj, "dist/Ressac.app", j)).mtimeMs / 1000)];
-      } catch {
-        return [];
-      }
-    }),
-  );
+  const times = fs.readdirSync(engine).filter((d) => d.startsWith("obj-")).flatMap((obj) => {
+    try {
+      return [Math.floor(fs.statSync(path.join(engine, obj, "dist/Ressac.app/Contents/Resources/distribution/policies.json")).mtimeMs / 1000)];
+    } catch {
+      return [];
+    }
+  });
   return times.length ? Math.max(...times) : null;
 }
 
