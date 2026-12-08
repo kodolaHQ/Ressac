@@ -27,6 +27,8 @@ const legacyContainer = (): string | null => {
 };
 // Stored format kept across the rename to Ressac: a Docker volume cannot be renamed, and this one holds the agent's logins.
 export const VOLUME_HOME = "webaios-home";
+/** Podman's answer for a container whose storage cannot be read (an unclean shutdown emptied its layer's link files). */
+const BROKEN_STORAGE = /getting graph driver info/i;
 
 /**
  * A volume's CreatedAt as epoch ms: Docker prints RFC 3339, Podman a Go time whose zone name follows the machine's zone
@@ -369,6 +371,9 @@ export class Workshop {
     if (r.code !== 0) {
       // Only a real « no such » answer means absent: a slow (124) or failed probe would lead to `rm -f` of a running workshop.
       if (!strict || /no such (container|object)/i.test(r.stderr)) return "absent";
+      // Storage that cannot be read (an unclean shutdown emptied the layer's link files) stays broken: the container holds
+      // nothing of its own (/workspace and the credentials volume are kept), so it is removed and recreated.
+      if (BROKEN_STORAGE.test(r.stderr) && (await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS)).code === 0) return "absent";
       throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     }
     return r.stdout.trim() === "true" ? "started" : "stopped";
@@ -956,7 +961,8 @@ export class Workshop {
     const ps = await run(["ps", "-q", "--filter", "name=ressac-harvest-", "--filter", "name=ressac-action-"]);
     if (ps.code !== 0 || ps.stdout.trim()) return true; // a doubt stops nothing
     const running = await run(["inspect", "-f", "{{.State.Running}}", containerName()]);
-    if (running.code !== 0) return !/no such (container|object)/i.test(running.stderr); // a doubt stops nothing
+    // Unreadable storage cannot run anything: idle, so the machine may still sleep before the next start removes it.
+    if (running.code !== 0) return !/no such (container|object)/i.test(running.stderr) && !BROKEN_STORAGE.test(running.stderr); // a doubt stops nothing
     if (running.stdout.trim() !== "true") return false; // no workshop running: nothing lives in it
     // `; true`: the scan's for loop exits with its last grep's status; a failure now is the exec's own, a doubt.
     const sessions = o.agentSessions === false ? `${VARIABLE_SESSION}=.*-.*` : `${VARIABLE_SESSION}=.*`;

@@ -37,7 +37,7 @@ export const HIDDEN_GROUPS = [
   "updates",
   "profiles",
   // Ressac keeps its own history.
-  "history2",
+  "history",
   // Site permissions are kept by Ressac (copied into Firefox), listed and revoked in its Settings page.
   "permissions",
   // Mozilla's data collection and services.

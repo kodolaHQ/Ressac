@@ -146,20 +146,24 @@ test("watchSites signals « retouches » when retouches/a.js changes and « decl
   await mkdir(join(c.sites, "w", ".trash"), { recursive: true });
   const seen: string[] = [];
   const stop = watchSites(c, (id, what) => seen.push(`${id}:${what}`));
-  await sleep(400);
+  // The setup's own writes can still arrive once the watcher runs (macOS delivers them late under load): wait for
+  // 1 s without any signal, then start from nothing.
+  for (let n = -1; n !== seen.length; ) {
+    n = seen.length;
+    await sleep(1000);
+  }
+  seen.length = 0;
   await writeFile(join(c.sites, "w", "tweaks", "a.js"), "1");
-  await sleep(600);
-  expect(seen).toContain("w:tweaks");
+  await expect.poll(() => seen).toContain("w:tweaks");
   expect(seen).not.toContain("w:declaration");
   await writeFile(join(c.sites, "w", "site.json"), decl("W2"));
-  await sleep(600);
-  expect(seen).toContain("w:declaration");
+  await expect.poll(() => seen).toContain("w:declaration");
   await mkdir(join(c.sites, "w", "home"), { recursive: true });
   await writeFile(join(c.sites, "w", "home", "index.html"), "<p>");
-  await sleep(600);
-  expect(seen).toContain("w:home");
+  await expect.poll(() => seen).toContain("w:home");
   const before = seen.length;
   await writeFile(join(c.sites, "w", ".trash", "x.json"), "{}");
+  // Must not signal: a window longer than the grouping delay, from the write.
   await sleep(600);
   expect(seen.length).toBe(before);
   await stop();

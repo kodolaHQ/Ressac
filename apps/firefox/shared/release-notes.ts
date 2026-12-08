@@ -10,6 +10,28 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.41",
+    date: "décembre 2026",
+    items: [
+      "Ressac arrive sur Windows, en version alpha : un installateur pour PC. Pas encore de mise à jour automatique : installez la version suivante par-dessus. Windows affiche un avertissement au premier lancement, l'installateur n'étant pas encore signé.",
+      "Mots de passe et passeport : une nouvelle case dans Réglages › Synchronisation, propre à chaque appareil. Un appareil qui rejoint la synchronisation la trouve décochée : ses mots de passe et son passeport restent sur lui tant que vous ne la cochez pas. Un appareil qui les synchronisait déjà la garde cochée.",
+      "La synchronisation est marquée « Expérimental » le temps qu'un spécialiste indépendant relise son chiffrement.",
+      "Sécurité : un fichier piégé déposé dans le dossier de synchronisation (énorme, ou qui ne se termine jamais) ne peut plus bloquer ni figer Ressac.",
+      "Ressac passe au moteur Firefox 162.",
+      "« À propos de Ressac », dans le menu Ressac, ouvre maintenant Réglages › À propos.",
+      "Correction : après un arrêt brutal du Mac, l'agent pouvait rester bloqué sur une erreur « workshop inspect ». Ressac répare maintenant l'atelier tout seul, sans perdre vos connexions ni vos fichiers. Le bouton « Réessayer » reste aussi visible dans un panneau de l'agent étroit.",
+    ],
+    en: [
+      "Ressac comes to Windows, as an alpha: an installer for PCs. No automatic updates yet: install the next version over this one. Windows shows a warning at first launch, as the installer is not signed yet.",
+      "Passwords and passport: a new box in Settings › Sync, set on each device. A device that joins sync finds it unchecked: its passwords and passport stay on it until you tick it. A device that already synced them keeps it ticked.",
+      "Sync is labelled \"Experimental\" until an independent specialist reviews its encryption.",
+      "Security: a booby-trapped file dropped in the sync folder (huge, or one that never ends) can no longer block or freeze Ressac.",
+      "Ressac moves to the Firefox 162 engine.",
+      "\"About Ressac\", in the Ressac menu, now opens Settings › About.",
+      "Fix: after the Mac shut down abruptly, the agent could stay stuck on a \"workshop inspect\" error. Ressac now repairs the workshop by itself, without losing your logins or files. The \"Retry\" button also stays visible in a narrow agent panel.",
+    ],
+  },
+  {
     version: "0.1.40",
     date: "décembre 2026",
     items: [

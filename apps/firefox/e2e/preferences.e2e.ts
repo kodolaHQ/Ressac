@@ -59,8 +59,8 @@ const KEPT = [
   ["paneLanguages", ["browserLanguage"]],
   ["paneConnectionSecurity", ["networkProxy", "httpsOnly", "certificates"]],
   ["panePasswordsAutofill", ["passwords"]],
-  // nonTechnicalPrivacy2: GPC and DNT, beside the hidden Firefox Relay row.
-  ["panePrivacy", ["cookiesAndSiteData2", "nonTechnicalPrivacy2", "dnsOverHttps"]],
+  // nonTechnicalPrivacy: GPC and DNT, beside the hidden Firefox Relay row.
+  ["panePrivacy", ["cookiesAndSiteData", "nonTechnicalPrivacy", "dnsOverHttps"]],
   ["paneSearch", ["defaultEngine"]],
 ] as const;
 // Panes kept for some of their groups, where hidden ones live too (tabs, layout, AI rows).
@@ -72,7 +72,7 @@ const MIXED = [
 it("hidden: Firefox's panes and groups that contradict Ressac are not shown", async () => {
   await launch();
   await openPrefs();
-  // Every hidden name still exists in this Firefox: a rename (history became history2) must fail here, not show.
+  // Every hidden name still exists in this Firefox: a rename (history2 became history in Firefox 162) must fail here, not show.
   // Polled: the panes' setting groups are built after the page loads, later on a busy machine.
   await expect
     .poll(() =>
