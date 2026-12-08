@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, expect, it } from "vitest";
 import { newVaultKey } from "../../host/sync/crypto.ts";
-import { type Gen, readChunk, readNewChunks, writeChunk } from "../../host/sync/log.ts";
+import { CHUNK_MAX, type Gen, readCapped, readChunk, readNewChunks, SMALL_MAX, writeChunk } from "../../host/sync/log.ts";
+import { execFileSync } from "node:child_process";
+import { truncate } from "node:fs/promises";
 import { newSigner, signBytes } from "../../host/sync/wrap.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
 
@@ -111,4 +113,45 @@ it("a chunk whose signer is inside (a joining device's first) is opened, then ch
   await writeChunk(g, "devA", 1, signer.priv, [rec("a")]);
   expect(await readChunk(g, "devA", 1, (records) => (records ? [signer.pub] : null))).not.toBeNull();
   expect(await readChunk(g, "devA", 1, (records) => (records ? [newSigner().pub] : null))).toBeNull();
+});
+
+it("a planted chunk bigger than any real one stops that device at it, without being read", async () => {
+  await writeChunk(g, "devA", 1, signer.priv, [rec("a1")]);
+  await writeChunk(g, "devA", 2, signer.priv, [rec("a2")]);
+  await truncate(chunk(dir, "devA", 2), CHUNK_MAX + 1); // sparse: no real disk or memory used
+  await expect(readCapped(chunk(dir, "devA", 2), CHUNK_MAX)).rejects.toThrow("refused");
+  const r = await readNewChunks(g, {}, "devB", by);
+  expect(ids(r)).toEqual(["a1"]);
+  expect(r.cursors.devA).toBe(1);
+});
+it.skipIf(process.platform === "win32")("a named pipe in the folder is refused at once, never waited on", async () => {
+  await mkdir(join(dir, "devices", "devA"), { recursive: true });
+  execFileSync("mkfifo", [chunk(dir, "devA", 1)]);
+  expect(await readChunk(g, "devA", 1, by)).toBe(null);
+  await expect(readCapped(chunk(dir, "devA", 1), SMALL_MAX)).rejects.toThrow("not a file");
+});
+it("a small file over its cap is refused; a missing one throws ENOENT as before", async () => {
+  const f = join(dir, "k.key");
+  await writeFile(f, Buffer.alloc(SMALL_MAX + 1));
+  await expect(readCapped(f, SMALL_MAX)).rejects.toThrow("refused");
+  await expect(readCapped(join(dir, "none.key"), SMALL_MAX)).rejects.toMatchObject({ code: "ENOENT" });
+});
+it("a file that grows while it is read is refused, never read past its size", async () => {
+  const f = join(dir, "g.key");
+  await writeFile(f, "x".repeat(10));
+  const { open } = await import("node:fs/promises");
+  const h = await open(f, "r");
+  const proto = Object.getPrototypeOf(h) as { stat: () => Promise<unknown> };
+  await h.close();
+  const stat = proto.stat;
+  proto.stat = async function (this: { stat: () => Promise<unknown> }) {
+    const st = await stat.call(this);
+    await writeFile(f, "x".repeat(1_000_010)); // grows after stat, before the read
+    return st;
+  };
+  try {
+    await expect(readCapped(f, SMALL_MAX * 2)).rejects.toThrow("grew");
+  } finally {
+    proto.stat = stat;
+  }
 });

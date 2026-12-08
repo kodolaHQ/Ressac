@@ -209,6 +209,7 @@ The exception is the data of `login` and `passport` records (saved passwords and
 
 ## Other guards
 
+- Every file read from the folder must be a regular file under a size cap: 256 MiB for a chunk, 1 MiB for a key file, a pair file, a `join.json` or `vault.json`. A larger file, or a named pipe, is treated like one that does not open, so a planted file cannot exhaust memory or hang a pass. A device never writes a chunk over the cap: the change stays pending with an error. Changes are not split across chunks yet (a snapshot is), so more than 256 MiB of changes waiting at once would stay stuck there; far above what passwords, settings and history weigh.
 - Records from another device are applied without being sent back out (no echo).
 - A field this Ressac does not know is kept when it rewrites a record.
 - `minWriter` is the oldest Ressac that can write this vault format (0.1.39 for format 1: the version the sync code was built on; no release at or below it carries sync code), not the creator's version: it moves only when the format changes, so an older but compatible device keeps syncing. A Ressac older than it neither reads nor writes, and moves no cursor: « update needed ».

@@ -1,4 +1,5 @@
-import { mkdir, open as openFile, readdir, readFile, rename } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open as openFile, readdir, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { open, seal } from "./crypto.ts";
@@ -22,6 +23,28 @@ export async function writeDurable(path: string, data: string | Buffer): Promise
   await rename(tmp, path);
 }
 
+/** The largest chunk read or written: far above any real one (a put is at most 1,000 records), low enough that a planted file cannot exhaust memory. */
+export const CHUNK_MAX = 256 * 1024 * 1024;
+/** The largest key file, pair file, join.json or vault.json read: they hold a few keys and names. */
+export const SMALL_MAX = 1024 * 1024;
+
+/** A file from the folder, read only if it is a regular file of at most `max` bytes: anyone who can write the folder can plant a huge file or a pipe that never ends. Throws as readFile does (ENOENT when missing), and also when it is too big or not a file. */
+export async function readCapped(path: string, max: number): Promise<Buffer> {
+  // Non-blocking open, so a named pipe does not hang here; ignored for regular files.
+  const h = await openFile(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = await h.stat();
+    if (!st.isFile() || st.size > max) throw new Error(`refused: ${st.isFile() ? `${st.size} bytes` : "not a file"}`);
+    // Read at most what stat gave, plus one byte: a file still growing is refused, never read past its cap.
+    const buf = Buffer.alloc(st.size + 1);
+    let n = 0;
+    for (let r; (r = (await h.read(buf, n, buf.length - n, n)).bytesRead); ) if ((n += r) === buf.length) throw new Error("refused: grew while read");
+    return buf.subarray(0, n);
+  } finally {
+    await h.close();
+  }
+}
+
 /** One generation of a vault: where its chunks live and the key that seals them. */
 export type Gen = { dir: string; vaultId: string; id: string; key: Buffer };
 
@@ -37,12 +60,14 @@ const path = (g: Gen, dev: string, seq: number) => join(g.dir, "devices", dev, n
 export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, records: SyncRecord[]): Promise<void> {
   const a = aad(g, deviceId, seq);
   const body = seal(g.key, Buffer.from(JSON.stringify({ records })), a);
+  // Never write a chunk no device would read: it would stop everyone at it. The change stays pending.
+  if (body.length + SIG > CHUNK_MAX) throw new Error("Changements trop volumineux pour la synchronisation");
   return writeDurable(path(g, deviceId, seq), Buffer.concat([body, signBytes(sign, Buffer.concat([Buffer.from(a), body]))]));
 }
 
 /** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
 export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
-  const got = await readFile(path(g, dev, seq)).catch(() => null);
+  const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch(() => null);
   if (!got || got.length < SIG) return null;
   const a = aad(g, dev, seq), body = got.subarray(0, -SIG);
   const ok = (pubs: Buffer[] | null) => !!pubs?.some((p) => verifyBytes(p, Buffer.concat([Buffer.from(a), body]), got.subarray(-SIG)));

@@ -8,7 +8,7 @@ import { SYNC_KEY_MAX } from "../keychain.ts";
 import { fromWords, toWords } from "./bip39.ts";
 import { newJoinCode, normalizeCode, pairInfo, pairSalt, vouchKey, vouchOk, vouchProof } from "./code.ts";
 import { newVaultKey } from "./crypto.ts";
-import { CHUNK, DEVICE, type Gen, readChunk, readNewChunks, writeChunk, writeDurable } from "./log.ts";
+import { CHUNK, DEVICE, type Gen, readCapped, readChunk, SMALL_MAX, readNewChunks, writeChunk, writeDurable } from "./log.ts";
 import { openEntries, sealEntries } from "./seal.ts";
 import { newer, tick } from "./version.ts";
 import { fingerprint, identityFromSeed, newIdentity, newSigner, openSigned, signerPub, signFile, unwrap, wrap, type Identity } from "./wrap.ts";
@@ -225,7 +225,7 @@ const NAME_MAX = 64;
 const readRequest = async (vault: string, id: string): Promise<JoinRequest | null> => {
   // Never under a recovery member's name: its key file would be taken for the member's.
   if (!memberId(id)) return null;
-  const j = await readJson(join(vault, "devices", id, "join.json"));
+  const j = await readCapped(join(vault, "devices", id, "join.json"), SMALL_MAX).then((b) => JSON.parse(b.toString("utf8")) as unknown).catch(() => null);
   if (!plain(j) || typeof j.pub !== "string" || typeof j.name !== "string" || typeof j.platform !== "string") return null;
   const pub = Buffer.from(j.pub, "base64");
   return pub.length === 32 && pub.toString("base64") === j.pub ? { pub: j.pub, name: j.name.slice(0, NAME_MAX), platform: j.platform.slice(0, NAME_MAX) } : null;
@@ -239,7 +239,7 @@ const readJson = async (path: string): Promise<unknown> => {
 /** The vault header; null when there is none yet. A header that is there but unreadable throws: it must never be replaced by a new vault. */
 async function readHeader(folder: string): Promise<Header | null> {
   const path = join(vaultOf(folder), "vault.json");
-  const text = await readFile(path, "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+  const text = await readCapped(path, SMALL_MAX).then((b) => b.toString("utf8"), (e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
   if (text === null) return null;
   let h: Partial<Header> | null = null;
   try { h = JSON.parse(text); } catch { /* checked below */ }
@@ -421,7 +421,13 @@ export function createSync(o: {
   /** The newest mtime among a device's chunks in this generation and the one before (a device that has not moved yet is not shown as never seen), or null. */
   const lastActive = async (s: State, id: string, gens = [s.gen, ...(s.parent ? [s.parent.gen] : [])]): Promise<number | null> => {
     const dirs = gens.map((g) => join(genDir(s.folder, g), "devices", id));
-    const times = (await Promise.all(dirs.map(async (dir) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)))))).flat();
+    // Only the highest-numbered chunk of each folder: chunks are only appended, and a folder may hold any number of planted files.
+    const times: number[] = [];
+    for (const dir of dirs) {
+      let last = "";
+      for (const f of await readdir(dir).catch(() => [] as string[])) if (CHUNK.test(f) && f > last) last = f;
+      if (last) times.push(await stat(join(dir, last)).then((t) => t.mtimeMs, () => 0));
+    }
     return times.length ? Math.max(...times) : null;
   };
 
@@ -502,7 +508,7 @@ export function createSync(o: {
     const vault = vaultOf(j.folder);
     for (const dev of await readdir(join(vault, "devices")).catch(() => [] as string[])) {
       if (!DEVICE.test(dev)) continue;
-      const file = await readFile(join(vault, "devices", dev, "keys", "pair", `${j.id}.key`)).catch(() => null);
+      const file = await readCapped(join(vault, "devices", dev, "keys", "pair", `${j.id}.key`), SMALL_MAX).catch(() => null);
       if (!file || file.length < 64) continue;
       // The approver is the folder the file sits in: a file moved to another folder does not open. The slow salt is computed once per folder and code.
       let salt = j.salts.get(dev);
@@ -664,7 +670,7 @@ export function createSync(o: {
   /** The key of generation `id` from this device's key file there: signed by the creator (`by`) for a generation that comes from `from`, and opened with the key of `from` as salt. */
   const keyFor = async (s: State, k: Keyring, id: string, from: string, by: Pin): Promise<Buffer | null> => {
     const info = keyInfo(s.vaultId, id, s.deviceId), salt = k.gens[from];
-    const file = await readFile(join(genDir(s.folder, id), "keys", `${s.deviceId}.key`)).catch(() => null);
+    const file = await readCapped(join(genDir(s.folder, id), "keys", `${s.deviceId}.key`), SMALL_MAX).catch(() => null);
     const blob = file && salt && openSigned(file, signedInfo(info, from), [sigOf(by)]);
     const key = blob && unwrap(k.identity, blob, info, salt);
     return key?.length === 32 ? key : null;
@@ -702,7 +708,7 @@ export function createSync(o: {
   const signedBy = async (s: State, id: string, from: string, by: Pin): Promise<boolean> => {
     const dir = join(genDir(s.folder, id), "keys");
     for (const f of await readdir(dir).catch(() => [] as string[])) {
-      const file = f.endsWith(".key") ? await readFile(join(dir, f)).catch(() => null) : null;
+      const file = f.endsWith(".key") ? await readCapped(join(dir, f), SMALL_MAX).catch(() => null) : null;
       if (file && openSigned(file, signedInfo(keyInfo(s.vaultId, id, f.slice(0, -4)), from), [sigOf(by)])) return true;
     }
     return false;
@@ -732,7 +738,7 @@ export function createSync(o: {
         const creator = creatorOf(id), by = from.pins[creator];
         if (!GEN.test(id) || levelOf(id) !== levelOf(taken) || id === taken || s.seen?.includes(id) || !by || !(await signedBy(s, id, from.gen, by))) continue;
         if (!s.pins[creator] || creator < winner) return "conflict";
-        const kept = await readFile(join(genDir(s.folder, id), "keys", `${winner}.key`)).catch(() => null);
+        const kept = await readCapped(join(genDir(s.folder, id), "keys", `${winner}.key`), SMALL_MAX).catch(() => null);
         if (kept && openSigned(kept, signedInfo(keyInfo(s.vaultId, id, winner), from.gen), [sigOf(by)])) harmless.push(id);
         else unproven = true;
       }
@@ -1066,7 +1072,7 @@ export function createSync(o: {
   /** Generation `id` as the recovery words open it: its key from the recovery member's key file (only the words' secret salts a wrap that opens), then its creator's complete snapshot. The creator's signing key is in the gen record that ends the snapshot: that chunk is found first, then the key file and every chunk before it are checked against it. */
   const recoverable = async (v: { folder: string; vaultId: string }, id: string, r: ReturnType<typeof recoveryOf>): Promise<Candidate | null> => {
     const creator = creatorOf(id), info = keyInfo(v.vaultId, id, recoveryId(r.pub));
-    const file = await readFile(join(genDir(v.folder, id), "keys", `${recoveryId(r.pub)}.key`)).catch(() => null);
+    const file = await readCapped(join(genDir(v.folder, id), "keys", `${recoveryId(r.pub)}.key`), SMALL_MAX).catch(() => null);
     const genKey = file && file.length > 64 ? unwrap(r.identity.priv, file.subarray(0, -64), info, r.salt) : null;
     if (genKey?.length !== 32) return null;
     const g = genOf(v, id, genKey);
