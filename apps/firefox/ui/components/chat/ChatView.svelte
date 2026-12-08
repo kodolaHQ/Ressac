@@ -78,7 +78,7 @@
   .states { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .states:empty { display: none; }
   .line { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; animation: ressac-rise var(--spring-d) var(--spring) backwards; }
-  .line p { flex: 1; margin: 0; }
+  .line p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
   .turn-error { color: var(--in-error); }
   .elsewhere { flex: none; margin: 0; padding: 12px 14px; border-top: 1px solid var(--border); }
   .composer-slot { flex: none; display: flex; flex-direction: column; }
