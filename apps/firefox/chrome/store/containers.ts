@@ -1,7 +1,7 @@
 import { DEFAULT_PROFILE, type ProfileId } from "../../shared/model";
 
 const { ContextualIdentityService } = ChromeUtils.importESModule("moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs");
-const { ContainersCallback, ContainersStore } = ChromeUtils.importESModule("moz-src:///toolkit/components/uniffi-bindgen-gecko-js/components/generated/RustFxcontainers.sys.mjs");
+const { ContainerLabel, ContainersCallback, ContainersStore, DefaultIdentity } = ChromeUtils.importESModule("moz-src:///toolkit/components/uniffi-bindgen-gecko-js/components/generated/RustFxcontainers.sys.mjs");
 
 /** Internal identity name of a login profile's container. */
 // Stored format kept across the rename to Ressac: the key of every container in the profile's containers.json.
@@ -33,7 +33,12 @@ function rewrite(change: (doc: StoredDoc) => void): void {
   })();
   // Opened before the swap: a document it refuses throws here and the old store stays (Firefox's own fallback on a bad
   // file resets every container). The binding checks `instanceof Uint8Array` in its own global: its constructor builds the bytes.
-  const next = ContainersStore.init(new saved.constructor(new TextEncoder().encode(JSON.stringify(doc))), null, callback);
+  // The defaults an enterprise policy sets label the containers the user has not renamed: the seed _openStore passes.
+  const seed = Services.policies?.getActivePolicies()?.Containers?.Default?.map(
+    (d: { icon: string; color: string; name: string }) =>
+      new DefaultIdentity({ icon: service._icon(d.icon), color: service._color(d.color), label: new ContainerLabel.Name({ name: d.name }) }),
+  );
+  const next = ContainersStore.init(new saved.constructor(new TextEncoder().encode(JSON.stringify(doc))), seed, callback);
   old.unsetCallback();
   ContextualIdentityService._store = next;
   ContextualIdentityService.saveSoon();
