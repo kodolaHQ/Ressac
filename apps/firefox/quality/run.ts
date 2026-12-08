@@ -5,7 +5,7 @@ import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { recap } from "./recap.ts";
-import { merge, readResults } from "./results.ts";
+import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
@@ -66,28 +66,44 @@ try {
   fs.mkdirSync(dir, { recursive: true });
   let code = 0;
   let results: ReturnType<typeof readResults> = [];
-  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", ...extra], {
+  let failedLaunch: string | null = null;
+  const json = path.join(dir, "vitest.json");
+  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...extra], {
     cwd: APP,
     stdio: "inherit",
     env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_RUN_DIR: dir },
   }).status ?? 1;
+  const report = (): Report | null => {
+    try {
+      return JSON.parse(fs.readFileSync(json, "utf8"));
+    } catch {
+      return null;
+    }
+  };
   if (areas.length > 0) {
     code = vitest([]);
-    results = readResults(dir);
+    const first = report();
+    failedLaunch = launchError(first, code);
+    results = fillMissing(readResults(dir), first);
     const failed = results.filter((r) => r.status === "broken");
-    if (failed.length) {
+    if (!failedLaunch && failed.length) {
       // One retry of the failed journeys only: a pass the second time is "flaky".
       fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
-      vitest(["-t", failed.map((r) => r.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")]);
-      results = merge(results, readResults(dir));
+      fs.renameSync(json, path.join(dir, "vitest-first.json"));
+      vitest(["-t", failed.map((r) => `^${r.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).join("|")]);
+      results = merge(results, fillMissing(readResults(dir), report()));
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
       code = results.some((r) => r.status === "broken") ? 1 : 0;
     }
+    if (failedLaunch) code = 1;
   }
   const noScript = areas.filter((a) => !results.some((r) => r.area === a));
-  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: process.platform === "darwin" ? "mac" : process.platform, noScript });
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: process.platform === "darwin" ? "mac" : process.platform, noScript, launchError: failedLaunch ?? undefined });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
-  console.log(md.split("\n").slice(0, 25).join("\n") + `\n\nRecap complet : ${path.join(dir, "recap.md")}`);
+  // The whole « À tester par toi » section, then a few more lines.
+  const lines = md.split("\n");
+  const end = lines.findIndex((l, i) => i > lines.indexOf("## À tester par toi") && l.startsWith("## "));
+  console.log(lines.slice(0, (end < 0 ? lines.length : end) + 25).join("\n") + `\n\nRecap complet : ${path.join(dir, "recap.md")}`);
   process.exitCode = code;
 } finally {
   release();

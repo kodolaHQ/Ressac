@@ -7,9 +7,10 @@ function line(r: Result): string {
   return `- ${r.id}${r.reason ? ` : ${r.reason}` : ""}${imgs ? `\n  ${imgs}` : ""}`;
 }
 
-export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: string[] }): string {
+export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: string[]; launchError?: string }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
   const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
+  if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
   const todo = [...by("broken"), ...by("to-accept")];
   out.push("## À tester par toi", "");
   if (o.unmapped.length) out.push(`Fichiers hors carte (toutes les zones lancées) : ${o.unmapped.join(", ")}`, "");

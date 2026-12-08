@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recap } from "../../quality/recap.ts";
-import { merge, type Result } from "../../quality/results.ts";
+import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
   it("the recap leads with what Thomas must do, then each status", () => {
@@ -20,5 +20,29 @@ describe("merge", () => {
   it("fail then pass is flaky, fail twice stays broken, passes are untouched", () => {
     const out = merge([r("x", "broken"), r("y", "broken"), r("z", "ok")], [r("x", "ok"), r("y", "broken")]);
     expect(out.map((o) => o.status)).toEqual(["flaky", "broken", "ok"]);
+  });
+});
+
+describe("report handling", () => {
+  const rep = (a: { title: string; status: string; failureMessages?: string[] }[], file = "passed", message?: string) => ({ numTotalTests: a.length, testResults: [{ status: file, message, assertionResults: a }] });
+  it("a failed test with no record becomes broken, a recorded or skipped one is left alone", () => {
+    const out = fillMissing([{ id: "agent/b", area: "agent", status: "ok", shots: [] }], rep([{ title: "agent/a", status: "failed", failureMessages: ["Error: timeout\n at x"] }, { title: "agent/b", status: "failed" }, { title: "agent/c", status: "skipped" }]));
+    expect(out.map((r) => r.id)).toEqual(["agent/b", "agent/a"]);
+    expect(out[1]).toMatchObject({ status: "broken", area: "agent" });
+    expect(out[1]!.reason).toContain("aucun résultat (délai dépassé ou plantage) : Error: timeout");
+  });
+  it("launchError tells a failed launch from failed journeys", () => {
+    expect(launchError(rep([]), 0)).toBeNull();
+    expect(launchError(rep([{ title: "a/b", status: "failed" }], "failed"), 1)).toBeNull();
+    expect(launchError(rep([{ title: "a/b", status: "passed" }], "failed", "\nError: afterAll boom"), 1)).toBe("Error: afterAll boom");
+    expect(launchError(rep([]), 1)).toBe("aucun test collecté");
+    expect(launchError(null, 1)).toContain("sans rapport");
+  });
+  it("the recap opens with the failed launch", () => {
+    expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", launchError: "boom" })).toContain("Le lancement a échoué : boom — rien n'a été vérifié pour ces zones");
+  });
+  it("fail then unverified keeps both reasons", () => {
+    const out = merge([{ id: "x", area: "a", status: "broken", reason: "r1", shots: [] }], [{ id: "x", area: "a", status: "unverified", reason: "r2", shots: [] }]);
+    expect(out[0]).toMatchObject({ status: "unverified", reason: "1er essai : r1 ; 2e : r2" });
   });
 });
