@@ -369,6 +369,12 @@ export class Workshop {
     if (r.code !== 0) {
       // Only a real « no such » answer means absent: a slow (124) or failed probe would lead to `rm -f` of a running workshop.
       if (!strict || /no such (container|object)/i.test(r.stderr)) return "absent";
+      // Storage that cannot be read (an unclean shutdown emptied the layer's link files) stays broken: the container holds
+      // nothing of its own (/workspace and the credentials volume are kept), so it is removed and recreated.
+      if (/getting graph driver info/i.test(r.stderr)) {
+        await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
+        return "absent";
+      }
       throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     }
     return r.stdout.trim() === "true" ? "started" : "stopped";

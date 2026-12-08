@@ -58,6 +58,16 @@ test("etat selon docker inspect", async () => {
   }
 });
 
+test("a container whose storage is damaged (an unclean shutdown emptied its layer's files) is removed, then recreated", async () => {
+  let removed = false;
+  const { run: runCall, calls } = fakeRunner([
+    [/ rm -f /, () => ((removed = true), { code: 0 })],
+    [/ inspect -f \{\{\.State/, () => (removed ? { code: 1, stderr: "Error: no such container" } : { code: 125, stderr: 'Error: getting graph driver info "8f58cf": readlink /var/lib/containers/storage/overlay: invalid argument' })],
+  ]);
+  expect(await new Workshop({ paths, docker: "docker", run: runCall }).state(true)).toBe("absent");
+  expect(calls.filter((c) => c.args[0] === "rm").map((c) => c.args)).toEqual([["rm", "-f", "ressac-workshop"]]);
+});
+
 describe("a failed probe never removes the running workshop", () => {
   const removed = (calls: { args: string[] }[]) => calls.filter((c) => c.args[0] === "rm" || c.args[0] === "run");
 
