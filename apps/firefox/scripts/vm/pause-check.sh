@@ -28,7 +28,7 @@ log=$base/check.log
 keep=$base-logs
 cleanup() {
   [[ -n ${sampler:-} ]] && kill $sampler 2>/dev/null
-  rm -rf $keep; mkdir -p $keep; cp $log $inst/*.log $keep/ 2>/dev/null
+  rm -rf $keep; mkdir -p $keep; cp $log $inst/*.log(N) $keep/ 2>/dev/null
   $limactl stop --force ressac >/dev/null 2>&1
   $limactl delete --force ressac >/dev/null 2>&1
   # The machine's processes must be gone before the volume can go.
@@ -39,11 +39,14 @@ cleanup() {
 trap cleanup EXIT INT TERM
 mkdir -p $LIMA_HOME $base/root $base/engine
 
-# The yaml as machine.ts renders it, on the ressac-vz type (spec § 2.3: the stock-vz guest DNS).
-sed -e "s|{{IMAGE}}|$raw|; s|{{RESSAC_ROOT}}|$base/root|; s|{{ENGINE}}|$base/engine|; s|{{CPUS}}|2|; s|{{MEMORY}}|${PAUSE_CHECK_MEMORY:-3GiB}|" \
-  -e 's|^vmType: .*|vmType: ressac-vz|' $here/lima.yaml >$base/ressac.yaml
-grep -q '^hostResolver:' $base/ressac.yaml || print 'hostResolver: {enabled: false}' >>$base/ressac.yaml
-grep -q '^dns:' $base/ressac.yaml || print 'dns: [192.168.5.2]' >>$base/ressac.yaml
+# The yaml as machine.ts renders it on an arm64 Mac (render(): comments dropped first, ressac-vz and its usernet DNS).
+sed -e '/^#/d' -e '/^{{DNS}}$/d' \
+  -e "s|{{IMAGE}}|$raw|; s|{{RESSAC_ROOT}}|$base/root|; s|{{ENGINE}}|$base/engine|; s|{{CPUS}}|2|; s|{{MEMORY}}|${PAUSE_CHECK_MEMORY:-3GiB}|" \
+  -e 's|{{VMTYPE}}|ressac-vz|; s|{{ARCH}}|aarch64|; s|{{MOUNT_TYPE}}|virtiofs|; s|{{DATA_POINT}}||; s|{{ENGINE_POINT}}||' \
+  $here/lima.yaml >$base/ressac.yaml
+print 'hostResolver: {enabled: false}\ndns: [192.168.5.2]' >>$base/ressac.yaml
+left=$(grep -o '{{[A-Z_]*}}' $base/ressac.yaml | head -1)
+[[ -n $left ]] && { print -u2 "lima.yaml has a placeholder this script does not fill: $left"; exit 1 }
 
 fails=0
 ok() { print -r -- "ok    $*" }
