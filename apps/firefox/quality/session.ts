@@ -18,12 +18,14 @@ export interface Session {
   shot(name: string): Promise<string>;
   ask(question: string, mark: string, ms?: number): Promise<string | null>;
   answerCard(choice: "allow" | "deny"): Promise<void>;
+  /** Kills Ressac at once (SIGKILL to the process group it was launched in, never by name), then starts it again on the same profile, data and machine home. */
+  relaunchAfterKill(): Promise<void>;
   close(): Promise<void>;
 }
 
 // The quality run's own machine, container and ports: never the owner's ~/.ressac-vm nor the e2e ranges.
-const VM_HOME = path.join(os.homedir(), ".ressac-vm-quality");
-const CONTAINER = "ressac-workshop-quality";
+export const VM_HOME = path.join(os.homedir(), ".ressac-vm-quality");
+export const CONTAINER = "ressac-workshop-quality";
 const LIMA_VERSION = /^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1];
 const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
@@ -49,6 +51,13 @@ const WIPE = [
 ].join("\n");
 const WIPE_ENV = { Q_VM: VM_HOME, Q_LIMACTL: LIMACTL, Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER };
 const wipeMachine = () => spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...WIPE_ENV }, stdio: "ignore" });
+
+/** A command run as root in the quality machine (instance `ressac`); throws with its stderr on a non-zero exit. */
+export function machineShell(command: string): string {
+  const r = spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER }, encoding: "utf8", timeout: 60_000 });
+  if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
+  return r.stdout.trim();
+}
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
@@ -92,14 +101,16 @@ function copyCookies(into: string): boolean {
 const terminal = (m: Marionette) =>
   inUi<string>(m, "return [...doc.querySelectorAll('.xterm-rows > div')].map((r) => r.textContent).join('\\n').replace(/\\u00a0/g, ' ')", [], "agent");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const CARD = '[data-testid="permission-request"]';
+// The agent's cards: a tab read (« L'agent veut lire l'onglet… ») and an address it wrote itself.
+const CARDS = ['[data-testid="permission-request"]', '[data-testid="address-request"]'];
+const CARD = CARDS.join(", ");
 
 /**
  * Ressac on the dev build with real tools, its own machine (created fresh) and a throwaway profile carrying the owner's site cookies.
  * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
  * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
  */
-export async function openSession(o: { headed?: boolean; fixedData?: boolean; theme?: "light" | "dark" } = {}): Promise<Session> {
+export async function openSession(o: { headed?: boolean; fixedData?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
   const fixed = !!o.fixedData;
   if (!fixed) wipeMachine();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
@@ -117,6 +128,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
   });
   reaper.unref();
   let w: LaunchedRessac | undefined;
+  let m!: Marionette;
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
@@ -135,7 +147,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
       pages = await startPages();
       await seedHome(dataDir);
     }
-    w = await launchRessac(fixed ? {
+    const options: Parameters<typeof launchRessac>[0] = fixed ? {
       headed: o.headed,
       width: 1440,
       height: 900,
@@ -145,7 +157,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
       // The fake Claude Code signed in: the agent panel shows a discussion, not its sign-in.
       writer: "claude",
       prefs: { ...NO_WEB, "ui.prefersReducedMotion": 1, "ui.systemUsesDarkTheme": o.theme === "dark" ? 1 : 0, "ui.caretBlinkTime": 0 },
-      env: { RESSAC_TEST_HOME_NOW: HOME_NOW, RESSAC_OLLAMA_URL: "http://127.0.0.1:9" },
+      env: { RESSAC_TEST_HOME_NOW: HOME_NOW, RESSAC_OLLAMA_URL: "http://127.0.0.1:9", ...o.env },
     } : {
       headed: o.headed,
       width: 1440,
@@ -165,20 +177,29 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
         // Réglages' system actions). A new machine gets the Claude login from Docker's logins volume (read only), so an
         // installed OrbStack or Docker Desktop that is stopped gets started, and is left running.
         RESSAC_TEST_REAL_MACHINE: "1",
+        ...o.env,
       },
-    });
-    const m = w.marionette;
-    await m.setContext("chrome");
-    await waitFor(m, "return !!window.ressacWindow", (v) => v === true, 60_000);
-    await waitUi(m, "return !!doc.querySelector('[data-testid=\"sidebar\"]')");
+    };
+    const start = async () => {
+      w = await launchRessac(options);
+      m = w.marionette;
+      await m.setContext("chrome");
+      await waitFor(m, "return !!window.ressacWindow", (v) => v === true, 60_000);
+      await waitUi(m, "return !!doc.querySelector('[data-testid=\"sidebar\"]')");
+    };
+    await start();
     if (pages) await seedTabs(m, pages.url);
     let shots = process.env.RESSAC_QUALITY_RUN_DIR;
     let agentReady = false;
     // The question's typing (after the agent is ready): answerCard's wait starts once it is sent.
     let sent: Promise<void> = Promise.resolve();
     return {
-      m,
-      w,
+      get m() {
+        return m;
+      },
+      get w() {
+        return w!;
+      },
       cookies,
       async shot(name) {
         shots ??= fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-shots-"));
@@ -227,7 +248,14 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
         await waitUi(m, `return !!doc.querySelector('${CARD}')`, [], 6 * 60_000).catch(async () => {
           throw new Error(`no access card; the agent's terminal shows:\n${await terminal(m)}`);
         });
-        await click(m, `${CARD} ${choice === "allow" ? "button.allow" : "button[data-main]"}`);
+        await click(m, CARDS.map((c) => `${c} ${choice === "allow" ? "button.allow" : "button[data-main]"}`).join(", "));
+      },
+      async relaunchAfterKill() {
+        // Its own group (launch.ts spawns it detached): the host and what it runs go with it, as when the Mac loses power.
+        process.kill(-w!.pid, "SIGKILL");
+        await w!.close();
+        agentReady = false;
+        await start();
       },
       close,
     };

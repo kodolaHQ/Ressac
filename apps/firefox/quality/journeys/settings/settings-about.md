@@ -3,6 +3,7 @@ id: settings-about
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
+script: settings/settings-about.quality.ts
 continuity: [settings-about]
 priority: true
 catches: []

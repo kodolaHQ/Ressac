@@ -3,6 +3,7 @@ id: workshop-unclean-shutdown
 area: workshop
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: workshop/workshop-unclean-shutdown.quality.ts
 continuity: []
 priority: true
 catches:

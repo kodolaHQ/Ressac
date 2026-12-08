@@ -3,6 +3,7 @@ id: agent-retry-narrow-panel
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: agent/agent-retry-narrow-panel.quality.ts
 continuity: [agent-panel-narrow]
 priority: true
 catches:

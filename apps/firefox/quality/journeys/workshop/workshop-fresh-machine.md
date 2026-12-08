@@ -3,6 +3,7 @@ id: workshop-fresh-machine
 area: workshop
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: workshop/workshop-fresh-machine.quality.ts
 continuity: [settings-workshop]
 priority: true
 catches:

@@ -3,6 +3,7 @@ id: nav-logged-in-sites
 area: navigation
 platforms: [mac, linux, windows]
 accounts: [google, youtube, github]
+script: navigation/nav-logged-in-sites.quality.ts
 continuity: []
 priority: true
 catches: []
