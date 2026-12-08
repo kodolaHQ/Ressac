@@ -35,7 +35,7 @@ let timers: (() => void)[];
 let sync: ReturnType<typeof createLoginsSync>;
 
 beforeEach(() => {
-  state = { ...initialState(() => "x"), syncLinked: "V" };
+  state = { ...initialState(() => "x"), syncLinked: "V", syncSecrets: true };
   host = { answer: "on", vault: [], puts: [] };
   local = new Map();
   calls = { syncAll: 0, syncPut: [], remove: [] };
@@ -91,9 +91,9 @@ const tick = async () => {
 };
 const put = (...ls: LocalLogin[]) => ls.forEach((l) => local.set(l.guid, l));
 
-it("gate shut (not linked, or a merge choice pending): nothing goes out nor in", async () => {
+it("gate shut (not linked, a merge choice pending, or this device's passwords box unchecked): nothing goes out nor in", async () => {
   put(login("g1"));
-  for (const s of [{ ...state, syncLinked: null }, { ...state, syncSpacesChoice: { spaces: 1, essentials: 0 } }]) {
+  for (const s of [{ ...state, syncLinked: null }, { ...state, syncSpacesChoice: { spaces: 1, essentials: 0 } }, { ...state, syncSecrets: false }]) {
     state = s;
     await sync.refresh();
     sync.changed("add", ["g1"]);
@@ -323,6 +323,19 @@ it("a remove noted while unlinked, or under a link that changed since, is never 
   await sync.refresh();
   expect(host.puts).toEqual([]);
   expect(local.has("g1") && local.has("g2")).toBe(true);
+});
+
+it("a remove made with this device's passwords box unchecked is never sent: ticked again, the vault's copy comes back", async () => {
+  host.vault = [rec(login("g1"))];
+  put(login("g1"));
+  state = { ...state, syncSecrets: false };
+  local.delete("g1");
+  sync.changed("remove", ["g1"]);
+  await tick();
+  state = { ...state, syncSecrets: true };
+  await sync.refresh();
+  expect(host.puts).toEqual([]);
+  expect(local.has("g1")).toBe(true);
 });
 
 it("an arrival queued behind a flush writes the vault's current copy, not its older record", async () => {

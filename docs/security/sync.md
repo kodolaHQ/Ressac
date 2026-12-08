@@ -258,7 +258,7 @@ The home's Météo place and Flux feeds (`apps/firefox/host/sync-home-sources.ts
 - A choice made while the engine is still loading is kept (`<data dir>/home-sources-sync/state.json`) and goes out once the engine is ready, only to the vault this device was already linked to.
 - What never goes: forecasts and articles (each device fetches its own), the Agenda and Mails caches and their mail content, the signed-in accounts, and where the widgets sit on the home.
 
-Saved passwords (`apps/firefox/chrome/store/sync-logins.ts`), only once this device is linked to the vault and no merge choice waits:
+Saved passwords (`apps/firefox/chrome/store/sync-logins.ts`), only once this device is linked to the vault, no merge choice waits, and its box « Mots de passe et passeport » (Réglages › Synchronisation) is ticked. The box is per device and never syncs. A device that starts syncing has it unchecked, and turning sync off unticks it; one that already synced before the box existed (0.1.40) has it ticked. Unchecked, nothing of these two kinds goes out from this device nor is applied here; the engine may still keep what other devices wrote, sealed in its state (see [Local state](#local-state)):
 - `login`: one record per Firefox login, record id = the login's guid. It holds the origin, form action origin or HTTP realm, username, password, the field names, and the creation and password-change times. Firefox's login store is one for the whole app, so every login goes, whatever space saved it.
 - On arrival, Firefox writes the login into its own store, encrypted with this device's key: each device re-encrypts what it receives. Another device's record is read as untrusted: http or https origins only (a form action origin may also be `javascript:`, which Firefox stores for forms sent by script), bounded lengths, exactly the expected fields; anything else is skipped and left in the vault as it is.
 - A login form and an HTTP authentication for the same origin and username are two logins (the realm is part of the match). Two logins for the same origin, realm and username under different guids fold into one: the later password change wins, then the smaller guid.
@@ -318,7 +318,8 @@ What is open, its effect, and what you can do.
 
 **Passwords and passport**
 
-- Passwords saved in a private space sync too: Firefox keeps one login store for every space.
+- Passwords saved in a private space sync too, once the box is ticked: Firefox keeps one login store for every space.
+- A login deleted here while the box is unchecked comes back when it is ticked again, if the vault still holds it: delete it again.
 - A login edit that only changes the username, made while sync is shut (not linked, a merge choice waiting), loses to the vault's copy at the next link check: dates decide, and Firefox moves `timePasswordChanged` only when the password changes.
 - A lost seal key also drops the changes not sent yet. The next check puts them again from Firefox's store or the passport file: nothing is lost (tombstones are not sealed, so waiting deletions stay).
 - A primary password changed outside Firefox's own dialogs is seen only at the next sync change or restart.

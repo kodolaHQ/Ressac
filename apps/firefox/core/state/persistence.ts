@@ -120,6 +120,7 @@ const SchemaSession = z.object({
     .min(1),
   settings: SettingsSchema,
   syncLinked: z.string().nullable().catch(null),
+  syncSecrets: z.boolean().optional().catch(undefined),
   spaceRemap: z.record(z.string(), z.string()).optional().catch(undefined),
 });
 
@@ -212,6 +213,8 @@ export async function loadSession(folder: string, kept?: (path: string) => void)
       syncedSettingsArrived: false,
       syncRequest: null,
       syncSpacesChoice: null,
+      // A session from before the box: a device already linked to a vault kept syncing its passwords.
+      syncSecrets: parsed.syncSecrets ?? parsed.syncLinked !== null,
       tabs: Object.fromEntries(Object.entries(parsed.tabs).map(([id, o]) => [id, { ...o, ...VOLATILE }])),
     };
   } catch {

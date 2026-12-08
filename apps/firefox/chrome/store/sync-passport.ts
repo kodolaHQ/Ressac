@@ -136,10 +136,12 @@ export function createPassportSync(o: {
     }, RETRY_MS);
   };
   let linked = o.state().syncLinked;
-  /** At every entry, synchronously: a link change clears what belonged to the old link, so the next link merges both ways. */
+  let secrets = o.state().syncSecrets;
+  /** At every entry, synchronously: a link change, or the passwords box changed, clears the last looks, so the next open gate merges both ways (an entry deleted while it was shut comes back, never a tombstone). */
   const follow = () => {
-    if (o.state().syncLinked === linked) return;
+    if (o.state().syncLinked === linked && o.state().syncSecrets === secrets) return;
     linked = o.state().syncLinked;
+    secrets = o.state().syncSecrets;
     lastLocal.clear();
   };
   /** The default profile and every public space's: a profile only private spaces use stays here. */
@@ -151,7 +153,8 @@ export function createPassportSync(o: {
     if (r === "unready") later();
     if (!r || r === "unready") return null;
     const st = o.state();
-    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId) return null;
+    // Passwords and the passport move only when this device's box says so.
+    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId || !st.syncSecrets) return null;
     const live = new Map<string, PassportEntry>(), dead = new Set<string>();
     for (const rec of r.records) {
       const id = rec.kind === "passport" ? parsePassportRecordId(rec.id) : null;

@@ -354,6 +354,8 @@ export interface BrowserState {
   syncRequest: { id: string; name: string; platform: string } | null;
   /** The vault this device's spaces and essentials are linked to; null until the first sync of spaces. Saved. */
   syncLinked: string | null;
+  /** Saved passwords and the passport go through the vault from this device (Réglages › Synchronisation). Off for a device that starts syncing; on for one that already synced them before the box existed. Saved, never synced. */
+  syncSecrets: boolean;
   /**
    * Every space « Fusionner » merged into a vault's space, old id → new id. Saved: the host moves that space's
    * conversations and history at each gate it hears (idempotent), so a crash before the move only delays it.

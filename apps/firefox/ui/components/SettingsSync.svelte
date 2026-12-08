@@ -185,6 +185,7 @@
 </script>
 
 <section data-testid="settings-sync" aria-label={t("settings-section-sync")}>
+  <p class="status"><span class="pill" data-tone="warn" data-testid="sync-experimental">{t("settings-sync-experimental")}</span></p>
   {#if notice}
     <p class="status appear" role={notice.alert ? "alert" : "status"} out:fade={{ duration: 150 }}>
       <span class="pill" data-tone={notice.alert ? "error" : "ok"} data-testid="sync-notice">{t(notice.key)}</span>
@@ -247,7 +248,16 @@
         </div>
       {/if}
     </div>
-    {#if status.kind === "on" && passwordsBlocked}
+    {#if status.kind === "on" || status.kind === "waiting"}
+      <div class="group appear" out:fade={{ duration: 150 }}>
+        <SettingsRow label={t("settings-sync-secrets")} labelId="sync-secrets-label" help={t("settings-sync-secrets-help")}>
+          <div role="group" aria-labelledby="sync-secrets-label" class="kinds">
+            <label><input type="checkbox" data-testid="sync-secrets" checked={appState.value?.syncSecrets ?? false} onchange={(e) => api.dispatch({ type: "setSyncSecrets", on: e.currentTarget.checked })} />{t("settings-sync-secrets-box")}</label>
+          </div>
+        </SettingsRow>
+      </div>
+    {/if}
+    {#if status.kind === "on" && passwordsBlocked && appState.value?.syncSecrets}
       <p class="status appear" out:fade={{ duration: 150 }}><span class="pill" data-tone="warn" data-testid="sync-passwords-primary">{t("settings-sync-passwords-primary")}</span></p>
     {/if}
 

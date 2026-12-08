@@ -344,6 +344,20 @@ test("a session saved without syncLinked loads with null", async () => {
   expect((await loadSession(d)).syncLinked).toBeNull();
 });
 
+test("a session from before the passwords box: a device already linked keeps syncing them, others start unchecked; a saved choice stays", async () => {
+  const load = async (fields: Record<string, unknown>) => {
+    const d = folder();
+    const old = structuredClone(initialState()) as unknown as Record<string, unknown>;
+    delete old.syncSecrets;
+    writeFileSync(join(d, "session.json"), JSON.stringify({ ...old, ...fields }));
+    return (await loadSession(d)).syncSecrets;
+  };
+  expect(await load({ syncLinked: "v1" })).toBe(true);
+  expect(await load({ syncLinked: null })).toBe(false);
+  expect(await load({ syncLinked: "v1", syncSecrets: false })).toBe(false);
+  expect(await load({ syncLinked: null, syncSecrets: true })).toBe(true);
+});
+
 test("a session saved without codexEngine loads with the default; an unknown one too", async () => {
   const d = folder();
   const old = structuredClone(initialState()) as unknown as { settings: Record<string, unknown> };

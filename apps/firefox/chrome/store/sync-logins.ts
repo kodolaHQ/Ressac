@@ -104,12 +104,14 @@ export function createLoginsSync(o: {
     }, RETRY_MS);
   };
   let linked = o.state().syncLinked;
+  let secrets = o.state().syncSecrets;
   /** A primary password at the last look: a removal signalled then is no user delete (Firefox's reset empties the store after clearing it). */
   let locked = o.logins.primaryPassword();
   /** Called at every entry, synchronously: a link change (store listener → refresh) clears what belonged to the old link, so the next link merges both ways and its dates decide. */
   const follow = () => {
-    if (o.state().syncLinked === linked) return;
+    if (o.state().syncLinked === linked && o.state().syncSecrets === secrets) return;
     linked = o.state().syncLinked;
+    secrets = o.state().syncSecrets;
     removed.clear();
     applied.clear();
   };
@@ -126,7 +128,8 @@ export function createLoginsSync(o: {
     if (r === "unready") later();
     if (!r || r === "unready") return null;
     const st = o.state();
-    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId) return null;
+    // Passwords and the passport move only when this device's box says so.
+    if (st.syncSpacesChoice || st.syncLinked !== r.vaultId || !st.syncSecrets) return null;
     const live = new Map<string, LocalLogin>(), dead = new Set<string>();
     for (const rec of r.records) {
       if (rec.kind !== "login" || !validGuid(rec.id)) continue;
@@ -290,9 +293,9 @@ export function createLoginsSync(o: {
       follow();
       for (const g of guids) {
         (kind === "remove" ? marked : removed).delete(g);
-        // A remove made while unlinked belongs to no vault: never sent.
+        // A remove made while unlinked, or with this device's passwords box unchecked, belongs to no vault: never sent.
         if (kind !== "remove") marked.add(g);
-        else if (linked && !locked) removed.add(g);
+        else if (linked && !locked && o.state().syncSecrets) removed.add(g);
       }
       if (timer) return;
       timer = true;

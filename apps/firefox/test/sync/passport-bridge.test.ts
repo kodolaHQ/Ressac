@@ -37,7 +37,7 @@ const tombs = () => host.puts.filter((c) => c.del).map((c) => c.id);
 const vaultData = (id: string) => (host.vault.find((r) => r.id === id) as { data?: unknown } | undefined)?.data;
 
 beforeEach(() => {
-  state = { ...initialState(() => "x"), syncLinked: "V" };
+  state = { ...initialState(() => "x"), syncLinked: "V", syncSecrets: true };
   host = { answer: "on", vault: [], puts: [] };
   disk = new Map();
   calls = { update: [], pushes: [] };
@@ -97,7 +97,7 @@ const settle = async () => {
 it("gate shut (not linked, a merge choice pending, the engine silent): nothing goes out nor in", async () => {
   disk.set("default", { state: "ok", entries: [person("a", "Durand")] });
   host.vault = [rec("default", person("b", "Martin"))];
-  for (const shut of [() => (state = { ...state, syncLinked: null }), () => (state = { ...state, syncSpacesChoice: { vaultId: "V" } as never }), () => (host.answer = null)]) {
+  for (const shut of [() => (state = { ...state, syncLinked: null }), () => (state = { ...state, syncSpacesChoice: { vaultId: "V" } as never }), () => (state = { ...state, syncSecrets: false }), () => (host.answer = null)]) {
     shut();
     await sync.refresh();
     await sync.arrived(host.vault);
@@ -106,6 +106,20 @@ it("gate shut (not linked, a merge choice pending, the engine silent): nothing g
   }
   expect(host.puts).toEqual([]);
   expect(calls.update).toEqual([]);
+});
+
+it("an entry deleted while this device's passwords box is unchecked is never tombstoned: ticked again, it comes back", async () => {
+  disk.set("default", { state: "ok", entries: [person("a", "Durand")] });
+  host.vault = [rec("default", person("a", "Durand"))];
+  await sync.refresh();
+  await settle();
+  state = { ...state, syncSecrets: false };
+  save("default", []);
+  await settle();
+  state = { ...state, syncSecrets: true };
+  await sync.refresh();
+  await settle();
+  expect(tombs()).toEqual([]);
 });
 
 it("link: the same entry on both sides takes the later value, with both sides' sites", async () => {
