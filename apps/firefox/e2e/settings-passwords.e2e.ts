@@ -1,3 +1,4 @@
+import { REAUTH_START } from "./platform";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,7 +165,7 @@ describe("Réglages › Mots de passe", () => {
     await openPasswords();
     await has(row("alpha.test"));
     await click(m, `${row("alpha.test")} ${tid("password-show")}`);
-    await shows(tid("passwords-notice"), "Touch ID refusé : rien n'a changé.");
+    await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
     // The refusal is the answer: nothing can come after it.
     expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [tid("password-shown")])).toBe(false);
     expect(await textOf(tid("settings-passwords"))).not.toContain("mot-de-passe-test");

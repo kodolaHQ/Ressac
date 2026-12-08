@@ -28,3 +28,7 @@ export function keys(mac: string): string {
 export const COMPUTER = perSystem("Mac", "PC");
 export const FILE_MANAGER = MAC ? "le Finder" : PLATFORM === "windows" ? "l'Explorateur de fichiers" : "le gestionnaire de fichiers";
 export const KEY_STORE_NAME = MAC ? "Trousseau macOS" : PLATFORM === "windows" ? "Gestionnaire d'identification Windows" : "trousseau de la session";
+/** The locales' -docker-app, -reauth and -reauth-start terms (common.ftl), as the French UI shows them on this system. */
+export const DOCKER_APP = MAC ? "OrbStack" : PLATFORM === "windows" ? "Docker Desktop" : "Docker";
+export const REAUTH = MAC ? "Touch ID" : PLATFORM === "windows" ? "Windows Hello" : "votre mot de passe de session";
+export const REAUTH_START = MAC ? "Touch ID" : PLATFORM === "windows" ? "Windows Hello" : "Mot de passe de session";
