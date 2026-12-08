@@ -478,6 +478,7 @@ settings-sync-reauth-remove = remove a device from sync
 settings-sync-reauth-confirm = confirm a device that joined with the recovery key
 settings-sync-reauth-recovery = create a recovery key
 settings-sync-reauth-disable = stop sync or the request to join it
+settings-sync-reauth-secrets = send your passwords and your passport to sync
 
 ## Réglages › Synchronisation (ui/components/SettingsSync.svelte).
 

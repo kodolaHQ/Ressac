@@ -29,6 +29,20 @@ it("approve: an accepted reauth sends sync.approve", async () => {
   expect(request).toHaveBeenCalledWith("sync.approve", { deviceId: "b", code: "1234" });
 });
 
+it("ticking « Mots de passe et passeport » asks reauth first; unticking does not", async () => {
+  const refused = setup({ allow: false });
+  expect(await refused.sync.secrets(true)).toBe("cancelled");
+  expect(refused.reauth).toHaveBeenCalledWith("secrets");
+  expect(refused.dispatch).not.toHaveBeenCalled();
+  const allowed = setup();
+  expect(await allowed.sync.secrets(true)).toBe("ok");
+  expect(allowed.dispatch).toHaveBeenCalledWith({ type: "setSyncSecrets", on: true });
+  const off = setup({ allow: false });
+  expect(await off.sync.secrets(false)).toBe("ok");
+  expect(off.reauth).not.toHaveBeenCalled();
+  expect(off.dispatch).toHaveBeenCalledWith({ type: "setSyncSecrets", on: false });
+});
+
 it("remove, confirm, the recovery key and disable are gated; join, recover and inspect are not", async () => {
   const { sync, request, reauth } = setup({ allow: false });
   expect(await sync.remove("b")).toBe("cancelled");

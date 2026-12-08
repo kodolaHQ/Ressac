@@ -155,6 +155,11 @@
     act(async () => {
       if ((await sync.confirm(id)) === "refused") notice = { key: "settings-sync-confirm-refused", alert: true };
     });
+  const secrets = (box: HTMLInputElement) =>
+    act(async () => {
+      // A refused reauth leaves the box as it was.
+      if ((await sync.secrets(box.checked)) === "cancelled") box.checked = !box.checked;
+    });
   const disable = () =>
     act(async () => {
       if ((await sync.disable()) === "cancelled") return;
@@ -252,7 +257,7 @@
       <div class="group appear" out:fade={{ duration: 150 }}>
         <SettingsRow label={t("settings-sync-secrets")} labelId="sync-secrets-label" help={t("settings-sync-secrets-help")}>
           <div role="group" aria-labelledby="sync-secrets-label" class="kinds">
-            <label><input type="checkbox" data-testid="sync-secrets" checked={appState.value?.syncSecrets ?? false} onchange={(e) => api.dispatch({ type: "setSyncSecrets", on: e.currentTarget.checked })} />{t("settings-sync-secrets-box")}</label>
+            <label><input type="checkbox" data-testid="sync-secrets" checked={appState.value?.syncSecrets ?? false} onchange={(e) => secrets(e.currentTarget)} />{t("settings-sync-secrets-box")}</label>
           </div>
         </SettingsRow>
       </div>

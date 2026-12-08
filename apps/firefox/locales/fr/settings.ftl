@@ -478,6 +478,7 @@ settings-sync-reauth-remove = retirer un appareil de la synchronisation
 settings-sync-reauth-confirm = confirmer un appareil entré avec la clé de secours
 settings-sync-reauth-recovery = créer une clé de secours
 settings-sync-reauth-disable = arrêter la synchronisation ou la demande pour la rejoindre
+settings-sync-reauth-secrets = envoyer vos mots de passe et votre passeport dans la synchronisation
 
 ## Réglages › Synchronisation (ui/components/SettingsSync.svelte).
 

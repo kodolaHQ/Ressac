@@ -5,7 +5,7 @@ import { testEnv } from "../test-env";
 import { TABS_MAX, TAB_TEXT_MAX, TAB_URL_MAX } from "../store/sync-tabs";
 
 /** What reauth is asked for: each names its own prompt reason (settings-sync-reauth-*). */
-export type SyncReauthPurpose = "approve" | "remove" | "confirm" | "recovery" | "disable";
+export type SyncReauthPurpose = "approve" | "remove" | "confirm" | "recovery" | "disable" | "secrets";
 export type SyncSuggestion = { label: string; path: string };
 
 type Fs = { exists(path: string): Promise<boolean>; children(path: string): Promise<string[]> };
@@ -88,6 +88,11 @@ export function createSyncSettings(o: {
     createRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.create")),
     regenerateRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.regenerate")),
     disable: () => gated("disable", () => call<null>("sync.disable")),
+    // Sending this device's passwords and passport into the vault is gated; keeping them here is not.
+    secrets: async (on: boolean) => {
+      const set = async () => (o.dispatch({ type: "setSyncSecrets", on }), "ok" as const);
+      return on ? gated("secrets", set) : set();
+    },
     refuse(deviceId: string) {
       refused.add(deviceId);
       raise();
