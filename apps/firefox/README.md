@@ -104,7 +104,7 @@ Add-ons are shared by every login profile. Signing is required (`MOZ_REQUIRE_SIG
 - Profile containers are internal (`userContextIdInternal.webaios-<id>`, private non-policy identities, so add-ons such as Multi-Account Containers never list them).
 - The agent's public reads run in a private windowless browser (`privateBrowsingId: 1`): add-ons (`webRequest` included) do not run there. Its cookies are cleared with `{ userContextId, privateBrowsingId: 1 }`.
 - The user agent has `Firefox/<version>` (`general.useragent.compatMode.firefox` in `ressac.js`, needs `pnpm build:ui`): AMO needs it to offer « Add to Firefox ».
-- After a Firefox upgrade, rerun the probes: `RESSAC_SPIKE=1 pnpm exec vitest run -c vitest.e2e.config.ts e2e/addons-spike.e2e.ts --silent=false`. Private fields we rely on: `lastClickInfo`, `openPopupWithoutUserInteraction`, `_getVisibleAnchorElement`, `_getPanelAnchor`, `_hidePanel` / `_ignoreDismissal`, `ContextualIdentityService._identities` / `_lastUserContextId`, the parking tab `isEmpty` override.
+- After a Firefox upgrade, rerun the probes: `RESSAC_SPIKE=1 pnpm exec vitest run -c vitest.e2e.config.ts e2e/addons-spike.e2e.ts --silent=false`. Private fields we rely on: `lastClickInfo`, `openPopupWithoutUserInteraction`, `_getVisibleAnchorElement`, `_getPanelAnchor`, `_hidePanel` / `_ignoreDismissal`, `ContextualIdentityService._store` (Firefox 162's Rust containers store: `serialize`, `ContainersStore.init`, `unsetCallback`), the parking tab `isEmpty` override.
 
 Limits:
 
