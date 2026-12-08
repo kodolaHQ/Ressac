@@ -48,6 +48,7 @@ const REVIEWED: Record<string, string> = {
   menu_selectAll: "edit command",
   menu_find: "find in page",
   menu_findAgain: "find in page",
+  menu_findSelection: "find in page: the selection into the find bar (⌘E, Firefox 162)",
   "view-menu": "Affichage",
   viewFullZoomMenu: "Zoom",
   menu_zoomEnlarge: "page zoom",
