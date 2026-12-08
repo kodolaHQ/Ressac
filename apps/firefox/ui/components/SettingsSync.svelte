@@ -155,11 +155,12 @@
     act(async () => {
       if ((await sync.confirm(id)) === "refused") notice = { key: "settings-sync-confirm-refused", alert: true };
     });
-  const secrets = (box: HTMLInputElement) =>
-    act(async () => {
-      // A refused reauth leaves the box as it was.
-      if ((await sync.secrets(box.checked)) === "cancelled") box.checked = !box.checked;
-    });
+  const secrets = (box: HTMLInputElement) => {
+    const on = box.checked;
+    // The box shows the stored setting only: it moves once the setting does (not on a refused reauth or a busy pane).
+    box.checked = !on;
+    void act(async () => void (await sync.secrets(on)));
+  };
   const disable = () =>
     act(async () => {
       if ((await sync.disable()) === "cancelled") return;

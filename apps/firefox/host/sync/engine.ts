@@ -424,7 +424,8 @@ export function createSync(o: {
    * The newest date of a device's chunks in this generation and the one before (a device that has not moved yet is not
    * shown as never seen), or null. In this generation it starts from the chunk this device wrote or verified last (`seq`,
    * `cursors`), plus the next few in a row for another device (written, not read yet): a file planted far past it is never
-   * looked at, and one planted right after it, however old its date, cannot hide that verified chunk's.
+   * looked at, and a new one planted right after it, however old its date, cannot hide that verified chunk's (re-dating
+   * that chunk itself still can: file dates are the folder's, see sync.md's Known limits).
    */
   const lastActive = async (s: State, id: string, gens = [s.gen, ...(s.parent ? [s.parent.gen] : [])]): Promise<number | null> => {
     const times: number[] = [];

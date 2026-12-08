@@ -88,7 +88,8 @@ export function createSyncSettings(o: {
     createRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.create")),
     regenerateRecovery: () => gated("recovery", () => call<string[]>("sync.recovery.regenerate")),
     disable: () => gated("disable", () => call<null>("sync.disable")),
-    // Sending this device's passwords and passport into the vault is gated; keeping them here is not.
+    // Sending this device's passwords and passport into the vault is gated; keeping them here is not. shortcut: the
+    // setSyncSecrets action itself stays open to Ressac's own UI pages (only this box sends it on); upgrade: check it here.
     secrets: async (on: boolean) => {
       const set = async () => (o.dispatch({ type: "setSyncSecrets", on }), "ok" as const);
       return on ? gated("secrets", set) : set();

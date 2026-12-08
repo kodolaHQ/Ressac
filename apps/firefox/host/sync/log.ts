@@ -67,7 +67,9 @@ export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, 
 
 /** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
 export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
-  // Nobody may sign here (an unknown folder): never read, a planted 256 MiB file would be loaded at every poll.
+  // Nobody may sign here: never read, a planted 256 MiB file would be loaded at every poll. shortcut: a folder that may hold a
+  // joining or recovered device's first chunk (signers() null) is still read in full at each poll while it does not open;
+  // upgrade: skip a failed chunk until its size or date changes.
   const pre = signers();
   if (pre && !pre.length) return null;
   const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch(() => null);
