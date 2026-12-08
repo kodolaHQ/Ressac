@@ -10,6 +10,7 @@ import { initialState } from "../core/state/initial-state";
 import type { Marionette } from "./marionette";
 import { startServer } from "./server";
 import { resolveLocalHosts, siteWindowExpr, startSitesServer, writeSite } from "./sites";
+import { waitUi } from "./ui";
 
 /**
  * The macOS menu bar never leads to a Firefox feature. Headless Firefox has no native menu: an item is fired the way
@@ -81,7 +82,7 @@ const REVIEWED: Record<string, string> = {
   "cmd:zoomWindow": "zoom the window",
   helpMenu: "Aide",
   // Firefox's About window in Ressac's branding (version, update): kept on purpose. Its menu bar is neutralized.
-  aboutName: "Ressac's About window (app menu « À propos de Ressac »)",
+  aboutName: "Réglages › À propos (app menu « À propos de Ressac »), never Firefox's About window",
   // The app menu (nsMenuBarX takes these out of the bar, whatever their "disabled").
   menu_settings: "Ressac's Réglages",
   menu_preferences: "Ressac's Réglages",
@@ -116,7 +117,7 @@ const EXPECTED: Record<string, { tab?: RegExp; window?: RegExp }> = {
   menu_newNavigator: { window: /browser\.xhtml \[main\]/ },
   menu_settings: { tab: /^ressac:\/\/settings$/ },
   menu_preferences: { tab: /^ressac:\/\/settings$/ },
-  aboutName: { window: /aboutDialog/ },
+  aboutName: { tab: /^ressac:\/\/settings$/ },
 };
 
 /** The app menu's items: nsMenuBarX sends them whatever their "disabled"; it skips only the `collapsed` ones. */
@@ -291,6 +292,17 @@ describe("the menu bar", () => {
       }
       expect(problems).toEqual([]);
     });
+
+  it("« À propos de Ressac » opens Réglages on its À propos section", async () => {
+    await m.execute(
+      `const win = ${WINDOWS.main};
+       const ev = win.document.createEvent("XULCommandEvent");
+       ev.initCommandEvent("command", true, true, win, 0, false, false, false, false, 0, null, 0);
+       win.document.getElementById("aboutName").dispatchEvent(ev);`,
+    );
+    await waitUi(m, `return doc.querySelector('[data-testid="settings-nav-about"]')?.getAttribute("aria-current") === "page";`);
+    for (const t of Object.values((await state(m)).tabs).filter((t) => t.url === "ressac://settings")) await dispatch(m, { type: "closeTab", id: t.id });
+  });
 
   // Last: it closes the main window. macOS only: elsewhere the app quits with its last window.
   it.runIf(MAC)("with no main window open, Réglages opens one", async () => {
