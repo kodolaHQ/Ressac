@@ -1,0 +1,136 @@
+# Quality journeys
+
+The catalogue of what a user does with Ressac, area by area, and what they must see on screen. It is the source of
+truth for the quality agent: before a merge into `main` and before a release, it replays these journeys on the real app,
+with the owner's real accounts, and checks that screens keep their shape. The e2e suite (`e2e/`, fakes everywhere) stays
+the fast gate; these journeys catch what only shows in real use.
+
+- `journeys/<area>/<id>.md`: one card per journey, in French, as a user would do it.
+- `areas.json`: which source files belong to which area, so a branch run replays only the areas it touches.
+- Scripts come later, one per stable card: `quality/<area>/<id>.quality.ts`, named in the card's `script` field.
+
+Screenshots and recaps never go in this repository (it is public): they live in `../Ressac-docs/quality/`.
+
+## A card
+
+```markdown
+---
+id: agent-retry-narrow-panel          # unique, also the file name
+area: agent                           # one of the folders of journeys/
+platforms: [mac, linux, windows]      # where the journey runs
+accounts: [claude]                    # real accounts it needs (list below); [] for none
+script: agent/agent-retry-narrow-panel.quality.ts   # once written, relative to quality/
+continuity: [agent-panel-narrow]      # screens (list below) this journey shows; their reference images
+priority: true                        # caught a past defect, or a core flow: scripted first
+catches:                              # past defects this card would have caught, short French labels
+  - « Réessayer » caché dans un panneau de l'agent étroit (0.1.41)
+---
+
+# Title
+
+## Avant
+State before the first step: data, accounts, build (dev or packaged), what must be running or not.
+
+## Étapes
+1. What the user does, one action per line.
+
+## À voir
+- What must be on screen, with the UI's own French texts in « » (copied from `locales/fr/*.ftl`).
+```
+
+A text that changes with the system is written with its macOS value and says that it follows the system, for example
+« Touch ID (mot de passe de session sur Linux, Windows Hello sur Windows) » or « ⌘T (Ctrl+T sur Linux et Windows) ».
+Scripts take such texts from `e2e/platform.ts`, never hard-coded.
+
+## Statuses (in the recap)
+
+- **OK**: every « À voir » line was seen.
+- **Cassé**: a line was not seen, with the screenshot. A journey failing twice in a row blocks; failing then passing is
+  reported as a flake.
+- **Pas vérifié**: the journey could not run, with the reason (account logged out, platform not available, step the
+  agent may not do).
+- **Changement à valider**: a continuity screen differs on an area the branch touches: before/after, for the owner to
+  accept. On an area the branch does not touch, a difference is **Cassé**.
+
+## Accounts
+
+The owner's real accounts, copied into a throwaway profile and machine for each branch run, logged in once in the
+dedicated OS user for release runs. Never the owner's own Ressac, profile, `~/Ressac`, `~/.ressac-vm` or installed app.
+
+| Name | What |
+| --- | --- |
+| `claude` | the owner's Claude subscription, through the agent; turns bounded per run |
+| `codex` | a ChatGPT subscription for Codex, if one is logged in; otherwise the journey is « Pas vérifié » |
+| `google` | Google, logged in (search, account avatar) |
+| `youtube` | YouTube, logged in |
+| `github` | GitHub, logged in |
+| `webmail` | the owner's webmail (Gmail), read only |
+| `meet` | Google Meet, only in the empty room the owner created for the agent |
+
+Wikipedia and local test pages need no account.
+
+### What the agent may and may not do with these accounts
+
+- Allowed: browse logged in on the owner's sites; use the owner's Claude subscription for the agent, bounded per run;
+  read pages.
+- Sync is tested only in a throwaway folder, never the owner's real vault.
+- Passwords and passport: fake entries only.
+- Forbidden: send a message or an email, post anything, buy, call someone, change an account setting.
+- Meet: only in an empty room the owner created for the agent.
+- Never screenshot a mailbox page: assert its title only.
+
+A step that would break one of these rules is not done: the journey says « Pas vérifié » for it, or moves it to the
+« à tester par toi » list of the recap.
+
+## Continuity screens
+
+Screen ids for the `continuity` field. Each is captured per platform, light and dark, on the dev build with the fixed
+test profile (fake tabs, spaces, widgets, frozen dates, reduced motion, fixed window size).
+
+| Id | Screen |
+| --- | --- |
+| `sidebar` | the sidebar: essentials, pinned, tabs, space chips |
+| `sidebar-agent-section` | the sidebar's « Agent » section with an agent tab |
+| `tab-context-menu` | the right-click menu of a tab |
+| `space-modal` | « Nouvel espace » / « Réglages de l'espace » |
+| `command-bar` | ⌘T open, empty field and with results |
+| `command-bar-ask` | ⌘T in « Demander » |
+| `home` | the home page: « Votre journée », weather, widgets |
+| `home-ai-off` | the home page in Navigateur mode |
+| `agent-panel-wide` | the agent panel at its default width |
+| `agent-panel-narrow` | the agent panel at its minimum width |
+| `agent-chat` | a discussion with an answer, a tool line and the composer |
+| `agent-login` | « Connectez votre compte … » |
+| `access-card` | « L'agent veut lire l'onglet … » |
+| `address-card` | « L'agent veut ouvrir une adresse qu'il a écrite lui-même » |
+| `search-band` | the agent's search band over its tab |
+| `apps-page` | Applications |
+| `site-app-window` | a site app's window with its bar |
+| `settings-general`, `settings-agent`, `settings-ai`, `settings-workshop`, `settings-data`, `settings-privacy`, `settings-shortcuts`, `settings-about`, `settings-passport`, `settings-passwords`, `settings-connections`, `settings-sync` | each Réglages section |
+| `welcome` | each page of the first-launch welcome |
+| `release-notes` | « Nouveautés » |
+| `update-card` | « Ressac … est prête » in the sidebar |
+| `notice-card` | a start-up notice card in the sidebar (error reports, session set aside) |
+
+## The area map (`areas.json`)
+
+`{ "<area>": ["<glob>", …] }`. A glob that starts with `packages/` is relative to the repository root (for example
+`packages/kernel/src/container/**`); every other glob is relative to `apps/firefox/`. A changed file selects every area
+whose globs match it; a file in several areas selects them all. Every product folder of the app (`chrome/`, `ui/`,
+`host/`, `core/`, `shared/`, `locales/`, `src/`, `scripts/`, `vm-driver/`, `configs/`) and `packages/kernel/src/` is
+covered by at least one area; a new file outside every glob runs every area until the map covers it.
+
+The lab features (actions, workflows and watches, design mode, external MCP, agent apps, site apps) are in `apps`.
+
+## Running
+
+Not built yet: the runner comes with the first scripts. Planned: `quality run --scope <branch|release> [--areas …]`,
+on the e2e tooling (`e2e/launch.ts`, `e2e/ui.ts`, `e2e/marionette.ts`) with its own vitest config, never picked up by
+the e2e suite. Each run is isolated: its own data dir, machine home (`RESSAC_VM_HOME`), container name and ports
+(`RESSAC_CONTAINER_PORTS`), `RESSAC_PORT_MCP_EXTERNAL=0`, no Sentry. Never during a `build:ui`. Scripts follow the e2e
+load rules of `CLAUDE.md` (wait on final states, no fixed sleep decides a pass).
+
+- Branch run: the areas `areas.json` gives for the branch's changed files, on the dev build, on the Mac; Linux and
+  Windows only when the branch touches code specific to them.
+- Release run: every card, on the packaged build, on the three platforms, including the update from the previous
+  release.
