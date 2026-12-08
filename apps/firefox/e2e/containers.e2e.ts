@@ -82,7 +82,7 @@ describe("profile containers", () => {
       const windowId = (await state(m)).windows[0]!.id;
       await dispatch(m, { type: "createSpace", name: "B", icon: "🅱", private: false, profile: "new", windowId: windowId });
       await dispatch(m, { type: "openTab", windowId: windowId, url: `${server.url}/a.html` });
-      const names = `return ${CIS}._identities.filter((i) => i.name?.startsWith("userContextIdInternal.webaios-")).length;`;
+      const names = `const s = ${CIS}; s.ensureDataReady(); return JSON.parse(new TextDecoder().decode(s._store.serialize())).identities.filter((i) => i.name?.startsWith("userContextIdInternal.webaios-")).length;`;
       await waitFor(m, names, (n) => n === 1);
       await installAddon(m, identities(server.url));
       for (let i = 0; i < 150 && !server.paths.some((p) => p.startsWith("/note/ci-")); i++) await new Promise((r) => setTimeout(r, 100));
