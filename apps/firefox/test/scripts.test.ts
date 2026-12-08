@@ -320,8 +320,8 @@ describe("vm-tools.sh driver build", () => {
 describe("cross-compiling config", () => {
   const mozconfig = script("../configs/macos/mozconfig");
   const [native, cross] = mozconfig.split(/^else$/m);
-  it("keeps the 26.5 SDK outside RESSAC_CROSS and bootstraps the SDK only inside it", () => {
-    expect(native).toContain("--with-macos-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk");
+  it("keeps the 27.2 SDK outside RESSAC_CROSS and bootstraps the SDK only inside it", () => {
+    expect(native).toContain("--with-macos-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk");
     expect(native).not.toContain("enable-bootstrap");
     expect(cross).toContain("--enable-bootstrap=-sccache");
     expect(cross).not.toContain("with-macos-sdk");

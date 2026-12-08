@@ -90,9 +90,9 @@ export function hideFirefoxItems(win: Window): () => void {
 /**
  * Items that open Réglages. macOS sends the app menu's items to the window in front whatever their "disabled"
  * (nsMenuBarX menuItemHit), so browser-menubar.js would open about:preferences from any window Ressac does not route.
- * « À propos de Ressac » keeps Firefox's About window: Ressac's branding, version and update (Ressac's own feed).
+ * « À propos de Ressac » opens Réglages › À propos (version, update), never Firefox's About window and its Mozilla texts.
  */
-const SETTINGS_ITEMS = ["menu_preferences", "menu_settings"];
+const SETTINGS_ITEMS = ["menu_preferences", "menu_settings", "aboutName"];
 
 type RessacWindow = Window & { ressacWindow?: WindowController };
 
@@ -114,12 +114,13 @@ export function routeSettingsItems(win: RessacWindow): void {
   win.document.getElementById("main-menubar")?.addEventListener(
     "command",
     (e) => {
-      if (!SETTINGS_ITEMS.includes((e.target as Element).id)) return;
+      const id = (e.target as Element).id;
+      if (!SETTINGS_ITEMS.includes(id)) return;
       e.stopPropagation();
       void mainWindow(win).then((main) => {
         if (!main) return;
         // As ⌘,: nothing during the welcome screen.
-        main.ressacWindow!.shortcut({ type: "settings" });
+        main.ressacWindow!.shortcut(id === "aboutName" ? { type: "shortcut", r: "settings:about" } : { type: "settings" });
         main.focus();
       });
     },
