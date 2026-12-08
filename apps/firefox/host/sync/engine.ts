@@ -421,7 +421,13 @@ export function createSync(o: {
   /** The newest mtime among a device's chunks in this generation and the one before (a device that has not moved yet is not shown as never seen), or null. */
   const lastActive = async (s: State, id: string, gens = [s.gen, ...(s.parent ? [s.parent.gen] : [])]): Promise<number | null> => {
     const dirs = gens.map((g) => join(genDir(s.folder, g), "devices", id));
-    const times = (await Promise.all(dirs.map(async (dir) => Promise.all((await readdir(dir).catch(() => [] as string[])).filter((f) => CHUNK.test(f)).map((f) => stat(join(dir, f)).then((t) => t.mtimeMs, () => 0)))))).flat();
+    // Only the highest-numbered chunk of each folder: chunks are only appended, and a folder may hold any number of planted files.
+    const times: number[] = [];
+    for (const dir of dirs) {
+      let last = "";
+      for (const f of await readdir(dir).catch(() => [] as string[])) if (CHUNK.test(f) && f > last) last = f;
+      if (last) times.push(await stat(join(dir, last)).then((t) => t.mtimeMs, () => 0));
+    }
     return times.length ? Math.max(...times) : null;
   };
 

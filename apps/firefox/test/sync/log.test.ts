@@ -136,3 +136,22 @@ it("a small file over its cap is refused; a missing one throws ENOENT as before"
   await expect(readCapped(f, SMALL_MAX)).rejects.toThrow("refused");
   await expect(readCapped(join(dir, "none.key"), SMALL_MAX)).rejects.toMatchObject({ code: "ENOENT" });
 });
+it("a file that grows while it is read is refused, never read past its size", async () => {
+  const f = join(dir, "g.key");
+  await writeFile(f, "x".repeat(10));
+  const { open } = await import("node:fs/promises");
+  const h = await open(f, "r");
+  const proto = Object.getPrototypeOf(h) as { stat: () => Promise<unknown> };
+  await h.close();
+  const stat = proto.stat;
+  proto.stat = async function (this: { stat: () => Promise<unknown> }) {
+    const st = await stat.call(this);
+    await writeFile(f, "x".repeat(1_000_010)); // grows after stat, before the read
+    return st;
+  };
+  try {
+    await expect(readCapped(f, SMALL_MAX * 2)).rejects.toThrow("grew");
+  } finally {
+    proto.stat = stat;
+  }
+});

@@ -35,9 +35,11 @@ export async function readCapped(path: string, max: number): Promise<Buffer> {
   try {
     const st = await h.stat();
     if (!st.isFile() || st.size > max) throw new Error(`refused: ${st.isFile() ? `${st.size} bytes` : "not a file"}`);
-    const got = await h.readFile();
-    if (got.length > max) throw new Error(`refused: grew past ${max} bytes`);
-    return got;
+    // Read at most what stat gave, plus one byte: a file still growing is refused, never read past its cap.
+    const buf = Buffer.alloc(st.size + 1);
+    let n = 0;
+    for (let r; (r = (await h.read(buf, n, buf.length - n, n)).bytesRead); ) if ((n += r) === buf.length) throw new Error("refused: grew while read");
+    return buf.subarray(0, n);
   } finally {
     await h.close();
   }
