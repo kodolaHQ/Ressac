@@ -1,3 +1,4 @@
+import { REAUTH } from "./platform";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -280,7 +281,7 @@ it("« Retenir ce site »: unticked by default; ticked, Remplir adds the site to
   expect(await inUi<boolean>(m, "return !!doc.querySelector(arguments[0])", [`${CARD} [data-testid="mask-request-remember-hint"]`])).toBe(false);
   await click(m, box);
   expect(await waitUi<string>(m, "return doc.querySelector(arguments[0])?.textContent", [`${CARD} [data-testid="mask-request-remember-hint"]`])).toBe(
-    "Sur ce site, la donnée restera masquée pour l'agent et se remplira sans Touch ID.",
+    `Sur ce site, la donnée restera masquée pour l'agent et se remplira sans ${REAUTH}.`,
   );
   await press("Remplir");
   expect((await reply).text).toBe(FILLED);

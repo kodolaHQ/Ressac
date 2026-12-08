@@ -1,3 +1,4 @@
+import { DOCKER_APP } from "./platform";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -172,7 +173,7 @@ describe("Settings page", () => {
     await go("agent");
     await shows("settings-agent", "voir Atelier");
     await go("workshop");
-    await shows("settings-workshop", "Installer OrbStack");
+    await shows("settings-workshop", `Installer ${DOCKER_APP}`);
   });
 
   it("a slow Docker holds only its own sections", { timeout: 60_000 }, async () => {
