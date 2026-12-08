@@ -244,9 +244,11 @@ const dockerContainers = dockerEngine({ run: runTool });
 // The host is Node and cannot call Cc: in tests it writes the file, otherwise the chrome store shows the alert.
 // RESSAC_TEST_DOCKER_KIND (e2e): a fixed status and a start that touches nothing.
 const fakeDocker = process.env.RESSAC_TEST_DOCKER_KIND;
+// RESSAC_TEST_REAL_MACHINE (quality runs, dropped when packaged): the agent's runtime is real (the machine, a managed Docker); every other NO_SYSTEM guard stays.
+const noSystemRuntime = !!process.env.RESSAC_TEST_NO_SYSTEM && process.env.RESSAC_TEST_REAL_MACHINE !== "1";
 const docker = fakeDocker
   ? { status: async () => ({ kind: fakeDocker, app: "OrbStack" }) as DockerStatus, start: async () => {} }
-  : createDockerRuntime({ running: () => dockerContainers.up(), managed: process.platform === "darwin" && !process.env.RESSAC_TEST_NO_SYSTEM });
+  : createDockerRuntime({ running: () => dockerContainers.up(), managed: process.platform === "darwin" && !noSystemRuntime });
 // Packaged: ressac-host/vm (Lima's bin/ and share/, podman, lima.yaml); dev: what scripts/vm-tools.sh caches.
 // Our Lima driver: ressac-vz on macOS, ressac-ch on Linux (Cloud Hypervisor, its tools in ch-tools/ next to it), ressac-hcs
 // on Windows (Hyper-V).
@@ -312,7 +314,7 @@ const machine: ReturnType<typeof createMachine> = testMachine
       beforePause,
       idleMs: () => machineIdleMinutes * 60_000,
       image: vmImage(),
-      ...(process.env.RESSAC_TEST_NO_SYSTEM ? { supported: async () => false } : {}),
+      ...(noSystemRuntime ? { supported: async () => false } : {}),
     });
 const engines = createEngines({
   machine,

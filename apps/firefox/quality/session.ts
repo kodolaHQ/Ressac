@@ -6,7 +6,6 @@ import { waitFor } from "../e2e/firefox.ts";
 import { launchRessac, type LaunchedRessac } from "../e2e/launch.ts";
 import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
-import { REMOVED_MARKER } from "../host/extensions-removal.ts";
 import { APP } from "./paths.ts";
 
 export interface Session {
@@ -30,34 +29,34 @@ const LIMACTL = path.join(TOOLS, `lima-${LIMA_VERSION}/bin/limactl`);
 const DRIVER = path.join(TOOLS, "ressac-vz/lima-driver-ressac-vz");
 
 /**
- * Deletes the quality machine and its home (a leftover of an interrupted run, or this run's), every process still using
- * that home, and the quality workshop container in Docker (where the agent runs until the machine takes over).
+ * Deletes the quality workshop container in Docker (where the agent runs until the machine takes over), the quality
+ * machine and its home (a leftover of an interrupted run, or this run's), and every process still at work on them.
+ * Paths go by env, never argv: `pkill -f <VM home>` must not match this script.
+ * Ressac's detached stop scripts (host/machine.ts QUIT_STOP) carry its launch token; they go with their children, or a
+ * limactl they started outlives them and brings the home back after its removal (measured: _config/networks.yaml).
  */
-function wipeMachine(): void {
-  spawnSync("docker", ["rm", "-f", CONTAINER], { stdio: "ignore" });
-  // Ressac's detached stop scripts (host/machine.ts QUIT_STOP) carry its launch token: one past its check would call
-  // limactl after the removal and bring the home back (measured: _config/networks.yaml).
-  const token = fs.existsSync(path.join(VM_HOME, "launch")) ? fs.readFileSync(path.join(VM_HOME, "launch"), "utf8").trim().replace(/-quit$/, "") : "";
-  if (token) spawnSync("pkill", ["-9", "-f", token]);
-  if (fs.existsSync(VM_HOME)) spawnSync(LIMACTL, ["delete", "--force", "ressac"], { env: { ...process.env, LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER }, stdio: "ignore" });
+const WIPE = [
+  `tree() { for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }`,
+  `docker rm -f "$Q_CONTAINER" >/dev/null 2>&1`,
+  `T=$(cat "$Q_VM/launch" 2>/dev/null); T=\${T%-quit}`,
+  `[ -n "$T" ] && for p in $(pgrep -f -- "$T"); do kill -9 $(tree "$p") 2>/dev/null; done`,
+  `[ -d "$Q_VM" ] && LIMA_HOME="$Q_VM" LIMA_DRIVERS_PATH="$Q_DRIVER" "$Q_LIMACTL" delete --force ressac >/dev/null 2>&1`,
   // Only processes naming the quality home: this run's (the run lock keeps a second quality run out).
-  spawnSync("pkill", ["-9", "-f", VM_HOME]);
-  fs.rmSync(VM_HOME, { recursive: true, force: true });
-}
+  `pkill -9 -f "$Q_VM"`,
+  `rm -rf "$Q_VM"`,
+].join("\n");
+const WIPE_ENV = { Q_VM: VM_HOME, Q_LIMACTL: LIMACTL, Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER };
+const wipeMachine = () => spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...WIPE_ENV }, stdio: "ignore" });
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
- * running, ppid 1). Waits for the worker to go, then kills Ressac's group, the machine and the folders. Paths go by
- * env, never argv: `pkill -f <VM home>` must not match the reaper itself.
+ * running, ppid 1). Waits for the worker to go, then kills Ressac's group and wipes.
  */
 const REAPER = [
   `while kill -0 "$Q_WORKER" 2>/dev/null; do sleep 1; done`,
-  `T=$(cat "$Q_VM/launch" 2>/dev/null); T=\${T%-quit}; [ -n "$T" ] && pkill -9 -f "$T"`,
   `for p in $(pgrep -f -- "--profile $Q_PROFILE"); do kill -9 -"$p" "$p" 2>/dev/null; done`,
-  `[ -d "$Q_VM" ] && LIMA_HOME="$Q_VM" LIMA_DRIVERS_PATH="$Q_DRIVER" "$Q_LIMACTL" delete --force ressac >/dev/null 2>&1`,
-  `pkill -9 -f "$Q_VM"`,
-  `docker rm -f "$Q_CONTAINER" >/dev/null 2>&1`,
-  `rm -rf "$Q_VM" "$Q_PROFILE" "$Q_DATA"`,
+  WIPE,
+  `rm -rf "$Q_PROFILE" "$Q_DATA"`,
 ].join("\n");
 
 /** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). */
@@ -94,12 +93,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean } =
   wipeMachine();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-data-"));
-  // The first launch's removal of agent extensions would delete the owner's Mozilla account from the real keychain.
-  fs.writeFileSync(path.join(dataDir, REMOVED_MARKER), "");
   const reaper = spawn("/bin/sh", ["-c", REAPER], {
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir, Q_VM: VM_HOME, Q_LIMACTL: LIMACTL, Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER },
+    env: { ...process.env, ...WIPE_ENV, Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
   });
   reaper.unref();
   let w: LaunchedRessac | undefined;
@@ -131,11 +128,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean } =
         RESSAC_SENTRY_DSN: "",
         // Empty: Ressac downloads the real Claude Code into its machine.
         RESSAC_TEST_CLI_PRESENT: "",
-        // Off, or the host reports the machine unsupported. What it also guards (the default browser, the screen recording
-        // grant) only changes from Réglages, which journeys leave alone; the keychain stays read only (marker above). Docker
-        // is then managed as for a user: a new machine gets the Claude login from Docker's logins volume (read only), so
-        // an installed OrbStack or Docker Desktop that is stopped gets started, and is left running.
-        RESSAC_TEST_NO_SYSTEM: "",
+        // The real machine and a managed Docker, every other system guard of RESSAC_TEST_NO_SYSTEM kept (keychain,
+        // Réglages' system actions). A new machine gets the Claude login from Docker's logins volume (read only), so an
+        // installed OrbStack or Docker Desktop that is stopped gets started, and is left running.
+        RESSAC_TEST_REAL_MACHINE: "1",
       },
     });
     const m = w.marionette;
