@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { areasFor, buildIsFresh } from "../../quality/areas.ts";
+
+const map = { agent: ["chrome/agent/**"], settings: ["ui/components/Settings*.svelte"] };
+
+describe("areasFor", () => {
+  it("maps files to areas; an unmapped file runs every area and is named", () => {
+    expect(areasFor(["chrome/agent/host.ts"], map)).toEqual({ areas: ["agent"], unmapped: [] });
+    expect(areasFor(["chrome/agent/host.ts", "weird/x.ts"], map)).toEqual({ areas: ["agent", "settings"], unmapped: ["weird/x.ts"] });
+    expect(areasFor([], map)).toEqual({ areas: [], unmapped: [] });
+  });
+  it("reads apps/firefox paths as relative to the app and packages/ paths as repo-relative", () => {
+    const m = { agent: ["chrome/agent/**"], kernel: ["packages/kernel/**"] };
+    expect(areasFor(["apps/firefox/chrome/agent/a.ts", "packages/kernel/x.ts"], m)).toEqual({ areas: ["agent", "kernel"], unmapped: [] });
+  });
+});
+
+describe("buildIsFresh", () => {
+  it("refuses a missing or older build", () => {
+    expect(buildIsFresh(null, 100)).toBe(false);
+    expect(buildIsFresh(99, 100)).toBe(false);
+    expect(buildIsFresh(100, 100)).toBe(true);
+  });
+});
