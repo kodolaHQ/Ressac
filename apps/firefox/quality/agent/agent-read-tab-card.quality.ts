@@ -1,5 +1,6 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { dispatch, state } from "../../e2e/firefox.ts";
+import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
 // Card journeys/agent/agent-read-tab-card.md: the agent asks to read the tab, « Autoriser une fois », the answer uses the page.
@@ -8,7 +9,7 @@ let s: Session | undefined;
 afterAll(async () => s?.close());
 
 // A fresh machine, the hand-over from Docker, then the answer: under a minute measured, much longer when the VM image or Claude Code must be downloaded first.
-it("answers from the body of the page it was allowed to read", { timeout: 40 * 60_000 }, async () => {
+journey("agent/agent-read-tab-card", "agent", { timeout: 40 * 60_000 }, async () => {
   s = await openSession();
   const windowId = (await state(s.m)).windows[0]!.id;
   // Should the agent search the web anyway: a fresh profile gets Google's captcha after a few runs and the search never returns (measured, as in e2e/readme-shots.e2e.ts).

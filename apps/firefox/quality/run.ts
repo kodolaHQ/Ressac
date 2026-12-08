@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
+import { recap } from "./recap.ts";
+import { merge, readResults } from "./results.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
@@ -63,17 +65,29 @@ try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });
   let code = 0;
+  let results: ReturnType<typeof readResults> = [];
+  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", ...extra], {
+    cwd: APP,
+    stdio: "inherit",
+    env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_RUN_DIR: dir },
+  }).status ?? 1;
   if (areas.length > 0) {
-    code = spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts"], {
-      cwd: APP,
-      stdio: "inherit",
-      env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_RUN_DIR: dir },
-    }).status ?? 1;
+    code = vitest([]);
+    results = readResults(dir);
+    const failed = results.filter((r) => r.status === "broken");
+    if (failed.length) {
+      // One retry of the failed journeys only: a pass the second time is "flaky".
+      fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
+      vitest(["-t", failed.map((r) => r.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")]);
+      results = merge(results, readResults(dir));
+      fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      code = results.some((r) => r.status === "broken") ? 1 : 0;
+    }
   }
-  // Task 5 replaces this line with the French recap built from results.jsonl.
-  const summary = `zones : ${areas.join(", ") || "aucune"} ; hors carte : ${unmapped.join(", ") || "aucun"} ; vitest : ${areas.length ? code : "non lancé"}`;
-  fs.writeFileSync(path.join(dir, "summary.txt"), summary + "\n");
-  console.log(summary);
+  const noScript = areas.filter((a) => !results.some((r) => r.area === a));
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: process.platform === "darwin" ? "mac" : process.platform, noScript });
+  fs.writeFileSync(path.join(dir, "recap.md"), md);
+  console.log(md.split("\n").slice(0, 25).join("\n") + `\n\nRecap complet : ${path.join(dir, "recap.md")}`);
   process.exitCode = code;
 } finally {
   release();
