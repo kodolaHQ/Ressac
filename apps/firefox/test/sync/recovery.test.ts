@@ -271,6 +271,22 @@ it("a device that only reads says it is alive once a day, so stolen words never 
   await expect(R.s.regenerateRecovery()).rejects.toThrow(/confirm/);
 });
 
+it("a chunk planted past a device's last one, with an old date, neither makes it write at every poll nor hides it from stolen words", async () => {
+  const { A, aId, words } = await withWords();
+  const R = await recovered("R", words);
+  await A.scan();
+  const gen = (await state("A")).gen, seq = (await state("A")).seq;
+  // Highest name in A's own folder, dated a year back: what a folder writer can drop there.
+  const planted = join(h.vault, "gens", gen, "devices", aId, "99999999.chunk"), old = new Date(Date.now() - 365 * 86_400_000);
+  await writeFile(planted, "x");
+  await utimes(planted, old, old);
+  await A.scan();
+  await A.scan();
+  expect((await state("A")).seq).toBe(seq);
+  // A still wrote today: the words cannot push it out.
+  expect(await R.s.remove(aId)).toBe("refused");
+});
+
 it("an unconfirmed recovered device approves nobody while another device writes: stolen words bring in no second device", async () => {
   const { A, words } = await withWords();
   const R = await recovered("R", words);

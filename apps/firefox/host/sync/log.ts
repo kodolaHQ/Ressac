@@ -7,7 +7,7 @@ import { signBytes, verifyBytes } from "./wrap.ts";
 
 export const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
 export const CHUNK = /^(\d{8})\.chunk$/;
-const name = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
+export const chunkName = (seq: number) => `${String(seq).padStart(8, "0")}.chunk`;
 
 /** Write a file under a dot name, sync it to disk, then rename it: readers never see a half file and a crash (or power cut) never leaves an empty one. */
 export async function writeDurable(path: string, data: string | Buffer): Promise<void> {
@@ -54,7 +54,7 @@ export type Signers = (records?: SyncRecord[]) => Buffer[] | null;
 const SIG = 64;
 
 const aad = (g: Gen, dev: string, seq: number) => `${g.vaultId}/${g.id}/${dev}/${seq}`;
-const path = (g: Gen, dev: string, seq: number) => join(g.dir, "devices", dev, name(seq));
+const path = (g: Gen, dev: string, seq: number) => join(g.dir, "devices", dev, chunkName(seq));
 
 /** Append one chunk to this device's folder in a generation: the records sealed with the generation key (their place bound in the aad), then the device's signature over aad ‖ sealed. */
 export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, records: SyncRecord[]): Promise<void> {
@@ -67,11 +67,13 @@ export function writeChunk(g: Gen, deviceId: string, seq: number, sign: Buffer, 
 
 /** One chunk's records, or null when it is missing, does not open, is not a record list, or none of `signers` signed it. A known signer is checked before anything is opened. */
 export async function readChunk(g: Gen, dev: string, seq: number, signers: Signers): Promise<SyncRecord[] | null> {
+  // Nobody may sign here (an unknown folder): never read, a planted 256 MiB file would be loaded at every poll.
+  const pre = signers();
+  if (pre && !pre.length) return null;
   const got = await readCapped(path(g, dev, seq), CHUNK_MAX).catch(() => null);
   if (!got || got.length < SIG) return null;
   const a = aad(g, dev, seq), body = got.subarray(0, -SIG);
   const ok = (pubs: Buffer[] | null) => !!pubs?.some((p) => verifyBytes(p, Buffer.concat([Buffer.from(a), body]), got.subarray(-SIG)));
-  const pre = signers();
   if (pre && !ok(pre)) return null;
   const plain = open(g.key, body, a);
   let records: SyncRecord[];
