@@ -23,10 +23,17 @@ describe("global change", () => {
   const opts = { branch: "b", areas: ["settings"], unmapped: [], platform: "mac" };
   it("8 changed screens make one block with the ids and the 3 largest diffs", () => {
     const md = recap(Array.from({ length: 8 }, (_, i) => screen(i, (i + 1) * 100)), opts);
-    expect(md).toContain("Changement global (8 écrans)");
+    expect(md).toContain("Changement global (8 captures)");
     for (let i = 0; i < 8; i++) expect(md).toContain(`continuity/s${i}-light`);
     for (const i of [7, 6, 5]) expect(md).toContain(`![](s${i}.png)`);
     expect(md).not.toContain(`![](s0.png)`);
+  });
+  it("a broken screen is never grouped: it stays a Cassé line", () => {
+    const md = recap([...Array.from({ length: 8 }, (_, i) => screen(i, 100)), { id: "continuity/x-light", area: "home", status: "broken", shots: ["x.png"], changed: 900 }], opts);
+    expect(md).toContain("Changement global (8 captures)");
+    expect(md.split("## Cassé")[1]).toContain("continuity/x-light");
+    expect(md).toContain("s7-light\n\nLes trois");
+    expect(md.match(/^continuity\/s0-light, .*$/m)![0]).not.toContain("x-light");
   });
   it("7 changed screens keep one line each", () => {
     const md = recap(Array.from({ length: 7 }, (_, i) => screen(i, 100)), opts);

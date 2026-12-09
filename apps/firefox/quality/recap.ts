@@ -12,12 +12,12 @@ function line(r: Result): string {
   return `- ${r.id}${r.reason ? ` : ${r.reason}` : ""}${imgs ? `\n  ${imgs}` : ""}`;
 }
 
-/** This many changed screens in one run is one cause (a font, a theme, an engine), not as many findings. */
+/** This many changed captures (to-accept only: a broken one stays on its own line) in one run is one cause (a font, a theme, an engine), not as many findings. */
 export const GLOBAL_CHANGE_FROM = 8;
 
 function globalBlock(changed: Result[]): string[] {
   const big = [...changed].sort((a, b) => b.changed! - a.changed!).slice(0, 3);
-  return [`### Changement global (${changed.length} écrans)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
+  return [`### Changement global (${changed.length} captures)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
 }
 
 export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string }): string {
@@ -25,7 +25,7 @@ export function recap(results: Result[], o: { branch: string; areas: string[]; u
   const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
   else if (!o.areas.length || !results.length) out.push("**Aucune zone lancée : rien n'a été vérifié**", "");
-  const changedScreens = results.filter((r) => (r.status === "broken" || r.status === "to-accept") && r.changed !== undefined);
+  const changedScreens = results.filter((r) => r.status === "to-accept" && r.changed !== undefined);
   const grouped = changedScreens.length >= GLOBAL_CHANGE_FROM ? new Set(changedScreens) : new Set<Result>();
   const rest = (s: Status) => by(s).filter((r) => !grouped.has(r));
   const todo = [...rest("broken"), ...rest("to-accept")];

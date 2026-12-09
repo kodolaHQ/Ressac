@@ -75,6 +75,8 @@ describe("stamps", () => {
     expect(stampReason({ firefox: "162.0", os: "27.0" }, now)).toBe("nouvelles références attendues (Firefox 162.0 → 163.0)");
     expect(stampReason(undefined, now)).toBe("nouvelles références attendues (références sans version)");
     expect(stampReason(now, now)).toBeUndefined();
+    // No engine build here ("?"): unknown, not a mismatch.
+    expect(stampReason({ firefox: "162.0", os: "27.0" }, { firefox: "?", os: "27.0" })).toBeUndefined();
   });
   it("accept stamps only the files it copied", () => {
     const { dir, refs } = (() => {

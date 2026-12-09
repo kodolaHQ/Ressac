@@ -13,12 +13,10 @@ export type Meta = Stamp & { files?: Record<string, Stamp> };
 function engineVersion(): string {
   const engine = path.join(APP, "engine");
   const objs = fs.existsSync(engine) ? fs.readdirSync(engine).filter((d) => d.startsWith("obj-")) : [];
-  for (const o of objs)
-    for (const rel of ["dist/Ressac.app/Contents/Resources/platform.ini", "dist/bin/platform.ini"]) {
-      const f = path.join(engine, o, rel);
-      if (fs.existsSync(f)) return /^Milestone=(.+)$/m.exec(fs.readFileSync(f, "utf8"))?.[1]?.trim() ?? "?";
-    }
-  return "?";
+  const inis = objs.flatMap((o) => ["dist/Ressac.app/Contents/Resources/platform.ini", "dist/bin/platform.ini"].map((rel) => path.join(engine, o, rel))).filter((f) => fs.existsSync(f));
+  // Newest build wins, as in run.ts.
+  inis.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  return inis[0] ? (/^Milestone=(.+)$/m.exec(fs.readFileSync(inis[0], "utf8"))?.[1]?.trim() ?? "?") : "?";
 }
 
 export function currentStamp(): Stamp {
@@ -37,7 +35,7 @@ export const readMeta = (refs: string): Meta | undefined => {
 /** Why a changed screen is expected (references taken on another engine or system, or before stamps existed); undefined when the stamps match. */
 export function stampReason(ref: Stamp | undefined, now: Stamp): string | undefined {
   if (!ref) return "nouvelles références attendues (références sans version)";
-  const parts = [ref.firefox !== now.firefox && `Firefox ${ref.firefox} → ${now.firefox}`, ref.os !== now.os && `système ${ref.os} → ${now.os}`].filter(Boolean);
+  const parts = [ref.firefox !== now.firefox && ref.firefox !== "?" && now.firefox !== "?" && `Firefox ${ref.firefox} → ${now.firefox}`, ref.os !== now.os && `système ${ref.os} → ${now.os}`].filter(Boolean);
   return parts.length ? `nouvelles références attendues (${parts.join(", ")})` : undefined;
 }
 
