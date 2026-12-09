@@ -110,7 +110,12 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme" | "area">[] = [
       await waitUi(s.m, "return doc.querySelector(arguments[0])?.querySelector('button[data-main]')", [CARD], 20_000);
     },
   },
-  ...SETTINGS_SECTIONS.map((section) => ({ id: `settings-${section}`, open: (s: Session) => settings(s, section) })),
+  ...SETTINGS_SECTIONS.map((section) => ({
+    id: `settings-${section}`,
+    // À propos: the version, and the « Nouveautés » button its width moves, change with every release.
+    ...(section === "about" ? { masks: [{ x: 720, y: 160, width: 240, height: 40 }] } : {}),
+    open: (s: Session) => settings(s, section),
+  })),
   {
     // Last: its layer stays over the window.
     id: "welcome",
