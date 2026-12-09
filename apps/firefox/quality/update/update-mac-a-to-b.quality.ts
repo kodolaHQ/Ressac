@@ -108,6 +108,13 @@ journey("update/update-mac-a-to-b", "update", { timeout: 45 * 60_000, tier: "rel
         `for p in ~/Library/Application\\ Support/Ressac/Profiles/*/(N); do printf '%s\\n' 'user_pref("ressac.telemetry.enabled", false);' 'user_pref("app.update.disabledForTesting", false);' >> "$p/user.js"; done`,
       ].join("\n"),
     );
+    // ressac-test was shut down with Ressac open: at login the clone reopens it, and that instance relaunches itself through a
+    // waiting /bin/sh (measured: pid at 12 s, a new one at ~20 s). One alive when ours starts holds the profile, ours hands
+    // over and exits, no Marionette. So every Ressac process (relaunchers included) goes until none came back for 5 s.
+    // ([R]: the pattern must not match the remote shell's own command line.)
+    await until("aucun Ressac lancé par la session du clone", 90_000, async () =>
+      (await ssh("pkill -f '[R]essac[.]app'; sleep 5; pgrep -f '[R]essac[.]app' >/dev/null && echo encore || echo calme")) === "calme" ? true : undefined,
+    );
     // Launched from ssh into the auto-logged-in GUI session; --allow-downgrade: the clone's profile last ran a newer build.
     const launch = () =>
       ssh(`(MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 MOZ_CRASHREPORTER_DISABLE=1 nohup ${APP}/Contents/MacOS/ressac --marionette --allow-downgrade > /tmp/ressac.log 2>&1 &)`);
@@ -124,6 +131,12 @@ journey("update/update-mac-a-to-b", "update", { timeout: 45 * 60_000, tier: "rel
           c.close();
           throw e;
         }
+      }).catch(async (e: Error) => {
+        // Which link is missing: the GUI session, Ressac, its Marionette port, or our tunnel.
+        const seen = await ssh(
+          `echo "console=$(stat -f %Su /dev/console)"; pgrep -x ressac >/dev/null && echo ressac=oui || echo ressac=non; lsof -nP -iTCP:2828 -sTCP:LISTEN >/dev/null && echo port=oui || echo port=non; tail -3 /tmp/ressac.log`,
+        ).catch((x: Error) => `ssh : ${x.message}`);
+        throw new Error(`${e.message} (${seen.replace(/\n/g, " ; ")} ; tunnel=${tunnel?.exitCode === null ? "oui" : `non (${tunnel?.exitCode})`})`);
       });
 
     await launch();
