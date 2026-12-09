@@ -65,10 +65,17 @@ export type Ctx = { shots: string[]; session?: { shot(name: string): Promise<str
 // A journey is a vitest test named by its id; it records ok, or broken with the failure message and a screenshot when a session exists.
 // `fn` sets ctx.session once opened, and may return an unverified reason (French) instead of asserting.
 // A run (RESSAC_QUALITY_AREAS set) skips the journeys of the areas it does not replay.
-export function journey(id: string, area: string, opts: { timeout: number }, fn: (ctx: Ctx) => Promise<string | void>): void {
+// A release-tier journey outside a release pass still runs as a passing test that records « Pas vérifié », so the recap shows it.
+export const RELEASE_SKIP = "passage de release";
+export function runsTier(tier: "release" | undefined, tiers: string | undefined): boolean {
+  return tier !== "release" || tiers === undefined || tiers.split(",").includes("release");
+}
+
+export function journey(id: string, area: string, opts: { timeout: number; tier?: "release" }, fn: (ctx: Ctx) => Promise<string | void>): void {
   const areas = process.env.RESSAC_QUALITY_AREAS;
   (areas !== undefined && !areas.split(",").includes(area) ? it.skip : it)(id, { timeout: opts.timeout }, async () => {
     const ctx: Ctx = { shots: [] };
+    if (!runsTier(opts.tier, process.env.RESSAC_QUALITY_TIERS)) return record({ id, area, status: "unverified", reason: RELEASE_SKIP, shots: [] });
     try {
       const unverified = await fn(ctx);
       record(unverified ? { id, area, status: "unverified", reason: unverified, shots: ctx.shots } : { id, area, status: "ok", shots: ctx.shots });

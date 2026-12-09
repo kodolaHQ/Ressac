@@ -6,6 +6,7 @@ accounts: [claude]
 script: workshop/workshop-fresh-machine.quality.ts
 continuity: [settings-workshop]
 priority: true
+tier: release
 catches:
   - Une nouvelle machine ne démarrait plus (« La machine de l'atelier n'a pas démarré », 0.1.36, corrigé en 0.1.37)
 ---

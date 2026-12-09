@@ -12,7 +12,7 @@ import { openSession, type Session } from "../session.ts";
 let s: Session | undefined;
 afterAll(async () => s?.close());
 
-journey("workshop/workshop-fresh-machine", "workshop", { timeout: 40 * 60_000 }, async (ctx) => {
+journey("workshop/workshop-fresh-machine", "workshop", { timeout: 40 * 60_000, tier: "release" }, async (ctx) => {
   s = await openSession({ fresh: true });
   ctx.session = s;
   const { m } = s;

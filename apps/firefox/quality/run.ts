@@ -1,4 +1,4 @@
-// `node quality/run.ts --scope branch [--areas a,b|none]` (Node strips the types).
+// `node quality/run.ts --scope branch [--areas a,b|none] [--full]` or `--scope release` (Node strips the types).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,14 +41,19 @@ function lockOrRefuse(root: string): () => void {
   return typeof got === "function" ? got : fail(`Une passe qualité tourne déjà (pid ${got}). Attends qu'elle finisse.`);
 }
 
-if (arg("scope") !== "branch") fail("Usage : quality --scope branch [--areas a,b|none]");
+const scope = arg("scope");
+if (scope !== "branch" && scope !== "release") fail("Usage : quality --scope branch [--areas a,b|none] [--full] | quality --scope release");
+if (scope === "release" && (arg("areas") !== undefined || process.argv.includes("--full"))) fail("--scope release rejoue toutes les zones, les deux niveaux : sans --areas ni --full.");
+const tiers = scope === "release" || process.argv.includes("--full") ? "merge,release" : "merge";
 
 const map: Record<string, string[]> = JSON.parse(fs.readFileSync(path.join(APP, "quality/areas.json"), "utf8"));
 const known = Object.keys(map);
 const override = arg("areas");
 let areas: string[];
 let unmapped: string[] = [];
-if (override !== undefined) {
+if (scope === "release") {
+  areas = known;
+} else if (override !== undefined) {
   areas = override === "none" ? [] : override.split(",");
   const bad = areas.filter((a) => !known.includes(a));
   if (bad.length) fail(`Zone inconnue : ${bad.join(", ")}. Zones connues : ${known.join(", ")}.`);
@@ -76,7 +81,7 @@ try {
   const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...extra], {
     cwd: APP,
     stdio: "inherit",
-    env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_RUN_DIR: dir },
+    env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir },
   }).status ?? 1;
   const report = (): Report | null => {
     try {

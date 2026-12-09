@@ -22,6 +22,7 @@ accounts: [claude]                    # real accounts it needs (list below); [] 
 script: agent/agent-retry-narrow-panel.quality.ts   # once written, relative to quality/
 continuity: [agent-panel-narrow]      # screens (list below) this journey shows; their reference images
 priority: true                        # caught a past defect, or a core flow: scripted first
+tier: release                         # optional: slow journey, replayed only by --full or --scope release (the script's `tier` option is what the runner reads)
 catches:                              # past defects this card would have caught, short French labels
   - « Réessayer » caché dans un panneau de l'agent étroit (0.1.41)
 ---
@@ -135,6 +136,8 @@ newer than the branch's last source commit (`build:ui`, never run during the run
 time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). Its
 journeys share one machine, wiped before and after the run (a session finding it in any state but Stopped starts a new
 one; `machine.log` in the run folder says which). A failed journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
+
+Two tiers: a merge run skips the `tier: release` journeys, which then show under « Pas vérifié » with « passage de release ». `--full` (with `--scope branch`) replays them for the selected areas; `--scope release` replays every area, both tiers, and refuses `--areas` and `--full`.
 
 `corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>` makes a run's captures the new
 references (the owner's call, never the agent's).

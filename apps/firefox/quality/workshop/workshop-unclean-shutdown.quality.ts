@@ -14,7 +14,7 @@ import { CONTAINER, machineShell, openSession, VM_HOME, type Session } from "../
 let s: Session | undefined;
 afterAll(async () => s?.close());
 
-journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000 }, async (ctx) => {
+journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000, tier: "release" }, async (ctx) => {
   s = await openSession({ fresh: true });
   ctx.session = s;
   if (!(await s.ask("Réponds en une seule ligne qui commence par PRET:", "PRET"))) throw new Error("pas de première réponse avant l'arrêt");

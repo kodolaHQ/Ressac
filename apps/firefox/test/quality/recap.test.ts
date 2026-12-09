@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { recap, unscriptedCards } from "../../quality/recap.ts";
-import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
+import { fillMissing, launchError, merge, runsTier, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
   it("the recap leads with what the owner must do, then each status", () => {
@@ -78,5 +78,18 @@ describe("continuity in the recap", () => {
   it("an unrecorded continuity failure gets its screen's area", () => {
     const out = fillMissing([], { testResults: [{ status: "failed", assertionResults: [{ title: "continuity/settings-about-dark", status: "failed" }, { title: "continuity/access-card-light", status: "failed" }, { title: "continuity/stable-capture", status: "failed" }] }] });
     expect(out.map((r) => r.area)).toEqual(["settings", "agent", "continuity"]);
+  });
+});
+
+describe("tiers", () => {
+  it("a release journey runs only when the release tier is asked (or no tier is set)", () => {
+    expect(runsTier("release", "merge")).toBe(false);
+    expect(runsTier("release", "merge,release")).toBe(true);
+    expect(runsTier("release", undefined)).toBe(true);
+    expect(runsTier(undefined, "merge")).toBe(true);
+  });
+  it("the recap shows a release skip under « Pas vérifié »", () => {
+    const md = recap([{ id: "workshop/fresh", area: "workshop", status: "unverified", reason: "passage de release", shots: [] }], { branch: "b", areas: ["workshop"], unmapped: [], platform: "mac" });
+    expect(md).toContain("## Pas vérifié\n\n- workshop/fresh : passage de release");
   });
 });
