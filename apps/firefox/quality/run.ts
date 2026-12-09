@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
-import { wipeMachine } from "./machine.ts";
+import { reapRun, wipeMachine } from "./machine.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
@@ -65,6 +65,7 @@ if (areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build e
 const root = qualityRoot();
 fs.mkdirSync(root, { recursive: true });
 const release = lockOrRefuse(root);
+const stopReaper = areas.length > 0 ? reapRun(process.pid) : () => {};
 try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });
@@ -113,6 +114,7 @@ try {
   console.log(lines.slice(0, (end < 0 ? lines.length : end) + 25).join("\n") + `\n\nRecap complet : ${path.join(dir, "recap.md")}`);
   process.exitCode = code;
 } finally {
+  stopReaper();
   if (areas.length > 0) wipeMachine();
   release();
 }

@@ -1,5 +1,5 @@
 // The quality run's one machine, shared by the journeys of a run (no vitest import: run.ts runs under Node's type stripping).
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,10 +8,10 @@ import { APP } from "./paths.ts";
 // The quality run's own machine, container and ports: never the owner's ~/.ressac-vm nor the e2e ranges.
 export const VM_HOME = path.join(os.homedir(), ".ressac-vm-quality");
 export const CONTAINER = "ressac-workshop-quality";
-const LIMA_VERSION = /^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1];
 const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
-export const LIMACTL = path.join(TOOLS, `lima-${LIMA_VERSION}/bin/limactl`);
+// Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
+export const limactl = (): string => path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
 export const DRIVER = path.join(TOOLS, "ressac-vz/lima-driver-ressac-vz");
 export const LIMA_ENV = { LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER };
 
@@ -32,9 +32,27 @@ export const WIPE = [
   `pkill -9 -f "$Q_VM"`,
   `rm -rf "$Q_VM"`,
 ].join("\n");
-export const WIPE_ENV = { Q_VM: VM_HOME, Q_LIMACTL: LIMACTL, Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER };
+export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER });
 export function wipeMachine(): void {
-  spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...WIPE_ENV }, stdio: "ignore" });
+  spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
+}
+
+/**
+ * The run's own reaper: Ctrl-C or a kill -9 of the run never reaches run.ts's finally, and between two journeys no session
+ * reaper is left. Once the run's pid is gone it waits (up to a minute) for the session reapers to end every quality Ressac,
+ * which could otherwise start the machine again, then wipes. The pattern goes by env: pgrep must not match this script.
+ * The run lock needs nothing: a lock whose pid is dead is taken over (lock.ts).
+ * Returns the stop for a run that ends normally.
+ */
+export function reapRun(pid: number): () => void {
+  const script = [
+    `while kill -0 "$Q_RUN" 2>/dev/null; do sleep 1; done`,
+    `i=0; while [ $i -lt 60 ] && pgrep -f -- "$Q_PROFILES" >/dev/null; do sleep 1; i=$((i + 1)); done`,
+    WIPE,
+  ].join("\n");
+  const p = spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore", env: { ...process.env, ...wipeEnv(), Q_RUN: String(pid), Q_PROFILES: "ressac-quality-profile-" } });
+  p.unref();
+  return () => p.kill();
 }
 
 /** What a shared session does with the machine it finds: only a Stopped one is reused, anything else starts over. */
@@ -64,7 +82,7 @@ export function prepareMachine(fresh: boolean): string {
   const stopping = () => !!token && spawnSync("pgrep", ["-f", "--", token]).status === 0;
   for (const end = Date.now() + 60_000; stopping(); sleepSync(500))
     if (Date.now() > end) return wipeMachine(), "neuve : l'arrêt de la machine précédente dure encore après 1 min";
-  const r = spawnSync(LIMACTL, ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });
+  const r = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });
   const verdict = machineVerdict(r.status === 0 ? r.stdout.trim() : "");
   if (verdict.reuse) return "réutilisée";
   wipeMachine();

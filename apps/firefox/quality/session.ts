@@ -8,7 +8,7 @@ import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
-import { CONTAINER, LIMA_ENV, LIMACTL, prepareMachine, VM_HOME, WIPE, WIPE_ENV, wipeMachine } from "./machine.ts";
+import { CONTAINER, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
 import { claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
@@ -31,14 +31,14 @@ export { CONTAINER, VM_HOME } from "./machine.ts";
 
 /** A command run as root in the quality machine (instance `ressac`); throws with its stderr on a non-zero exit. */
 export function machineShell(command: string): string {
-  const r = spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 60_000 });
+  const r = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 60_000 });
   if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
   return r.stdout.trim();
 }
 
 /** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
 const claudeStatus = () =>
-  spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+  spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
@@ -121,7 +121,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed)], {
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, ...WIPE_ENV, Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
+    env: { ...process.env, ...(fixed ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
   });
   reaper.unref();
   let w: LaunchedRessac | undefined;
