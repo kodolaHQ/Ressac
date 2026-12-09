@@ -33,8 +33,10 @@ journey("settings/settings-about", "settings", { timeout: 5 * 60_000 }, async (c
   // Ressac's own Réglages in a tab, never Firefox's About window.
   const tabs = Object.values((await state(m)).tabs).map((t) => t.url);
   if (!tabs.includes("ressac://settings")) throw new Error(`pas d'onglet Réglages (onglets : ${tabs.join(", ")})`);
-  const firefoxAbout = await m.execute<boolean>(`return [...Services.wm.getEnumerator(null)].some((w) => /aboutDialog/.test(w.location.href));`);
-  if (firefoxAbout) throw new Error("la fenêtre « À propos de Firefox » s'est ouverte");
+  // A « must not happen » check: Firefox's About window would open from the same command, possibly after Réglages showed,
+  // so it is watched for a short window started once Réglages is up (the last thing the command does).
+  for (const end = Date.now() + 2000; Date.now() < end; await new Promise((r) => setTimeout(r, 200)))
+    if (await m.execute<boolean>(`return [...Services.wm.getEnumerator(null)].some((w) => /aboutDialog/.test(w.location.href));`)) throw new Error("la fenêtre « À propos de Firefox » s'est ouverte");
 
   const version = JSON.parse(fs.readFileSync(path.join(APP, "package.json"), "utf8")).version;
   const problems: string[] = [];

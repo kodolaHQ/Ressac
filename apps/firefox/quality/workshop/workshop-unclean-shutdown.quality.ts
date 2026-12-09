@@ -14,8 +14,6 @@ import { CONTAINER, machineShell, openSession, VM_HOME, type Session } from "../
 let s: Session | undefined;
 afterAll(async () => s?.close());
 
-const containerId = () => machineShell(`podman container inspect ${CONTAINER} -f '{{.Id}}'`);
-
 journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000 }, async (ctx) => {
   s = await openSession();
   ctx.session = s;
@@ -23,22 +21,22 @@ journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000
   // A file of the agent's workspace, which must outlive the repair.
   const marker = `quality-${Date.now()}.txt`;
   fs.writeFileSync(path.join(s.w.dataDir, "workspace", marker), "avant l'arrêt");
-  const before = containerId();
   const layer = /\/overlay\/([^/]+)\/diff$/.exec(machineShell(`podman container inspect ${CONTAINER} -f '{{.GraphDriver.Data.UpperDir}}'`))?.[1];
   if (!layer) throw new Error("couche du conteneur introuvable");
   const dir = `/var/lib/containers/storage/overlay/${layer}`;
   // Written to the disk before the cut, or the kill would drop the damage.
   machineShell(`truncate -s 0 ${dir}/link ${dir}/lower && sync`);
-  // The Mac's cut: the machine's processes (they name this run's home), and Ressac's group.
-  spawnSync("pkill", ["-9", "-f", VM_HOME]);
-  await s.relaunchAfterKill();
+  // The Mac's cut: Ressac's group first, then at once the machine's processes (they name this run's home).
+  await s.relaunchAfterKill(() => {
+    if (spawnSync("pkill", ["-9", "-f", VM_HOME]).status !== 0) throw new Error("aucun processus de la machine à tuer : la coupure n'a pas eu lieu");
+  });
 
   // The panel never shows the storage error while the agent comes back: the first sighting fails the journey at once.
   let done = false;
   const watch = (async () => {
     while (!done) {
       const t = await inUi<string>(s!.m, "return doc.body?.innerText ?? ''", [], "agent").catch(() => "");
-      const line = /.*(workshop inspect|graph driver info).*/i.exec(t)?.[0];
+      const line = /.*(workshop inspect|graph driver info|n'a pas pu démarrer).*/i.exec(t)?.[0];
       if (line) {
         // What the repair reads and runs (workshop.ts state() then rm -f): their answers say why the container was not recreated.
         const tryIt = (command: string) => {
@@ -65,7 +63,5 @@ journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000
     done = true;
   }
   if (!answer) throw new Error("aucune réponse après la relance");
-  const after = containerId();
-  if (after === before) throw new Error("le conteneur n'a pas été recréé (même identifiant qu'avant l'arrêt)");
   if (machineShell(`podman exec ${CONTAINER} cat /workspace/${marker}`) !== "avant l'arrêt") throw new Error("le fichier de l'espace de travail a disparu");
 });

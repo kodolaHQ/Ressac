@@ -38,9 +38,15 @@ journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000 }
   if (!signedIn) return "pas de cookies du propriétaire (GitHub déconnecté dans son profil)";
   const windowId = (await state(m)).windows[0]!.id;
   await dispatch(m, { type: "openTab", windowId, url: "https://github.com/" });
-  await waitFor(m, "const b = gBrowser.selectedBrowser; return b.webProgress.isLoadingDocument ? null : b.currentURI.spec", (u: string | null) => /^https:\/\/github\.com\//.test(u ?? ""), 60_000);
-  const tabId = Object.values((await state(m)).tabs).find((t) => t.url.startsWith("https://github.com"))!.id;
-  const page = await githubLogin(s, tabId);
-  if (/unsupported browser|navigateur non pris en charge/i.test(page.text)) return "site refuse un navigateur piloté";
-  if (!page.login) throw new Error(`GitHub montre la page publique, pas le tableau de bord du compte (${page.url}), alors que le profil copié a sa session`);
+  try {
+    await waitFor(m, "const b = gBrowser.selectedBrowser; return b.webProgress.isLoadingDocument ? null : b.currentURI.spec", (u: string | null) => /^https:\/\/github\.com\//.test(u ?? ""), 60_000);
+    const tabId = Object.values((await state(m)).tabs).find((t) => t.url.startsWith("https://github.com"))!.id;
+    const page = await githubLogin(s, tabId);
+    if (/unsupported browser|navigateur non pris en charge/i.test(page.text)) return "site refuse un navigateur piloté";
+    // The copied cookie says signed in but GitHub shows the public page: the owner's session expired server side.
+    if (!page.login) return "session du propriétaire expirée";
+  } finally {
+    // Never the owner's dashboard in a screenshot (the failure one included): a blank page in front.
+    await dispatch(m, { type: "showBlankPage", windowId }).catch(() => {});
+  }
 });

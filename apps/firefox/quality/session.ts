@@ -18,8 +18,11 @@ export interface Session {
   shot(name: string): Promise<string>;
   ask(question: string, mark: string, ms?: number): Promise<string | null>;
   answerCard(choice: "allow" | "deny"): Promise<void>;
-  /** Kills Ressac at once (SIGKILL to the process group it was launched in, never by name), then starts it again on the same profile, data and machine home. */
-  relaunchAfterKill(): Promise<void>;
+  /**
+   * Kills Ressac at once (SIGKILL to the process group it was launched in, never by name), runs `alsoKill` right after (no
+   * live Ressac sees it), then starts Ressac again on the same profile, data and machine home.
+   */
+  relaunchAfterKill(alsoKill?: () => void): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -250,9 +253,14 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
         });
         await click(m, CARDS.map((c) => `${c} ${choice === "allow" ? "button.allow" : "button[data-main]"}`).join(", "));
       },
-      async relaunchAfterKill() {
+      async relaunchAfterKill(alsoKill) {
         // Its own group (launch.ts spawns it detached): the host and what it runs go with it, as when the Mac loses power.
-        process.kill(-w!.pid, "SIGKILL");
+        try {
+          process.kill(-w!.pid, "SIGKILL");
+        } catch (e) {
+          throw new Error(`Ressac (groupe ${w!.pid}) n'a pas pu être tué : ${e instanceof Error ? e.message : String(e)}`);
+        }
+        alsoKill?.();
         await w!.close();
         agentReady = false;
         await start();
