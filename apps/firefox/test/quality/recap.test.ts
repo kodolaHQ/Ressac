@@ -18,6 +18,23 @@ describe("recap", () => {
   });
 });
 
+describe("global change", () => {
+  const screen = (n: number, changed: number): Result => ({ id: `continuity/s${n}-light`, area: "settings", status: "to-accept", shots: [`s${n}.png`], changed });
+  const opts = { branch: "b", areas: ["settings"], unmapped: [], platform: "mac" };
+  it("8 changed screens make one block with the ids and the 3 largest diffs", () => {
+    const md = recap(Array.from({ length: 8 }, (_, i) => screen(i, (i + 1) * 100)), opts);
+    expect(md).toContain("Changement global (8 écrans)");
+    for (let i = 0; i < 8; i++) expect(md).toContain(`continuity/s${i}-light`);
+    for (const i of [7, 6, 5]) expect(md).toContain(`![](s${i}.png)`);
+    expect(md).not.toContain(`![](s0.png)`);
+  });
+  it("7 changed screens keep one line each", () => {
+    const md = recap(Array.from({ length: 7 }, (_, i) => screen(i, 100)), opts);
+    expect(md).not.toContain("Changement global");
+    expect(md).toContain("![](s0.png)");
+  });
+});
+
 describe("merge", () => {
   const r = (id: string, status: Result["status"]): Result => ({ id, area: "a", status, shots: [] });
   it("fail then pass is flaky, fail twice stays broken, passes are untouched", () => {

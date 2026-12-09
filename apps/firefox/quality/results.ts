@@ -5,7 +5,7 @@ import { screenArea, screenOf } from "./continuity/screen-areas.ts";
 import { Unverified } from "./util.ts";
 
 export type Status = "ok" | "flaky" | "broken" | "unverified" | "to-accept";
-export type Result = { id: string; area: string; status: Status; reason?: string; shots: string[] };
+export type Result = { id: string; area: string; status: Status; reason?: string; shots: string[]; changed?: number };
 
 export function record(r: Result): void {
   const dir = process.env.RESSAC_QUALITY_RUN_DIR;

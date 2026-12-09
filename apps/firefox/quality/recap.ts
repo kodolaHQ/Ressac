@@ -12,17 +12,29 @@ function line(r: Result): string {
   return `- ${r.id}${r.reason ? ` : ${r.reason}` : ""}${imgs ? `\n  ${imgs}` : ""}`;
 }
 
+/** This many changed screens in one run is one cause (a font, a theme, an engine), not as many findings. */
+export const GLOBAL_CHANGE_FROM = 8;
+
+function globalBlock(changed: Result[]): string[] {
+  const big = [...changed].sort((a, b) => b.changed! - a.changed!).slice(0, 3);
+  return [`### Changement global (${changed.length} écrans)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
+}
+
 export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
   const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
   else if (!o.areas.length || !results.length) out.push("**Aucune zone lancée : rien n'a été vérifié**", "");
-  const todo = [...by("broken"), ...by("to-accept")];
+  const changedScreens = results.filter((r) => (r.status === "broken" || r.status === "to-accept") && r.changed !== undefined);
+  const grouped = changedScreens.length >= GLOBAL_CHANGE_FROM ? new Set(changedScreens) : new Set<Result>();
+  const rest = (s: Status) => by(s).filter((r) => !grouped.has(r));
+  const todo = [...rest("broken"), ...rest("to-accept")];
   out.push("## À tester par toi", "");
   if (o.unmapped.length) out.push(`Fichiers hors carte (toutes les zones lancées) : ${o.unmapped.join(", ")}`, "");
-  out.push(...(todo.length ? todo.map(line) : [results.length ? "- rien à valider à la main" : "- rien n'a tourné"]), "");
+  if (grouped.size) out.push(...globalBlock(changedScreens));
+  out.push(...(todo.length || grouped.size ? todo.map(line) : [results.length ? "- rien à valider à la main" : "- rien n'a tourné"]), "");
   for (const s of ["broken", "to-accept", "unverified", "flaky", "ok"] as const) {
-    if (by(s).length) out.push(`## ${LABEL[s]}`, "", ...by(s).map(line), "");
+    if (rest(s).length) out.push(`## ${LABEL[s]}`, "", ...rest(s).map(line), "");
   }
   const cards = Object.entries(o.noScript ?? {}).filter(([, ids]) => ids.length);
   if (cards.length) out.push("## Pas vérifié (pas encore de script)", "", ...cards.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");

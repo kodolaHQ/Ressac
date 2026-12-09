@@ -6,6 +6,7 @@ import { record } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 import { referencesDir } from "./accept.ts";
 import { compare } from "./compare.ts";
+import { currentStamp, readMeta, stampReason } from "./stamp.ts";
 import { capture, SCREENS } from "./screens.ts";
 
 // Visual continuity: each screen of SCREENS, on the fixed test profile, light then dark, against its reference image
@@ -71,14 +72,19 @@ for (const theme of ["light", "dark"] as const) {
       const before = path.join(OUT, `${screen.id}-${theme}-ref.png`);
       fs.copyFileSync(ref, before);
       const touched = AREAS.includes(screen.area);
+      // References taken on another engine or system (or before stamps): a difference is expected, never « Cassé ».
+      const meta = readMeta(REFS);
+      const expected = stampReason(meta?.files?.[path.basename(file)], currentStamp());
+      const accept = touched || expected !== undefined;
       record({
         id,
         area: screen.area,
-        status: touched ? "to-accept" : "broken",
-        reason: `${r.changedPixels} pixels changés${touched ? "" : ` sur une zone que la branche ne touche pas (${screen.area})`} ; référence : ${ref}`,
+        status: accept ? "to-accept" : "broken",
+        reason: `${r.changedPixels} pixels changés${expected ? ` : ${expected}` : touched ? "" : ` sur une zone que la branche ne touche pas (${screen.area})`} ; référence : ${ref}`,
         shots: [rel(file), rel(diff), rel(before)],
+        changed: r.changedPixels,
       });
-      if (!touched) throw new Error(`${id}: ${r.changedPixels} pixels changed`);
+      if (!accept) throw new Error(`${id}: ${r.changedPixels} pixels changed`);
     });
   }
 }
