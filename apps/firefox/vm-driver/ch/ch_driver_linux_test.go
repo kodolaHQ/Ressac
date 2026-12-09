@@ -101,3 +101,16 @@ func TestStartHelperRestartsOnlyAHelperThatRan(t *testing.T) {
 		t.Fatalf("%d runs, want 2", n)
 	}
 }
+
+func TestOwnerArgsShowTheUsersFilesAsTheWorkshopUsers(t *testing.T) {
+	if got := ownerArgs(1000, 1000); len(got) != 0 {
+		t.Fatalf("uid 1000: no translation expected, got %v", got)
+	}
+	got := fmt.Sprint(ownerArgs(1002, 1002))
+	if got != "[--translate-uid=map:1000:1002:1 --translate-gid=map:1000:1002:1]" {
+		t.Fatalf("uid 1002: got %s", got)
+	}
+	if got := fmt.Sprint(ownerArgs(1000, 100)); got != "[--translate-gid=map:1000:100:1]" {
+		t.Fatalf("gid 100: got %s", got)
+	}
+}
