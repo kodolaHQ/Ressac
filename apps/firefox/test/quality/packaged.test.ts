@@ -7,7 +7,7 @@ import { journey, readResults } from "../../quality/results.ts";
 import { defaultProfiles, openSession, profileRoots } from "../../quality/session.ts";
 
 test("only the dedicated user, with its own copy of the app, may run a packaged pass", () => {
-  expect(packagedGuard("thomaslacrambe", "/x/Ressac.app", "/Users/thomaslacrambe")).toBe("ce passage tourne seulement dans l'utilisateur ressacqa");
+  expect(packagedGuard("owner", "/x/Ressac.app", "/Users/owner")).toBe("ce passage tourne seulement dans l'utilisateur ressacqa");
   expect(packagedGuard("ressacqa", "/Applications/Ressac.app", "/Users/ressacqa")).toContain("/Applications");
   expect(packagedGuard("ressacqa", "/Users/ressacqa/Applications/Ressac.app", "/Users/ressacqa")).toBeUndefined();
   // A sibling home whose name starts the same is not inside the home.

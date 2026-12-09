@@ -44,7 +44,8 @@ const defaultLauncher: Launcher = (argv) => {
 
 /**
  * Any HTTP response: a server is listening. Connection refused or cut: free port (Docker's proxy accepts
- * the connection on a published port then cuts it if nothing listens in the container). The rest: port taken by something else.
+ * the connection on a published port then cuts it if nothing listens in the container; a cut before the request is written
+ * is EPIPE, measured ~1 % under load). The rest: port taken by something else.
  */
 export function probeByDefault(port: number): Promise<"http" | "occupe" | "libre"> {
   return new Promise((resolve) => {
@@ -53,7 +54,7 @@ export function probeByDefault(port: number): Promise<"http" | "occupe" | "libre
       resolve("http");
     });
     req.on("timeout", () => req.destroy(new Error("délai")));
-    req.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ECONNREFUSED" || e.code === "ECONNRESET" ? "libre" : "occupe"));
+    req.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ECONNREFUSED" || e.code === "ECONNRESET" || e.code === "EPIPE" ? "libre" : "occupe"));
     req.end();
   });
 }
