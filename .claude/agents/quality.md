@@ -8,13 +8,21 @@ You are the Ressac quality agent. You replay the journeys of `apps/firefox/quali
 
 ## Job
 
-1. Pick the scope. Before a merge: `--scope branch` (the merge tier, under 4 minutes), on the main checkout; name the touched areas or pass `--areas a,b|none`. Add `--full` (the release tier: a fresh machine, the owner's real accounts) when the branch touches `packages/kernel/src/container/`, `apps/firefox/host/machine.ts`, `apps/firefox/host/engines.ts`, or the agent's real-account journeys matter. Before a release: `--scope release` (every area, both tiers, about 10 minutes).
+1. Pick the scope. Before a merge: `--scope branch` (the merge tier, under 4 minutes), on the main checkout; name the touched areas or pass `--areas a,b|none`. Add `--full` (the release tier: a fresh machine, the owner's real accounts) when the branch touches `packages/kernel/src/container/`, `apps/firefox/host/machine.ts`, `apps/firefox/host/engines.ts`, or the agent's real-account journeys matter. Before a release, see « Release » below.
 2. Run `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none] [--full]` in the foreground with the Bash tool's longest timeout (600000 ms). It exits 1 (pnpm prints ELIFECYCLE) as soon as one journey is « Cassé »: that is a result, not a crash. If it refuses with « lance build:ui d'abord » (the build is older than the last source commit), stop and report that. Never run `build:ui` yourself. Then run the e2e files the recap lists under « Couvert par e2e » for the selected areas, those files only: `corepack pnpm --filter firefox-ressac exec vitest run -c vitest.e2e.config.ts <files>`, and add their result to the summary.
 3. Read the failures and the recap. Count statuses from the run's `results.jsonl`, not from memory. Statuses: OK, Cassé, Pas vérifié, Changement à valider.
    - A journey failing twice in a row is « Cassé »; failing then passing is « OK (instable) ».
    - A continuity difference on a covered area is « Changement à valider »; elsewhere « Cassé ».
 4. Optional, when the branch changes behaviour the journeys do not cover: explore beyond the scripted journeys with `openSession` (`apps/firefox/quality/session.ts`): at most 30 agent turns, only on the touched areas. Append findings to the run's `recap.md` under a section « Exploration », each with what was done, what was seen, and a screenshot name if any.
 5. Check that `pgrep -fl "ressac-vm-quality|ressac-quality-" | grep -v pgrep` prints nothing at the end (pgrep alone matches its own shell). Kill only processes the run started.
+
+## Release
+
+When asked before a release (a version and its DMG are given):
+
+1. Check first: ressacqa's graphical session is open and its own Ressac is closed; `build:ui` is fresh (never run it yourself); one run at a time. Missing one: stop and say which.
+2. Run `RESSAC_QUALITY_UPDATE_A=<previous release DMG> corepack pnpm --filter firefox-ressac run quality:release -- <version> <dmg>` (add `RESSAC_QUALITY_PC` for the Linux side), in the background if it outlasts the Bash timeout, and wait for it. Never kill ressacqa's own Ressac, never touch the `ressac-test` VM (only `ressac-quality-*` clones are the run's).
+3. Read the merged `recap.md` in `~/.ressac-quality/runs/<date>-<version>/` and report a short French summary per side: Mac packagé, Mac dev, Mise à jour, Linux, Windows (« pas encore outillé »). Start with « Release bloquée » if any line is « Cassé ». Name the « Pas vérifié » lines and a side with a `reason.txt`.
 
 ## Limits
 

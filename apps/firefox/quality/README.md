@@ -157,6 +157,8 @@ Release pass, from the owner's account: `corepack pnpm --filter firefox-ressac r
 - `update/`: the A→B journey (`quality/update/update-mac-a-to-b.quality.ts`) in a throwaway Tart clone `ressac-quality-<stamp>` of `ressac-test` (deleted at the end; leftovers with that prefix go first). A = `RESSAC_QUALITY_UPDATE_A` (the previous release's DMG, required), B = `update.xml` + MAR in `RESSAC_QUALITY_UPDATE_B` (default: the DMG's folder; its `displayVersion` must be `<version>`), served in plain http on 192.168.64.1, nothing uploaded. The user's path: À propos, « Redémarrer maintenant », Ressac reopens itself. One clone run at a time (`update-vm.lock`). About 1 min.
 - `linux/`: pulled from the PC (`RESSAC_QUALITY_PC`, the host name; unset → « pas reçu »): `scp -r ressacqa@<pc>:~/quality-out/<version>` over ssh (key auth, BatchMode, 15 s connect timeout). The PC's packaged pass is run there by hand beforehand, in its user `ressacqa`, on the AppImage (its version is read from the AppImage's desktop entry, `X-AppImage-Version`): `RESSAC_QUALITY_DIR=~/quality-out/<version> node quality/run.ts --scope release --build packaged --app ~/Applications/Ressac-<version>-x86_64.AppImage`; keep one run in that folder.
 
+Prerequisites: ressacqa's graphical session open and its Ressac closed; node 22 (nvm) on its login shell's PATH; the QA accounts signed in and Claude Code's first run done in its terminal view; a fresh `build:ui` for `mac-dev`; Tart with the `ressac-test` base VM. Environment: `RESSAC_QUALITY_UPDATE_A` (required for the update side), `RESSAC_QUALITY_UPDATE_B` (optional), `RESSAC_QUALITY_PC` (optional, Linux side). The Windows row of the recap reads « pas encore outillé ».
+
 A side that could not run leaves a `reason.txt`; the command ends with each side's state.
 
-Not built yet: release runs (every card, packaged build, three platforms, update from the previous release).
+Not built yet: the Windows side.
