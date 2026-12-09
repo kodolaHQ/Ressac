@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
+import { wipeMachine } from "./machine.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
@@ -83,7 +84,9 @@ try {
       return null;
     }
   };
+  // The journeys share one quality machine (session.ts): a leftover of an interrupted run goes first, this run's at the end (finally).
   if (areas.length > 0) {
+    wipeMachine();
     code = vitest([]);
     const first = report();
     failedLaunch = launchError(first, code);
@@ -110,5 +113,6 @@ try {
   console.log(lines.slice(0, (end < 0 ? lines.length : end) + 25).join("\n") + `\n\nRecap complet : ${path.join(dir, "recap.md")}`);
   process.exitCode = code;
 } finally {
+  if (areas.length > 0) wipeMachine();
   release();
 }

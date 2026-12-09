@@ -13,7 +13,7 @@ let s: Session | undefined;
 afterAll(async () => s?.close());
 
 journey("workshop/workshop-fresh-machine", "workshop", { timeout: 40 * 60_000 }, async (ctx) => {
-  s = await openSession();
+  s = await openSession({ fresh: true });
   ctx.session = s;
   const { m } = s;
   const answer = await s.ask("Bonjour ! Réponds en une seule ligne qui commence par SALUT:", "SALUT");

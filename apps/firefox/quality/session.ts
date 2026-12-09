@@ -8,7 +8,7 @@ import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
-import { APP } from "./paths.ts";
+import { CONTAINER, LIMA_ENV, LIMACTL, prepareMachine, VM_HOME, WIPE, WIPE_ENV, wipeMachine } from "./machine.ts";
 import { claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
@@ -27,45 +27,18 @@ export interface Session {
   close(): Promise<void>;
 }
 
-// The quality run's own machine, container and ports: never the owner's ~/.ressac-vm nor the e2e ranges.
-export const VM_HOME = path.join(os.homedir(), ".ressac-vm-quality");
-export const CONTAINER = "ressac-workshop-quality";
-const LIMA_VERSION = /^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1];
-const TOOLS = path.join(APP, "dist/cache/vm-tools");
-
-const LIMACTL = path.join(TOOLS, `lima-${LIMA_VERSION}/bin/limactl`);
-const DRIVER = path.join(TOOLS, "ressac-vz/lima-driver-ressac-vz");
-
-/**
- * Deletes the quality workshop container in Docker (where the agent runs until the machine takes over), the quality
- * machine and its home (a leftover of an interrupted run, or this run's), and every process still at work on them.
- * Paths go by env, never argv: `pkill -f <VM home>` must not match this script.
- * Ressac's detached stop scripts (host/machine.ts QUIT_STOP) carry its launch token; they go with their children, or a
- * limactl they started outlives them and brings the home back after its removal (measured: _config/networks.yaml).
- */
-const WIPE = [
-  `tree() { for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }`,
-  `docker rm -f "$Q_CONTAINER" >/dev/null 2>&1`,
-  `T=$(cat "$Q_VM/launch" 2>/dev/null); T=\${T%-quit}`,
-  `[ -n "$T" ] && for p in $(pgrep -f -- "$T"); do kill -9 $(tree "$p") 2>/dev/null; done`,
-  `[ -d "$Q_VM" ] && LIMA_HOME="$Q_VM" LIMA_DRIVERS_PATH="$Q_DRIVER" "$Q_LIMACTL" delete --force ressac >/dev/null 2>&1`,
-  // Only processes naming the quality home: this run's (the run lock keeps a second quality run out).
-  `pkill -9 -f "$Q_VM"`,
-  `rm -rf "$Q_VM"`,
-].join("\n");
-const WIPE_ENV = { Q_VM: VM_HOME, Q_LIMACTL: LIMACTL, Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER };
-const wipeMachine = () => spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...WIPE_ENV }, stdio: "ignore" });
+export { CONTAINER, VM_HOME } from "./machine.ts";
 
 /** A command run as root in the quality machine (instance `ressac`); throws with its stderr on a non-zero exit. */
 export function machineShell(command: string): string {
-  const r = spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER }, encoding: "utf8", timeout: 60_000 });
+  const r = spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 60_000 });
   if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
   return r.stdout.trim();
 }
 
 /** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
 const claudeStatus = () =>
-  spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+  spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
@@ -124,13 +97,19 @@ const CARDS = ['[data-testid="permission-request"]', '[data-testid="address-requ
 const CARD = CARDS.join(", ");
 
 /**
- * Ressac on the dev build with real tools, its own machine (created fresh) and a throwaway profile carrying the owner's site cookies.
+ * Ressac on the dev build with real tools, the run's quality machine and a throwaway profile carrying the owner's site cookies.
+ * The machine a previous session left Stopped is reused and left in place at close (Ressac's quit stops it; run.ts wipes
+ * it after the run); `fresh` wipes it before and after instead. A crash wipes it either way (the reaper).
  * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
  * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
  */
-export async function openSession(o: { headed?: boolean; fixedData?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
+export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
   const fixed = !!o.fixedData;
-  if (!fixed) wipeMachine();
+  const started = Date.now();
+  const runDir = process.env.RESSAC_QUALITY_RUN_DIR;
+  // Each real session's start and agent wait, in order: which journey reused the machine, and what it cost.
+  const log = (line: string) => runDir && fs.appendFileSync(path.join(runDir, "machine.log"), `${new Date().toISOString()} ${line}\n`);
+  if (!fixed) log(`session : machine ${prepareMachine(!!o.fresh)} (${Math.round((Date.now() - started) / 1000)} s)`);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
   // Fixed data: a fixed folder, as Réglages › Données shows its path.
   const dataDir = fixed ? path.join(os.tmpdir(), "ressac-quality-fixed-data") : fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-data-"));
@@ -154,7 +133,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
         await w?.close();
       } finally {
         await pages?.close();
-        if (!fixed) wipeMachine();
+        if (!fixed && o.fresh) wipeMachine();
         for (const dir of [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
         reaper.kill();
       }
@@ -207,7 +186,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
     };
     await start();
     if (pages) await seedTabs(m, pages.url);
-    let shots = process.env.RESSAC_QUALITY_RUN_DIR;
+    let shots = runDir;
     let agentReady = false;
     // The question's typing (after the agent is ready): answerCard's wait starts once it is sent.
     let sent: Promise<void> = Promise.resolve();
@@ -231,6 +210,8 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
           if (!agentReady) {
             // The workshop runs in Docker until the new machine takes over (host/engines.ts settle); a panel opened before
             // has its session cut by the hand-over (measured: « L'agent s'est arrêté. »). The hand-over writes this mark.
+            // A reused machine already has it: Ressac reads it at launch and the machine serves at once, with no Docker phase
+            // to cut (host/engines.ts current()), so the panel may open straight away.
             for (const end = Date.now() + 15 * 60_000; !fs.existsSync(path.join(VM_HOME, "logins-copied")); await sleep(1000))
               if (Date.now() > end) throw new Error("the quality machine never took over the workshop");
             if (await m.execute<boolean>("return document.getElementById('ressac-agent').hidden")) await click(m, '[data-testid="agent-button"]');
@@ -241,6 +222,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
               if (Date.now() > end) throw new Error(`the agent never showed its prompt; the panel shows: ${await inUi<string>(m, "return doc.body.innerText", [], "agent")}`);
             }
             agentReady = true;
+            log(`agent prêt ${Math.round((Date.now() - started) / 1000)} s après le début de la session`);
           }
           await click(m, ".xterm-screen", { frame: "agent" });
           // Accents are not keys the test keyboard knows: the panel's own terminal channel.

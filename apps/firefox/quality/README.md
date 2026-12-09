@@ -132,8 +132,9 @@ The lab features (actions, workflows and watches, design mode, external MCP, age
 `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]` replays the journeys of the
 areas the branch touches (`areas.json` over `git diff main...HEAD`), on the dev build, on this machine. It needs a build
 newer than the branch's last source commit (`build:ui`, never run during the run) and takes the run lock: one run at a
-time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). A failed
-journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
+time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). Its
+journeys share one machine, wiped before and after the run (a session finding it in any state but Stopped starts a new
+one; `machine.log` in the run folder says which). A failed journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
 
 `corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>` makes a run's captures the new
 references (the owner's call, never the agent's).
