@@ -10,6 +10,28 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.42",
+    date: "décembre 2026",
+    items: [
+      "Linux : l'agent fonctionne maintenant dans n'importe quel compte de l'ordinateur. Il s'arrêtait avec une erreur « permission denied » dans un compte autre que le premier créé.",
+      "Deux copies de Ressac ouvertes en même temps ne se disputent plus la machine de l'agent : la seconde ne peut plus arrêter, mettre en veille ni supprimer celle de la première.",
+      "Synchronisation : quand vous approuvez un nouvel appareil, Ressac indique qu'il attend votre outil de synchronisation (Syncthing, iCloud Drive…), ce qui peut prendre de quelques secondes à quelques minutes, et ne vous laisse plus retaper le code pour rien. L'appareil qui rejoint montre lui aussi qu'il attend l'accord.",
+      "Cocher « Mots de passe et passeport » dans Réglages › Synchronisation demande maintenant de confirmer votre identité, comme les autres actions sensibles de la synchronisation.",
+      "Sécurité : un fichier piégé déposé dans le dossier de synchronisation ne peut plus fausser la liste des appareils, ni être relu à chaque passage.",
+      "Sécurité : le pilote de la machine de l'agent passe à des bibliothèques corrigées ; un paquet réseau malformé venu de la machine ne peut plus le faire planter.",
+      "Correction : après un arrêt brutal, la réparation automatique de l'atelier fonctionne aussi quand son stockage est abîmé.",
+    ],
+    en: [
+      "Linux: the agent now works in any account on the computer. It stopped with a \"permission denied\" error in any account other than the first one created.",
+      "Two copies of Ressac open at the same time no longer fight over the agent's machine: the second can no longer stop, put to sleep or remove the first one's.",
+      "Sync: when you approve a new device, Ressac says it is waiting for your sync tool (Syncthing, iCloud Drive…), which can take a few seconds to a few minutes, and no longer lets you type the code again for nothing. The joining device shows it is waiting for the approval too.",
+      "Ticking \"Passwords and passport\" in Settings › Sync now asks you to confirm your identity, as the other sensitive sync actions do.",
+      "Security: a booby-trapped file dropped in the sync folder can no longer skew the device list, nor be read again on every pass.",
+      "Security: the driver of the agent's machine moves to fixed libraries; a malformed network packet from the machine can no longer crash it.",
+      "Fix: after an abrupt shutdown, the workshop's automatic repair also works when its storage is damaged.",
+    ],
+  },
+  {
     version: "0.1.41",
     date: "décembre 2026",
     items: [
