@@ -456,6 +456,8 @@ export function createMachine(o: {
   pollMs?: number;
   /** How long a "Broken" listing is waited out before it counts as damaged (tests shorten it). */
   brokenWaitMs?: number;
+  /** How long another live launch that owns the machine is waited out (the previous version's host after an update's relaunch). */
+  ownerWaitMs?: number;
   supported?: () => Promise<boolean>;
   /** Why the host already knows the machine cannot run (its tools could not be put in place): shown as is. */
   unusable?: { id: string; args?: Record<string, string> };
@@ -607,6 +609,31 @@ export function createMachine(o: {
     await ownHome();
     await writeFile(join(home, "launch"), t);
   };
+  /** Ressac launch (pid) that drives the machine, in `$LIMA_HOME/owner`. `launch` keeps the bare token the quit-stop scripts compare. */
+  const ownerFile = join(home, "owner");
+  /**
+   * Another live Ressac host owns the machine: two copies of the app for one user would otherwise take it from each
+   * other (one pauses or stops what the other runs). The owner must be alive and a Ressac process (a reused pid is not).
+   */
+  async function otherOwner(): Promise<boolean> {
+    const pid = Number((await readFile(ownerFile, "utf8").catch(() => "")).trim());
+    if (!pid || pid === process.pid) return false;
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
+    }
+    if (win) return true;
+    const ps = await run("ps", ["-p", String(pid), "-ww", "-o", "args="]);
+    return ps.code !== 0 || /ressac/i.test(ps.stdout);
+  }
+  const ownerWaitMs = o.ownerWaitMs ?? 15_000;
+  async function takeOwnership(): Promise<void> {
+    for (const t0 = Date.now(); await otherOwner(); await sleep(500))
+      if (Date.now() - t0 >= ownerWaitMs) throw new Error(hostSay("host-machine-other-ressac"));
+    await ownHome();
+    await writeFile(ownerFile, String(process.pid));
+  }
   const detach = o.detach ?? (win ? detachedWindows : detached);
   const quitStop = win ? QUIT_STOP_PS : QUIT_STOP;
   let claimed: Promise<void> | undefined;
@@ -614,6 +641,7 @@ export function createMachine(o: {
     if (closed) throw new Error(hostSay("host-machine-cancelled"));
     if (tooLong) throw new Error((status as { message: string }).message);
     if (await supported()) {
+      await takeOwnership();
       if (claimed) return claimed.then(() => claim()); // again at each use: another Ressac's quit may have taken it
       return (claimed = claim().then(
         // Should the host die without its quit (crash, kill -9), this stops the machine; a quit or a newer launch takes the token from it.

@@ -811,6 +811,39 @@ describe("the workshop machine", () => {
     }
   });
 
+  it("another live Ressac owns the machine (a second copy of the app): refused, the machine left alone", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "owner"), String(process.ppid)); // alive, and ps names a Ressac
+    w.s.ps = "/Users/x/Applications/Ressac.app/Contents/Resources/ressac-host/node host.mjs\n";
+    const m = machine(w, { ownerWaitMs: 50, idleMs: 60_000 });
+    await expect(m.wake("user")).rejects.toThrow(/autre Ressac|Another Ressac/);
+    expect(w.s.starts).toBe(0);
+    expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.ppid));
+  });
+
+  it("an owner that is gone, not a Ressac (a reused pid), or quits within the wait: this launch takes the machine", async () => {
+    for (const [pid, ps] of [[2 ** 22 + 7, ""], [process.ppid, "/usr/bin/vim notes.txt\n"]] as const) {
+      const w = world({ instance: { status: "Stopped" } });
+      mkdirSync(w.home, { recursive: true });
+      writeFileSync(join(w.home, "owner"), String(pid));
+      w.s.ps = ps;
+      const m = machine(w, { ownerWaitMs: 50, idleMs: 60_000 });
+      await m.wake("user");
+      expect(w.s.starts).toBe(1);
+      expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.pid));
+    }
+    // The previous version's host still quitting after an update's relaunch: waited out.
+    const w = world({ instance: { status: "Stopped" } });
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "owner"), String(process.ppid));
+    w.s.ps = "ressac-host/node host.mjs\n";
+    setTimeout(() => (w.s.ps = ""), 100).unref();
+    const m = machine(w, { ownerWaitMs: 5_000, idleMs: 60_000 });
+    await m.wake("user");
+    expect(w.s.starts).toBe(1);
+  });
+
   it("after an update (the previous version's lima.yaml), the workshop's own start boots the machine again", async () => {
     const w = world({ instance: { status: "Running" } });
     writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/previous/Ressac"));
