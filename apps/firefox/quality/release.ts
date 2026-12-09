@@ -291,9 +291,13 @@ function main(): void {
     step(path.join(run, "mac-dev"), has("mac"), () => macDev(path.join(run, "mac-dev"), root));
     step(path.join(run, "update"), has("update"), () => update(path.join(run, "update"), version, dmg));
     step(path.join(run, "linux"), has("linux"), () => pullLinux(path.join(run, "linux"), version, process.env.RESSAC_QUALITY_PC));
-    for (const s of ["mac-packaged", "mac-dev", "update", "linux"].map((d) => sideStatus(path.join(run, d)))) console.log(`${s.side} : ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
+    const statuses = ["mac-packaged", "mac-dev", "update", "linux"].map((d) => sideStatus(path.join(run, d)));
+    for (const s of statuses) console.log(`${s.side} : ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
     const sides = [["Mac (packagé)", "mac-packaged"], ["Mac (dev, continuité)", "mac-dev"], ["Mise à jour", "update"], ["Linux", "linux"]] as const;
-    fs.writeFileSync(path.join(run, "recap.md"), mergeRecap(sides.map(([name, d]) => ({ name, dir: path.join(run, d) }))) + "\n");
+    const recap = mergeRecap(sides.map(([name, d]) => ({ name, dir: path.join(run, d) })));
+    fs.writeFileSync(path.join(run, "recap.md"), recap + "\n");
+    // A script or agent reads the code: blocked, or a side that was asked for and did not come back.
+    if (recap.startsWith("Release bloquée") || statuses.some((s) => s.state === "pas reçu" && !s.reason?.startsWith("ignoré"))) process.exitCode = 1;
     console.log(`\nRécap : ${path.join(run, "recap.md")}`);
   } finally {
     got();

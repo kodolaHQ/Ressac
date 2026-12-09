@@ -23,7 +23,7 @@ function group(k: Status, rs: Result[]): string[] {
   for (const r of rs) by.set(r.reason ?? "", [...(by.get(r.reason ?? "") ?? []), r]);
   const big = [...by.values()].filter((g) => g.length > GROUP_FROM).sort((a, b) => a.length - b.length);
   const small = [...by.values()].filter((g) => g.length <= GROUP_FROM).flat();
-  return [...small.map(line), ...big.map((g) => `- ${g.length} écrans${g[0]!.reason ? ` : ${g[0]!.reason}` : ""}`)];
+  return [...small.map(line), ...big.map((g) => `- ${g.length} ${g.every((r) => r.id.startsWith("continuity/")) ? "écrans" : "parcours"}${g[0]!.reason ? ` : ${g[0]!.reason}` : ""}`)];
 }
 
 export function mergeRecap(sides: Side[]): string {

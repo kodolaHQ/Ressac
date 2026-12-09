@@ -17,12 +17,23 @@ export const VM_HOME = vmHome();
 export const CONTAINER = packaged() ? "ressac-workshop-firefox" : "ressac-workshop-quality";
 const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
-// Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
-export const limactl = (): string => path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
 // Our Lima driver per system, as host/machine.ts VM_DRIVERS: Virtualization.framework, Cloud Hypervisor on Linux.
 const DRIVER_NAME = process.platform === "linux" ? "ressac-ch" : "ressac-vz";
-export const DRIVER = path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`);
-export const LIMA_ENV = { LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER };
+/** A packaged run drives the app's own Lima, as host.ts vmTools: inside the .app on macOS; on Linux the copy the AppImage
+ * makes in ~/.ressac-vm-tools at launch (vm-<hash>; the newest is the running app's, each launch marks it). */
+function packagedVm(): string {
+  if (process.platform === "darwin") return path.join(process.env.RESSAC_QUALITY_APP ?? "", "Contents/Resources/ressac-host/vm");
+  const dir = path.join(os.homedir(), ".ressac-vm-tools");
+  const copies = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.startsWith("vm-")).map((n) => path.join(dir, n));
+  const newest = copies.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  if (!newest) throw new Error(`build packagé : aucune copie des outils de la machine dans ${dir} (Ressac jamais lancé ?)`);
+  return newest;
+}
+// Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
+export const limactl = (): string =>
+  packaged() ? path.join(packagedVm(), "bin/limactl") : path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
+const driver = (): string => (packaged() ? path.join(packagedVm(), "libexec/lima", `lima-driver-${DRIVER_NAME}`) : path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`));
+export const limaEnv = () => ({ LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: driver() });
 
 /**
  * Deletes the quality workshop container in Docker (where the agent runs until the machine takes over), the quality
@@ -41,7 +52,7 @@ export const WIPE = [
   `pkill -9 -f "$Q_VM"`,
   `rm -rf "$Q_VM"`,
 ].join("\n");
-export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER });
+export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: driver(), Q_CONTAINER: CONTAINER });
 export function wipeMachine(): void {
   if (packaged()) throw new Error("build packagé : la machine de l'utilisateur n'est jamais effacée");
   keepClaudeLogin(); // in case the session's close did not run (reaper, Ctrl-C) while the machine still runs
@@ -67,7 +78,7 @@ export const newerLogin = (machine: string, volume: string): boolean => expiry(m
 export function keepClaudeLogin(): void {
   try {
     if (!fs.existsSync(VM_HOME)) return;
-    const machine = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "cat", CREDENTIALS], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });
+    const machine = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "cat", CREDENTIALS], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 });
     if (machine.status !== 0) return;
     const docker = (script: string, input?: string) =>
       spawnSync("docker", ["run", "--rm", "-i", "-v", "webaios-home:/h", "alpine", "sh", "-c", script], { input, encoding: "utf8", timeout: 60_000 });
@@ -126,7 +137,7 @@ export function prepareMachine(fresh: boolean): string {
   const stopping = () => !!token && spawnSync("pgrep", ["-f", "--", token]).status === 0;
   for (const end = Date.now() + 60_000; stopping(); sleepSync(500))
     if (Date.now() > end) return wipeMachine(), "neuve : l'arrêt de la machine précédente dure encore après 1 min";
-  const r = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });
+  const r = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 });
   const verdict = machineVerdict(r.status === 0 ? r.stdout.trim() : "");
   if (verdict.reuse) return "réutilisée";
   wipeMachine();

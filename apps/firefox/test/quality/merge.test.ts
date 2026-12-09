@@ -45,10 +45,10 @@ it("any broken result blocks the release", () => {
 
 it("many results with one reason are one line; broken stay one each", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
-  const shots = Array.from({ length: 5 }, (_, i) => ({ ...r(`c/${i}`, "unverified"), reason: "build de dev seulement" }));
+  const shots = Array.from({ length: 5 }, (_, i) => ({ ...r(`continuity/${i}`, "unverified"), reason: "build de dev seulement" }));
   const out = mergeRecap([{ name: "Mac (packagé)", dir: side(root, "mac-packaged", [...shots, r("a/1", "broken"), r("a/2", "broken")]) }]);
   expect(out).toContain("- 5 écrans : build de dev seulement");
-  expect(out).not.toContain("- c/0");
+  expect(out).not.toContain("- continuity/0");
   expect(out).toContain("- a/1");
   expect(out).toContain("- a/2");
 });
@@ -81,4 +81,10 @@ it("a skipped side reads one pair of parentheses", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
   const out = mergeRecap([{ name: "Linux", dir: side(root, "linux", "ignoré : --skip linux\n") }]);
   expect(out).toContain("| Linux | pas reçu (ignoré : --skip linux) |");
+});
+
+it("a group of journeys, not screens, reads « parcours »", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const ok = Array.from({ length: 4 }, (_, i) => r(`agent/${i}`, "ok"));
+  expect(mergeRecap([{ name: "Linux", dir: side(root, "linux", ok) }])).toContain("- 4 parcours");
 });

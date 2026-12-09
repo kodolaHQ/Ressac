@@ -707,7 +707,7 @@ test("an out-of-date container (a 0.1.7 one could hold a process moving .ressac)
   const root = await tempFolder();
   let spaceAtRemoval: boolean | undefined;
   const { run } = fakeRunner([
-    [/ info$/, { code: 1 }],
+    [/ info$/, { code: 0 }], // the engine runs: an outdated container is only removed then
     [/ inspect -f \{\{\.State\.Running\}\}/, { code: 0, stdout: "true\n" }],
     [/ inspect -f /, { code: 0, stdout: `${root}|old-hash\n` }],
     [/ rm -f ressac-workshop$/, () => ((spaceAtRemoval = existsSync(join(root, ".ressac"))), { code: 0 })],
