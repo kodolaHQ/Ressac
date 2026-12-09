@@ -192,6 +192,25 @@ function macDev(side: string, root: string): void {
   if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
 }
 
+// The A→B journey in a Tart clone (quality/update/): A is the previous release's DMG, B the candidate's update.xml + MAR
+// (by default next to its DMG). Vitest runs without the dev-build check (`packaged`): it never touches the dev build.
+function update(side: string, version: string, dmg: string): void {
+  const here = (p: string) => path.resolve(process.env.INIT_CWD ?? "", p);
+  if (!process.env.RESSAC_QUALITY_UPDATE_A) throw new Error("RESSAC_QUALITY_UPDATE_A non défini (DMG de la version précédente)");
+  const b = here(process.env.RESSAC_QUALITY_UPDATE_B ?? path.dirname(dmg));
+  const feed = /displayVersion="([^"]+)"/.exec(fs.existsSync(path.join(b, "update.xml")) ? fs.readFileSync(path.join(b, "update.xml"), "utf8") : "")?.[1];
+  if (feed !== version) throw new Error(`update.xml de ${b} : ${feed ?? "absent"}, attendu ${version}`);
+  const log = path.join(side, "run.log");
+  const fd = fs.openSync(log, "w");
+  const r = spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "quality/update/update-mac-a-to-b.quality.ts"], {
+    cwd: APP,
+    stdio: ["ignore", fd, fd],
+    env: { ...process.env, RESSAC_QUALITY_BUILD: "packaged", RESSAC_QUALITY_AREAS: "update", RESSAC_QUALITY_TIERS: "merge,release", RESSAC_QUALITY_RUN_DIR: side, RESSAC_QUALITY_UPDATE_A: here(process.env.RESSAC_QUALITY_UPDATE_A), RESSAC_QUALITY_UPDATE_B: b },
+  });
+  fs.closeSync(fd);
+  if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
+}
+
 function step(side: string, skipped: string | undefined, fn: () => void): void {
   fs.mkdirSync(side, { recursive: true });
   try {
@@ -236,10 +255,8 @@ function main(): void {
     const has = (s: string) => (skip.includes(s) ? s : undefined);
     step(path.join(run, "mac-packaged"), has("mac"), () => macPackaged(path.join(run, "mac-packaged"), dmg, id));
     step(path.join(run, "mac-dev"), has("mac"), () => macDev(path.join(run, "mac-dev"), root));
-    // Seams: Task 4's update journey, Task 6's pull of the PC's run, Task 5's merge.
-    step(path.join(run, "update"), has("update"), () => {
-      throw new Error("parcours de mise à jour pas encore outillé");
-    });
+    // Seams: Task 6's pull of the PC's run, Task 5's merge.
+    step(path.join(run, "update"), has("update"), () => update(path.join(run, "update"), version, dmg));
     step(path.join(run, "linux"), has("linux"), () => {
       throw new Error(process.env.RESSAC_QUALITY_PC ? "récupération du PC pas encore outillée" : "RESSAC_QUALITY_PC non défini");
     });

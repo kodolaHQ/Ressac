@@ -3,8 +3,10 @@ id: update-mac-a-to-b
 area: update
 platforms: [mac]
 accounts: []
+script: update/update-mac-a-to-b.quality.ts
 continuity: [update-card, release-notes]
 priority: true
+tier: release
 catches: []
 ---
 
