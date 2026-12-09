@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { recap, unscriptedCards } from "../../quality/recap.ts";
+import { e2eCards, recap, unscriptedCards } from "../../quality/recap.ts";
 import { fillMissing, launchError, merge, runsTier, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
@@ -60,6 +60,19 @@ describe("continuity in the recap", () => {
     const noScript = unscriptedCards(["agent", "sync", "empty"], dir);
     expect(noScript).toEqual({ agent: ["a-two"], sync: ["s-one"] });
     expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", noScript })).toContain("- agent : a-two");
+  });
+
+  it("a card covered by e2e is listed once under « Couvert par e2e », never under « pas encore de script »", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "q-cards-"));
+    fs.mkdirSync(path.join(dir, "settings"));
+    fs.writeFileSync(path.join(dir, "settings", "about.md"), "---\nid: about\ne2e: e2e/settings.e2e.ts\n---\n\n# T\n");
+    fs.writeFileSync(path.join(dir, "settings", "tour.md"), "---\nid: tour\n---\n\n# T\n");
+    const noScript = unscriptedCards(["settings"], dir);
+    const e2e = e2eCards(["settings"], dir);
+    expect(noScript).toEqual({ settings: ["tour"] });
+    const md = recap([], { branch: "b", areas: ["settings"], unmapped: [], platform: "mac", noScript, e2e });
+    expect(md).toContain("## Couvert par e2e\n\n- settings : about (e2e/settings.e2e.ts)");
+    expect(md.split("about").length - 1).toBe(1);
   });
 
   it("a run with nothing run says so, and a change to accept shows before and after", () => {

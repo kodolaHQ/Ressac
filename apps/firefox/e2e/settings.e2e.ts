@@ -6,6 +6,8 @@ import type { BrowserState } from "../shared/model";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { SHELL_SERVICE } from "../chrome/store/settings";
+import type { SettingsSection } from "../shared/commands";
+import { RELEASE_NOTES } from "../shared/release-notes";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
 import { startModelServer, startServer } from "./server";
@@ -45,6 +47,20 @@ async function launch(env: Record<string, string> = {}, files: Record<string, st
 const openPage = async () => {
   await click(m, '[data-testid="settings-button"]');
   await waitUi(m, "return !!doc.querySelector(arguments[0])", [PAGE]);
+};
+const TITLES: Record<SettingsSection, string> = {
+  general: "Général",
+  agent: "Agent",
+  ai: "IA locale",
+  workshop: "Atelier",
+  shortcuts: "Raccourcis",
+  privacy: "Confidentialité",
+  passport: "Passeport",
+  passwords: "Mots de passe",
+  connections: "Connexions",
+  data: "Données",
+  sync: "Synchronisation",
+  about: "À propos",
 };
 const SECTIONS = ["general", "agent", "ai", "workshop", "shortcuts", "privacy", "passport", "passwords", "connections", "data", "sync", "about"];
 /** Shows one section of the page (Général is the one it opens on). */
@@ -616,14 +632,62 @@ describe("Settings page", () => {
     expect(await inUi(m, "return doc.querySelector(arguments[0]).checked", [radio("right")])).toBe(true);
   });
 
-  it("about: the version, and the browser's advanced settings in the current space", async () => {
+  // Card quality/journeys/settings/settings-about.md (the app menu's route to it: menus.e2e.ts).
+  it("about: the version, its rows and credits with no Mozilla text, Nouveautés on the newest version, and the browser's advanced settings in the current space", async () => {
     await launch();
     await openPage();
     await go("about");
-    await shows("app-version", JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+    const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    await shows("app-version", version);
+    expect((await text("app-version")).trim()).toBe(`Ressac ${version}`);
+    const about = await text("settings-about");
+    for (const label of ["Version", "Nouveautés", "Revoir l'accueil", "Réglages avancés du navigateur"]) expect(about).toContain(label);
+    expect(about).not.toMatch(/Mozilla Foundation|Firefox est conçu par/);
+    expect(await text("settings-credits")).toContain("Ressac est construit sur Firefox de Mozilla et partage sa licence, la MPL 2.0.");
+    await click(m, '[data-testid="settings-release-notes"]');
+    await shows("release-notes", RELEASE_NOTES[0]!.items[0]!.replace(/\s+/g, " ").slice(0, 60));
+    await openPage();
+    await go("about");
     await click(m, '[data-testid="open-advanced"]');
     const s = await waitFor<BrowserState>(m, `return (async () => (await ChromeUtils.importESModule("${STORE}").ready).state)();`, (s) => activeTab(s)?.url === "about:preferences#privacy");
     expect(activeTab(s)!.spaceId).toBe(s.windows[0]!.activeSpace);
+  });
+
+  // Card quality/journeys/settings/settings-sections-tour.md: every section visited, each failure named.
+  it("every section shows under its title, its statuses read, with no error and no control past its card", async () => {
+    await launch();
+    await openPage();
+    const failures: string[] = [];
+    for (const [id, title] of Object.entries(TITLES)) {
+      try {
+        await go(id);
+        // Its statuses read (an account, the workshop): « Vérification… » first.
+        await waitUi(
+          m,
+          "const el = doc.querySelector(arguments[0]); const t = el?.textContent ?? ''; return !!t && el.getAttribute('aria-label') === arguments[1] && !/Vérification…|Démarrage…|Chargement…/.test(t)",
+          [`[data-testid="settings-${id}"]`, title],
+          20_000,
+        );
+        const r = await inUi<{ error: string | null; overflow: string[] }>(
+          m,
+          `const sec = doc.querySelector(arguments[0]);
+           const error = /Erreur :|L'agent ne répond pas/.exec(sec.textContent)?.[0] ?? null;
+           // A field or button wider than its card (or than the section when it has no card).
+           const overflow = [...sec.querySelectorAll("input, select, button, textarea")].filter((e) => {
+             const box = (e.closest(".group") ?? sec).getBoundingClientRect();
+             const r = e.getBoundingClientRect();
+             return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1);
+           }).map((e) => (e.textContent.trim() || e.getAttribute("aria-label") || e.dataset.testid || e.tagName).slice(0, 40));
+           return { error, overflow };`,
+          [`[data-testid="settings-${id}"]`],
+        );
+        if (r.error) failures.push(`${title}: shows « ${r.error} »`);
+        if (r.overflow.length) failures.push(`${title}: past its card: ${r.overflow.join(", ")}`);
+      } catch (e) {
+        failures.push(`${title}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    expect(failures).toEqual([]);
   });
 
   it("the menu shows one section at a time, and the page comes back on the last one", async () => {

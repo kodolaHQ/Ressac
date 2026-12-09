@@ -5,7 +5,7 @@ import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { reapRun, wipeMachine } from "./machine.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
-import { recap, unscriptedCards } from "./recap.ts";
+import { e2eCards, recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 import { escapeRegExp, platformName } from "./util.ts";
@@ -111,7 +111,8 @@ try {
     if (failedLaunch) code = 1;
   }
   const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
-  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: platformName(), noScript, launchError: failedLaunch ?? undefined });
+  const e2e = e2eCards(areas, path.join(APP, "quality/journeys"));
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: platformName(), noScript, e2e, launchError: failedLaunch ?? undefined });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
   // The whole « À tester par toi » section, then a few more lines.
   const lines = md.split("\n");

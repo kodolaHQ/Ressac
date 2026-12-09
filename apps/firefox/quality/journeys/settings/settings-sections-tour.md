@@ -3,7 +3,7 @@ id: settings-sections-tour
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
-script: settings/settings-sections-tour.quality.ts
+e2e: e2e/settings.e2e.ts
 continuity: [settings-general, settings-agent, settings-ai, settings-workshop, settings-data, settings-privacy, settings-shortcuts, settings-about, settings-passport, settings-passwords, settings-connections, settings-sync]
 priority: true
 catches: []

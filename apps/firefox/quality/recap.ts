@@ -12,7 +12,7 @@ function line(r: Result): string {
   return `- ${r.id}${r.reason ? ` : ${r.reason}` : ""}${imgs ? `\n  ${imgs}` : ""}`;
 }
 
-export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; launchError?: string }): string {
+export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
   const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
@@ -26,17 +26,28 @@ export function recap(results: Result[], o: { branch: string; areas: string[]; u
   }
   const cards = Object.entries(o.noScript ?? {}).filter(([, ids]) => ids.length);
   if (cards.length) out.push("## Pas vérifié (pas encore de script)", "", ...cards.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");
+  const covered = Object.entries(o.e2e ?? {}).filter(([, ids]) => ids.length);
+  if (covered.length) out.push("## Couvert par e2e", "", ...covered.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");
   return out.join("\n");
 }
 
-// Per area of the run, the cards of journeys/<area>/*.md with no `script:` field (continuity screens are not cards).
-export function unscriptedCards(areas: string[], journeysDir: string): Record<string, string[]> {
+// Per area of the run, `pick` on each card of journeys/<area>/*.md (its front matter, its id); null leaves it out.
+function cardsWith(areas: string[], journeysDir: string, pick: (fm: string, id: string) => string | null): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const area of areas) {
     const dir = path.join(journeysDir, area);
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort() : [];
-    const ids = files.filter((f) => !/^script:/m.test(fs.readFileSync(path.join(dir, f), "utf8").split(/^---$/m)[1] ?? "")).map((f) => f.slice(0, -3));
+    const ids = files.flatMap((f) => pick(fs.readFileSync(path.join(dir, f), "utf8").split(/^---$/m)[1] ?? "", f.slice(0, -3)) ?? []);
     if (ids.length) out[area] = ids;
   }
   return out;
 }
+
+// The cards with neither a `script:` nor an `e2e:` field (continuity screens are not cards).
+export const unscriptedCards = (areas: string[], journeysDir: string) => cardsWith(areas, journeysDir, (fm, id) => (/^(script|e2e):/m.test(fm) ? null : id));
+
+// The cards an e2e file covers (`e2e:` field), as « id (file) ».
+export const e2eCards = (areas: string[], journeysDir: string) => cardsWith(areas, journeysDir, (fm, id) => {
+  const file = /^e2e:\s*(.+)$/m.exec(fm)?.[1]?.trim();
+  return file ? `${id} (${file})` : null;
+});

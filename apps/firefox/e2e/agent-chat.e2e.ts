@@ -7,6 +7,7 @@ import { callMcpTool } from "../test/mcp";
 import { dispatch, state, waitFor, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
+import { AGENT_WIDTH_MIN } from "../shared/model";
 import { writePassport } from "./passport-file";
 import { startServer } from "./server";
 import { click, inUi, pressKeys, typeText, waitUi } from "./ui";
@@ -359,6 +360,48 @@ it("panneau étroit : le modèle est en bas, l'en-tête laisse sa place à la li
     const png = (await m.command<{ value: string }>("WebDriver:TakeScreenshot", { full: false, hash: false })).value;
     writeFileSync(join(process.env.RESSAC_E2E_SHOTS, "chat-model-340.png"), Buffer.from(png, "base64"));
   }
+});
+
+// Card quality/journeys/agent/agent-retry-narrow-panel.md (0.1.41, 0.1.13).
+it("panneau étroit au minimum : une longue erreur de démarrage se coupe, « Réessayer » reste entier et relance, Navigateur et Atelier restent visibles", async () => {
+  // An id-like message with no space: what pushed « Réessayer » out of the panel.
+  const LONG = `sha256:${"9f3c2a7b".repeat(16)}/var/lib/containers/storage/overlay/${"ab12".repeat(12)}/diff`;
+  await launch({ writer: "claude", env: { FAKE_DOCKER_FAILURE: "1", FAKE_DOCKER_FAILURE_MESSAGE: LONG } });
+  // « Largeur du panneau agent » at its minimum: a smaller width is clamped to it.
+  await dispatch(m, { type: "agentPanelWidth", width: 0 });
+  await waitFor(m, "return Math.round(document.getElementById('ressac-agent').getBoundingClientRect().width)", (v) => v === AGENT_WIDTH_MIN);
+  const RETRY = '[data-testid="chat-retry"], [data-testid="chat-open-retry"]';
+  await waitAgent("return !!doc.querySelector(arguments[0])", [RETRY], 60_000);
+  const layout = await inUi<{ text: string; scroll: boolean; retry: { left: number; right: number; top: number; bottom: number; label: string }; width: number; height: number }>(
+    m,
+    `const b = doc.querySelector(arguments[0]);
+     const r = b.getBoundingClientRect();
+     // Every element of the panel: none scrolls sideways.
+     const scroll = [...doc.querySelectorAll("*")].some((e) => e.scrollWidth > e.clientWidth + 1 && !["visible", "hidden"].includes(getComputedStyle(e).overflowX));
+     return { text: b.closest(".line").querySelector("[role=alert]").textContent, scroll, retry: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, label: b.textContent }, width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight };`,
+    [RETRY],
+    "agent",
+  );
+  expect(layout.text).toMatch(/n'a pas pu|s'est arrêtée/);
+  expect(layout.text).toContain(LONG.slice(0, 30));
+  expect(layout.scroll).toBe(false);
+  expect(layout.retry.label).toBe("Réessayer");
+  const r = layout.retry;
+  expect(r.left >= 0 && r.right <= layout.width && r.top >= 0 && r.bottom <= layout.height, `« Réessayer » at ${Math.round(r.left)}-${Math.round(r.right)} px in a ${layout.width} px panel`).toBe(true);
+  // Réessayer starts again: a new build call on the fake docker.
+  const calls = join(root(), "fake-docker-calls.log");
+  const builds = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter((l) => l.startsWith("build")).length : 0);
+  const before = builds();
+  await click(m, RETRY, { frame: "agent" });
+  await expect.poll(builds, { timeout: 30_000 }).toBeGreaterThan(before);
+  // « Mode de l'agent »: the header's chip opens Navigateur and Atelier, both inside the panel.
+  await click(m, '[data-testid="chat-mode-chip"]', { frame: "agent" });
+  const modes = await waitAgent<string[]>(
+    `const w = doc.documentElement.clientWidth;
+     const b = [...doc.querySelectorAll('[data-testid="chat-mode-browser"], [data-testid="chat-mode-workshop"]')];
+     return b.length === 2 && b.map((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= w && r.width > 0 ? x.textContent.trim() : ""; });`,
+  );
+  expect(modes).toEqual(expect.arrayContaining(["Navigateur", "Atelier"]));
 });
 
 it("carte des consignes, panneau étroit et fenêtre basse : le détail défile seul, les choix restent visibles et cliquables", async () => {
