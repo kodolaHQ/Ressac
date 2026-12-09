@@ -618,16 +618,21 @@ export function createMachine(o: {
    */
   async function otherOwner(): Promise<boolean> {
     const pid = Number((await readFile(ownerFile, "utf8").catch(() => "")).trim());
-    if (!pid || pid === process.pid) return false;
-    try {
-      process.kill(pid, 0);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
-    }
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false; // -1 would probe every process
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === "EPERM";
+      }
+    };
+    if (!alive()) return false;
     const ps = win
       ? await run(powershell(), ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`])
       : await run("ps", ["-p", String(pid), "-ww", "-o", "args="]);
-    return ps.code !== 0 || /host\.mjs|host[\\/]host\.ts/.test(ps.stdout);
+    // A failed lookup counts as another Ressac, unless the pid died in between (ps -p exits 1 then).
+    return (ps.code !== 0 && alive()) || /host\.mjs|host[\\/]host\.ts/.test(ps.stdout);
   }
   const ownerWaitMs = o.ownerWaitMs ?? 15_000;
   async function takeOwnership(): Promise<void> {
