@@ -399,7 +399,8 @@ it("panneau étroit au minimum : une longue erreur de démarrage se coupe, « R�
   const modes = await waitAgent<string[]>(
     `const w = doc.documentElement.clientWidth;
      const b = [...doc.querySelectorAll('[data-testid="chat-mode-browser"], [data-testid="chat-mode-workshop"]')];
-     return b.length === 2 && b.map((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= w && r.width > 0 ? x.textContent.trim() : ""; });`,
+     const t = b.map((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= w && r.width > 0 ? x.textContent.trim() : ""; });
+     return b.length === 2 && t.every(Boolean) && t;`,
   );
   expect(modes).toEqual(expect.arrayContaining(["Navigateur", "Atelier"]));
 });

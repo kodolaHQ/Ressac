@@ -20,7 +20,7 @@ id: agent-retry-narrow-panel          # unique, also the file name
 area: agent                           # one of the folders of journeys/
 platforms: [mac, linux, windows]      # where the journey runs
 accounts: [claude]                    # real accounts it needs (list below); [] for none
-script: agent/agent-retry-narrow-panel.quality.ts   # once written, relative to quality/
+script: workshop/workshop-fresh-machine.quality.ts   # once written, relative to quality/
 e2e: e2e/agent-chat.e2e.ts            # instead of script: the e2e file that covers it (no real account nor machine needed)
 continuity: [agent-panel-narrow]      # screens (list below) this journey shows; their reference images
 priority: true                        # caught a past defect, or a core flow: scripted first

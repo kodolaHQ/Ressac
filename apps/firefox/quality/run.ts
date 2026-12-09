@@ -70,7 +70,7 @@ if (areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build e
 const root = qualityRoot();
 fs.mkdirSync(root, { recursive: true });
 const release = lockOrRefuse(root);
-const stopReaper = areas.length > 0 ? reapRun(process.pid) : () => {};
+const stopReaper = areas.length > 0 ? reapRun(process.pid, path.join(root, "run.lock")) : () => {};
 try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });
@@ -103,6 +103,7 @@ try {
       // A journey that died before record() leaves no results.jsonl: fillMissing already counted it.
       if (fs.existsSync(path.join(dir, "results.jsonl"))) fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
       if (fs.existsSync(json)) fs.renameSync(json, path.join(dir, "vitest-first.json"));
+      wipeMachine(); // a clean second sample
       vitest(["-t", failed.map((r) => `^${escapeRegExp(r.id)}$`).join("|")]);
       results = merge(results, fillMissing(readResults(dir), report()));
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");

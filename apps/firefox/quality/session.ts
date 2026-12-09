@@ -99,7 +99,7 @@ const CARD = CARDS.join(", ");
 /**
  * Ressac on the dev build with real tools, the run's quality machine and a throwaway profile carrying the owner's site cookies.
  * The machine a previous session left Stopped is reused and left in place at close (Ressac's quit stops it; run.ts wipes
- * it after the run); `fresh` wipes it before and after instead. A crash wipes it either way (the reaper).
+ * it after the run); `fresh` wipes it before and after instead (a journey asserting the agent's history passes `fresh: true`: the shared machine keeps Claude Code's conversations). A crash wipes it either way (the reaper).
  * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
  * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
  */

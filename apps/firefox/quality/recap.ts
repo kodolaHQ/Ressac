@@ -40,7 +40,7 @@ export function recap(results: Result[], o: { branch: string; areas: string[]; u
   const cards = Object.entries(o.noScript ?? {}).filter(([, ids]) => ids.length);
   if (cards.length) out.push("## Pas vérifié (pas encore de script)", "", ...cards.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");
   const covered = Object.entries(o.e2e ?? {}).filter(([, ids]) => ids.length);
-  if (covered.length) out.push("## Couvert par e2e", "", ...covered.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");
+  if (covered.length) out.push("## Couvert par e2e (non lancé par cette passe : voir le résumé de l'agent)", "", ...covered.map(([a, ids]) => `- ${a} : ${ids.join(", ")}`), "");
   return out.join("\n");
 }
 

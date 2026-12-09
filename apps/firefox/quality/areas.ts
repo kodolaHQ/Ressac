@@ -32,7 +32,7 @@ const segs = (p: string) => p.split("/");
 export function suggestGlob(file: string, map: Record<string, string[]>): { glob: string; area?: string } {
   const dir = segs(file).slice(0, -1);
   const mine = file.startsWith(APP_PREFIX) || file.startsWith("packages/") ? segs(file) : segs(APP_PREFIX + file);
-  let best = file.startsWith("packages/") ? 0 : 2; // the shared apps/firefox/ root says nothing
+  let best = file.startsWith("packages/") ? 1 : 2; // a shared root (apps/firefox/, packages/) says nothing
   let area: string | undefined;
   for (const [name, globs] of Object.entries(map)) {
     for (const g of globs) {

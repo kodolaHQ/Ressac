@@ -44,13 +44,15 @@ export function wipeMachine(): void {
  * The run lock needs nothing: a lock whose pid is dead is taken over (lock.ts).
  * Returns the stop for a run that ends normally.
  */
-export function reapRun(pid: number): () => void {
+export function reapRun(pid: number, lockPath: string): () => void {
   const script = [
     `while kill -0 "$Q_RUN" 2>/dev/null; do sleep 1; done`,
     `i=0; while [ $i -lt 60 ] && pgrep -f -- "$Q_PROFILES" >/dev/null; do sleep 1; i=$((i + 1)); done`,
+    // A new run started within the wait owns the machine now: its lock holds a live pid other than ours.
+    `l=$(cat "$Q_LOCK" 2>/dev/null); if [ -n "$l" ] && [ "$l" != "$Q_RUN" ] && kill -0 "$l" 2>/dev/null; then exit 0; fi`,
     WIPE,
   ].join("\n");
-  const p = spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore", env: { ...process.env, ...wipeEnv(), Q_RUN: String(pid), Q_PROFILES: "ressac-quality-profile-" } });
+  const p = spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore", env: { ...process.env, ...wipeEnv(), Q_RUN: String(pid), Q_PROFILES: "ressac-quality-profile-", Q_LOCK: lockPath } });
   p.unref();
   return () => p.kill();
 }

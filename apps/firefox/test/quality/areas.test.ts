@@ -39,5 +39,7 @@ describe("suggestGlob", () => {
     expect(suggestGlob("apps/firefox/ui/agent/NewThing.svelte", m)).toEqual({ glob: "apps/firefox/ui/agent/**", area: "agent" });
     expect(suggestGlob("apps/firefox/chrome/window/new/x.ts", m)).toEqual({ glob: "apps/firefox/chrome/window/new/**", area: "nav" });
     expect(suggestGlob("apps/firefox/zzz/a.ts", m)).toEqual({ glob: "apps/firefox/zzz/**" });
+    // A shared top segment alone is not a neighbour.
+    expect(suggestGlob("packages/newpkg/x.ts", { kernel: ["packages/kernel/**"] })).toEqual({ glob: "packages/newpkg/**" });
   });
 });

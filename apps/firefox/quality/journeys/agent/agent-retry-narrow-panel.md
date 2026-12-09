@@ -2,7 +2,7 @@
 id: agent-retry-narrow-panel
 area: agent
 platforms: [mac, linux, windows]
-accounts: [claude]
+accounts: []
 e2e: e2e/agent-chat.e2e.ts
 continuity: [agent-panel-narrow]
 priority: true

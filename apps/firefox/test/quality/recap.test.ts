@@ -95,7 +95,7 @@ describe("continuity in the recap", () => {
     const e2e = e2eCards(["settings"], dir);
     expect(noScript).toEqual({ settings: ["tour"] });
     const md = recap([], { branch: "b", areas: ["settings"], unmapped: [], platform: "mac", noScript, e2e });
-    expect(md).toContain("## Couvert par e2e\n\n- settings : about (e2e/settings.e2e.ts)");
+    expect(md).toContain("## Couvert par e2e (non lancé par cette passe : voir le résumé de l'agent)\n\n- settings : about (e2e/settings.e2e.ts)");
     expect(md.split("about").length - 1).toBe(1);
   });
 
