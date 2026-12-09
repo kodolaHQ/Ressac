@@ -14,7 +14,7 @@ test("only the dedicated user, with its own copy of the app, may run a packaged 
   expect(packagedGuard("ressacqa", "/Users/ressacqa2/Ressac.app", "/Users/ressacqa")).toBeDefined();
 });
 
-test("the Ressac version comes from the bundle's Info.plist, or application.ini on Linux", () => {
+test("the Ressac version comes from the bundle's Info.plist; Linux has no readable one yet", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-packaged-"));
   const mac = path.join(dir, "Ressac.app");
   fs.mkdirSync(path.join(mac, "Contents"), { recursive: true });
@@ -23,9 +23,8 @@ test("the Ressac version comes from the bundle's Info.plist, or application.ini 
     `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.1.41</string><key>CFBundleVersion</key><string>0.1.18</string></dict></plist>\n`,
   );
   if (process.platform === "darwin") expect(appVersion(mac)).toBe("0.1.41");
-  fs.mkdirSync(path.join(dir, "bin"));
-  fs.writeFileSync(path.join(dir, "bin/application.ini"), "[App]\nVendor=Ressac\nName=Ressac\nVersion=0.1.41\nBuildID=20261208164905\n");
-  expect(appVersion(path.join(dir, "bin/ressac"))).toBe("0.1.41");
+  // application.ini carries the engine's version, never Ressac's.
+  expect(() => appVersion(path.join(dir, "bin/ressac"))).toThrow("version Linux non lisible (application.ini porte la version du moteur)");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

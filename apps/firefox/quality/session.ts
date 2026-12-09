@@ -113,6 +113,8 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   if (pack && (fixed || Object.keys(o.env ?? {}).some((k) => k.startsWith("RESSAC_TEST_")))) throw new Unverified(HOOK_SKIP);
   if (pack && o.fresh) throw new Unverified("build packagé : la machine de l'utilisateur n'est jamais effacée");
   const app = process.env.RESSAC_QUALITY_APP ?? "";
+  // An empty app would resolve to the cwd, and launch.ts would then overwrite the real profile's user.js.
+  if (pack && !app) throw new Error("build packagé : RESSAC_QUALITY_APP manquant");
   const refusal = pack ? packagedGuard(os.userInfo().username, app, os.homedir()) : undefined;
   if (refusal) throw new Error(refusal);
   const started = Date.now();

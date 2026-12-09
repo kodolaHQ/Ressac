@@ -149,4 +149,6 @@ Each run goes to `<quality root>/runs/<date>-<branch>/`: `recap.md` (statuses, s
 `vitest.json`. The quality root is `~/.ressac-quality`, or `RESSAC_QUALITY_DIR`; it is refused inside the repository.
 References are in `<quality root>/references/<mac|linux|windows>/`.
 
+Packaged build: `--scope release --build packaged --app <path>` runs only inside the macOS user `ressacqa`, on an app in its home (exit 2 anywhere else), with its real profile and its own machine, never wiped. Test hooks and continuity are « Pas vérifié ». After a packaged run, ressacqa's profile keeps the test prefs (reduced motion, no telemetry, `marionette.port`, no GMP updates): Firefox copies user.js into prefs.js, and restoring user.js does not undo that.
+
 Not built yet: release runs (every card, packaged build, three platforms, update from the previous release).
