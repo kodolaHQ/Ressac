@@ -21,6 +21,11 @@ export interface ContainerEngine {
   harvestable?(): Promise<boolean>;
   /** The workshop container's memory cap in bytes; absent: WORKSHOP_MEMORY (Docker). */
   memory?(): number;
+  /**
+   * Removes a container whose storage the engine's API cannot read: Ressac's machine runs its own podman in the guest,
+   * which can (measured after a cut, where the API's `rm -f` fails like its inspect). Absent: no other way (Docker).
+   */
+  removeBroken?(name: string): Promise<boolean>;
   /** The engine's path of a host path given to `-v` (Windows' machine: /ressac/data/…; throws outside its shares); absent: the same. */
   guestPath?(host: string): string;
 }

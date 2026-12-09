@@ -1026,6 +1026,7 @@ export function createMachine(o: {
      * and the engine become /ressac/data and /ressac/engine (case-insensitive, as NTFS). Anything else throws.
      */
     guestPath: (host: string) => (win ? windowsGuestPath(host, [[o.ressacRoot, GUEST_DATA], [o.engine, GUEST_ENGINE]]) : host),
+    removeBroken: async (name: string) => (await shell(["sudo", "podman", "rm", "-f", name], { delayMs: 60_000 })).code === 0,
     async up() {
       if (tooLong || !(await supported())) return false;
       return (await instance().catch(() => "absent")) === "Running" && (await pod(["info"], 10_000)).code === 0;
@@ -1228,6 +1229,7 @@ export function fakeMachine(
     args: () => [],
     hostAddress: () => HOST_ADDRESS,
     guestPath: (host: string) => host,
+    removeBroken: async () => true,
     up: async () => false,
     wake: async (reason: WakeReason) => {
       wakes++;
