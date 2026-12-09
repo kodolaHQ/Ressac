@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { packaged } from "../packaged.ts";
 import { record } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 import { referencesDir } from "./accept.ts";
@@ -17,6 +18,8 @@ const RUN = process.env.RESSAC_QUALITY_RUN_DIR ?? fs.mkdtempSync(path.join(os.tm
 const OUT = path.join(RUN, "continuity");
 const AREAS = (process.env.RESSAC_QUALITY_AREAS ?? "").split(",").filter(Boolean);
 const REFS = referencesDir();
+// The fixed profile needs the dev build's test hooks.
+const DEV_ONLY = "continuité : build de dev seulement";
 const rel = (f: string) => path.relative(RUN, f);
 
 // One session per theme, opened by its first test and closed when the other theme starts: tests stay top-level, so the
@@ -35,6 +38,7 @@ for (const theme of ["light", "dark"] as const) {
   // Review Focus 3: a capture is stable, or every comparison against a reference would be noise.
   if (theme === "light")
     it("continuity/stable-capture", async () => {
+      if (packaged()) return record({ id: "continuity/stable-capture", area: "continuity", status: "unverified", reason: DEV_ONLY, shots: [] });
       const s = await session(theme);
       const home = SCREENS.find((x) => x.id === "home")!;
       await home.open(s);
@@ -52,6 +56,7 @@ for (const theme of ["light", "dark"] as const) {
   for (const screen of SCREENS.filter((x) => x.theme === theme)) {
     const id = `continuity/${screen.id}-${theme}`;
     it(id, async () => {
+      if (packaged()) return record({ id, area: screen.area, status: "unverified", reason: DEV_ONLY, shots: [] });
       const s = await session(theme);
       const file = path.join(OUT, `${screen.id}-${theme}.png`);
       try {

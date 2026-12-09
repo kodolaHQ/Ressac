@@ -14,6 +14,7 @@ async function githubLogin(s: Session, tabId: string): Promise<{ login: string; 
   const { m } = s;
   const handle = await m.execute<string>(
     `const t = gBrowser.tabs.find((t) => t.getAttribute("ressac-tab-id") === arguments[0]);
+     if (!t) throw new Error("onglet " + arguments[0] + " absent de la fenêtre pilotée");
      return ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs").NavigableManager.getIdForBrowser(t.linkedBrowser);`,
     [tabId],
   );
@@ -36,11 +37,20 @@ journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000, 
   const { m } = s;
   const signedIn = await m.execute<boolean>(`return Services.cookies.getCookiesFromHost("github.com", {}).some((c) => c.name === "logged_in" && c.value === "yes");`);
   if (!signedIn) return "pas de cookies du propriétaire (GitHub déconnecté dans son profil)";
-  const windowId = (await state(m)).windows[0]!.id;
-  await dispatch(m, { type: "openTab", windowId, url: "https://github.com/" });
+  // The driven window and a tab of its own: a restored session (packaged, the user's real profile) has other windows and
+  // maybe a GitHub tab already, which this window's gBrowser does not hold.
+  const windowId = await m.execute<string>("return window.ressacWindow.windowId");
+  const before = new Set(Object.keys((await state(m)).tabs));
+  const opened = await dispatch(m, { type: "openTab", windowId, url: "https://github.com/" });
+  const tabId = Object.values(opened.tabs).find((t) => !before.has(t.id))?.id;
   try {
-    await waitFor(m, "const b = gBrowser.selectedBrowser; return b.webProgress.isLoadingDocument ? null : b.currentURI.spec", (u: string | null) => /^https:\/\/github\.com\//.test(u ?? ""), 60_000);
-    const tabId = Object.values((await state(m)).tabs).find((t) => t.url.startsWith("https://github.com"))!.id;
+    if (!tabId) throw new Error("l'onglet GitHub ne s'est pas ouvert");
+    await waitFor(
+      m,
+      `const b = gBrowser.tabs.find((t) => t.getAttribute("ressac-tab-id") === ${JSON.stringify(tabId)})?.linkedBrowser; return !b || b.webProgress.isLoadingDocument ? null : b.currentURI.spec`,
+      (u: string | null) => /^https:\/\/github\.com\//.test(u ?? ""),
+      60_000,
+    );
     const page = await githubLogin(s, tabId);
     if (/unsupported browser|navigateur non pris en charge/i.test(page.text)) return "site refuse un navigateur piloté";
     // The copied cookie says signed in but GitHub shows the public page: the owner's session expired server side.
@@ -48,5 +58,7 @@ journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000, 
   } finally {
     // Never the owner's dashboard in a screenshot (the failure one included): a blank page in front.
     await dispatch(m, { type: "showBlankPage", windowId }).catch(() => {});
+    // The user's real session (packaged) keeps no tab of the run.
+    if (tabId) await dispatch(m, { type: "closeTab", id: tabId }).catch(() => {});
   }
 });

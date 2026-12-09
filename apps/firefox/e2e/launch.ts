@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DATA_FORMAT } from "../core/state/format";
@@ -92,8 +92,9 @@ async function waitFor<T>(read: () => Promise<T | undefined>, ms: number, what: 
  * are temporary and deleted on close. `prefs` are appended to the profile's user.js (reduced motion is on unless `prefs` sets `ui.prefersReducedMotion` to 0). RESSAC_DATA_DIR is always set, so tests never touch the real data folder.
  * A data folder without a space's widgets folder gets the starter widgets without their harvest (`starterHarvests` keeps
  * them, and their real-web reads: prefer a local server). `firstTimeNotes` leaves the one-time notes unseen (a new session has them seen). `writer` signs the fake Claude Code or Codex in (widgets and actions write through it). `agentView`: the agent panel's view in a new session, « Terminal » unless a chat test asks (R9). `output`: a file that gets the browser's stdout and stderr.
+ * `app`: a built Ressac.app (or Linux bin/ressac) instead of the dev build; its existing `profile` keeps its own user.js, ours goes after it.
  */
-export async function launchRessac(o: { headed?: boolean; width?: number; height?: number; dataDir?: string; profile?: string; env?: Record<string, string | undefined>; prefs?: Record<string, string | number | boolean>; starterHarvests?: boolean; firstTimeNotes?: boolean; output?: string; realTools?: boolean; ai?: boolean; lab?: boolean; writer?: "claude" | "codex"; agentView?: "chat" | "terminal" } = {}): Promise<LaunchedRessac> {
+export async function launchRessac(o: { headed?: boolean; width?: number; height?: number; dataDir?: string; profile?: string; env?: Record<string, string | undefined>; prefs?: Record<string, string | number | boolean>; starterHarvests?: boolean; firstTimeNotes?: boolean; output?: string; realTools?: boolean; ai?: boolean; lab?: boolean; writer?: "claude" | "codex"; agentView?: "chat" | "terminal"; app?: string } = {}): Promise<LaunchedRessac> {
   const profile = o.profile ?? (await mkdtemp(path.join(os.tmpdir(), "ressac-firefox-")));
   const dataDir = o.dataDir ?? (await mkdtemp(path.join(os.tmpdir(), "ressac-data-")));
   const cleanup = () =>
@@ -111,9 +112,11 @@ export async function launchRessac(o: { headed?: boolean; width?: number; height
   // A reused profile may hold the previous run's port file.
   await rm(path.join(profile, "MarionetteActivePort"), { force: true });
   // Port 0: Firefox picks a free port and writes it to MarionetteActivePort, so parallel launches never collide.
-  await writeFile(
+  await (o.app ? appendFile : writeFile)(
     path.join(profile, "user.js"),
-    'user_pref("marionette.port", 0);\nuser_pref("browser.sessionstore.resume_from_crash", false);\n' +
+    // A user.js may end without a newline.
+    (o.app ? "\n" : "") +
+      'user_pref("marionette.port", 0);\nuser_pref("browser.sessionstore.resume_from_crash", false);\n' +
       // Media plugin updates (OpenH264, Widevine) would download from the real web at startup.
       'user_pref("media.gmp-manager.updateEnabled", false);\n' +
       // Reduced motion by default (no drifting aura, no blur animation on parallel browsers); a test of motion passes 0.
@@ -122,7 +125,7 @@ export async function launchRessac(o: { headed?: boolean; width?: number; height
   const out = o.output ? openSync(o.output, "a") : "ignore";
   // Its own process group: the host and the commands it runs stay in it, so close() can wait for all of them to end.
   const proc = spawn(
-    binary(),
+    o.app ? (o.app.endsWith(".app") ? path.join(o.app, "Contents/MacOS/ressac") : o.app) : binary(),
     ["--marionette", ...(o.headed ? [] : ["--headless"]), "--no-remote", "--profile", profile, "--width", String(o.width ?? 1280), "--height", String(o.height ?? 800)],
     // The chrome context (the browser's own UI) is only reachable over Marionette with system access enabled.
     { detached: true, stdio: ["ignore", out, out], env: {

@@ -3,9 +3,9 @@ import path from "node:path";
 import { suggestGlob } from "./areas.ts";
 import type { Result, Status } from "./results.ts";
 
-const LABEL: Record<Status, string> = { ok: "OK", flaky: "OK (instable)", broken: "Cassé", unverified: "Pas vérifié", "to-accept": "Changement à valider" };
+export const LABEL: Record<Status, string> = { ok: "OK", flaky: "OK (instable)", broken: "Cassé", unverified: "Pas vérifié", "to-accept": "Changement à valider" };
 
-function line(r: Result): string {
+export function line(r: Result): string {
   // A change to accept shows before (reference), after (capture) and the diff when there is one.
   const part = (s: string) => (r.status === "to-accept" ? (s.endsWith("-ref.png") ? "Avant : " : s.endsWith("-diff.png") ? "Écart : " : "Après : ") : "") + `![](${s})`;
   const order = r.status === "to-accept" ? [...r.shots].sort((a, b) => Number(!a.endsWith("-ref.png")) - Number(!b.endsWith("-ref.png"))) : r.shots;
@@ -21,11 +21,11 @@ function globalBlock(changed: Result[]): string[] {
   return [`### Changement global (${changed.length} captures)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
 }
 
-export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string; map?: Record<string, string[]> }): string {
+export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string; map?: Record<string, string[]>; packaged?: { version: string; app: string } }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
-  const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
+  const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, "", o.packaged ? `Build packagé ${o.packaged.version} (${o.packaged.app})` : "Build de dev", ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
-  else if (!o.areas.length || !results.length) out.push("**Aucune zone lancée : rien n'a été vérifié**", "");
+  else if (!results.length) out.push("**Aucune zone lancée : rien n'a été vérifié**", "");
   const changedScreens = results.filter((r) => r.status === "to-accept" && r.changed !== undefined);
   const grouped = changedScreens.length >= GLOBAL_CHANGE_FROM ? new Set(changedScreens) : new Set<Result>();
   const rest = (s: Status) => by(s).filter((r) => !grouped.has(r));

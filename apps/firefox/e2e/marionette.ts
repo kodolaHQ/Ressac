@@ -61,6 +61,8 @@ export class Marionette {
     return new Promise((resolve, reject) => {
       const socket = net.connect(port, "127.0.0.1");
       socket.once("error", reject);
+      // Closed before the hello (a tunnel whose far end does not listen yet): a no-op once resolved.
+      socket.once("close", () => reject(new Error("Marionette: connection closed")));
       // The server speaks first: {"applicationType":"gecko","marionetteProtocol":3}.
       const m: Marionette = new Marionette(socket, () => resolve(m));
     });

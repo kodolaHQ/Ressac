@@ -4,15 +4,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { APP } from "./paths.ts";
+import { packaged, RELEASE_USER } from "./packaged.ts";
 
 // The quality run's own machine, container and ports: never the owner's ~/.ressac-vm nor the e2e ranges.
-export const VM_HOME = path.join(os.homedir(), ".ressac-vm-quality");
-export const CONTAINER = "ressac-workshop-quality";
+// Packaged mode: the dedicated user's own machine and container (a separate RESSAC_VM_HOME signs Claude out), so never another user's.
+function vmHome(): string {
+  if (!packaged()) return path.join(os.homedir(), ".ressac-vm-quality");
+  if (os.userInfo().username !== RELEASE_USER) throw new Error(`build packagé : la machine n'est utilisée que dans l'utilisateur ${RELEASE_USER}`);
+  return path.join(os.homedir(), ".ressac-vm");
+}
+export const VM_HOME = vmHome();
+export const CONTAINER = packaged() ? "ressac-workshop-firefox" : "ressac-workshop-quality";
 const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
 // Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
 export const limactl = (): string => path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
-export const DRIVER = path.join(TOOLS, "ressac-vz/lima-driver-ressac-vz");
+// Our Lima driver per system, as host/machine.ts VM_DRIVERS: Virtualization.framework, Cloud Hypervisor on Linux.
+const DRIVER_NAME = process.platform === "linux" ? "ressac-ch" : "ressac-vz";
+export const DRIVER = path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`);
 export const LIMA_ENV = { LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER };
 
 /**
@@ -34,6 +43,7 @@ export const WIPE = [
 ].join("\n");
 export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER });
 export function wipeMachine(): void {
+  if (packaged()) throw new Error("build packagé : la machine de l'utilisateur n'est jamais effacée");
   keepClaudeLogin(); // in case the session's close did not run (reaper, Ctrl-C) while the machine still runs
   spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
 }

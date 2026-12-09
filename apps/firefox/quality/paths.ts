@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultQualityDir } from "./util.ts";
@@ -25,4 +26,15 @@ export function qualityRoot(env: Record<string, string | undefined> = process.en
 export function runDir(root: string, branch: string, now: Date): string {
   const stamp = now.toISOString().slice(0, 19).replaceAll(":", "-");
   return path.join(root, "runs", `${stamp}-${branch.replace(/[^A-Za-z0-9._-]+/g, "-")}`);
+}
+
+/**
+ * The dev build's end, in seconds, or null: dev-policy.sh rewrites policies.json as the last step of every build:ui. Only
+ * this platform's object folder and dev app (scripts/platform.sh; the Linux folder as e2e/launch.ts's LINUX_OBJ).
+ */
+export function buildTime(engine = path.join(APP, "engine"), platform: NodeJS.Platform = process.platform, arch = process.env.RESSAC_ARCH ?? os.arch()): number | null {
+  const linuxObj = arch === "arm64" || arch === "aarch64" ? "obj-aarch64-unknown-linux-gnu" : "obj-x86_64-pc-linux-gnu";
+  const rel = platform === "darwin" ? "obj-aarch64-apple-darwin/dist/Ressac.app/Contents/Resources" : `${linuxObj}/dist/bin`;
+  const st = fs.statSync(path.join(engine, rel, "distribution/policies.json"), { throwIfNoEntry: false });
+  return st ? Math.floor(st.mtimeMs / 1000) : null;
 }
