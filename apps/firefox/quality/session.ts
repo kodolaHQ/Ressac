@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { waitFor } from "../e2e/firefox.ts";
+import { dispatch, state, waitFor } from "../e2e/firefox.ts";
 import { launchRessac, type LaunchedRessac } from "../e2e/launch.ts";
 import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
@@ -150,10 +150,16 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   let w: LaunchedRessac | undefined;
   let m!: Marionette;
   let closing: Promise<void> | undefined;
+  // Packaged: the user's own settings the session changed (the journeys read the terminal and French), put back at close.
+  let userSettings: { agentView: "chat" | "terminal"; language: string } | undefined;
   const close = () =>
     (closing ??= (async () => {
       try {
         if (!fixed && !pack) keepClaudeLogin(); // before the quit stops the machine: a stopped one cannot be read
+        if (userSettings && w) {
+          await dispatch(m, { type: "chooseAgentView", view: userSettings.agentView }).catch(() => {});
+          await dispatch(m, { type: "chooseLanguage", language: userSettings.language }).catch(() => {});
+        }
         await w?.close();
       } finally {
         await pages?.close();
@@ -220,6 +226,15 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       await m.setContext("chrome");
       await waitFor(m, "return !!window.ressacWindow", (v) => v === true, 60_000);
       await waitUi(m, "return !!doc.querySelector('[data-testid=\"sidebar\"]')");
+      if (pack) {
+        // The user's data folder is its own (the build ignores RESSAC_DATA_DIR): what launch.ts seeds in a new one (the
+        // terminal view, French) is set here, and its restored tabs (a mailbox among them) leave the driven window.
+        const settings = (await state(m)).settings;
+        userSettings ??= { agentView: settings.agentView, language: settings.language };
+        await dispatch(m, { type: "chooseAgentView", view: "terminal" });
+        await dispatch(m, { type: "chooseLanguage", language: "fr" });
+        await dispatch(m, { type: "showBlankPage", windowId: await m.execute<string>("return window.ressacWindow.windowId") });
+      }
     };
     await start();
     if (pages) await seedTabs(m, pages.url);
@@ -255,6 +270,9 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
             // The machine boots and starts Claude Code (measured: 4 s after the hand-over; a first install of Claude Code takes minutes).
             // A signed-out Claude Code shows its login screen, never ❯: asked as the host's Réglages ask it, every 10 s.
             for (let end = Date.now() + 15 * 60_000, n = 0; !(await terminal(m)).includes("❯"); await sleep(1000), n++) {
+              // The chat view has no terminal to read: said within seconds, not after the 15 min wait.
+              if (n >= 10 && (await inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], "agent")))
+                throw new Unverified("panneau de l'agent en vue Discussion : les parcours lisent le terminal");
               if (!fixed && n % 10 === 0 && claudeSignedOut(claudeStatus())) throw new Unverified("agent non connecté à Claude");
               if (Date.now() > end) throw new Error(`the agent never showed its prompt; the panel shows: ${await inUi<string>(m, "return doc.body.innerText", [], "agent")}`);
             }

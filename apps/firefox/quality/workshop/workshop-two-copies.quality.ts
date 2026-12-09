@@ -4,6 +4,7 @@ import { waitFor } from "../../e2e/firefox.ts";
 import { click, inUi, waitUi } from "../../e2e/ui.ts";
 import { spawnSync } from "node:child_process";
 import { CONTAINER, LIMA_ENV, limactl, VM_HOME } from "../machine.ts";
+import { HOOK_SKIP, packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
@@ -21,6 +22,8 @@ afterAll(async () => {
 const OTHER = /Un autre Ressac ouvert sur cet ordinateur/;
 
 journey("workshop/workshop-two-copies", "workshop", { timeout: 30 * 60_000 }, async (ctx) => {
+  // The second copy is the dev build with its machine hooks (RESSAC_VM_HOME…), which a packaged app ignores.
+  if (packaged()) return HOOK_SKIP;
   a = await openSession();
   ctx.session = a;
   if (!(await a.ask("Réponds en une seule ligne qui commence par SALUT:", "SALUT"))) throw new Error("le premier Ressac n'a pas eu de réponse");

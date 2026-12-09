@@ -12,6 +12,7 @@ import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 const HOST = `${RELEASE_USER}@localhost`;
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
 const PACKAGED_TIMEOUT = 90 * 60_000;
+const SETUP_TIMEOUT = 15 * 60_000;
 const SKIPS = ["mac", "update", "linux"];
 
 export const checkDmgVersion = (expected: string, actual: string): string | undefined => (actual === expected ? undefined : `Le DMG est en ${actual}, attendu ${expected}`);
@@ -27,8 +28,9 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 const tail = (text: string, n = 15) => text.trim().split("\n").slice(-n).join("\n");
 const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-function ssh(script: string, input?: string): { code: number; out: string } {
-  const r = spawnSync("ssh", [...SSH_OPTS, HOST, script], { encoding: "utf8", input });
+function ssh(script: string, input?: string, timeout?: number): { code: number; out: string } {
+  // A timeout kills the local ssh; the remote shell goes with its connection (SIGHUP).
+  const r = spawnSync("ssh", [...SSH_OPTS, HOST, script], { encoding: "utf8", input, timeout });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
@@ -50,8 +52,13 @@ function dmgVersion(dmg: string): string {
     if (!app) throw new Error("aucune app dans le DMG");
     return appVersion(path.join(mnt, app));
   } finally {
-    execFileSync("hdiutil", ["detach", mnt, "-quiet"]);
-    fs.rmdirSync(mnt);
+    // A busy volume refuses a plain detach: forced, and a failure here never hides the version read above.
+    if (spawnSync("hdiutil", ["detach", mnt, "-quiet"]).status !== 0) spawnSync("hdiutil", ["detach", mnt, "-quiet", "-force"]);
+    try {
+      fs.rmdirSync(mnt);
+    } catch {
+      // still mounted: left for the system, never emptied by hand
+    }
   }
 }
 
@@ -63,7 +70,7 @@ function flatten(root: string, side: string): void {
 }
 
 function noResults(log: string, code: string | number): never {
-  throw new Error(`passe sans résultat (code ${code}) : ${fs.existsSync(log) ? tail(fs.readFileSync(log, "utf8")) : "pas de journal"}`);
+  throw new Error(`passe sans résultat (${code}) : ${fs.existsSync(log) ? tail(fs.readFileSync(log, "utf8")) : "pas de journal"}`);
 }
 
 /**
@@ -71,7 +78,19 @@ function noResults(log: string, code: string | number): never {
  * keys, sync vault), so ssh only loads a one-shot LaunchAgent and polls its done file.
  */
 function macPackaged(side: string, dmg: string, id: string): void {
-  const pre = ssh(`launchctl print gui/$(id -u) >/dev/null 2>&1 || echo nogui; pgrep -U ${RELEASE_USER} -f Ressac.app/Contents/MacOS/ressac >/dev/null && echo running; /bin/zsh -lc 'command -v corepack' >/dev/null 2>&1 || echo nonode; echo ok`);
+  // Leftovers of an orchestrator that died (the release lock is ours now): its agent, plist, bundle, DMG and output.
+  const pre = ssh(
+    [
+      `left=$(launchctl list | awk '$3 ~ /^fr\\.ressac\\.quality\\./ {print $3}')`,
+      `for l in $left; do launchctl bootout gui/$(id -u)/$l; done`,
+      `[ -z "$left" ] || sleep 5`,
+      "rm -rf ~/quality-in ~/quality-out",
+      "launchctl print gui/$(id -u) >/dev/null 2>&1 || echo nogui",
+      `pgrep -U ${RELEASE_USER} -f Ressac.app/Contents/MacOS/ressac >/dev/null && echo running`,
+      "/bin/zsh -lc 'command -v corepack' >/dev/null 2>&1 || echo nonode",
+      "echo ok",
+    ].join("\n"),
+  );
   if (pre.code !== 0 || !pre.out.endsWith("ok")) throw new Error(`ssh ${HOST} injoignable : ${tail(pre.out, 3)}`);
   if (pre.out.includes("nogui")) throw new Error(`session graphique de ${RELEASE_USER} fermée`);
   // Its own Ressac holds the real profile and machine the pass needs; it is not this run's to quit.
@@ -86,23 +105,27 @@ function macPackaged(side: string, dmg: string, id: string): void {
     execFileSync("git", ["bundle", "create", bundle, "HEAD", "main"], { cwd: REPO, stdio: "ignore" });
     const mk = ssh("mkdir -p ~/quality-in ~/quality-out");
     if (mk.code !== 0) throw new Error(`dossiers de ${RELEASE_USER} : ${tail(mk.out)}`);
-    scp(bundle, dmg, `${HOST}:quality-in/`);
+    // Fixed names: nothing of the caller's paths reaches the remote shell.
+    scp(bundle, `${HOST}:quality-in/ressac.bundle`);
+    scp(dmg, `${HOST}:quality-in/ressac.dmg`);
     const setup = ssh(
       [
         "set -e",
         "[ -d ~/ressac-src/.git ] || git init -q ~/ressac-src",
         "cd ~/ressac-src",
-        `git fetch -q --update-head-ok ~/quality-in/${path.basename(bundle)} HEAD +refs/heads/main:refs/heads/main`,
+        "git fetch -q --update-head-ok ~/quality-in/ressac.bundle HEAD +refs/heads/main:refs/heads/main",
         "git checkout -qf --detach FETCH_HEAD",
         "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 /bin/zsh -lc 'corepack pnpm install --frozen-lockfile' >/dev/null",
         "m=$(mktemp -d)",
-        `hdiutil attach -nobrowse -readonly -mountpoint "$m" ~/quality-in/${path.basename(dmg)} >/dev/null`,
-        `trap 'hdiutil detach "$m" -quiet' EXIT`,
+        'hdiutil attach -nobrowse -readonly -mountpoint "$m" ~/quality-in/ressac.dmg >/dev/null',
+        `trap 'hdiutil detach "$m" -quiet || hdiutil detach "$m" -quiet -force' EXIT`,
         'set -- "$m"/*.app',
         'rm -rf ~/Applications/Ressac.app && mkdir -p ~/Applications && ditto "$1" ~/Applications/Ressac.app',
       ].join("\n"),
+      undefined,
+      SETUP_TIMEOUT,
     );
-    if (setup.code !== 0) throw new Error(`préparation chez ${RELEASE_USER} : ${tail(setup.out)}`);
+    if (setup.code !== 0) throw new Error(`préparation chez ${RELEASE_USER} : ${tail(setup.out) || `pas finie en ${SETUP_TIMEOUT / 60_000} min`}`);
 
     // launchd's PATH is minimal: a login shell finds node; the done file carries the runner's exit code.
     const cmd = `cd ~/ressac-src/apps/firefox && RESSAC_QUALITY_DIR=${out} node --disable-warning=ExperimentalWarning quality/run.ts --scope release --build packaged --app $HOME/Applications/Ressac.app > ${out}.log 2>&1; echo $? > ${out}.done`;
@@ -118,21 +141,32 @@ function macPackaged(side: string, dmg: string, id: string): void {
     if (boot.code !== 0) throw new Error(`launchctl bootstrap : ${tail(boot.out)}`);
     const deadline = Date.now() + PACKAGED_TIMEOUT;
     let done = "";
-    while (!(done = ssh(`cat ${out}.done 2>/dev/null`).out) && Date.now() < deadline) sleep(30_000);
-    if (!done) throw new Error(`passe packagée pas finie en ${PACKAGED_TIMEOUT / 60_000} min`);
+    // Done only on a read that worked: a failed ssh prints its own error.
+    for (; Date.now() < deadline; sleep(30_000)) {
+      const r = ssh(`cat ${out}.done 2>/dev/null`);
+      if (r.code === 0 && r.out) {
+        done = r.out;
+        break;
+      }
+    }
 
-    scp(`${HOST}:quality-out/${id}.log`, path.join(side, "run.log"));
-    const tmp = path.join(path.dirname(side), ".mac-packaged");
+    const log = path.join(side, "run.log");
+    try {
+      scp(`${HOST}:quality-out/${id}.log`, log);
+    } catch {
+      // No log yet: the reason below says so.
+    }
+    if (!done) noResults(log, `pas finie en ${PACKAGED_TIMEOUT / 60_000} min`);
     // No run folder when run.ts refused before making one: its log says why (noResults below).
     if (ssh(`test -d ${out}`).code === 0) {
+      const tmp = path.join(path.dirname(side), ".mac-packaged");
       scp(`${HOST}:quality-out/${id}`, tmp);
       flatten(tmp, side);
     }
-    ssh(`rm -rf ${out} ${out}.log ${out}.done`);
-    if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(path.join(side, "run.log"), done);
+    if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${done}`);
   } finally {
     // bootout ends the job's process group if it still runs (timeout): only what this run started.
-    ssh(`launchctl bootout gui/$(id -u)/${label} 2>/dev/null; rm -f ~/quality-in/${label}.plist ~/quality-in/${path.basename(bundle)} ~/quality-in/${path.basename(dmg)}`);
+    ssh(`launchctl bootout gui/$(id -u)/${label} 2>/dev/null; rm -rf ~/quality-in ${out} ${out}.log ${out}.done`);
     fs.rmSync(bundle, { force: true });
   }
 }
@@ -149,11 +183,12 @@ function macDev(side: string, root: string): void {
     stdio: ["ignore", fd, fd],
   });
   fs.closeSync(fd);
-  for (const d of fs.readdirSync(runs).filter((d) => !before.has(d))) {
+  // run.ts may stop before any run folder (a stale build): then only its log says why.
+  for (const d of (fs.existsSync(runs) ? fs.readdirSync(runs) : []).filter((d) => !before.has(d))) {
     for (const f of fs.readdirSync(path.join(runs, d))) fs.renameSync(path.join(runs, d, f), path.join(side, f));
     fs.rmdirSync(path.join(runs, d));
   }
-  if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, r.status ?? "signal");
+  if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
 }
 
 function step(side: string, skipped: string | undefined, fn: () => void): void {
