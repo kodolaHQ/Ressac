@@ -313,9 +313,9 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
                   throw new Unverified(`moteur de l'agent : ${engine === "claude" ? "Codex à l'écran" : engine}, pas Claude Code : les parcours demandent à Claude Code`);
               }
               if (!fixed && n % 10 === 0 && claudeSignedOut(claudeStatus())) throw new Unverified("agent non connecté à Claude");
-              // Stopped after the hand-over (waited above): it never comes back alone, said now, not after 15 min. Read as text
+              // Stopped after the hand-over (waited above): it never comes back alone (30 s leaves the relaunch of cut sessions its time), said then, not after 15 min. Read as text
               // (the session's UI is French): released builds have no test id there.
-              if (n >= 10) {
+              if (n >= 30) {
                 const panel = await inUi<string>(m, "return doc.body.innerText", [], "agent");
                 if (/L'agent s'est arrêté\.|L'agent n'a pas pu démarrer/.test(panel)) throw new Error(`the agent stopped before its prompt; the panel shows: ${panel}`);
               }
