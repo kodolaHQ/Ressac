@@ -6,6 +6,19 @@ import { readResults, type Result, type Status } from "./results.ts";
 
 type Side = { name: "Mac (packagé)" | "Mac (dev, continuité)" | "Mise à jour" | "Linux"; dir: string };
 
+/** Same reason on more than this many ok / unverified results is one line (continuity screens: dozens with one cause). */
+const GROUP_FROM = 3;
+const cell = (t: string) => t.replace(/\s+/g, " ").replaceAll("|", "\\|");
+
+function group(k: Status, rs: Result[]): string[] {
+  if (k === "broken" || k === "to-accept") return rs.map(line);
+  const by = new Map<string, Result[]>();
+  for (const r of rs) by.set(r.reason ?? "", [...(by.get(r.reason ?? "") ?? []), r]);
+  const big = [...by.values()].filter((g) => g.length > GROUP_FROM).sort((a, b) => a.length - b.length);
+  const small = [...by.values()].filter((g) => g.length <= GROUP_FROM).flat();
+  return [...small.map(line), ...big.map((g) => `- ${g.length} écrans${g[0]!.reason ? ` : ${g[0]!.reason}` : ""}`)];
+}
+
 export function mergeRecap(sides: Side[]): string {
   const rows: string[] = [];
   const sections: string[] = [];
@@ -15,15 +28,21 @@ export function mergeRecap(sides: Side[]): string {
     const st = sideStatus(s.dir);
     if (st.state === "pas reçu") {
       missing.push(s.name);
-      rows.push(`| ${s.name} | pas reçu (${st.reason}) | | | |`);
+      rows.push(`| ${s.name} | pas reçu (${cell(st.reason ?? "")}) | | | |`);
       continue;
     }
     // Shots are relative to the side's folder: the recap sits one level up.
     const results: Result[] = readResults(s.dir).map((r) => ({ ...r, shots: r.shots.map((x) => `${path.basename(s.dir)}/${x}`) }));
+    if (!results.length) {
+      missing.push(s.name);
+      rows.push(`| ${s.name} | reçu, 0 résultat | | | |`);
+      sections.push(`## ${s.name}`, "", "- aucun résultat", "");
+      continue;
+    }
     const n = (...ss: Status[]) => results.filter((r) => ss.includes(r.status)).length;
     broken += n("broken");
     rows.push(`| ${s.name} | ${n("ok", "flaky")} | ${n("broken")} | ${n("unverified")} | ${n("to-accept")} |`);
-    const body = (["broken", "to-accept", "unverified", "flaky", "ok"] as const).flatMap((k) => (n(k) ? [`### ${LABEL[k]}`, "", ...results.filter((r) => r.status === k).map(line), ""] : []));
+    const body = (["broken", "to-accept", "unverified", "flaky", "ok"] as const).flatMap((k) => (n(k) ? [`### ${LABEL[k]}`, "", ...group(k, results.filter((r) => r.status === k)), ""] : []));
     sections.push(`## ${s.name}`, "", ...(body.length ? body : ["- aucun résultat"]));
   }
   rows.push("| Windows | pas encore outillé | | | |");

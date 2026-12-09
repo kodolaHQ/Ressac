@@ -42,3 +42,31 @@ it("any broken result blocks the release", () => {
   ]);
   expect(out.split("\n")[0]).toBe("Release bloquée : 2 cassé(s)");
 });
+
+it("many results with one reason are one line; broken stay one each", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const shots = Array.from({ length: 5 }, (_, i) => ({ ...r(`c/${i}`, "unverified"), reason: "build de dev seulement" }));
+  const out = mergeRecap([{ name: "Mac (packagé)", dir: side(root, "mac-packaged", [...shots, r("a/1", "broken"), r("a/2", "broken")]) }]);
+  expect(out).toContain("- 5 écrans : build de dev seulement");
+  expect(out).not.toContain("- c/0");
+  expect(out).toContain("- a/1");
+  expect(out).toContain("- a/2");
+});
+
+it("a reason in a cell is one line with the pipe escaped", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Linux", dir: side(root, "linux", "a | b\nsecond line\n") }]);
+  expect(out).toContain("| Linux | pas reçu (a \\| b second line) |");
+});
+
+it("an empty results file is not a pass", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Mise à jour", dir: side(root, "update", []) }]);
+  expect(out).toContain("| Mise à jour | reçu, 0 résultat |");
+  expect(out.split("\n")[0]).toContain("Mise à jour non vérifié");
+});
+
+it("a missing side folder says dossier absent", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  expect(mergeRecap([{ name: "Linux", dir: path.join(root, "linux") }])).toContain("pas reçu (dossier absent)");
+});
