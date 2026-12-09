@@ -6,6 +6,7 @@ accounts: [google, youtube, github]
 script: navigation/nav-logged-in-sites.quality.ts
 continuity: []
 priority: true
+tier: release
 catches: []
 ---
 

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { recap, unscriptedCards } from "../../quality/recap.ts";
-import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
+import { e2eCards, recap, unscriptedCards } from "../../quality/recap.ts";
+import { fillMissing, launchError, merge, runsTier, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
   it("the recap leads with what the owner must do, then each status", () => {
@@ -15,6 +15,30 @@ describe("recap", () => {
     ], { branch: "b", areas: ["agent"], unmapped: ["weird/x.ts"], platform: "mac" });
     expect(md.indexOf("À tester par toi")).toBeLessThan(md.indexOf("Cassé"));
     for (const s of ["Cassé", "Changement à valider", "Pas vérifié", "OK (instable)", "weird/x.ts", "![](a.png)"]) expect(md).toContain(s);
+  });
+});
+
+describe("global change", () => {
+  const screen = (n: number, changed: number): Result => ({ id: `continuity/s${n}-light`, area: "settings", status: "to-accept", shots: [`s${n}.png`], changed });
+  const opts = { branch: "b", areas: ["settings"], unmapped: [], platform: "mac" };
+  it("8 changed screens make one block with the ids and the 3 largest diffs", () => {
+    const md = recap(Array.from({ length: 8 }, (_, i) => screen(i, (i + 1) * 100)), opts);
+    expect(md).toContain("Changement global (8 captures)");
+    for (let i = 0; i < 8; i++) expect(md).toContain(`continuity/s${i}-light`);
+    for (const i of [7, 6, 5]) expect(md).toContain(`![](s${i}.png)`);
+    expect(md).not.toContain(`![](s0.png)`);
+  });
+  it("a broken screen is never grouped: it stays a Cassé line", () => {
+    const md = recap([...Array.from({ length: 8 }, (_, i) => screen(i, 100)), { id: "continuity/x-light", area: "home", status: "broken", shots: ["x.png"], changed: 900 }], opts);
+    expect(md).toContain("Changement global (8 captures)");
+    expect(md.split("## Cassé")[1]).toContain("continuity/x-light");
+    expect(md).toContain("s7-light\n\nLes trois");
+    expect(md.match(/^continuity\/s0-light, .*$/m)![0]).not.toContain("x-light");
+  });
+  it("7 changed screens keep one line each", () => {
+    const md = recap(Array.from({ length: 7 }, (_, i) => screen(i, 100)), opts);
+    expect(md).not.toContain("Changement global");
+    expect(md).toContain("![](s0.png)");
   });
 });
 
@@ -62,6 +86,19 @@ describe("continuity in the recap", () => {
     expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", noScript })).toContain("- agent : a-two");
   });
 
+  it("a card covered by e2e is listed once under « Couvert par e2e », never under « pas encore de script »", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "q-cards-"));
+    fs.mkdirSync(path.join(dir, "settings"));
+    fs.writeFileSync(path.join(dir, "settings", "about.md"), "---\nid: about\ne2e: e2e/settings.e2e.ts\n---\n\n# T\n");
+    fs.writeFileSync(path.join(dir, "settings", "tour.md"), "---\nid: tour\n---\n\n# T\n");
+    const noScript = unscriptedCards(["settings"], dir);
+    const e2e = e2eCards(["settings"], dir);
+    expect(noScript).toEqual({ settings: ["tour"] });
+    const md = recap([], { branch: "b", areas: ["settings"], unmapped: [], platform: "mac", noScript, e2e });
+    expect(md).toContain("## Couvert par e2e (non lancé par cette passe : voir le résumé de l'agent)\n\n- settings : about (e2e/settings.e2e.ts)");
+    expect(md.split("about").length - 1).toBe(1);
+  });
+
   it("a run with nothing run says so, and a change to accept shows before and after", () => {
     expect(recap([], { branch: "b", areas: [], unmapped: [], platform: "mac" })).toContain("Aucune zone lancée : rien n'a été vérifié");
     const md = recap([{ id: "continuity/home-light", area: "home", status: "to-accept", shots: ["c/home-light.png", "c/home-light-diff.png", "c/home-light-ref.png"] }], { branch: "b", areas: ["home"], unmapped: [], platform: "mac" });
@@ -78,5 +115,18 @@ describe("continuity in the recap", () => {
   it("an unrecorded continuity failure gets its screen's area", () => {
     const out = fillMissing([], { testResults: [{ status: "failed", assertionResults: [{ title: "continuity/settings-about-dark", status: "failed" }, { title: "continuity/access-card-light", status: "failed" }, { title: "continuity/stable-capture", status: "failed" }] }] });
     expect(out.map((r) => r.area)).toEqual(["settings", "agent", "continuity"]);
+  });
+});
+
+describe("tiers", () => {
+  it("a release journey runs only when the release tier is asked (or no tier is set)", () => {
+    expect(runsTier("release", "merge")).toBe(false);
+    expect(runsTier("release", "merge,release")).toBe(true);
+    expect(runsTier("release", undefined)).toBe(true);
+    expect(runsTier(undefined, "merge")).toBe(true);
+  });
+  it("the recap shows a release skip under « Pas vérifié »", () => {
+    const md = recap([{ id: "workshop/fresh", area: "workshop", status: "unverified", reason: "passage de release", shots: [] }], { branch: "b", areas: ["workshop"], unmapped: [], platform: "mac" });
+    expect(md).toContain("## Pas vérifié\n\n- workshop/fresh : passage de release");
   });
 });

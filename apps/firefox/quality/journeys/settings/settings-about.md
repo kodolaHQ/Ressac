@@ -3,7 +3,7 @@ id: settings-about
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
-script: settings/settings-about.quality.ts
+e2e: e2e/settings.e2e.ts
 continuity: [settings-about]
 priority: true
 catches: []

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areasFor, buildIsFresh } from "../../quality/areas.ts";
+import { areasFor, buildIsFresh, suggestGlob } from "../../quality/areas.ts";
 
 const map = { agent: ["chrome/agent/**"], settings: ["ui/components/Settings*.svelte"] };
 
@@ -30,5 +30,16 @@ describe("buildIsFresh", () => {
 describe("app-root runner files", () => {
   it("select no area and are not unmapped", () => {
     expect(areasFor(["apps/firefox/tsconfig.json", "apps/firefox/vitest.quality.config.ts"], { agent: ["ui/**"] })).toEqual({ areas: [], unmapped: [] });
+  });
+});
+
+describe("suggestGlob", () => {
+  it("suggests the folder and the area of the closest mapped path", () => {
+    const m = { agent: ["apps/firefox/ui/agent/ChatView.svelte"], nav: ["chrome/window/**"] };
+    expect(suggestGlob("apps/firefox/ui/agent/NewThing.svelte", m)).toEqual({ glob: "apps/firefox/ui/agent/**", area: "agent" });
+    expect(suggestGlob("apps/firefox/chrome/window/new/x.ts", m)).toEqual({ glob: "apps/firefox/chrome/window/new/**", area: "nav" });
+    expect(suggestGlob("apps/firefox/zzz/a.ts", m)).toEqual({ glob: "apps/firefox/zzz/**" });
+    // A shared top segment alone is not a neighbour.
+    expect(suggestGlob("packages/newpkg/x.ts", { kernel: ["packages/kernel/**"] })).toEqual({ glob: "packages/newpkg/**" });
   });
 });

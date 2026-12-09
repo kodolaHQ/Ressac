@@ -28,7 +28,7 @@ async function githubLogin(s: Session, tabId: string): Promise<{ login: string; 
   }
 }
 
-journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000 }, async (ctx) => {
+journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000, tier: "release" }, async (ctx) => {
   s = await openSession();
   ctx.session = s;
   if (!s.cookies) return "pas de cookies du propriétaire";

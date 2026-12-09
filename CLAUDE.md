@@ -52,6 +52,7 @@ Before asking to merge a branch that changes the app, run the quality agent (`.c
 - « Cassé » blocks the merge.
 - « Changement à valider » waits for the owner (`quality:accept`, owner-only).
 - « Pas vérifié » lines are named in the request.
+- Before a merge it runs the merge tier (`--scope branch`, under 4 minutes) plus the e2e files its recap lists under « Couvert par e2e »; `--full` adds the release tier (fresh machine, real accounts) when the branch touches the workshop container or the machine. Before a release: `--scope release`.
 - It never runs during the owner's `build:ui`, and one run at a time.
 
 ## Branches

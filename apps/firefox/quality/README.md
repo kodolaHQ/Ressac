@@ -8,6 +8,7 @@ the fast gate; these journeys catch what only shows in real use.
 - `journeys/<area>/<id>.md`: one card per journey, in French, as a user would do it.
 - `areas.json`: which source files belong to which area, so a branch run replays only the areas it touches.
 - Scripts come later, one per stable card: `quality/<area>/<id>.quality.ts`, named in the card's `script` field.
+- A journey that needs no real account nor machine is an e2e test instead, named in the card's `e2e` field (`e2e: e2e/<file>`); the recap lists it under « Couvert par e2e », never under « pas encore de script ».
 
 Screenshots and recaps never go in this repository (it is public): they live outside the repository, in the folder `RESSAC_QUALITY_DIR` names.
 
@@ -19,9 +20,11 @@ id: agent-retry-narrow-panel          # unique, also the file name
 area: agent                           # one of the folders of journeys/
 platforms: [mac, linux, windows]      # where the journey runs
 accounts: [claude]                    # real accounts it needs (list below); [] for none
-script: agent/agent-retry-narrow-panel.quality.ts   # once written, relative to quality/
+script: workshop/workshop-fresh-machine.quality.ts   # once written, relative to quality/
+e2e: e2e/agent-chat.e2e.ts            # instead of script: the e2e file that covers it (no real account nor machine needed)
 continuity: [agent-panel-narrow]      # screens (list below) this journey shows; their reference images
 priority: true                        # caught a past defect, or a core flow: scripted first
+tier: release                         # optional: slow journey, replayed only by --full or --scope release (the script's `tier` option is what the runner reads)
 catches:                              # past defects this card would have caught, short French labels
   - « Réessayer » caché dans un panneau de l'agent étroit (0.1.41)
 ---
@@ -132,14 +135,17 @@ The lab features (actions, workflows and watches, design mode, external MCP, age
 `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]` replays the journeys of the
 areas the branch touches (`areas.json` over `git diff main...HEAD`), on the dev build, on this machine. It needs a build
 newer than the branch's last source commit (`build:ui`, never run during the run) and takes the run lock: one run at a
-time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). A failed
-journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
+time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). Its
+journeys share one machine, wiped before and after the run (a session finding it in any state but Stopped starts a new
+one; `machine.log` in the run folder says which). A failed journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
+
+Two tiers: a merge run skips the `tier: release` journeys, which then show under « Pas vérifié » with « passage de release ». `--full` (with `--scope branch`) replays them for the selected areas; `--scope release` replays every area, both tiers, and refuses `--areas` and `--full`.
 
 `corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>` makes a run's captures the new
 references (the owner's call, never the agent's).
 
 Each run goes to `<quality root>/runs/<date>-<branch>/`: `recap.md` (statuses, screenshots, before/after for
-« Changement à valider », the cards with no script yet under « Pas vérifié (pas encore de script) »), `results.jsonl`,
+« Changement à valider », the cards with no script yet under « Pas vérifié (pas encore de script) », those an e2e file covers under « Couvert par e2e »), `results.jsonl`,
 `vitest.json`. The quality root is `~/.ressac-quality`, or `RESSAC_QUALITY_DIR`; it is refused inside the repository.
 References are in `<quality root>/references/<mac|linux|windows>/`.
 

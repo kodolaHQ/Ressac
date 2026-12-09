@@ -26,6 +26,27 @@ export function areasFor(changed: string[], map: Record<string, string[]>): { ar
   return { areas, unmapped };
 }
 
+const segs = (p: string) => p.split("/");
+
+// Where an unmapped file probably belongs: its folder, and the area whose mapped path shares the most leading path segments.
+export function suggestGlob(file: string, map: Record<string, string[]>): { glob: string; area?: string } {
+  const dir = segs(file).slice(0, -1);
+  const mine = file.startsWith(APP_PREFIX) || file.startsWith("packages/") ? segs(file) : segs(APP_PREFIX + file);
+  let best = file.startsWith("packages/") ? 1 : 2; // a shared root (apps/firefox/, packages/) says nothing
+  let area: string | undefined;
+  for (const [name, globs] of Object.entries(map)) {
+    for (const g of globs) {
+      const full = g.startsWith(APP_PREFIX) || g.startsWith("packages/") ? g : APP_PREFIX + g;
+      const lit = segs(full.split("*")[0] ?? "");
+      if (full.includes("*")) lit.pop(); // the segment holding the first * is partial
+      let n = 0;
+      while (n < lit.length && n < mine.length - 1 && lit[n] === mine[n]) n++;
+      if (n > best) { best = n; area = name; }
+    }
+  }
+  return { glob: `${dir.join("/")}/**`, ...(area ? { area } : {}) };
+}
+
 // Seconds since epoch. null = no build found.
 export function buildIsFresh(buildTime: number | null, lastSourceCommit: number): boolean {
   return buildTime !== null && buildTime >= lastSourceCommit;

@@ -3,7 +3,7 @@ id: cmdt-open-and-find
 area: command-bar
 platforms: [mac, linux, windows]
 accounts: []
-script: command-bar/cmdt-open-and-find.quality.ts
+e2e: e2e/command-bar.e2e.ts
 continuity: [command-bar]
 priority: true
 catches: []

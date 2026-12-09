@@ -301,6 +301,10 @@ describe("the menu bar", () => {
        win.document.getElementById("aboutName").dispatchEvent(ev);`,
     );
     await waitUi(m, `return doc.querySelector('[data-testid="settings-nav-about"]')?.getAttribute("aria-current") === "page";`);
+    // Must not happen: Firefox's About window could open from the same command, even after Réglages showed, so it is
+    // watched for a short window started once Réglages › À propos is up (the last thing the command does).
+    for (const end = Date.now() + 2000; Date.now() < end; await new Promise((r) => setTimeout(r, 200)))
+      expect(await m.execute<boolean>(`return [...Services.wm.getEnumerator(null)].some((w) => /aboutDialog/.test(w.location.href));`)).toBe(false);
     for (const t of Object.values((await state(m)).tabs).filter((t) => t.url === "ressac://settings")) await dispatch(m, { type: "closeTab", id: t.id });
   });
 

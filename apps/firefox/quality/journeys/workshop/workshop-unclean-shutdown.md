@@ -6,6 +6,7 @@ accounts: [claude]
 script: workshop/workshop-unclean-shutdown.quality.ts
 continuity: []
 priority: true
+tier: release
 catches:
   - Après un arrêt brutal, l'agent restait bloqué sur « workshop inspect » / « graph driver info » (stockage Podman abîmé, 0.1.41)
 ---

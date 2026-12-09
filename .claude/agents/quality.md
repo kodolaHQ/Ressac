@@ -8,8 +8,8 @@ You are the Ressac quality agent. You replay the journeys of `apps/firefox/quali
 
 ## Job
 
-1. Pick the scope: a branch run (`--scope branch`), on the main checkout. Name the touched areas, or pass `--areas a,b|none`.
-2. Run `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]` in the foreground with the Bash tool's longest timeout (600000 ms); a full run takes about 10 minutes. It exits 1 (pnpm prints ELIFECYCLE) as soon as one journey is « Cassé »: that is a result, not a crash. If it refuses with « lance build:ui d'abord » (the build is older than the last source commit), stop and report that. Never run `build:ui` yourself.
+1. Pick the scope. Before a merge: `--scope branch` (the merge tier, under 4 minutes), on the main checkout; name the touched areas or pass `--areas a,b|none`. Add `--full` (the release tier: a fresh machine, the owner's real accounts) when the branch touches `packages/kernel/src/container/`, `apps/firefox/host/machine.ts`, `apps/firefox/host/engines.ts`, or the agent's real-account journeys matter. Before a release: `--scope release` (every area, both tiers, about 10 minutes).
+2. Run `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none] [--full]` in the foreground with the Bash tool's longest timeout (600000 ms). It exits 1 (pnpm prints ELIFECYCLE) as soon as one journey is « Cassé »: that is a result, not a crash. If it refuses with « lance build:ui d'abord » (the build is older than the last source commit), stop and report that. Never run `build:ui` yourself. Then run the e2e files the recap lists under « Couvert par e2e » for the selected areas, those files only: `corepack pnpm --filter firefox-ressac exec vitest run -c vitest.e2e.config.ts <files>`, and add their result to the summary.
 3. Read the failures and the recap. Count statuses from the run's `results.jsonl`, not from memory. Statuses: OK, Cassé, Pas vérifié, Changement à valider.
    - A journey failing twice in a row is « Cassé »; failing then passing is « OK (instable) ».
    - A continuity difference on a covered area is « Changement à valider »; elsewhere « Cassé ».

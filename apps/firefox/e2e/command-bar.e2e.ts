@@ -591,6 +591,53 @@ describe("Command bar", () => {
     await waitUi(m, `return doc.querySelector('[data-testid="command-row"][data-type="history"] img')?.getAttribute("src")?.startsWith("data:image/") ?? false`);
   });
 
+  // Card quality/journeys/command-bar/cmdt-open-and-find.md.
+  it("results sit under « Onglets ouverts » with the site's icon, « Historique » (a click opens it) and « Favoris » with the badge « Favori »", async () => {
+    const icon = await open("/icone");
+    await waitTitle(icon, "icone");
+    await waitState((s) => s.tabs[icon]?.favicon ?? "", (f) => f.startsWith("data:image/"));
+    // « Page B » only in the history: its tab moves on to Page A.
+    const id = await open("/b.html");
+    await waitTitle(id, "Page B");
+    await visited("b.html");
+    await inUi(m, "ui.ressac.navigate(arguments[0], arguments[1])", [id, server.url + "/a.html"]);
+    await waitTitle(id, "Page A");
+    await m.execute(
+      `const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+       return PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url: arguments[0], title: "Carnet de marées" });`,
+      [server.url + "/c.html"],
+    );
+    /** The section above the first row whose label holds `label`, its badge and whether it has an icon, once it shows. */
+    const row = (label: string) =>
+      waitUi<{ section: string; badge: string; icon: boolean }>(
+        m,
+        `let section = "";
+         for (const r of doc.querySelectorAll('[data-testid="command-section"], [data-testid="command-row"]')) {
+           if (r.dataset.testid === "command-section") section = r.textContent.trim();
+           // Not the typed-text row on top (« default »): it holds the text too.
+           else if (r.dataset.type !== "default" && r.querySelector(".label")?.textContent.includes(arguments[0])) return { section, badge: r.querySelector(".tag")?.textContent.trim() ?? "", icon: !!r.querySelector(".pictogram img, .pictogram svg") };
+         }
+         return null;`,
+        [label],
+      );
+    const tabCount = Object.keys((await state(m)).tabs).length;
+    await pressKeys(m, "Meta+t");
+    await type("icone");
+    expect(await row("icone")).toMatchObject({ section: "Onglets ouverts", icon: true });
+    await pressKeys(m, "Escape");
+    await waitBar(false);
+
+    await pressKeys(m, "Meta+t");
+    await type("Page B");
+    expect((await row("Page B")).section).toBe("Historique");
+    await click(m, '[data-testid="command-row"][data-type="history"]', { text: "Page B" });
+    await waitState((s) => Object.values(s.tabs), (t) => t.length === tabCount + 1 && t.some((x) => x.url.endsWith("/b.html") && x.title === "Page B"));
+
+    await pressKeys(m, "Meta+t");
+    await type("Carnet");
+    expect(await row("Carnet de marées")).toMatchObject({ section: "Favoris", badge: "Favori" });
+  });
+
   // historique.spec.ts:81
   it("a URL visited in two spaces is offered once", async () => {
     const a = await open("/a.html");
