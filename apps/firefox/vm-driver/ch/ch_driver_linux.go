@@ -286,6 +286,7 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 	// files' real owners. Where unprivileged user namespaces are closed (Ubuntu's AppArmor rule), it runs without one.
 	sandbox := []string{"--sandbox=namespace", fmt.Sprintf("--uid-map=:%d:%d:1:", os.Getuid(), os.Getuid()),
 		fmt.Sprintf("--gid-map=:%d:%d:1:", os.Getgid(), os.Getgid())}
+	owner := ownerArgs(os.Getuid(), os.Getgid())
 	var fsArgs []string
 	for i, m := range cfg.Mounts {
 		sock := l.path(fmt.Sprintf("virtiofs%d.sock", i))
@@ -295,7 +296,7 @@ func (l *LimaChDriver) Start(ctx context.Context) (chan error, error) {
 		}
 		name := fmt.Sprintf("virtiofsd%d", i)
 		start := func(sandbox []string) error {
-			args := append([]string{"--socket-path=" + sock, "--shared-dir=" + location, "--cache=auto"}, sandbox...)
+			args := append(append([]string{"--socket-path=" + sock, "--shared-dir=" + location, "--cache=auto"}, owner...), sandbox...)
 			if m.Writable == nil || !*m.Writable {
 				args = append(args, "--readonly")
 			}
@@ -535,4 +536,22 @@ func (l *LimaChDriver) ApplySnapshot(_ context.Context, _ string) error  { retur
 func (l *LimaChDriver) DeleteSnapshot(_ context.Context, _ string) error { return errNoSnapshots }
 func (l *LimaChDriver) ListSnapshots(_ context.Context) ([]driver.Snapshot, error) {
 	return nil, errNoSnapshots
+}
+
+// workshopUID is the uid (and gid) of the workshop container's user (`node` in its image).
+const workshopUID = 1000
+
+// ownerArgs makes the guest see the user's files as the workshop user's, whatever the user's own uid: virtiofs checks
+// permissions in the guest (default_permissions), so a folder of mode 0700 owned by uid 1002 was closed to `node`
+// (1000), and the agent could not read its session's MCP config. Nothing in the guest but root (which bypasses the
+// check) and the workshop touches the shared folders.
+func ownerArgs(uid, gid int) []string {
+	var args []string
+	if uid != workshopUID {
+		args = append(args, fmt.Sprintf("--translate-uid=map:%d:%d:1", workshopUID, uid))
+	}
+	if gid != workshopUID {
+		args = append(args, fmt.Sprintf("--translate-gid=map:%d:%d:1", workshopUID, gid))
+	}
+	return args
 }
