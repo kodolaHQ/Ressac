@@ -9,7 +9,7 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { APP } from "./paths.ts";
-import { escapeRegExp } from "./util.ts";
+import { claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
   m: Marionette;
@@ -62,6 +62,10 @@ export function machineShell(command: string): string {
   if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
   return r.stdout.trim();
 }
+
+/** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
+const claudeStatus = () =>
+  spawnSync(LIMACTL, ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
@@ -221,8 +225,11 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
               if (Date.now() > end) throw new Error("the quality machine never took over the workshop");
             if (await m.execute<boolean>("return document.getElementById('ressac-agent').hidden")) await click(m, '[data-testid="agent-button"]');
             // The machine boots and starts Claude Code (measured: 4 s after the hand-over; a first install of Claude Code takes minutes).
-            for (const end = Date.now() + 15 * 60_000; !(await terminal(m)).includes("❯"); await sleep(1000))
+            // A signed-out Claude Code shows its login screen, never ❯: asked as the host's Réglages ask it, every 10 s.
+            for (let end = Date.now() + 15 * 60_000, n = 0; !(await terminal(m)).includes("❯"); await sleep(1000), n++) {
+              if (!fixed && n % 10 === 0 && claudeSignedOut(claudeStatus())) throw new Unverified("agent non connecté à Claude");
               if (Date.now() > end) throw new Error(`the agent never showed its prompt; the panel shows: ${await inUi<string>(m, "return doc.body.innerText", [], "agent")}`);
+            }
             agentReady = true;
           }
           await click(m, ".xterm-screen", { frame: "agent" });

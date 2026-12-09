@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { it } from "vitest";
 import { screenArea, screenOf } from "./continuity/screen-areas.ts";
+import { Unverified } from "./util.ts";
 
 export type Status = "ok" | "flaky" | "broken" | "unverified" | "to-accept";
 export type Result = { id: string; area: string; status: Status; reason?: string; shots: string[] };
@@ -72,6 +73,7 @@ export function journey(id: string, area: string, opts: { timeout: number }, fn:
       const unverified = await fn(ctx);
       record(unverified ? { id, area, status: "unverified", reason: unverified, shots: ctx.shots } : { id, area, status: "ok", shots: ctx.shots });
     } catch (e) {
+      if (e instanceof Unverified) return record({ id, area, status: "unverified", reason: e.message, shots: ctx.shots });
       const dir = process.env.RESSAC_QUALITY_RUN_DIR;
       try {
         if (ctx.session && dir) ctx.shots.push(path.relative(dir, await ctx.session.shot(`${id.replaceAll("/", "-")}-echec`)));
