@@ -44,6 +44,8 @@ for (const theme of ["light", "dark"] as const) {
       const r = compare(a, b, home.masks ?? []);
       if (!r.same) fs.writeFileSync(path.join(RUN, "continuity-stable", "diff.png"), r.diff);
       expect(r).toMatchObject({ same: true });
+      // Recorded on a pass too: a failure then a passing retry is « OK (instable) », not left « Cassé » (merge needs both runs' records).
+      record({ id: "continuity/stable-capture", area: "continuity", status: "ok", shots: [] });
     });
 
   for (const screen of SCREENS.filter((x) => x.theme === theme)) {
