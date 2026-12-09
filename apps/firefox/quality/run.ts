@@ -9,7 +9,7 @@ import { appVersion, packagedGuard } from "./packaged.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { e2eCards, recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
-import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
+import { APP, REPO, buildTime, qualityRoot, runDir } from "./paths.ts";
 import { escapeRegExp, platformName } from "./util.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
@@ -22,20 +22,6 @@ function fail(message: string): never {
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
-}
-
-// The dev build has no omni.ja; dev-policy.sh rewrites policies.json as the last step of every build:ui, so its mtime is the build's end.
-function buildTime(): number | null {
-  const engine = path.join(APP, "engine");
-  if (!fs.existsSync(engine)) return null;
-  const times = fs.readdirSync(engine).filter((d) => d.startsWith("obj-")).flatMap((obj) => {
-    try {
-      return [Math.floor(fs.statSync(path.join(engine, obj, "dist/Ressac.app/Contents/Resources/distribution/policies.json")).mtimeMs / 1000)];
-    } catch {
-      return [];
-    }
-  });
-  return times.length ? Math.max(...times) : null;
 }
 
 function lockOrRefuse(root: string): () => void {

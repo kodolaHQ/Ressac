@@ -19,7 +19,9 @@ const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
 // Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
 export const limactl = (): string => path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
-export const DRIVER = path.join(TOOLS, "ressac-vz/lima-driver-ressac-vz");
+// Our Lima driver per system, as host/machine.ts VM_DRIVERS: Virtualization.framework, Cloud Hypervisor on Linux.
+const DRIVER_NAME = process.platform === "linux" ? "ressac-ch" : "ressac-vz";
+export const DRIVER = path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`);
 export const LIMA_ENV = { LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: DRIVER };
 
 /**

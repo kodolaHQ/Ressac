@@ -58,10 +58,18 @@ const USER_JS_BACKUP = "user.js.quality-backup";
 // Fixed data never reaches the web: any page but the local ones fails on a dead proxy (localhost is never proxied).
 const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 1 };
 
+/**
+ * Where Gecko keeps Ressac's profiles.ini (application.ini: Vendor=Mozilla, Name=Ressac, no Profile=). Linux: the legacy
+ * folder first (used whenever it or ~/.mozilla exists), else XDG's (nsXREDirProvider.cpp).
+ */
+export const profileRoots = (home: string, platform: NodeJS.Platform = process.platform, env: Record<string, string | undefined> = process.env): string[] =>
+  platform === "darwin" ? [path.join(home, "Library/Application Support/Ressac")] : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
+
 /** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). A `Default=` is relative to the folder, or absolute (IsRelative=0): `resolve` takes both. */
 function ownerProfile(): string | undefined {
   if (process.env.RESSAC_QUALITY_PROFILE) return process.env.RESSAC_QUALITY_PROFILE;
-  const root = path.join(os.homedir(), "Library/Application Support/Ressac");
+  const root = profileRoots(os.homedir()).find((r) => fs.existsSync(path.join(r, "profiles.ini")));
+  if (!root) return undefined;
   let ini: string;
   try {
     ini = fs.readFileSync(path.join(root, "profiles.ini"), "utf8");

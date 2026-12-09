@@ -1,6 +1,7 @@
-// The packaged mode: a release pass on a built Ressac.app, only inside the dedicated macOS user (no vitest import: run.ts runs under Node's type stripping).
+// The packaged mode: a release pass on a built Ressac.app or Linux AppImage, only inside the dedicated macOS user (no vitest import: run.ts runs under Node's type stripping).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export const RELEASE_USER = "ressacqa";
@@ -41,9 +42,22 @@ export function userSettings(file: string, current: UserSettings): UserSettings 
   return mine;
 }
 
-/** The Ressac version of a built app (never Services.appinfo.version: that one is the frozen engine displayVersion). */
+/**
+ * The Ressac version of a built app (never Services.appinfo.version: that one is the frozen engine displayVersion). On Linux,
+ * the AppImage's desktop entry (scripts/package-appimage.sh writes X-AppImage-Version from package.json), extracted alone.
+ */
 export function appVersion(app: string): string {
   if (app.endsWith(".app")) return execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", path.join(app, "Contents/Info.plist")], { encoding: "utf8" }).trim();
-  // application.ini's Version= is the frozen engine displayVersion (0.1.18 in a 0.1.41 build): no Ressac-owned source on Linux yet.
-  throw new Error("version Linux non lisible (application.ini porte la version du moteur)");
+  // application.ini's Version= is the frozen engine displayVersion (0.1.18 in a 0.1.41 build), never Ressac's.
+  if (!app.endsWith(".AppImage")) throw new Error("version Linux lisible seulement dans une AppImage (application.ini porte la version du moteur)");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-appimage-"));
+  try {
+    execFileSync(app, ["--appimage-extract", "ressac.desktop"], { cwd: tmp, stdio: "ignore" });
+    const desktop = path.join(tmp, "squashfs-root/ressac.desktop");
+    const version = fs.existsSync(desktop) ? /^X-AppImage-Version=(.+)$/m.exec(fs.readFileSync(desktop, "utf8"))?.[1]?.trim() : undefined;
+    if (version) return version;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  throw new Error(`pas de X-AppImage-Version dans ${app}`);
 }

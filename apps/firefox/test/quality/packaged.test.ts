@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { appVersion, HOOK_SKIP, packagedGuard, PASS_SETTINGS, sameSettings, userSettings } from "../../quality/packaged.ts";
 import { journey, readResults } from "../../quality/results.ts";
-import { openSession } from "../../quality/session.ts";
+import { openSession, profileRoots } from "../../quality/session.ts";
 
 test("only the dedicated user, with its own copy of the app, may run a packaged pass", () => {
   expect(packagedGuard("thomaslacrambe", "/x/Ressac.app", "/Users/thomaslacrambe")).toBe("ce passage tourne seulement dans l'utilisateur ressacqa");
@@ -31,7 +31,7 @@ test("the user's own settings are written down once, and a backup left by an int
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });
 
-test("the Ressac version comes from the bundle's Info.plist; Linux has no readable one yet", () => {
+test("the Ressac version comes from the bundle's Info.plist, or the AppImage's desktop entry on Linux", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-packaged-"));
   const mac = path.join(dir, "Ressac.app");
   fs.mkdirSync(path.join(mac, "Contents"), { recursive: true });
@@ -40,9 +40,22 @@ test("the Ressac version comes from the bundle's Info.plist; Linux has no readab
     `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.1.41</string><key>CFBundleVersion</key><string>0.1.18</string></dict></plist>\n`,
   );
   if (process.platform === "darwin") expect(appVersion(mac)).toBe("0.1.41");
+  // A fake AppImage: `--appimage-extract ressac.desktop` writes squashfs-root/ressac.desktop in its working folder.
+  const appImage = (file: string, desktop: string) => {
+    fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = --appimage-extract ] && [ "$2" = ressac.desktop ] || exit 1\n${desktop ? `mkdir squashfs-root && printf '${desktop}' > squashfs-root/ressac.desktop\n` : ""}`, { mode: 0o755 });
+    return file;
+  };
+  expect(appVersion(appImage(path.join(dir, "Ressac-0.1.41-x86_64.AppImage"), "[Desktop Entry]\\nName=Ressac\\nX-AppImage-Version=0.1.41\\n"))).toBe("0.1.41");
+  expect(() => appVersion(appImage(path.join(dir, "Old.AppImage"), ""))).toThrow(`pas de X-AppImage-Version dans ${path.join(dir, "Old.AppImage")}`);
   // application.ini carries the engine's version, never Ressac's.
-  expect(() => appVersion(path.join(dir, "bin/ressac"))).toThrow("version Linux non lisible (application.ini porte la version du moteur)");
+  expect(() => appVersion(path.join(dir, "bin/ressac"))).toThrow("version Linux lisible seulement dans une AppImage (application.ini porte la version du moteur)");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the owner's Ressac profiles: Application Support on macOS, Gecko's legacy then XDG folders on Linux", () => {
+  expect(profileRoots("/Users/a", "darwin", {})).toEqual(["/Users/a/Library/Application Support/Ressac"]);
+  expect(profileRoots("/home/a", "linux", {})).toEqual(["/home/a/.mozilla/ressac", "/home/a/.config/mozilla/ressac"]);
+  expect(profileRoots("/home/a", "linux", { XDG_CONFIG_HOME: "/x" })).toEqual(["/home/a/.mozilla/ressac", "/x/mozilla/ressac"]);
 });
 
 // A journey asking for a test hook on the packaged build is « Pas vérifié », before anything is launched.

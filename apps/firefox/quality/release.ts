@@ -212,6 +212,22 @@ function update(side: string, version: string, dmg: string): void {
   if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
 }
 
+/**
+ * The PC's packaged pass, run there by hand into ~ressacqa/quality-out/<version> (its quality root), pulled over ssh into
+ * `side`. A failure is scp's last line, for the merged recap's « pas reçu (…) ».
+ */
+export function pullLinux(side: string, version: string, pc: string | undefined, run: (args: string[]) => { status: number | null; stderr: string } = (args) => spawnSync("scp", args, { encoding: "utf8" })): void {
+  if (!pc) throw new Error("RESSAC_QUALITY_PC non défini");
+  const tmp = path.join(path.dirname(side), ".linux");
+  fs.rmSync(tmp, { recursive: true, force: true });
+  const r = run([...SSH_OPTS, "-q", "-r", `${RELEASE_USER}@${pc}:quality-out/${version}`, tmp]);
+  if (r.status !== 0) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    throw new Error((r.stderr ?? "").trim().split(/\r?\n/).at(-1)?.trim() || `scp : code ${r.status ?? "signal"}`);
+  }
+  flatten(tmp, side);
+}
+
 function step(side: string, skipped: string | undefined, fn: () => void): void {
   fs.mkdirSync(side, { recursive: true });
   try {
@@ -256,11 +272,8 @@ function main(): void {
     const has = (s: string) => (skip.includes(s) ? s : undefined);
     step(path.join(run, "mac-packaged"), has("mac"), () => macPackaged(path.join(run, "mac-packaged"), dmg, id));
     step(path.join(run, "mac-dev"), has("mac"), () => macDev(path.join(run, "mac-dev"), root));
-    // Seams: Task 6's pull of the PC's run, Task 5's merge.
     step(path.join(run, "update"), has("update"), () => update(path.join(run, "update"), version, dmg));
-    step(path.join(run, "linux"), has("linux"), () => {
-      throw new Error(process.env.RESSAC_QUALITY_PC ? "récupération du PC pas encore outillée" : "RESSAC_QUALITY_PC non défini");
-    });
+    step(path.join(run, "linux"), has("linux"), () => pullLinux(path.join(run, "linux"), version, process.env.RESSAC_QUALITY_PC));
     for (const s of ["mac-packaged", "mac-dev", "update", "linux"].map((d) => sideStatus(path.join(run, d)))) console.log(`${s.side} : ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
     const sides = [["Mac (packagé)", "mac-packaged"], ["Mac (dev, continuité)", "mac-dev"], ["Mise à jour", "update"], ["Linux", "linux"]] as const;
     fs.writeFileSync(path.join(run, "recap.md"), mergeRecap(sides.map(([name, d]) => ({ name, dir: path.join(run, d) }))) + "\n");
