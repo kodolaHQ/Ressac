@@ -373,7 +373,7 @@ export class Workshop {
       if (!strict || /no such (container|object)/i.test(r.stderr)) return "absent";
       // Storage that cannot be read (an unclean shutdown emptied the layer's link files) stays broken: the container holds
       // nothing of its own (/workspace and the credentials volume are kept), so it is removed and recreated.
-      if (BROKEN_STORAGE.test(r.stderr) && (await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS)).code === 0) return "absent";
+      if (BROKEN_STORAGE.test(r.stderr) && ((await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS)).code === 0 || (await this.engine().removeBroken?.(containerName()).catch(() => false)))) return "absent";
       throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     }
     return r.stdout.trim() === "true" ? "started" : "stopped";
