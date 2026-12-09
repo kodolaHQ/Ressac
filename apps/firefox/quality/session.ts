@@ -9,6 +9,7 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { APP } from "./paths.ts";
+import { escapeRegExp } from "./util.ts";
 
 export interface Session {
   m: Marionette;
@@ -237,7 +238,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; th
         // Claude Code's answer lines start with ● (⏺ on some terminals); the question itself holds the mark, never matched bare.
         // Read on the visible rows: its output stream only redraws the cells that change (measured: « m scaret »), and a
         // long answer scrolls its first line out of view at once, so questions ask for a short answer.
-        const line = new RegExp(`[●⏺]\\s*${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*`);
+        const line = new RegExp(`[●⏺]\\s*${escapeRegExp(mark)}[^\\n]*`);
         for (const end = Date.now() + ms; Date.now() < end && !closing; await sleep(1000)) {
           // Closed meanwhile (the journey failed elsewhere): no answer, not an error.
           const hit = line.exec(await terminal(m).catch((e) => (closing ? "" : Promise.reject(e))))?.[0];

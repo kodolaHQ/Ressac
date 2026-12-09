@@ -26,3 +26,9 @@ describe("buildIsFresh", () => {
     expect(buildIsFresh(100, 100)).toBe(true);
   });
 });
+
+describe("app-root runner files", () => {
+  it("select no area and are not unmapped", () => {
+    expect(areasFor(["apps/firefox/tsconfig.json", "apps/firefox/vitest.quality.config.ts"], { agent: ["ui/**"] })).toEqual({ areas: [], unmapped: [] });
+  });
+});

@@ -65,13 +65,16 @@ for (const theme of ["light", "dark"] as const) {
       if (r.same) return record({ id, area: screen.area, status: "ok", shots: [] });
       const diff = path.join(OUT, `${screen.id}-${theme}-diff.png`);
       fs.writeFileSync(diff, r.diff);
+      // The recap's before/after: a copy beside the capture, so its relative links work.
+      const before = path.join(OUT, `${screen.id}-${theme}-ref.png`);
+      fs.copyFileSync(ref, before);
       const touched = AREAS.includes(screen.area);
       record({
         id,
         area: screen.area,
         status: touched ? "to-accept" : "broken",
         reason: `${r.changedPixels} pixels changés${touched ? "" : ` sur une zone que la branche ne touche pas (${screen.area})`} ; référence : ${ref}`,
-        shots: [rel(file), rel(diff)],
+        shots: [rel(file), rel(diff), rel(before)],
       });
       if (!touched) throw new Error(`${id}: ${r.changedPixels} pixels changed`);
     });

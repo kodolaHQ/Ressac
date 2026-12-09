@@ -36,7 +36,11 @@ export function fillMissing(results: Result[], report: Report | null): Result[] 
   const out = [...results];
   for (const t of report?.testResults ?? []) {
     for (const a of t.assertionResults ?? []) {
-      if (a.status !== "failed" || out.some((r) => r.id === a.title)) continue;
+      if (a.status !== "failed") continue;
+      const seen = out.findIndex((r) => r.id === a.title);
+      if (seen >= 0 && out[seen]!.status === "broken") continue;
+      // Vitest says failed but a later record says ok (a timed-out fn that finished afterwards): vitest wins.
+      if (seen >= 0) out.splice(seen, 1);
       const why = (a.failureMessages ?? [])[0]?.split("\n")[0];
       out.push({ id: a.title, area: screenArea(screenOf(a.title) ?? "") ?? a.title.split("/")[0]!, status: "broken", reason: `aucun résultat (délai dépassé ou plantage)${why ? ` : ${why}` : ""}`, shots: [] });
     }

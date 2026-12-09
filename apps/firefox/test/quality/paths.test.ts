@@ -7,7 +7,7 @@ import { REPO, qualityRoot, runDir } from "../../quality/paths.ts";
 describe("qualityRoot", () => {
   it("is never inside the repo", () => {
     expect(() => qualityRoot({ RESSAC_QUALITY_DIR: path.join(REPO, "apps/firefox/quality/out") })).toThrow(/outside the repo/);
-    expect(qualityRoot({})).toBe(path.resolve(REPO, "../Ressac-docs/quality"));
+    expect(qualityRoot({})).toBe(path.join(os.homedir(), ".ressac-quality"));
   });
   it("takes an absolute override", () => {
     expect(qualityRoot({ RESSAC_QUALITY_DIR: "/somewhere/else" })).toBe("/somewhere/else");

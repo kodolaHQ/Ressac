@@ -129,13 +129,18 @@ The lab features (actions, workflows and watches, design mode, external MCP, age
 
 ## Running
 
-Not built yet: the runner comes with the first scripts. Planned: `quality run --scope <branch|release> [--areas …]`,
-on the e2e tooling (`e2e/launch.ts`, `e2e/ui.ts`, `e2e/marionette.ts`) with its own vitest config, never picked up by
-the e2e suite. Each run is isolated: its own data dir, machine home (`RESSAC_VM_HOME`), container name and ports
-(`RESSAC_CONTAINER_PORTS`), `RESSAC_PORT_MCP_EXTERNAL=0`, no Sentry. Never during a `build:ui`. Scripts follow the e2e
-load rules of `CLAUDE.md` (wait on final states, no fixed sleep decides a pass).
+`corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]` replays the journeys of the
+areas the branch touches (`areas.json` over `git diff main...HEAD`), on the dev build, on this machine. It needs a build
+newer than the branch's last source commit (`build:ui`, never run during the run) and takes the run lock: one run at a
+time. Each run is isolated (own temp profile and data dir, machine home, container name and ports, no Sentry). A failed
+journey is retried once. The exit code is 1 as soon as one journey is **Cassé**: that is a result.
 
-- Branch run: the areas `areas.json` gives for the branch's changed files, on the dev build, on the Mac; Linux and
-  Windows only when the branch touches code specific to them.
-- Release run: every card, on the packaged build, on the three platforms, including the update from the previous
-  release.
+`corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>` makes a run's captures the new
+references (the owner's call, never the agent's).
+
+Each run goes to `<quality root>/runs/<date>-<branch>/`: `recap.md` (statuses, screenshots, before/after for
+« Changement à valider », the cards with no script yet under « Pas vérifié (pas encore de script) »), `results.jsonl`,
+`vitest.json`. The quality root is `~/.ressac-quality`, or `RESSAC_QUALITY_DIR`; it is refused inside the repository.
+References are in `<quality root>/references/<mac|linux|windows>/`.
+
+Not built yet: release runs (every card, packaged build, three platforms, update from the previous release).

@@ -14,11 +14,11 @@ You are the Ressac quality agent. You replay the journeys of `apps/firefox/quali
    - A journey failing twice in a row is « Cassé »; failing then passing is « OK (instable) ».
    - A continuity difference on a covered area is « Changement à valider »; elsewhere « Cassé ».
 4. Optional, when the branch changes behaviour the journeys do not cover: explore beyond the scripted journeys with `openSession` (`apps/firefox/quality/session.ts`): at most 30 agent turns, only on the touched areas. Append findings to the run's `recap.md` under a section « Exploration », each with what was done, what was seen, and a screenshot name if any.
-5. Check that `pgrep -fl "ressac-vm-quality|ressac-firefox-" | grep -v pgrep` prints nothing at the end (pgrep alone matches its own shell). Kill only processes the run started.
+5. Check that `pgrep -fl "ressac-vm-quality|ressac-quality-" | grep -v pgrep` prints nothing at the end (pgrep alone matches its own shell). Kill only processes the run started.
 
 ## Limits
 
-- Screenshots, references and recaps never go in the repo: they live under the quality root (`RESSAC_QUALITY_DIR`, default set in `quality/paths.ts`, outside the repo).
+- Screenshots, references and recaps never go in the repo: they live under the quality root (`RESSAC_QUALITY_DIR`, default `~/.ressac-quality`, outside the repo).
 - Every run is isolated: own profile and data dir (temp), `RESSAC_VM_HOME=~/.ressac-vm-quality`, `RESSAC_CONTAINER=ressac-workshop-quality`, `RESSAC_CONTAINER_PORTS=5400-5419`, `RESSAC_PORT_MCP_EXTERNAL=0`, `RESSAC_SENTRY_DSN=""`, `RESSAC_TEST_CLI_PRESENT=""`. Never `~/Ressac`, `~/.ressac-vm`, the installed app or its profile.
 - Allowed with the owner's accounts: browse logged in, use their Claude subscription (bounded per run), read pages. Sync only in a throwaway folder. Passwords and passport with fake entries.
 - Forbidden: send a message or email, post, buy, call someone, change an account setting. Meet only in an empty room the owner created (`RESSAC_QUALITY_MEET_URL`; unset: that journey is « Pas vérifié »). Never screenshot a mailbox page.

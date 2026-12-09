@@ -7,7 +7,8 @@ const APP_PREFIX = "apps/firefox/";
 function isIgnored(file: string): boolean {
   if (file.startsWith("packages/")) return false;
   if (!file.startsWith(APP_PREFIX)) return true;
-  return /^(test|e2e|quality)\//.test(file.slice(APP_PREFIX.length));
+  // The app root's runner files (tsconfig, vitest configs) are tooling, like the folders above.
+  return /^(test|e2e|quality)\/|^(tsconfig\.json|vitest\.[^/]*\.config\.ts)$/.test(file.slice(APP_PREFIX.length));
 }
 
 export function areasFor(changed: string[], map: Record<string, string[]>): { areas: string[]; unmapped: string[] } {

@@ -4,9 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
-import { noScriptAreas, recap } from "./recap.ts";
+import { recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
+import { escapeRegExp, platformName } from "./util.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
 
@@ -90,15 +91,15 @@ try {
       // One retry of the failed journeys only: a pass the second time is "flaky".
       fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
       fs.renameSync(json, path.join(dir, "vitest-first.json"));
-      vitest(["-t", failed.map((r) => `^${r.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).join("|")]);
+      vitest(["-t", failed.map((r) => `^${escapeRegExp(r.id)}$`).join("|")]);
       results = merge(results, fillMissing(readResults(dir), report()));
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
       code = results.some((r) => r.status === "broken") ? 1 : 0;
     }
     if (failedLaunch) code = 1;
   }
-  const noScript = noScriptAreas(areas, results);
-  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: process.platform === "darwin" ? "mac" : process.platform, noScript, launchError: failedLaunch ?? undefined });
+  const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: platformName(), noScript, launchError: failedLaunch ?? undefined });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
   // The whole « À tester par toi » section, then a few more lines.
   const lines = md.split("\n");

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { noScriptAreas, recap } from "../../quality/recap.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { recap, unscriptedCards } from "../../quality/recap.ts";
 import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
 
 describe("recap", () => {
-  it("the recap leads with what Thomas must do, then each status", () => {
+  it("the recap leads with what the owner must do, then each status", () => {
     const md = recap([
       { id: "agent/answers", area: "agent", status: "broken", reason: "pas de réponse en 6 min", shots: ["a.png"] },
       { id: "settings/about", area: "settings", status: "to-accept", shots: ["before.png", "after.png"] },
@@ -26,7 +29,7 @@ describe("merge", () => {
 describe("report handling", () => {
   const rep = (a: { title: string; status: string; failureMessages?: string[] }[], file = "passed", message?: string) => ({ numTotalTests: a.length, testResults: [{ status: file, message, assertionResults: a }] });
   it("a failed test with no record becomes broken, a recorded or skipped one is left alone", () => {
-    const out = fillMissing([{ id: "agent/b", area: "agent", status: "ok", shots: [] }], rep([{ title: "agent/a", status: "failed", failureMessages: ["Error: timeout\n at x"] }, { title: "agent/b", status: "failed" }, { title: "agent/c", status: "skipped" }]));
+    const out = fillMissing([{ id: "agent/b", area: "agent", status: "broken", reason: "r", shots: [] }], rep([{ title: "agent/a", status: "failed", failureMessages: ["Error: timeout\n at x"] }, { title: "agent/b", status: "failed" }, { title: "agent/c", status: "skipped" }]));
     expect(out.map((r) => r.id)).toEqual(["agent/b", "agent/a"]);
     expect(out[1]).toMatchObject({ status: "broken", area: "agent" });
     expect(out[1]!.reason).toContain("aucun résultat (délai dépassé ou plantage) : Error: timeout");
@@ -48,12 +51,28 @@ describe("report handling", () => {
 });
 
 describe("continuity in the recap", () => {
-  it("screens do not count as a journey script: an area with only screens is still listed", () => {
-    const r: Result[] = [
-      { id: "continuity/settings-general-light", area: "settings", status: "ok", shots: [] },
-      { id: "agent/read", area: "agent", status: "ok", shots: [] },
-    ];
-    expect(noScriptAreas(["settings", "agent", "sync"], r)).toEqual(["settings", "sync"]);
+  it("lists the cards without a script per area, by id", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "q-cards-"));
+    for (const [area, id, fm] of [["agent", "a-one", "script: agent/a.quality.ts"], ["agent", "a-two", "priority: true"], ["sync", "s-one", "accounts: []"]] as const) {
+      fs.mkdirSync(path.join(dir, area), { recursive: true });
+      fs.writeFileSync(path.join(dir, area, `${id}.md`), `---\nid: ${id}\n${fm}\n---\n\n# T\n`);
+    }
+    const noScript = unscriptedCards(["agent", "sync", "empty"], dir);
+    expect(noScript).toEqual({ agent: ["a-two"], sync: ["s-one"] });
+    expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", noScript })).toContain("- agent : a-two");
+  });
+
+  it("a run with nothing run says so, and a change to accept shows before and after", () => {
+    expect(recap([], { branch: "b", areas: [], unmapped: [], platform: "mac" })).toContain("Aucune zone lancée : rien n'a été vérifié");
+    const md = recap([{ id: "continuity/home-light", area: "home", status: "to-accept", shots: ["c/home-light.png", "c/home-light-diff.png", "c/home-light-ref.png"] }], { branch: "b", areas: ["home"], unmapped: [], platform: "mac" });
+    expect(md).toContain("Avant : ![](c/home-light-ref.png) Après : ![](c/home-light.png) Écart : ![](c/home-light-diff.png)");
+  });
+
+  it("a test vitest reports failed overrides a later ok record", () => {
+    const ok: Result = { id: "agent/slow", area: "agent", status: "ok", shots: [] };
+    const out = fillMissing([ok], { testResults: [{ status: "failed", assertionResults: [{ title: "agent/slow", status: "failed", failureMessages: ["Error: timeout"] }] }] });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.status).toBe("broken");
   });
 
   it("an unrecorded continuity failure gets its screen's area", () => {

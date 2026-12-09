@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { qualityRoot } from "../paths.ts";
+import { platformName } from "../util.ts";
 
-export const referencesDir = (root = qualityRoot()) => path.join(root, "references", process.platform === "darwin" ? "mac" : process.platform === "win32" ? "windows" : "linux");
+export const referencesDir = (root = qualityRoot()) => path.join(root, "references", platformName());
 
 /**
  * Copies the run's captures (`<runDir>/continuity/<screen>-<theme>.png`) named by `ids` over the references; returns the
@@ -14,7 +15,7 @@ export const referencesDir = (root = qualityRoot()) => path.join(root, "referenc
  */
 export function accept(runDir: string, ids: string[], into = referencesDir()): string[] {
   const dir = path.join(runDir, "continuity");
-  const shots = fs.readdirSync(dir).filter((f) => f.endsWith(".png") && !f.endsWith("-diff.png"));
+  const shots = fs.readdirSync(dir).filter((f) => f.endsWith(".png") && !f.endsWith("-diff.png") && !f.endsWith("-ref.png"));
   const results = path.join(runDir, "results.jsonl");
   // Read here, not through results.ts: that one imports vitest, which a plain node script cannot load.
   const status = new Map<string, string>(
