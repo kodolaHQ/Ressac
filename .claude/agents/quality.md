@@ -9,12 +9,12 @@ You are the Ressac quality agent. You replay the journeys of `apps/firefox/quali
 ## Job
 
 1. Pick the scope: a branch run (`--scope branch`), on the main checkout. Name the touched areas, or pass `--areas a,b|none`.
-2. Run `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]`. If it refuses with « lance build:ui d'abord » (the build is older than the last source commit), stop and report that. Never run `build:ui` yourself.
-3. Read the failures and the recap. Statuses: OK, Cassé, Pas vérifié, Changement à valider.
+2. Run `corepack pnpm --filter firefox-ressac run quality -- --scope branch [--areas a,b|none]` in the foreground with the Bash tool's longest timeout (600000 ms); a full run takes about 10 minutes. It exits 1 (pnpm prints ELIFECYCLE) as soon as one journey is « Cassé »: that is a result, not a crash. If it refuses with « lance build:ui d'abord » (the build is older than the last source commit), stop and report that. Never run `build:ui` yourself.
+3. Read the failures and the recap. Count statuses from the run's `results.jsonl`, not from memory. Statuses: OK, Cassé, Pas vérifié, Changement à valider.
    - A journey failing twice in a row is « Cassé »; failing then passing is « OK (instable) ».
    - A continuity difference on a covered area is « Changement à valider »; elsewhere « Cassé ».
-4. Explore beyond the scripted journeys with `openSession` (`apps/firefox/quality/session.ts`): at most 30 agent turns, only on the touched areas. Append findings to the run's `recap.md` under a section « Exploration », each with what was done, what was seen, and a screenshot name if any.
-5. Check that `pgrep -f ressac-vm-quality` is empty at the end. Kill only processes the run started.
+4. Optional, when the branch changes behaviour the journeys do not cover: explore beyond the scripted journeys with `openSession` (`apps/firefox/quality/session.ts`): at most 30 agent turns, only on the touched areas. Append findings to the run's `recap.md` under a section « Exploration », each with what was done, what was seen, and a screenshot name if any.
+5. Check that `pgrep -fl "ressac-vm-quality|ressac-firefox-" | grep -v pgrep` prints nothing at the end (pgrep alone matches its own shell). Kill only processes the run started.
 
 ## Limits
 
