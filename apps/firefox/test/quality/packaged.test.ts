@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { appVersion, HOOK_SKIP, packagedGuard, PASS_SETTINGS, sameSettings, userSettings } from "../../quality/packaged.ts";
 import { journey, readResults } from "../../quality/results.ts";
-import { openSession, profileRoots } from "../../quality/session.ts";
+import { defaultProfiles, openSession, profileRoots } from "../../quality/session.ts";
 
 test("only the dedicated user, with its own copy of the app, may run a packaged pass", () => {
   expect(packagedGuard("thomaslacrambe", "/x/Ressac.app", "/Users/thomaslacrambe")).toBe("ce passage tourne seulement dans l'utilisateur ressacqa");
@@ -78,4 +78,11 @@ test("both journeys recorded « Pas vérifié » with the hook reason", () => {
     { id: "stub/fixed-data", area: "stub", status: "unverified", reason: HOOK_SKIP, shots: [] },
     { id: "stub/test-env", area: "stub", status: "unverified", reason: HOOK_SKIP, shots: [] },
   ]);
+});
+
+test("profiles.ini: an install's Default= path, and a Default=1 profile's Path= (Linux)", () => {
+  const mac = "[Install4F96D1932A9F858E]\nDefault=Profiles/a.default-release\nLocked=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/a.default-release\n";
+  expect(defaultProfiles(mac)).toEqual(["Profiles/a.default-release"]);
+  const linux = "[General]\nStartWithLastProfile=1\n\n[Profile1]\nName=other\nIsRelative=1\nPath=b.other\n\n[Profile0]\nName=default\nIsRelative=0\nPath=/home/q/.mozilla/ressac/c.default\nDefault=1\n";
+  expect(defaultProfiles(linux)).toEqual(["/home/q/.mozilla/ressac/c.default"]);
 });

@@ -65,6 +65,17 @@ const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "ne
 export const profileRoots = (home: string, platform: NodeJS.Platform = process.platform, env: Record<string, string | undefined> = process.env): string[] =>
   platform === "darwin" ? [path.join(home, "Library/Application Support/Ressac")] : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
 
+/** The profile paths profiles.ini marks default. [Install…] sections give Default=<path>; Firefox without them (Linux)
+ * marks a [Profile…] section Default=1 with its Path=. */
+export const defaultProfiles = (ini: string): string[] =>
+  ini.split(/^\[/m).flatMap((section) => {
+    const def = /^Default=(.+)$/m.exec(section)?.[1]?.trim();
+    if (!def) return [];
+    if (def !== "1") return [def];
+    const p = /^Path=(.+)$/m.exec(section)?.[1]?.trim();
+    return p ? [p] : [];
+  });
+
 /** The owner's Ressac profile: RESSAC_QUALITY_PROFILE, else the install default whose cookies changed last (the one in use). A `Default=` is relative to the folder, or absolute (IsRelative=0): `resolve` takes both. */
 function ownerProfile(): string | undefined {
   if (process.env.RESSAC_QUALITY_PROFILE) return process.env.RESSAC_QUALITY_PROFILE;
@@ -77,7 +88,7 @@ function ownerProfile(): string | undefined {
     return undefined;
   }
   const cookiesTime = (dir: string) => fs.statSync(path.join(dir, "cookies.sqlite"), { throwIfNoEntry: false })?.mtimeMs ?? -1;
-  const dirs = [...new Set([...ini.matchAll(/^Default=(.+)$/gm)].map((d) => path.resolve(root, d[1]!.trim())))].filter((d) => cookiesTime(d) >= 0);
+  const dirs = [...new Set(defaultProfiles(ini).map((d) => path.resolve(root, d)))].filter((d) => cookiesTime(d) >= 0);
   return dirs.sort((a, b) => cookiesTime(b) - cookiesTime(a))[0];
 }
 

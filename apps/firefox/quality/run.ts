@@ -13,6 +13,15 @@ import { APP, REPO, buildTime, qualityRoot, runDir } from "./paths.ts";
 import { escapeRegExp, platformName } from "./util.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
+// A clone made for a run (the Linux PC) may have no local main: origin's then.
+const MAIN = (() => {
+  try {
+    git("rev-parse", "--verify", "-q", "main");
+    return "main";
+  } catch {
+    return "origin/main";
+  }
+})();
 
 function fail(message: string): never {
   console.error(message);
@@ -70,13 +79,13 @@ if (continuityOnly) {
   const bad = areas.filter((a) => !known.includes(a));
   if (bad.length) fail(`Zone inconnue : ${bad.join(", ")}. Zones connues : ${known.join(", ")}.`);
 } else {
-  ({ areas, unmapped } = areasFor(git("diff", "--name-only", "main...HEAD").split("\n").filter(Boolean), map));
+  ({ areas, unmapped } = areasFor(git("diff", "--name-only", `${MAIN}...HEAD`).split("\n").filter(Boolean), map));
 }
 
 // What the build bundles (scripts/ui.sh, vite.config.ts): core and shared go into the UI bundles and actors, locales into
 // the build, package.json's version into __RESSAC_VERSION__. host and the kernel run from source in the dev build.
 const BUILT = ["src", "ui", "chrome", "core", "shared", "locales", "package.json"].map((p) => `apps/firefox/${p}`);
-const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", ...BUILT) || 0);
+const lastSource = Number(git("log", "-1", "--format=%ct", `${MAIN}..HEAD`, "--", ...BUILT) || 0);
 const replays = areas.length > 0 || continuityOnly;
 if (!pack && replays && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
 
