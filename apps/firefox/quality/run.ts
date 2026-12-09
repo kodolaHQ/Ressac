@@ -112,7 +112,7 @@ try {
   }
   const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
   const e2e = e2eCards(areas, path.join(APP, "quality/journeys"));
-  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, platform: platformName(), noScript, e2e, launchError: failedLaunch ?? undefined });
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, map, platform: platformName(), noScript, e2e, launchError: failedLaunch ?? undefined });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
   // The whole « À tester par toi » section, then a few more lines.
   const lines = md.split("\n");

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { suggestGlob } from "./areas.ts";
 import type { Result, Status } from "./results.ts";
 
 const LABEL: Record<Status, string> = { ok: "OK", flaky: "OK (instable)", broken: "Cassé", unverified: "Pas vérifié", "to-accept": "Changement à valider" };
@@ -20,7 +21,7 @@ function globalBlock(changed: Result[]): string[] {
   return [`### Changement global (${changed.length} captures)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
 }
 
-export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string }): string {
+export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string; map?: Record<string, string[]> }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
   const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
@@ -30,7 +31,7 @@ export function recap(results: Result[], o: { branch: string; areas: string[]; u
   const rest = (s: Status) => by(s).filter((r) => !grouped.has(r));
   const todo = [...rest("broken"), ...rest("to-accept")];
   out.push("## À tester par toi", "");
-  if (o.unmapped.length) out.push(`Fichiers hors carte (toutes les zones lancées) : ${o.unmapped.join(", ")}`, "");
+  if (o.unmapped.length) out.push(`Fichiers hors carte (toutes les zones lancées) : ${o.unmapped.join(", ")}`, ...(o.map ? o.unmapped.map((f) => { const s = suggestGlob(f, o.map!); return `- ${f} → suggestion : "${s.glob.replace(/^apps\/firefox\//, "")}": [${s.area ? `"${s.area}"` : ""}]`; }) : []), "");
   if (grouped.size) out.push(...globalBlock(changedScreens));
   out.push(...(todo.length || grouped.size ? todo.map(line) : [results.length ? "- rien à valider à la main" : "- rien n'a tourné"]), "");
   for (const s of ["broken", "to-accept", "unverified", "flaky", "ok"] as const) {
