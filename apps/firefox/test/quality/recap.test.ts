@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { recap, unscriptedCards } from "../../quality/recap.ts";
+import { fillMissing, launchError, merge, type Result } from "../../quality/results.ts";
+
+describe("recap", () => {
+  it("the recap leads with what the owner must do, then each status", () => {
+    const md = recap([
+      { id: "agent/answers", area: "agent", status: "broken", reason: "pas de réponse en 6 min", shots: ["a.png"] },
+      { id: "settings/about", area: "settings", status: "to-accept", shots: ["before.png", "after.png"] },
+      { id: "sync/join", area: "sync", status: "unverified", reason: "site refuse un navigateur piloté", shots: [] },
+      { id: "navigation/tabs", area: "navigation", status: "flaky", shots: [] },
+    ], { branch: "b", areas: ["agent"], unmapped: ["weird/x.ts"], platform: "mac" });
+    expect(md.indexOf("À tester par toi")).toBeLessThan(md.indexOf("Cassé"));
+    for (const s of ["Cassé", "Changement à valider", "Pas vérifié", "OK (instable)", "weird/x.ts", "![](a.png)"]) expect(md).toContain(s);
+  });
+});
+
+describe("merge", () => {
+  const r = (id: string, status: Result["status"]): Result => ({ id, area: "a", status, shots: [] });
+  it("fail then pass is flaky, fail twice stays broken, passes are untouched", () => {
+    const out = merge([r("x", "broken"), r("y", "broken"), r("z", "ok")], [r("x", "ok"), r("y", "broken")]);
+    expect(out.map((o) => o.status)).toEqual(["flaky", "broken", "ok"]);
+  });
+});
+
+describe("report handling", () => {
+  const rep = (a: { title: string; status: string; failureMessages?: string[] }[], file = "passed", message?: string) => ({ numTotalTests: a.length, testResults: [{ status: file, message, assertionResults: a }] });
+  it("a failed test with no record becomes broken, a recorded or skipped one is left alone", () => {
+    const out = fillMissing([{ id: "agent/b", area: "agent", status: "broken", reason: "r", shots: [] }], rep([{ title: "agent/a", status: "failed", failureMessages: ["Error: timeout\n at x"] }, { title: "agent/b", status: "failed" }, { title: "agent/c", status: "skipped" }]));
+    expect(out.map((r) => r.id)).toEqual(["agent/b", "agent/a"]);
+    expect(out[1]).toMatchObject({ status: "broken", area: "agent" });
+    expect(out[1]!.reason).toContain("aucun résultat (délai dépassé ou plantage) : Error: timeout");
+  });
+  it("launchError tells a failed launch from failed journeys", () => {
+    expect(launchError(rep([]), 0)).toBeNull();
+    expect(launchError(rep([{ title: "a/b", status: "failed" }], "failed"), 1)).toBeNull();
+    expect(launchError(rep([{ title: "a/b", status: "passed" }], "failed", "\nError: afterAll boom"), 1)).toBe("Error: afterAll boom");
+    expect(launchError(rep([]), 1)).toBe("aucun test collecté");
+    expect(launchError(null, 1)).toContain("sans rapport");
+  });
+  it("the recap opens with the failed launch", () => {
+    expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", launchError: "boom" })).toContain("Le lancement a échoué : boom — rien n'a été vérifié pour ces zones");
+  });
+  it("fail then unverified keeps both reasons", () => {
+    const out = merge([{ id: "x", area: "a", status: "broken", reason: "r1", shots: [] }], [{ id: "x", area: "a", status: "unverified", reason: "r2", shots: [] }]);
+    expect(out[0]).toMatchObject({ status: "unverified", reason: "1er essai : r1 ; 2e : r2" });
+  });
+});
+
+describe("continuity in the recap", () => {
+  it("lists the cards without a script per area, by id", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "q-cards-"));
+    for (const [area, id, fm] of [["agent", "a-one", "script: agent/a.quality.ts"], ["agent", "a-two", "priority: true"], ["sync", "s-one", "accounts: []"]] as const) {
+      fs.mkdirSync(path.join(dir, area), { recursive: true });
+      fs.writeFileSync(path.join(dir, area, `${id}.md`), `---\nid: ${id}\n${fm}\n---\n\n# T\n`);
+    }
+    const noScript = unscriptedCards(["agent", "sync", "empty"], dir);
+    expect(noScript).toEqual({ agent: ["a-two"], sync: ["s-one"] });
+    expect(recap([], { branch: "b", areas: ["agent"], unmapped: [], platform: "mac", noScript })).toContain("- agent : a-two");
+  });
+
+  it("a run with nothing run says so, and a change to accept shows before and after", () => {
+    expect(recap([], { branch: "b", areas: [], unmapped: [], platform: "mac" })).toContain("Aucune zone lancée : rien n'a été vérifié");
+    const md = recap([{ id: "continuity/home-light", area: "home", status: "to-accept", shots: ["c/home-light.png", "c/home-light-diff.png", "c/home-light-ref.png"] }], { branch: "b", areas: ["home"], unmapped: [], platform: "mac" });
+    expect(md).toContain("Avant : ![](c/home-light-ref.png) Après : ![](c/home-light.png) Écart : ![](c/home-light-diff.png)");
+  });
+
+  it("a test vitest reports failed overrides a later ok record", () => {
+    const ok: Result = { id: "agent/slow", area: "agent", status: "ok", shots: [] };
+    const out = fillMissing([ok], { testResults: [{ status: "failed", assertionResults: [{ title: "agent/slow", status: "failed", failureMessages: ["Error: timeout"] }] }] });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.status).toBe("broken");
+  });
+
+  it("an unrecorded continuity failure gets its screen's area", () => {
+    const out = fillMissing([], { testResults: [{ status: "failed", assertionResults: [{ title: "continuity/settings-about-dark", status: "failed" }, { title: "continuity/access-card-light", status: "failed" }, { title: "continuity/stable-capture", status: "failed" }] }] });
+    expect(out.map((r) => r.area)).toEqual(["settings", "agent", "continuity"]);
+  });
+});

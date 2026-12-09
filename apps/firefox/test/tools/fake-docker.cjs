@@ -132,7 +132,8 @@ if (args[0] === "rm" && args[1] === "-f" && isRun(args[2])) {
   quit(0);
 }
 if (args[0] === "run" && args[1] === "--rm") quit(1);
-if (["image", "build", "run"].includes(args[0])) quit(failing ? 1 : 0, "", failing ? "simulated failure" : "");
+// FAKE_DOCKER_FAILURE_MESSAGE: the failure's text (a long unbreakable one, as an id or a path, for the narrow panel).
+if (["image", "build", "run"].includes(args[0])) quit(failing ? 1 : 0, "", failing ? (env.FAKE_DOCKER_FAILURE_MESSAGE || "simulated failure") : "");
 /** PID of a launched app's group (its shell, group leader). */
 const appPidFile = (folder) => join(env.RESSAC_ROOT, `fake-docker-app-${folder}.pid`);
 
