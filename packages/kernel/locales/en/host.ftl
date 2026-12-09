@@ -65,6 +65,7 @@ host-machine-cancelled = Workshop machine download cancelled
 host-machine-start-failed = The workshop machine did not start: { $detail }
 host-machine-export-failed = The workshop's logins could not be saved, the machine is kept: { $detail }
 host-machine-in-use = The workshop machine runs with another configuration and still serves a session; it will restart once it is free. Try again later.
+host-machine-other-ressac = Another Ressac open on this computer already uses the workshop machine. Quit it, then try again.
 host-machine-removed = The workshop machine was removed: install it in Settings › Workshop (“Install the machine”).
 host-machine-remove-failed = The workshop machine could not be removed: { $detail }
 host-machine-damaged = The workshop machine is in an unexpected state. Restart the { -computer }; if it still does not start, remove it anyway in Settings › Workshop (Claude and Codex will need signing in again).

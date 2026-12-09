@@ -811,6 +811,70 @@ describe("the workshop machine", () => {
     }
   });
 
+  it("another live Ressac owns the machine (a second copy of the app): refused, the machine left alone", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "owner"), String(process.ppid)); // alive, and ps names a Ressac
+    w.s.ps = "/Users/x/Applications/Ressac.app/Contents/Resources/ressac-host/node host.mjs\n";
+    const m = machine(w, { ownerWaitMs: 50, idleMs: 60_000 });
+    await expect(m.wake("user")).rejects.toThrow(/autre Ressac|Another Ressac/);
+    expect(w.s.starts).toBe(0);
+    w.s.instance!.status = "Running"; // the other launch's machine, running: not up for this one (no command runs in it from here)
+    expect(await m.up()).toBe(false);
+    expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.ppid));
+  });
+
+  it("another live Ressac's running machine: this copy's idle rule, stop, cancel, removal and quit leave it alone", async () => {
+    const w = world({ instance: { status: "Running" } });
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "owner"), String(process.ppid));
+    w.s.ps = "/Users/x/Applications/Ressac.app/Contents/Resources/ressac-host/node host.mjs\n";
+    const detach = vi.fn();
+    const m = machine(w, { idleMs: 10, detach });
+    await vi.waitFor(() => expect(m.status().kind).toBe("running"));
+    await new Promise((r) => setTimeout(r, 50)); // past the idle delay and several polls: none armed
+    await m.stop();
+    await m.cancel();
+    await m.relieve();
+    await expect(m.remove()).rejects.toThrow(/autre Ressac|Another Ressac/);
+    await m.close();
+    expect(stops(w)).toBe(0);
+    expect(limactl(w).some((l) => l.startsWith("delete"))).toBe(false);
+    expect(detach.mock.calls.some((c) => c[0][1] === "ressac-vm-stop")).toBe(false);
+    expect(existsSync(join(w.home, "launch"))).toBe(false); // the owner's token untouched: its crash watcher stays armed
+  });
+
+  it("a clean quit removes this launch's owner file; another launch's is kept", async () => {
+    const w = world({ instance: { status: "Stopped" } });
+    const m = machine(w, { idleMs: 60_000 });
+    await m.wake("user");
+    expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.pid));
+    await m.close();
+    expect(existsSync(join(w.home, "owner"))).toBe(false);
+  });
+
+  it("an owner that is gone, not a Ressac host (a reused pid, Ressac's own Firefox), or quits within the wait: this launch takes the machine", async () => {
+    for (const [pid, ps] of [[2 ** 22 + 7, ""], [process.ppid, "/usr/bin/vim notes.txt\n"], [process.ppid, "/Applications/Ressac.app/Contents/MacOS/ressac -foreground\n"]] as const) {
+      const w = world({ instance: { status: "Stopped" } });
+      mkdirSync(w.home, { recursive: true });
+      writeFileSync(join(w.home, "owner"), String(pid));
+      w.s.ps = ps;
+      const m = machine(w, { ownerWaitMs: 50, idleMs: 60_000 });
+      await m.wake("user");
+      expect(w.s.starts).toBe(1);
+      expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.pid));
+    }
+    // The previous version's host still quitting after an update's relaunch: waited out.
+    const w = world({ instance: { status: "Stopped" } });
+    mkdirSync(w.home, { recursive: true });
+    writeFileSync(join(w.home, "owner"), String(process.ppid));
+    w.s.ps = "ressac-host/node host.mjs\n";
+    setTimeout(() => (w.s.ps = ""), 100).unref();
+    const m = machine(w, { ownerWaitMs: 5_000, idleMs: 60_000 });
+    await m.wake("user");
+    expect(w.s.starts).toBe(1);
+  });
+
   it("after an update (the previous version's lima.yaml), the workshop's own start boots the machine again", async () => {
     const w = world({ instance: { status: "Running" } });
     writeFileSync(join(w.dir, "lima.yaml"), TEMPLATE.replace("{{RESSAC_ROOT}}", "/previous/Ressac"));

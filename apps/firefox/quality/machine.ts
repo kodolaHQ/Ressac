@@ -34,7 +34,39 @@ export const WIPE = [
 ].join("\n");
 export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER });
 export function wipeMachine(): void {
+  keepClaudeLogin(); // in case the session's close did not run (reaper, Ctrl-C) while the machine still runs
   spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
+}
+
+const CREDENTIALS = "/home/node/.claude/.credentials.json";
+const expiry = (json: string): number => {
+  try {
+    return Number(JSON.parse(json)?.claudeAiOauth?.expiresAt) || 0;
+  } catch {
+    return 0;
+  }
+};
+/** The machine's Claude login is a refresh of the volume's (it expires later): the volume's copy is revoked by now. */
+export const newerLogin = (machine: string, volume: string): boolean => expiry(machine) > expiry(volume);
+
+/**
+ * Claude Code refreshes its login in the throwaway machine, which revokes the copy it started from (Docker's
+ * `webaios-home`, where a new machine takes it): the refreshed one goes back there before the wipe, so the next machine
+ * starts signed in. Called while the machine still runs (session close, before Ressac quits and stops it). Held in memory only, never printed; any failure leaves the volume as it was.
+ */
+export function keepClaudeLogin(): void {
+  try {
+    if (!fs.existsSync(VM_HOME)) return;
+    const machine = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "cat", CREDENTIALS], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });
+    if (machine.status !== 0) return;
+    const docker = (script: string, input?: string) =>
+      spawnSync("docker", ["run", "--rm", "-i", "-v", "webaios-home:/h", "alpine", "sh", "-c", script], { input, encoding: "utf8", timeout: 60_000 });
+    const volume = docker(`cat /h/.claude/.credentials.json`);
+    if (volume.status !== 0 || !newerLogin(machine.stdout, volume.stdout)) return;
+    docker(`umask 077 && cat > /h/.claude/.credentials.json.q && chown 1000:1000 /h/.claude/.credentials.json.q && mv -f /h/.claude/.credentials.json.q /h/.claude/.credentials.json`, machine.stdout);
+  } catch {
+    // The next machine may start signed out: its journeys then say « agent non connecté ».
+  }
 }
 
 /**
