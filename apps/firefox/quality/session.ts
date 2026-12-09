@@ -276,6 +276,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
               if (!fixed && n % 10 === 0 && claudeSignedOut(claudeStatus())) throw new Unverified("agent non connecté à Claude");
               if (Date.now() > end) throw new Error(`the agent never showed its prompt; the panel shows: ${await inUi<string>(m, "return doc.body.innerText", [], "agent")}`);
             }
+            // Claude Code's first-run setup (theme picker…) also shows ❯, as its menu cursor: a terminal where Claude Code
+            // was never opened before (packaged: the user signed in through the chat view). Not driven: its steps change.
+            if (/Choose the text style|Let's get started/.test(await terminal(m)))
+              throw new Unverified("Claude Code jamais ouvert dans le terminal de cet utilisateur : premier lancement (choix du thème) à faire à la main");
             agentReady = true;
             log(`agent prêt ${Math.round((Date.now() - started) / 1000)} s après le début de la session`);
           }
