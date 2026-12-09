@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appVersion, HOOK_SKIP, packagedGuard, userSettings } from "../../quality/packaged.ts";
+import { appVersion, HOOK_SKIP, packagedGuard, PASS_SETTINGS, sameSettings, userSettings } from "../../quality/packaged.ts";
 import { journey, readResults } from "../../quality/results.ts";
 import { openSession } from "../../quality/session.ts";
 
@@ -16,10 +16,14 @@ test("only the dedicated user, with its own copy of the app, may run a packaged 
 
 test("the user's own settings are written down once, and a backup left by an interrupted pass wins over the session's values", () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ressac-settings-")), "backup.json");
-  expect(userSettings(file, { agentView: "chat", language: "system" })).toEqual({ agentView: "chat", language: "system" });
-  // The pass died before restoring: the next one reads terminal + French from the store, the backup still says the user's.
-  expect(userSettings(file, { agentView: "terminal", language: "fr" })).toEqual({ agentView: "chat", language: "system" });
-  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ agentView: "chat", language: "system" });
+  const user = { agentView: "chat", language: "system", agentProfile: "codex", agentMode: "workshop" } as const;
+  // Extra store fields are never written down.
+  expect(userSettings(file, { ...user, vimMode: true } as typeof user)).toEqual(user);
+  // The pass died before restoring: the next one reads the pass's values from the store, the backup still says the user's.
+  expect(userSettings(file, PASS_SETTINGS)).toEqual(user);
+  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(user);
+  expect(sameSettings(user, PASS_SETTINGS)).toBe(false);
+  expect(sameSettings({ ...user, vimMode: false } as typeof user, user)).toBe(true);
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });
 

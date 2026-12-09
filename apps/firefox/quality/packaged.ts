@@ -21,9 +21,13 @@ export function packagedGuard(user: string, app: string, home: string): string |
   return undefined;
 }
 
-/** The user's own settings a packaged session changes (the journeys read the terminal and French), kept in its profile. */
+/** The user's own settings a packaged session changes, kept in its profile. */
 export const SETTINGS_BACKUP = "ressac-settings.quality-backup.json";
-export type UserSettings = { agentView: "chat" | "terminal"; language: string };
+export type UserSettings = { agentView: "chat" | "terminal"; language: string; agentProfile: string; agentMode: "browser" | "workshop" };
+/** What the journeys were written for, as a new dev data folder has it (launch.ts, initial-state.ts): Claude Code's terminal, in French, Navigateur mode. */
+export const PASS_SETTINGS: UserSettings = { agentView: "terminal", language: "fr", agentProfile: "claude", agentMode: "browser" };
+const pick = (s: UserSettings): UserSettings => ({ agentView: s.agentView, language: s.language, agentProfile: s.agentProfile, agentMode: s.agentMode });
+export const sameSettings = (a: UserSettings, b: UserSettings): boolean => JSON.stringify(pick(a)) === JSON.stringify(pick(b));
 
 /**
  * The user's values: a backup left by a pass that never put them back (killed, timed out, Marionette gone) is the
@@ -32,7 +36,7 @@ export type UserSettings = { agentView: "chat" | "terminal"; language: string };
  */
 export function userSettings(file: string, current: UserSettings): UserSettings {
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8")) as UserSettings;
-  const mine = { agentView: current.agentView, language: current.language };
+  const mine = pick(current);
   fs.writeFileSync(file, JSON.stringify(mine));
   return mine;
 }

@@ -9,7 +9,7 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { CONTAINER, keepClaudeLogin, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
-import { HOOK_SKIP, packaged, packagedGuard, SETTINGS_BACKUP, userSettings as keepUserSettings, type UserSettings } from "./packaged.ts";
+import { HOOK_SKIP, packaged, packagedGuard, PASS_SETTINGS, sameSettings, SETTINGS_BACKUP, userSettings as keepUserSettings, type UserSettings } from "./packaged.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
@@ -94,6 +94,13 @@ function copyCookies(into: string): boolean {
 
 const terminal = (m: Marionette) =>
   inUi<string>(m, "return [...doc.querySelectorAll('.xterm-rows > div')].map((r) => r.textContent).join('\\n').replace(/\\u00a0/g, ' ')", [], "agent");
+/** Sets the four settings a packaged pass changes; returns the store's settings after. Workshop mode needs the lab on (else it stays Navigateur). */
+async function applySettings(m: Marionette, v: UserSettings): Promise<UserSettings> {
+  await dispatch(m, { type: "chooseAgentView", view: v.agentView });
+  await dispatch(m, { type: "chooseLanguage", language: v.language });
+  await dispatch(m, { type: "chooseAgentProfile", profile: v.agentProfile });
+  return (await dispatch(m, { type: "chooseAgentMode", mode: v.agentMode })).settings;
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The agent's cards: a tab read (« L'agent veut lire l'onglet… ») and an address it wrote itself.
 const CARDS = ['[data-testid="permission-request"]', '[data-testid="address-request"]'];
@@ -159,8 +166,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         // The backup goes only once both are back; otherwise the next packaged session restores them (no store to reach from the reaper).
         if (userSettings && w && real)
           try {
-            await dispatch(m, { type: "chooseAgentView", view: userSettings.agentView });
-            await dispatch(m, { type: "chooseLanguage", language: userSettings.language });
+            if (!sameSettings(await applySettings(m, userSettings), userSettings)) throw new Error("le store n'a pas repris toutes les valeurs");
             fs.rmSync(path.join(real, SETTINGS_BACKUP), { force: true });
           } catch (e) {
             log(`réglages de l'utilisateur pas remis (sauvegarde gardée) : ${e instanceof Error ? e.message : String(e)}`);
@@ -235,8 +241,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         // The user's data folder is its own (the build ignores RESSAC_DATA_DIR): what launch.ts seeds in a new one (the
         // terminal view, French) is set here, and its restored tabs (a mailbox among them) leave the driven window.
         userSettings ??= keepUserSettings(path.join(real!, SETTINGS_BACKUP), (await state(m)).settings);
-        await dispatch(m, { type: "chooseAgentView", view: "terminal" });
-        await dispatch(m, { type: "chooseLanguage", language: "fr" });
+        await applySettings(m, PASS_SETTINGS);
         await dispatch(m, { type: "showBlankPage", windowId: await m.execute<string>("return window.ressacWindow.windowId") });
       }
     };
@@ -277,6 +282,12 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
               // The chat view has no terminal to read: said within seconds, not after the 15 min wait.
               if (n >= 10 && (await inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], "agent")))
                 throw new Unverified("panneau de l'agent en vue Discussion : les parcours lisent le terminal");
+              // The journeys ask Claude Code: another engine is said at once, not after 15 min.
+              if (n >= 10) {
+                const engine = (await state(m)).settings.agentProfile;
+                if (engine !== "claude" || /OpenAI Codex/.test(await terminal(m)))
+                  throw new Unverified(`moteur de l'agent : ${engine === "claude" ? "Codex à l'écran" : engine}, pas Claude Code : les parcours demandent à Claude Code`);
+              }
               if (!fixed && n % 10 === 0 && claudeSignedOut(claudeStatus())) throw new Unverified("agent non connecté à Claude");
               if (Date.now() > end) throw new Error(`the agent never showed its prompt; the panel shows: ${await inUi<string>(m, "return doc.body.innerText", [], "agent")}`);
             }
