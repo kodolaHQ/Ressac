@@ -86,6 +86,19 @@ test("Ressac's machine: storage its API cannot read is removed by the guest's ow
   await expect(new Workshop({ paths, run: failing.run, engine: () => machine() }).state(true)).rejects.toThrow(/graph driver info/);
 });
 
+test("storage broken after the state's probe (a cut right then): the up-to-date check reads it as outdated, removed the guest's way", async () => {
+  const broken = { code: 125, stderr: 'Error: getting graph driver info "8f58cf": readlink /var/lib/containers/storage/overlay: invalid argument' };
+  const removedInGuest: string[] = [];
+  const engine = (): ContainerEngine => ({
+    kind: "machine", binary: () => "podman", args: () => ["--url", "unix:///s"], hostAddress: () => "192.168.5.2", up: async () => true, wake: async () => {},
+    removeBroken: async (n) => (removedInGuest.push(n), true),
+  });
+  // The state sees it running; the up-to-date inspect (its format reads .Mounts) and the API's rm meet the broken layer.
+  const { run: runCall } = fakeRunner([[/ inspect -f \{\{range \.Mounts/, broken], [/ rm -f /, broken], [/ inspect -f \{\{\.State/, { code: 0, stdout: "true\n" }]]);
+  await new Workshop({ paths, run: runCall, engine }).ensureStarted().catch(() => {});
+  expect(removedInGuest).toEqual(["ressac-workshop"]);
+});
+
 describe("a failed probe never removes the running workshop", () => {
   const removed = (calls: { args: string[] }[]) => calls.filter((c) => c.args[0] === "rm" || c.args[0] === "run");
 

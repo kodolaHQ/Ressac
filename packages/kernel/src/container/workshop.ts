@@ -373,10 +373,17 @@ export class Workshop {
       if (!strict || /no such (container|object)/i.test(r.stderr)) return "absent";
       // Storage that cannot be read (an unclean shutdown emptied the layer's link files) stays broken: the container holds
       // nothing of its own (/workspace and the credentials volume are kept), so it is removed and recreated.
-      if (BROKEN_STORAGE.test(r.stderr) && ((await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS)).code === 0 || (await this.engine().removeBroken?.(containerName()).catch(() => false)))) return "absent";
+      if (BROKEN_STORAGE.test(r.stderr) && (await this.removeContainer())) return "absent";
       throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     }
     return r.stdout.trim() === "true" ? "started" : "stopped";
+  }
+
+  /** `rm -f` of the workshop container; storage the engine's API cannot read goes through the engine's own way (removeBroken). */
+  private async removeContainer(): Promise<boolean> {
+    const r = await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
+    if (r.code === 0) return true;
+    return BROKEN_STORAGE.test(r.stderr) && (await this.engine().removeBroken?.(containerName()).catch(() => false)) === true;
   }
 
   /**
@@ -403,6 +410,8 @@ export class Workshop {
     // remove a running workshop.
     if (r.code !== 0) {
       if (/no such (container|object)/i.test(r.stderr)) return false;
+      // Broken since the state's probe (a cut right after it): outdated, the caller's removal takes the guest's way.
+      if (BROKEN_STORAGE.test(r.stderr)) return false;
       throw new Error(`workshop inspect: ${tail(r.stderr) || `code ${r.code}`}`);
     }
     const [source = "", label = "", memory = "", shape = ""] = r.stdout.trim().split("|");
@@ -428,7 +437,7 @@ export class Workshop {
   async removeOutdated(): Promise<void> {
     if (!this.docker || (await this.launch(["inspect", "-f", "{{.State.Running}}", containerName()], OUTDATED_PROBE_MS)).code !== 0) return;
     // A failed probe skips it too (a doubt removes nothing; the kernel still starts): startContainer checks again.
-    if (!(await this.containerUpToDate(dockerfileHash(this.dockerFolder)).catch(() => true))) await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
+    if (!(await this.containerUpToDate(dockerfileHash(this.dockerFolder)).catch(() => true))) await this.removeContainer();
   }
 
   ensureStarted(): Promise<WorkshopState> {
@@ -739,7 +748,7 @@ export class Workshop {
     // A container created on another folder or with an old Dockerfile is recreated; /workspace and
     // the credentials volume are kept, only the container layer is lost.
     if (state !== "absent" && !(await this.containerUpToDate(hash))) {
-      await this.launch(["rm", "-f", containerName()], PROBE_DELAY_MS);
+      await this.removeContainer();
       state = "absent";
     }
     if (state === "started") return state;
