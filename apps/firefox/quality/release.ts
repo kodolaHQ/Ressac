@@ -39,7 +39,12 @@ function scp(...args: string[]): void {
 
 function dmgVersion(dmg: string): string {
   const mnt = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-dmg-"));
-  execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mnt, dmg], { stdio: "ignore" });
+  try {
+    execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mnt, dmg], { stdio: "ignore" });
+  } catch (e) {
+    fs.rmdirSync(mnt);
+    throw e;
+  }
   try {
     const app = fs.readdirSync(mnt).find((f) => f.endsWith(".app"));
     if (!app) throw new Error("aucune app dans le DMG");
@@ -174,7 +179,7 @@ function main(): void {
   else positional.push(args[i]!);
   const [version, dmgArg] = positional;
   if (!version || !dmgArg || positional.length > 2 || skip.some((s) => !SKIPS.includes(s))) fail("Usage : quality:release <version> <dmg> [--skip mac|update|linux]...");
-  const dmg = path.resolve(dmgArg);
+  const dmg = path.resolve(process.env.INIT_CWD ?? "", dmgArg); // pnpm runs us from apps/firefox: a relative path is the caller's
   let actual: string;
   try {
     actual = dmgVersion(dmg);
