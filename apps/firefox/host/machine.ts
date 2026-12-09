@@ -613,7 +613,8 @@ export function createMachine(o: {
   const ownerFile = join(home, "owner");
   /**
    * Another live Ressac host owns the machine: two copies of the app for one user would otherwise take it from each
-   * other (one pauses or stops what the other runs). The owner must be alive and a Ressac process (a reused pid is not).
+   * other (one pauses or stops what the other runs). The owner must be alive and a Ressac host: its command line runs
+   * host.mjs (packaged) or host/host.ts (dev); a reused pid, even Ressac's own Firefox, is not one.
    */
   async function otherOwner(): Promise<boolean> {
     const pid = Number((await readFile(ownerFile, "utf8").catch(() => "")).trim());
@@ -623,9 +624,10 @@ export function createMachine(o: {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
     }
-    if (win) return true;
-    const ps = await run("ps", ["-p", String(pid), "-ww", "-o", "args="]);
-    return ps.code !== 0 || /ressac/i.test(ps.stdout);
+    const ps = win
+      ? await run(powershell(), ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`])
+      : await run("ps", ["-p", String(pid), "-ww", "-o", "args="]);
+    return ps.code !== 0 || /host\.mjs|host[\\/]host\.ts/.test(ps.stdout);
   }
   const ownerWaitMs = o.ownerWaitMs ?? 15_000;
   async function takeOwnership(): Promise<void> {
@@ -633,6 +635,8 @@ export function createMachine(o: {
       if (Date.now() - t0 >= ownerWaitMs) throw new Error(hostSay("host-machine-other-ressac"));
     await ownHome();
     await writeFile(ownerFile, String(process.pid));
+    // Two launches at the same instant both wrote: the last write wins, the other is refused (narrows, not closes, the window).
+    if ((await readFile(ownerFile, "utf8").catch(() => "")).trim() !== String(process.pid)) throw new Error(hostSay("host-machine-other-ressac"));
   }
   const detach = o.detach ?? (win ? detachedWindows : detached);
   const quitStop = win ? QUIT_STOP_PS : QUIT_STOP;
@@ -901,6 +905,7 @@ export function createMachine(o: {
 
   /** Saves the machine (lima-driver-ressac-vz) instead of shutting it down. On failure the poll tries again. */
   async function pauseInner(): Promise<void> {
+    if (await otherOwner()) return unwatch(); // another Ressac's machine: its own idle rule pauses it
     const seen = wakes;
     const go = (await o.beforePause?.()) ?? true;
     if (!go || wakes !== seen) return; // in use again, or a wake during beforePause: the poll tries later
@@ -927,6 +932,7 @@ export function createMachine(o: {
 
   /** On failure the poll stays armed and tries again. */
   async function stopInner(): Promise<void> {
+    if (await otherOwner()) return unwatch(); // another Ressac's machine: stopped by its own idle rule or quit
     if ((await instance()) === "Running") {
       for (let i = 0; i < 150 && (await upgrading()); i++) await sleep(2000); // apk is never cut: at most 5 min
       await shell(["sudo", "fstrim", "-a"], { delayMs: 60_000 }); // gives freed blocks back to the Mac's disk
@@ -1034,7 +1040,7 @@ export function createMachine(o: {
     const why = await whyNot();
     if (why) return set(whyStatus(why));
     const was = await instance();
-    if (was === "Running") watch("user");
+    if (was === "Running" && !(await otherOwner())) watch("user");
     set(was === "damaged" ? { kind: "error", message: damaged().message, forceRemovable: true } : was === "Running" ? { kind: "running" } : was === "Stopped" ? { kind: "stopped" } : absent());
   };
   const known = tooLong
@@ -1121,6 +1127,7 @@ export function createMachine(o: {
     remove: (r: { force?: boolean } = {}) =>
       guarded(async () => {
         if (tooLong) return;
+        if (await otherOwner()) throw new Error(hostSay("host-machine-other-ressac"));
         unwatch();
         try {
           const was = await instance();
@@ -1164,11 +1171,13 @@ export function createMachine(o: {
       closed = true;
       unwatch();
       downloads?.abort();
-      if (tooLong || !(await supported())) return;
-      const inFlight = pending > 0 || status.kind === "starting";
+      const inFlight = pending > 0 || status.kind === "starting"; // as of the quit, before the awaits below
+      if (tooLong || !(await supported()) || (await otherOwner())) return; // another Ressac's machine: never stopped by this quit
       // The stop duty is this quit's: a script of an older launch, and this launch's crash watcher, stand down.
       const quit = `${token}-quit`;
       await claim(quit).catch(() => {});
+      // A clean quit leaves no owner behind: only a crash does, and its pid is checked (alive, a Ressac host).
+      if ((await readFile(ownerFile, "utf8").catch(() => "")).trim() === String(process.pid)) await rm(ownerFile, { force: true });
       detach([quitStop, "ressac-vm-stop", limactl, NAME, String(o.quitGraceS ?? 3), inFlight ? "1" : "0", quit], env);
     },
     async usage(): Promise<{ memoryMB: number; diskMB: number } | null> {

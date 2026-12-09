@@ -34,7 +34,7 @@ export const WIPE = [
 ].join("\n");
 export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: DRIVER, Q_CONTAINER: CONTAINER });
 export function wipeMachine(): void {
-  keepClaudeLogin();
+  keepClaudeLogin(); // in case the session's close did not run (reaper, Ctrl-C) while the machine still runs
   spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
 }
 
@@ -52,9 +52,9 @@ export const newerLogin = (machine: string, volume: string): boolean => expiry(m
 /**
  * Claude Code refreshes its login in the throwaway machine, which revokes the copy it started from (Docker's
  * `webaios-home`, where a new machine takes it): the refreshed one goes back there before the wipe, so the next machine
- * starts signed in. Held in memory only, never printed; any failure leaves the volume as it was.
+ * starts signed in. Called while the machine still runs (session close, before Ressac quits and stops it). Held in memory only, never printed; any failure leaves the volume as it was.
  */
-function keepClaudeLogin(): void {
+export function keepClaudeLogin(): void {
   try {
     if (!fs.existsSync(VM_HOME)) return;
     const machine = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "cat", CREDENTIALS], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8", timeout: 30_000 });

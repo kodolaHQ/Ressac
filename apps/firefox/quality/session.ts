@@ -8,7 +8,7 @@ import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
-import { CONTAINER, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
+import { CONTAINER, keepClaudeLogin, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
@@ -130,6 +130,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   const close = () =>
     (closing ??= (async () => {
       try {
+        if (!fixed) keepClaudeLogin(); // before the quit stops the machine: a stopped one cannot be read
         await w?.close();
       } finally {
         await pages?.close();

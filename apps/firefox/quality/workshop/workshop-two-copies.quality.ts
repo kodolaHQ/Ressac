@@ -2,7 +2,8 @@ import { afterAll } from "vitest";
 import { launchRessac, type LaunchedRessac } from "../../e2e/launch.ts";
 import { waitFor } from "../../e2e/firefox.ts";
 import { click, inUi, waitUi } from "../../e2e/ui.ts";
-import { CONTAINER, VM_HOME } from "../machine.ts";
+import { spawnSync } from "node:child_process";
+import { CONTAINER, LIMA_ENV, limactl, VM_HOME } from "../machine.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
@@ -42,4 +43,14 @@ journey("workshop/workshop-two-copies", "workshop", { timeout: 30 * 60_000 }, as
 
   // The first one still has its machine: it answers again.
   if (!(await a.ask("Réponds en une seule ligne qui commence par ENCORE:", "ENCORE"))) throw new Error("le premier Ressac n'a plus de réponse après l'ouverture du second");
+
+  // The second one quits: its quit script must not stop the first one's machine. The window starts at its quit and
+  // outlasts its grace (3 s) plus the start of a stop (the status leaves Running at once).
+  await b.close();
+  b = undefined;
+  await new Promise((r) => setTimeout(r, 10_000));
+  // Checked before asking: an ask would wake a stopped machine again and hide the stop.
+  const state = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...LIMA_ENV }, encoding: "utf8" }).stdout.trim();
+  if (state !== "Running") throw new Error(`la fermeture du second Ressac a arrêté la machine du premier (état : ${state || "inconnu"})`);
+  if (!(await a.ask("Réponds en une seule ligne qui commence par APRES:", "APRES"))) throw new Error("le premier Ressac n'a plus de réponse après la fermeture du second");
 });
