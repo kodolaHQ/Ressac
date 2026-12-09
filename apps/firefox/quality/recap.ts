@@ -3,9 +3,9 @@ import path from "node:path";
 import { suggestGlob } from "./areas.ts";
 import type { Result, Status } from "./results.ts";
 
-const LABEL: Record<Status, string> = { ok: "OK", flaky: "OK (instable)", broken: "Cassé", unverified: "Pas vérifié", "to-accept": "Changement à valider" };
+export const LABEL: Record<Status, string> = { ok: "OK", flaky: "OK (instable)", broken: "Cassé", unverified: "Pas vérifié", "to-accept": "Changement à valider" };
 
-function line(r: Result): string {
+export function line(r: Result): string {
   // A change to accept shows before (reference), after (capture) and the diff when there is one.
   const part = (s: string) => (r.status === "to-accept" ? (s.endsWith("-ref.png") ? "Avant : " : s.endsWith("-diff.png") ? "Écart : " : "Après : ") : "") + `![](${s})`;
   const order = r.status === "to-accept" ? [...r.shots].sort((a, b) => Number(!a.endsWith("-ref.png")) - Number(!b.endsWith("-ref.png"))) : r.shots;
