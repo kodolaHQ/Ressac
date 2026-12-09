@@ -23,6 +23,10 @@ test("the user's own settings are written down once, and a backup left by an int
   expect(userSettings(file, PASS_SETTINGS)).toEqual(user);
   expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(user);
   expect(sameSettings(user, PASS_SETTINGS)).toBe(false);
+  // An older backup without the engine and mode: those are still the user's in the store.
+  fs.writeFileSync(file, JSON.stringify({ agentView: "chat", language: "system" }));
+  expect(userSettings(file, { ...PASS_SETTINGS, agentProfile: "codex", agentMode: "browser" })).toEqual({ agentView: "chat", language: "system", agentProfile: "codex", agentMode: "browser" });
+  expect(JSON.parse(fs.readFileSync(file, "utf8")).agentProfile).toBe("codex");
   expect(sameSettings({ ...user, vimMode: false } as typeof user, user)).toBe(true);
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });

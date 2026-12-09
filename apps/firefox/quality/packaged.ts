@@ -35,8 +35,8 @@ export const sameSettings = (a: UserSettings, b: UserSettings): boolean => JSON.
  * The caller deletes the file only once it has restored them.
  */
 export function userSettings(file: string, current: UserSettings): UserSettings {
-  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8")) as UserSettings;
-  const mine = pick(current);
+  // A field the backup lacks (written by a pass that did not change it) is still the user's in the store.
+  const mine = fs.existsSync(file) ? pick({ ...current, ...(JSON.parse(fs.readFileSync(file, "utf8")) as Partial<UserSettings>) }) : pick(current);
   fs.writeFileSync(file, JSON.stringify(mine));
   return mine;
 }
