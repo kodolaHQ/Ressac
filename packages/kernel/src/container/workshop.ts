@@ -435,8 +435,10 @@ export class Workshop {
    * only 0.1.7 containers can hold such a process.
    */
   async removeOutdated(): Promise<void> {
-    // An engine that cannot run commands now (another Ressac's machine included) is left alone.
-    if (!this.docker || (await this.down()) || (await this.launch(["inspect", "-f", "{{.State.Running}}", containerName()], OUTDATED_PROBE_MS)).code !== 0) return;
+    // A machine that is not up for this launch (another Ressac's included) is left alone. Only the machine: Docker's
+    // `docker info` can take 30 s while it starts, and the kernel's start waits for this (a slow probe below skips it too).
+    const e = this.engine();
+    if (!this.docker || (e.kind === "machine" && (await this.down())) || (await this.launch(["inspect", "-f", "{{.State.Running}}", containerName()], OUTDATED_PROBE_MS)).code !== 0) return;
     // A failed probe skips it too (a doubt removes nothing; the kernel still starts): startContainer checks again.
     if (!(await this.containerUpToDate(dockerfileHash(this.dockerFolder)).catch(() => true))) await this.removeContainer();
   }
