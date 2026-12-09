@@ -124,6 +124,7 @@ describe("welcome: joining an existing Ressac", () => {
       await press("sync-join-pick");
       await press("sync-join");
       const code = await waitUi<string>(m, "const c = doc.querySelector(arguments[0])?.textContent ?? ''; return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(c) && c", [`${LAYER} ${tid("sync-code")}`], 30_000);
+      await has("sync-joining-waiting");
       await press("welcome-sync-later");
       await has("welcome-2");
       // The other device approves while this one goes through the normal pages.

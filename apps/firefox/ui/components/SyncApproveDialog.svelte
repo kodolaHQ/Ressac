@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "../state.svelte";
   import { t } from "../i18n.svelte";
+  import { fade } from "svelte/transition";
   import FrozenBackground from "./FrozenBackground.svelte";
   import { command } from "./command.svelte";
 
@@ -62,12 +63,22 @@
     <form onsubmit={approve}>
       <h2 id="sync-request-title">{t("chrome-sync-request-title")}</h2>
       <p>{t("chrome-sync-request", { name: request.name })}</p>
-      <input data-testid="sync-request-code" aria-label={t("settings-sync-code")} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" bind:value={code} oninput={() => (result = null)} use:focus />
-      {#if result === "ok"}<p class="said" role="status" data-testid="sync-request-ok">{t("settings-sync-approve-ok")}</p>{/if}
-      {#if result === "bad-code" || result === "unknown"}<p class="said alert" role="alert" data-testid="sync-request-wrong">{t(`settings-sync-approve-${result}`)}</p>{/if}
+      {#if result === "ok"}
+        <!-- The other device gets the approval through the synced folder: as slow as the sync tool. Typing the code again would change nothing. -->
+        <p class="waiting appear" role="status" data-testid="sync-request-ok" out:fade={{ duration: 150 }}><span class="wait-ring" aria-hidden="true"></span>{t("chrome-sync-request-sent", { name: request.name })}</p>
+        <p class="said appear" out:fade={{ duration: 150 }}>{t("chrome-sync-request-refused-hint", { name: request.name })}</p>
+      {:else}
+        <input data-testid="sync-request-code" aria-label={t("settings-sync-code")} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" bind:value={code} oninput={() => (result = null)} use:focus out:fade={{ duration: 150 }} />
+      {/if}
+      {#if result === "bad-code" || result === "unknown"}<p class="said alert appear" role="alert" data-testid="sync-request-wrong" out:fade={{ duration: 150 }}>{t(`settings-sync-approve-${result}`)}</p>{/if}
       <div class="actions">
-        <button type="button" data-testid="sync-request-refuse" onclick={refuse}>{t(result === "ok" ? "chrome-sync-request-close" : "chrome-sync-request-refuse")}</button>
-        <button type="submit" class="primary" data-testid="sync-request-approve" disabled={busy || !code.trim()}>{t("settings-sync-approve")}</button>
+        {#if result === "ok"}
+          <button type="button" data-testid="sync-request-retype" in:fade={{ duration: 150 }} onclick={() => (result = null)}>{t("chrome-sync-request-retype")}</button>
+          <button type="button" class="primary" data-testid="sync-request-refuse" onclick={refuse} use:focus>{t("chrome-sync-request-close")}</button>
+        {:else}
+          <button type="button" data-testid="sync-request-refuse" onclick={refuse}>{t("chrome-sync-request-refuse")}</button>
+          <button type="submit" class="primary" data-testid="sync-request-approve" in:fade={{ duration: 150 }} disabled={busy || !code.trim()}>{t("settings-sync-approve")}</button>
+        {/if}
       </div>
     </form>
   </div>
@@ -100,6 +111,8 @@
   p { margin: 0; }
   .said { color: var(--text-muted); }
   .alert { color: var(--in-error); }
+  .waiting { display: flex; gap: 10px; align-items: flex-start; }
+  .appear { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   input { padding: 7px 9px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 500 15px var(--font-mono); letter-spacing: 0.06em; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
