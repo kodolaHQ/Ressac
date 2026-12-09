@@ -103,6 +103,9 @@ chrome-sync-request-title = Nouvel appareil
 chrome-sync-request = « { $name } » veut rejoindre votre synchronisation. Tapez le code affiché sur cet appareil.
 chrome-sync-request-refuse = Refuser
 chrome-sync-request-close = Fermer
+chrome-sync-request-sent = Approuvé. « { $name } » reçoit l'accord par le dossier synchronisé : de quelques secondes à quelques minutes selon l'outil (Syncthing, iCloud Drive…). Inutile de retaper le code, cette fenêtre se ferme quand l'appareil a rejoint.
+chrome-sync-request-refused-hint = Si « { $name } » affiche « Code refusé », saisissez le code qu'il montre.
+chrome-sync-request-retype = Saisir un autre code
 chrome-sync-spaces-title = Vos espaces
 chrome-sync-spaces = Cet appareil a déjà { $spaces ->
     [one] { $spaces } espace

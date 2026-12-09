@@ -140,6 +140,8 @@ describe("Réglages › Synchronisation", () => {
     await click(m, tid("sync-join"));
     await waitUi(m, "return /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(doc.querySelector(arguments[0])?.textContent ?? '')", [tid("sync-code")], 30_000);
     await shows(tid("settings-sync"), "saisissez ce code");
+    // Waiting is said, with why it can take a while: the approval comes through the synced folder.
+    await shows(tid("sync-joining-waiting"), "En attente de l'accord de l'autre appareil");
     // « Annuler » leaves the request: back to the start.
     await shows(tid("sync-disable"), "Annuler");
     await click(m, tid("sync-disable"));
@@ -180,7 +182,11 @@ describe("Réglages › Synchronisation", () => {
       await has(inDialog("sync-request-wrong"));
       await fill(inDialog("sync-request-code"), code);
       await click(m, inDialog("sync-request-approve"));
-      await has(inDialog("sync-request-ok"), 30_000);
+      await shows(inDialog("sync-request-ok"), "Inutile de retaper le code", 30_000);
+      // Approved: no code field nor « Approuver » left to press again while the other device gets the approval.
+      await gone(inDialog("sync-request-code"));
+      await gone(inDialog("sync-request-approve"));
+      await has(inDialog("sync-request-retype"));
       // The test's engine polls only once started (a joining one takes its key in its poll, as in test/sync/pairing.test.ts).
       await joiner!.start();
       await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);

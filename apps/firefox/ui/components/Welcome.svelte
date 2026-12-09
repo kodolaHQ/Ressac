@@ -235,7 +235,8 @@
             <div class="sync-code appear">
               <code class="code" data-testid="sync-code">{syncStatus.code}</code>
               <p class="note">{t("settings-sync-code-help")}</p>
-              {#if syncStatus.refused}<p class="note" role="alert" data-testid="sync-refused">{t("settings-sync-refused")}</p>{/if}
+              {#if syncStatus.refused}<p class="note" role="alert" data-testid="sync-refused">{t("settings-sync-refused")}</p>
+              {:else}<p class="note waiting appear" role="status" data-testid="sync-joining-waiting"><span class="spinner" aria-hidden="true"></span><span>{t("settings-sync-code-waiting")}<br />{t("settings-sync-code-waiting-help")}</span></p>{/if}
             </div>
           {:else if syncStatus?.kind === "on" || syncStatus?.kind === "waiting"}
             <p class="note appear" role="status">{t("home-welcome-sync-arriving")}</p>
@@ -395,6 +396,10 @@
 </div>
 
 <style>
+  .waiting { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; }
+  .spinner { width: 12px; height: 12px; margin-top: 2px; flex: none; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: tourne 0.8s linear infinite; }
+  @keyframes tourne { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   /* The accent follows the aura shown here (set inline: the first space's, previewed on the last page). */
   .welcome {
     --accent: var(--aura-accent-dark);

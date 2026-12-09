@@ -62,12 +62,22 @@
     <form onsubmit={approve}>
       <h2 id="sync-request-title">{t("chrome-sync-request-title")}</h2>
       <p>{t("chrome-sync-request", { name: request.name })}</p>
-      <input data-testid="sync-request-code" aria-label={t("settings-sync-code")} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" bind:value={code} oninput={() => (result = null)} use:focus />
-      {#if result === "ok"}<p class="said" role="status" data-testid="sync-request-ok">{t("settings-sync-approve-ok")}</p>{/if}
-      {#if result === "bad-code" || result === "unknown"}<p class="said alert" role="alert" data-testid="sync-request-wrong">{t(`settings-sync-approve-${result}`)}</p>{/if}
+      {#if result === "ok"}
+        <!-- The other device gets the approval through the synced folder: as slow as the sync tool. Typing the code again would change nothing. -->
+        <p class="waiting appear" role="status" data-testid="sync-request-ok"><span class="spinner" aria-hidden="true"></span>{t("chrome-sync-request-sent", { name: request.name })}</p>
+        <p class="said appear">{t("chrome-sync-request-refused-hint", { name: request.name })}</p>
+      {:else}
+        <input data-testid="sync-request-code" aria-label={t("settings-sync-code")} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" bind:value={code} oninput={() => (result = null)} use:focus />
+      {/if}
+      {#if result === "bad-code" || result === "unknown"}<p class="said alert appear" role="alert" data-testid="sync-request-wrong">{t(`settings-sync-approve-${result}`)}</p>{/if}
       <div class="actions">
-        <button type="button" data-testid="sync-request-refuse" onclick={refuse}>{t(result === "ok" ? "chrome-sync-request-close" : "chrome-sync-request-refuse")}</button>
-        <button type="submit" class="primary" data-testid="sync-request-approve" disabled={busy || !code.trim()}>{t("settings-sync-approve")}</button>
+        {#if result === "ok"}
+          <button type="button" data-testid="sync-request-retype" onclick={() => (result = null)}>{t("chrome-sync-request-retype")}</button>
+          <button type="button" class="primary" data-testid="sync-request-refuse" onclick={refuse} use:focus>{t("chrome-sync-request-close")}</button>
+        {:else}
+          <button type="button" data-testid="sync-request-refuse" onclick={refuse}>{t("chrome-sync-request-refuse")}</button>
+          <button type="submit" class="primary" data-testid="sync-request-approve" disabled={busy || !code.trim()}>{t("settings-sync-approve")}</button>
+        {/if}
       </div>
     </form>
   </div>
@@ -94,12 +104,17 @@
   .ready .card { opacity: 1; transform: none; }
   @media (prefers-reduced-motion: reduce) {
     .card { transition: opacity 150ms ease-out; transform: none; }
+    .spinner { animation-duration: 2.4s; }
   }
   form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
   h2 { margin: 0 0 2px; font: 600 18px/1.2 var(--font-display); letter-spacing: -0.01em; }
   p { margin: 0; }
   .said { color: var(--text-muted); }
   .alert { color: var(--in-error); }
+  .waiting { display: flex; gap: 10px; align-items: flex-start; }
+  .spinner { width: 12px; height: 12px; margin-top: 2px; flex: none; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: tourne 0.8s linear infinite; }
+  @keyframes tourne { to { transform: rotate(360deg); } }
+  .appear { animation: ressac-rise var(--spring-d) var(--spring) backwards; }
   input { padding: 7px 9px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 500 15px var(--font-mono); letter-spacing: 0.06em; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   button { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--glass-hi); color: var(--text); font: 600 12.5px var(--font-ui); cursor: pointer; transition: transform var(--tap), background var(--tap); }
