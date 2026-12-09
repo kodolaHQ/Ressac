@@ -233,8 +233,8 @@
         <SettingsRow label={t("settings-sync-code")} help={t("settings-sync-code-help")}>
           <code class="code" data-testid="sync-code">{status.code}</code>
           {#snippet below()}
-            {#if status?.kind === "joining" && status.refused}<span class="alert appear" role="alert" data-testid="sync-refused">{t("settings-sync-refused")}</span>
-            {:else}<span class="waiting appear" role="status" data-testid="sync-joining-waiting"><span class="spinner" aria-hidden="true"></span><span>{t("settings-sync-code-waiting")}<br /><span class="muted">{t("settings-sync-code-waiting-help")}</span></span></span>{/if}
+            {#if status?.kind === "joining" && status.refused}<span class="alert appear" role="alert" data-testid="sync-refused" out:fade={{ duration: 150 }}>{t("settings-sync-refused")}</span>
+            {:else}<span class="waiting appear" role="status" data-testid="sync-joining-waiting" out:fade={{ duration: 150 }}><span class="wait-ring" aria-hidden="true"></span><span>{t("settings-sync-code-waiting")}<br /><span class="muted">{t("settings-sync-code-waiting-help")}</span></span></span>{/if}
           {/snippet}
         </SettingsRow>
         </div>
@@ -382,9 +382,6 @@
 
 <style>
   .waiting { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; }
-  .spinner { width: 12px; height: 12px; margin-top: 2px; flex: none; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: tourne 0.8s linear infinite; }
-  @keyframes tourne { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   .path { color: var(--text-muted); }
   .join-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
   .join-card.group > * + * { border-top: 0; }
