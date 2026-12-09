@@ -81,7 +81,8 @@ function macPackaged(side: string, dmg: string, id: string): void {
   // Leftovers of an orchestrator that died (the release lock is ours now): its agent, plist, bundle, DMG and output.
   const pre = ssh(
     [
-      `left=$(launchctl list | awk '$3 ~ /^fr\\.ressac\\.quality\\./ {print $3}')`,
+      // The GUI domain the agents were bootstrapped in (an ssh session's own `launchctl list` may not show it).
+      `left=$(launchctl print gui/$(id -u) | grep -o 'fr\\.ressac\\.quality\\.[A-Za-z0-9._-]*' | sort -u)`,
       `for l in $left; do launchctl bootout gui/$(id -u)/$l; done`,
       `[ -z "$left" ] || sleep 5`,
       "rm -rf ~/quality-in ~/quality-out",

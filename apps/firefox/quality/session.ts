@@ -9,7 +9,7 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { CONTAINER, keepClaudeLogin, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
-import { HOOK_SKIP, packaged, packagedGuard } from "./packaged.ts";
+import { HOOK_SKIP, packaged, packagedGuard, SETTINGS_BACKUP, userSettings as keepUserSettings, type UserSettings } from "./packaged.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
@@ -151,15 +151,20 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   let m!: Marionette;
   let closing: Promise<void> | undefined;
   // Packaged: the user's own settings the session changed (the journeys read the terminal and French), put back at close.
-  let userSettings: { agentView: "chat" | "terminal"; language: string } | undefined;
+  let userSettings: UserSettings | undefined;
   const close = () =>
     (closing ??= (async () => {
       try {
         if (!fixed && !pack) keepClaudeLogin(); // before the quit stops the machine: a stopped one cannot be read
-        if (userSettings && w) {
-          await dispatch(m, { type: "chooseAgentView", view: userSettings.agentView }).catch(() => {});
-          await dispatch(m, { type: "chooseLanguage", language: userSettings.language }).catch(() => {});
-        }
+        // The backup goes only once both are back; otherwise the next packaged session restores them (no store to reach from the reaper).
+        if (userSettings && w && real)
+          try {
+            await dispatch(m, { type: "chooseAgentView", view: userSettings.agentView });
+            await dispatch(m, { type: "chooseLanguage", language: userSettings.language });
+            fs.rmSync(path.join(real, SETTINGS_BACKUP), { force: true });
+          } catch (e) {
+            log(`réglages de l'utilisateur pas remis (sauvegarde gardée) : ${e instanceof Error ? e.message : String(e)}`);
+          }
         await w?.close();
       } finally {
         await pages?.close();
@@ -229,8 +234,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       if (pack) {
         // The user's data folder is its own (the build ignores RESSAC_DATA_DIR): what launch.ts seeds in a new one (the
         // terminal view, French) is set here, and its restored tabs (a mailbox among them) leave the driven window.
-        const settings = (await state(m)).settings;
-        userSettings ??= { agentView: settings.agentView, language: settings.language };
+        userSettings ??= keepUserSettings(path.join(real!, SETTINGS_BACKUP), (await state(m)).settings);
         await dispatch(m, { type: "chooseAgentView", view: "terminal" });
         await dispatch(m, { type: "chooseLanguage", language: "fr" });
         await dispatch(m, { type: "showBlankPage", windowId: await m.execute<string>("return window.ressacWindow.windowId") });

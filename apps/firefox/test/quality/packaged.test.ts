@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appVersion, HOOK_SKIP, packagedGuard } from "../../quality/packaged.ts";
+import { appVersion, HOOK_SKIP, packagedGuard, userSettings } from "../../quality/packaged.ts";
 import { journey, readResults } from "../../quality/results.ts";
 import { openSession } from "../../quality/session.ts";
 
@@ -12,6 +12,15 @@ test("only the dedicated user, with its own copy of the app, may run a packaged 
   expect(packagedGuard("ressacqa", "/Users/ressacqa/Applications/Ressac.app", "/Users/ressacqa")).toBeUndefined();
   // A sibling home whose name starts the same is not inside the home.
   expect(packagedGuard("ressacqa", "/Users/ressacqa2/Ressac.app", "/Users/ressacqa")).toBeDefined();
+});
+
+test("the user's own settings are written down once, and a backup left by an interrupted pass wins over the session's values", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ressac-settings-")), "backup.json");
+  expect(userSettings(file, { agentView: "chat", language: "system" })).toEqual({ agentView: "chat", language: "system" });
+  // The pass died before restoring: the next one reads terminal + French from the store, the backup still says the user's.
+  expect(userSettings(file, { agentView: "terminal", language: "fr" })).toEqual({ agentView: "chat", language: "system" });
+  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ agentView: "chat", language: "system" });
+  fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });
 
 test("the Ressac version comes from the bundle's Info.plist; Linux has no readable one yet", () => {
