@@ -302,7 +302,15 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
             if (await m.execute<boolean>("return document.getElementById('ressac-agent').hidden")) await click(m, '[data-testid="agent-button"]');
             // The machine boots and starts Claude Code (measured: 4 s after the hand-over; a first install of Claude Code takes minutes).
             // A signed-out Claude Code shows its login screen, never ❯: asked as the host's Réglages ask it, every 10 s.
+            // A user whose own settings are Codex in the chat view (packaged) has a Codex discussion from the launch, before
+            // the pass set Claude Code: turning terminal takes that discussion's engine (host/chat-terminal.ts). Picked
+            // back in the panel's selector, as a user would.
+            const pickClaude = () =>
+              inUi<boolean>(m, "const s = doc.querySelector('[data-testid=\"agent-profile\"]'); if (!s || s.value === '' || s.value === 'claude' || ![...s.options].some((o) => o.value === 'claude')) return false; s.value = 'claude'; s.dispatchEvent(new Event('change', { bubbles: true })); return true;", [], "agent");
+            let picked = false;
             for (let end = Date.now() + 15 * 60_000, n = 0; !(await terminal(m)).includes("❯"); await sleep(1000), n++) {
+              // Once: an engine not read yet ('') is left alone, and a refused switch is not pressed again every second.
+              if (!picked && (picked = await pickClaude())) log("moteur de la fenêtre remis sur Claude Code (la discussion du lancement était Codex)");
               // The chat view has no terminal to read: said within seconds, not after the 15 min wait.
               if (n >= 10 && (await inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"chat-composer\"]')", [], "agent")))
                 throw new Unverified("panneau de l'agent en vue Discussion : les parcours lisent le terminal");
