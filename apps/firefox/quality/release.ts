@@ -1,0 +1,212 @@
+// `node quality/release.ts <version> <dmg> [--skip mac|update|linux]...`: the release pass, from the owner's Mac account (Node strips the types).
+// Each side lands in its folder of `<root>/runs/<stamp>-<version>/`; a side that could not run leaves a reason.txt for the merge.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { takeLock } from "./lock.ts";
+import { appVersion, RELEASE_USER } from "./packaged.ts";
+import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
+
+const HOST = `${RELEASE_USER}@localhost`;
+const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
+const PACKAGED_TIMEOUT = 90 * 60_000;
+const SKIPS = ["mac", "update", "linux"];
+
+export const checkDmgVersion = (expected: string, actual: string): string | undefined => (actual === expected ? undefined : `Le DMG est en ${actual}, attendu ${expected}`);
+
+export function sideStatus(dir: string): { side: string; state: "reçu" | "pas reçu"; reason?: string } {
+  const side = path.basename(dir);
+  if (fs.existsSync(path.join(dir, "results.jsonl"))) return { side, state: "reçu" };
+  const reason = path.join(dir, "reason.txt");
+  return { side, state: "pas reçu", reason: fs.existsSync(reason) ? fs.readFileSync(reason, "utf8").trim() : fs.existsSync(dir) ? "aucun résultat" : "dossier absent" };
+}
+
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const tail = (text: string, n = 15) => text.trim().split("\n").slice(-n).join("\n");
+const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+function ssh(script: string, input?: string): { code: number; out: string } {
+  const r = spawnSync("ssh", [...SSH_OPTS, HOST, script], { encoding: "utf8", input });
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
+}
+
+function scp(...args: string[]): void {
+  const r = spawnSync("scp", [...SSH_OPTS, "-q", "-r", ...args], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`scp ${args.join(" ")} : ${tail(r.stderr ?? "")}`);
+}
+
+function dmgVersion(dmg: string): string {
+  const mnt = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-dmg-"));
+  execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mnt, dmg], { stdio: "ignore" });
+  try {
+    const app = fs.readdirSync(mnt).find((f) => f.endsWith(".app"));
+    if (!app) throw new Error("aucune app dans le DMG");
+    return appVersion(path.join(mnt, app));
+  } finally {
+    execFileSync("hdiutil", ["detach", mnt, "-quiet"]);
+    fs.rmdirSync(mnt);
+  }
+}
+
+// run.ts writes `<root>/runs/<stamp>-<branch>/`: its files move up into the side folder, the root goes.
+function flatten(root: string, side: string): void {
+  const runs = path.join(root, "runs");
+  for (const r of fs.existsSync(runs) ? fs.readdirSync(runs) : []) for (const f of fs.readdirSync(path.join(runs, r))) fs.renameSync(path.join(runs, r, f), path.join(side, f));
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+function noResults(log: string, code: string | number): never {
+  throw new Error(`passe sans résultat (code ${code}) : ${fs.existsSync(log) ? tail(fs.readFileSync(log, "utf8")) : "pas de journal"}`);
+}
+
+/**
+ * The packaged pass, inside the dedicated user's GUI domain: a plain ssh session has no unlocked keychain (passport key, API
+ * keys, sync vault), so ssh only loads a one-shot LaunchAgent and polls its done file.
+ */
+function macPackaged(side: string, dmg: string, id: string): void {
+  const pre = ssh(`launchctl print gui/$(id -u) >/dev/null 2>&1 || echo nogui; pgrep -U ${RELEASE_USER} -f Ressac.app/Contents/MacOS/ressac >/dev/null && echo running; /bin/zsh -lc 'command -v corepack' >/dev/null 2>&1 || echo nonode; echo ok`);
+  if (pre.code !== 0 || !pre.out.endsWith("ok")) throw new Error(`ssh ${HOST} injoignable : ${tail(pre.out, 3)}`);
+  if (pre.out.includes("nogui")) throw new Error(`session graphique de ${RELEASE_USER} fermée`);
+  // Its own Ressac holds the real profile and machine the pass needs; it is not this run's to quit.
+  if (pre.out.includes("running")) throw new Error(`Ressac déjà ouvert dans ${RELEASE_USER}`);
+  if (pre.out.includes("nonode")) throw new Error(`node et corepack absents du shell de connexion de ${RELEASE_USER}`);
+
+  const bundle = path.join(os.tmpdir(), `ressac-${id}.bundle`);
+  const label = `fr.ressac.quality.${id}`;
+  const out = `$HOME/quality-out/${id}`;
+  try {
+    // main too: run.ts reads `git log main..HEAD`.
+    execFileSync("git", ["bundle", "create", bundle, "HEAD", "main"], { cwd: REPO, stdio: "ignore" });
+    const mk = ssh("mkdir -p ~/quality-in ~/quality-out");
+    if (mk.code !== 0) throw new Error(`dossiers de ${RELEASE_USER} : ${tail(mk.out)}`);
+    scp(bundle, dmg, `${HOST}:quality-in/`);
+    const setup = ssh(
+      [
+        "set -e",
+        "[ -d ~/ressac-src/.git ] || git init -q ~/ressac-src",
+        "cd ~/ressac-src",
+        `git fetch -q --update-head-ok ~/quality-in/${path.basename(bundle)} HEAD +refs/heads/main:refs/heads/main`,
+        "git checkout -qf --detach FETCH_HEAD",
+        "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 /bin/zsh -lc 'corepack pnpm install --frozen-lockfile' >/dev/null",
+        "m=$(mktemp -d)",
+        `hdiutil attach -nobrowse -readonly -mountpoint "$m" ~/quality-in/${path.basename(dmg)} >/dev/null`,
+        `trap 'hdiutil detach "$m" -quiet' EXIT`,
+        'set -- "$m"/*.app',
+        'rm -rf ~/Applications/Ressac.app && mkdir -p ~/Applications && ditto "$1" ~/Applications/Ressac.app',
+      ].join("\n"),
+    );
+    if (setup.code !== 0) throw new Error(`préparation chez ${RELEASE_USER} : ${tail(setup.out)}`);
+
+    // launchd's PATH is minimal: a login shell finds node; the done file carries the runner's exit code.
+    const cmd = `cd ~/ressac-src/apps/firefox && RESSAC_QUALITY_DIR=${out} node --disable-warning=ExperimentalWarning quality/run.ts --scope release --build packaged --app $HOME/Applications/Ressac.app > ${out}.log 2>&1; echo $? > ${out}.done`;
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${label}</string>
+<key>ProgramArguments</key><array><string>/bin/zsh</string><string>-lc</string><string>${xml(cmd)}</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+`;
+    const boot = ssh(`cat > ~/quality-in/${label}.plist && launchctl bootstrap gui/$(id -u) ~/quality-in/${label}.plist`, plist);
+    if (boot.code !== 0) throw new Error(`launchctl bootstrap : ${tail(boot.out)}`);
+    const deadline = Date.now() + PACKAGED_TIMEOUT;
+    let done = "";
+    while (!(done = ssh(`cat ${out}.done 2>/dev/null`).out) && Date.now() < deadline) sleep(30_000);
+    if (!done) throw new Error(`passe packagée pas finie en ${PACKAGED_TIMEOUT / 60_000} min`);
+
+    scp(`${HOST}:quality-out/${id}.log`, path.join(side, "run.log"));
+    const tmp = path.join(path.dirname(side), ".mac-packaged");
+    // No run folder when run.ts refused before making one: its log says why (noResults below).
+    if (ssh(`test -d ${out}`).code === 0) {
+      scp(`${HOST}:quality-out/${id}`, tmp);
+      flatten(tmp, side);
+    }
+    ssh(`rm -rf ${out} ${out}.log ${out}.done`);
+    if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(path.join(side, "run.log"), done);
+  } finally {
+    // bootout ends the job's process group if it still runs (timeout): only what this run started.
+    ssh(`launchctl bootout gui/$(id -u)/${label} 2>/dev/null; rm -f ~/quality-in/${label}.plist ~/quality-in/${path.basename(bundle)} ~/quality-in/${path.basename(dmg)}`);
+    fs.rmSync(bundle, { force: true });
+  }
+}
+
+// The continuity captures need the dev build's fixed data (packaged mode records them « Pas vérifié »).
+// It runs in the real quality root (its references, its run lock) and its run folder then moves into the side.
+function macDev(side: string, root: string): void {
+  const runs = path.join(root, "runs");
+  const before = new Set(fs.existsSync(runs) ? fs.readdirSync(runs) : []);
+  const log = path.join(side, "run.log");
+  const fd = fs.openSync(log, "w");
+  const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", path.join(APP, "quality/run.ts"), "--scope", "release", "--areas", "continuity"], {
+    cwd: APP,
+    stdio: ["ignore", fd, fd],
+  });
+  fs.closeSync(fd);
+  for (const d of fs.readdirSync(runs).filter((d) => !before.has(d))) {
+    for (const f of fs.readdirSync(path.join(runs, d))) fs.renameSync(path.join(runs, d, f), path.join(side, f));
+    fs.rmdirSync(path.join(runs, d));
+  }
+  if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, r.status ?? "signal");
+}
+
+function step(side: string, skipped: string | undefined, fn: () => void): void {
+  fs.mkdirSync(side, { recursive: true });
+  try {
+    if (skipped) throw new Error(`ignoré (--skip ${skipped})`);
+    fn();
+  } catch (e) {
+    fs.writeFileSync(path.join(side, "reason.txt"), `${e instanceof Error ? e.message : String(e)}\n`);
+  }
+}
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+function main(): void {
+  const args = process.argv.slice(2).filter((a) => a !== "--"); // pnpm passes its separator through
+  const skip: string[] = [];
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === "--skip") skip.push(args[++i] ?? "");
+  else positional.push(args[i]!);
+  const [version, dmgArg] = positional;
+  if (!version || !dmgArg || positional.length > 2 || skip.some((s) => !SKIPS.includes(s))) fail("Usage : quality:release <version> <dmg> [--skip mac|update|linux]...");
+  const dmg = path.resolve(dmgArg);
+  let actual: string;
+  try {
+    actual = dmgVersion(dmg);
+  } catch (e) {
+    fail(`Version du DMG illisible (${dmg}) : ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const refusal = checkDmgVersion(version, actual);
+  if (refusal) fail(refusal);
+
+  const root = qualityRoot();
+  fs.mkdirSync(root, { recursive: true });
+  // One release at a time (ressacqa has one Ressac); the dev pass takes the run lock itself.
+  const got = takeLock(path.join(root, "release.lock"));
+  if (typeof got !== "function") fail(`Une passe de release tourne déjà (pid ${got}). Attends qu'elle finisse.`);
+  try {
+    const run = runDir(root, version, new Date());
+    const id = path.basename(run);
+    const has = (s: string) => (skip.includes(s) ? s : undefined);
+    step(path.join(run, "mac-packaged"), has("mac"), () => macPackaged(path.join(run, "mac-packaged"), dmg, id));
+    step(path.join(run, "mac-dev"), has("mac"), () => macDev(path.join(run, "mac-dev"), root));
+    // Seams: Task 4's update journey, Task 6's pull of the PC's run, Task 5's merge.
+    step(path.join(run, "update"), has("update"), () => {
+      throw new Error("parcours de mise à jour pas encore outillé");
+    });
+    step(path.join(run, "linux"), has("linux"), () => {
+      throw new Error(process.env.RESSAC_QUALITY_PC ? "récupération du PC pas encore outillée" : "RESSAC_QUALITY_PC non défini");
+    });
+    for (const s of ["mac-packaged", "mac-dev", "update", "linux"].map((d) => sideStatus(path.join(run, d)))) console.log(`${s.side} : ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
+    console.log(`\nDossier : ${run}`);
+  } finally {
+    got();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

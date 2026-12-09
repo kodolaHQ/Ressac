@@ -21,6 +21,7 @@
     "release:invite": "node scripts/invite-link.mjs",
     "quality": "node --disable-warning=ExperimentalWarning quality/run.ts",
     "quality:accept": "node --disable-warning=ExperimentalWarning quality/continuity/accept.ts",
+    "quality:release": "node --disable-warning=ExperimentalWarning quality/release.ts",
     "feeds:check": "node scripts/check-feed-catalogue.ts",
     "vm-driver": "zsh -c 'source scripts/vm-tools.sh && build_vm_driver dist/cache/vm-tools'"
   },

@@ -1,4 +1,4 @@
-// `node quality/run.ts --scope branch [--areas a,b|none] [--full]` or `--scope release [--build packaged --app <path>]` (Node strips the types).
+// `node quality/run.ts --scope branch [--areas a,b|none] [--full]` or `--scope release [--areas continuity] [--build packaged --app <path>]` (Node strips the types).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,8 +44,10 @@ function lockOrRefuse(root: string): () => void {
 }
 
 const scope = arg("scope");
-if (scope !== "branch" && scope !== "release") fail("Usage : quality --scope branch [--areas a,b|none] [--full] | quality --scope release [--build packaged --app <chemin>]");
-if (scope === "release" && (arg("areas") !== undefined || process.argv.includes("--full"))) fail("--scope release rejoue toutes les zones, les deux niveaux : sans --areas ni --full.");
+if (scope !== "branch" && scope !== "release") fail("Usage : quality --scope branch [--areas a,b|none] [--full] | quality --scope release [--areas continuity] [--build packaged --app <chemin>]");
+// `--scope release --areas continuity`: the release orchestrator's dev-build pass, the continuity screens alone.
+const continuityOnly = scope === "release" && arg("areas") === "continuity";
+if (scope === "release" && ((arg("areas") !== undefined && !continuityOnly) || process.argv.includes("--full"))) fail("--scope release rejoue toutes les zones, les deux niveaux : sans --areas (sauf continuity) ni --full.");
 const tiers = scope === "release" || process.argv.includes("--full") ? "merge,release" : "merge";
 
 // Packaged: a built app, only in the dedicated user (packaged.ts), refused before the lock or any launch.
@@ -73,7 +75,9 @@ const known = Object.keys(map);
 const override = arg("areas");
 let areas: string[];
 let unmapped: string[] = [];
-if (scope === "release") {
+if (continuityOnly) {
+  areas = [];
+} else if (scope === "release") {
   areas = known;
 } else if (override !== undefined) {
   areas = override === "none" ? [] : override.split(",");
@@ -87,13 +91,14 @@ if (scope === "release") {
 // the build, package.json's version into __RESSAC_VERSION__. host and the kernel run from source in the dev build.
 const BUILT = ["src", "ui", "chrome", "core", "shared", "locales", "package.json"].map((p) => `apps/firefox/${p}`);
 const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", ...BUILT) || 0);
-if (!pack && areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
+const replays = areas.length > 0 || continuityOnly;
+if (!pack && replays && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
 
 const root = qualityRoot();
 fs.mkdirSync(root, { recursive: true });
 const release = lockOrRefuse(root);
 // Packaged: the user's machine is never wiped (machine.ts); each session's reaper still ends the Ressac it started.
-const stopReaper = !pack && areas.length > 0 ? reapRun(process.pid, path.join(root, "run.lock")) : () => {};
+const stopReaper = !pack && replays ? reapRun(process.pid, path.join(root, "run.lock")) : () => {};
 try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });
@@ -101,7 +106,7 @@ try {
   let results: ReturnType<typeof readResults> = [];
   let failedLaunch: string | null = null;
   const json = path.join(dir, "vitest.json");
-  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...extra], {
+  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...(continuityOnly ? ["quality/continuity/"] : []), ...extra], {
     cwd: APP,
     stdio: "inherit",
     env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir, ...(pack ? { RESSAC_QUALITY_BUILD: "packaged", RESSAC_QUALITY_APP: pack.app } : {}) },
@@ -114,7 +119,7 @@ try {
     }
   };
   // The journeys share one quality machine (session.ts): a leftover of an interrupted run goes first, this run's at the end (finally).
-  if (areas.length > 0) {
+  if (replays) {
     if (!pack) wipeMachine();
     code = vitest([]);
     const first = report();
@@ -145,6 +150,6 @@ try {
   process.exitCode = code;
 } finally {
   stopReaper();
-  if (!pack && areas.length > 0) wipeMachine();
+  if (!pack && replays) wipeMachine();
   release();
 }

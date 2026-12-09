@@ -151,4 +151,11 @@ References are in `<quality root>/references/<mac|linux|windows>/`.
 
 Packaged build: `--scope release --build packaged --app <path>` runs only inside the macOS user `ressacqa`, on an app in its home (exit 2 anywhere else), with its real profile and its own machine, never wiped. Test hooks and continuity are « Pas vérifié ». After a packaged run, ressacqa's profile keeps the test prefs (reduced motion, no telemetry, `marionette.port`, no GMP updates): Firefox copies user.js into prefs.js, and restoring user.js does not undo that.
 
+Release pass, from the owner's account: `corepack pnpm --filter firefox-ressac run quality:release -- <version> <dmg> [--skip mac|update|linux]...`. It refuses a DMG of another version (read from the mounted app's Info.plist), then fills `~/.ressac-quality/runs/<stamp>-<version>/`:
+- `mac-packaged/`: a git bundle of HEAD (commit first) and the DMG go to `ressacqa@localhost` over ssh (key auth, BatchMode); there it updates `~/ressac-src`, runs `corepack pnpm install --frozen-lockfile`, copies the app to `~/Applications/Ressac.app`, and runs the packaged pass through a one-shot LaunchAgent in ressacqa's GUI domain (a plain ssh session has no unlocked keychain), up to 90 min. Needs ressacqa's graphical session open, its own Ressac quit, and node + corepack on its login shell's PATH (`~/.zprofile`).
+- `mac-dev/`: the dev build's continuity screens (`--scope release --areas continuity`).
+- `update/`, `linux/`: not wired yet.
+
+A side that could not run leaves a `reason.txt`; the command ends with each side's state.
+
 Not built yet: release runs (every card, packaged build, three platforms, update from the previous release).

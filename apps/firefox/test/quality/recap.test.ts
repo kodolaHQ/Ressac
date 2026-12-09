@@ -109,6 +109,8 @@ describe("continuity in the recap", () => {
 
   it("a run with nothing run says so, and a change to accept shows before and after", () => {
     expect(recap([], { branch: "b", areas: [], unmapped: [], platform: "mac" })).toContain("Aucune zone lancée : rien n'a été vérifié");
+    // The release's continuity-only pass replays no area but checks the screens.
+    expect(recap([{ id: "continuity/home-light", area: "home", status: "ok", shots: [] }], { branch: "b", areas: [], unmapped: [], platform: "mac" })).not.toContain("Aucune zone lancée");
     const md = recap([{ id: "continuity/home-light", area: "home", status: "to-accept", shots: ["c/home-light.png", "c/home-light-diff.png", "c/home-light-ref.png"] }], { branch: "b", areas: ["home"], unmapped: [], platform: "mac" });
     expect(md).toContain("Avant : ![](c/home-light-ref.png) Après : ![](c/home-light.png) Écart : ![](c/home-light-diff.png)");
   });
