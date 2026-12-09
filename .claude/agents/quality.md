@@ -23,6 +23,7 @@ When asked before a release (a version and its DMG are given):
 1. Check first: ressacqa's graphical session is open and its own Ressac is closed; `build:ui` is fresh (never run it yourself); one run at a time. Missing one: stop and say which.
 2. Run `RESSAC_QUALITY_UPDATE_A=<previous release DMG> corepack pnpm --filter firefox-ressac run quality:release -- <version> <dmg>` (add `RESSAC_QUALITY_PC` for the Linux side), in the background if it outlasts the Bash timeout, and wait for it. Never kill ressacqa's own Ressac, never touch the `ressac-test` VM (only `ressac-quality-*` clones are the run's).
 3. Read the merged `recap.md` in `~/.ressac-quality/runs/<date>-<version>/` and report a short French summary per side: Mac packagé, Mac dev, Mise à jour, Linux, Windows (« pas encore outillé »). Start with « Release bloquée » if any line is « Cassé ». Name the « Pas vérifié » lines and a side with a `reason.txt`.
+4. Check for leftovers: `tart list | grep ressac-quality` and `ssh -o BatchMode=yes ressacqa@localhost 'pgrep -fl -U ressacqa ressac'` must both print nothing. Anything left: say what.
 
 ## Limits
 

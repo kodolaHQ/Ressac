@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkDmgVersion, pullLinux, sideStatus } from "../../quality/release.ts";
+import { sideStatus } from "../../quality/merge.ts";
+import { checkDmgVersion, pullLinux } from "../../quality/release.ts";
 
 test("a DMG of another version is refused", () => {
   expect(checkDmgVersion("0.1.42", "0.1.41")).toBe("Le DMG est en 0.1.41, attendu 0.1.42");

@@ -105,7 +105,8 @@ journey("update/update-mac-a-to-b", "update", { timeout: 45 * 60_000, tier: "rel
         "rm -rf ~/Library/Caches/Mozilla/updates/Applications/Ressac",
         `echo admin | sudo -S defaults write /Library/Preferences/fr.ressac.browser AppUpdateURL ${feed.url}/update.xml 2>/dev/null`,
         "echo admin | sudo -S defaults write /Library/Preferences/fr.ressac.browser EnterprisePoliciesEnabled -bool true 2>/dev/null",
-        `for p in ~/Library/Application\\ Support/Ressac/Profiles/*/(N); do printf '%s\\n' 'user_pref("ressac.telemetry.enabled", false);' 'user_pref("app.update.disabledForTesting", false);' >> "$p/user.js"; done`,
+        // Ressac's own relaunch after the update goes through `open`, without our variables: the GUI session gives it this one.
+        "echo admin | sudo -S launchctl asuser $(id -u) launchctl setenv MOZ_CRASHREPORTER_DISABLE 1 2>/dev/null",
       ].join("\n"),
     );
     // ressac-test was shut down with Ressac open: at login the clone reopens it, and that instance relaunches itself through a
@@ -114,6 +115,10 @@ journey("update/update-mac-a-to-b", "update", { timeout: 45 * 60_000, tier: "rel
     // ([R]: the pattern must not match the remote shell's own command line.)
     await until("aucun Ressac lancé par la session du clone", 90_000, async () =>
       (await ssh("pkill -f '[R]essac[.]app'; sleep 5; pgrep -f '[R]essac[.]app' >/dev/null && echo encore || echo calme")) === "calme" ? true : undefined,
+    );
+    // Telemetry off before any Ressac of ours starts (the self-started copy is gone now).
+    await ssh(
+      `for p in ~/Library/Application\\ Support/Ressac/Profiles/*/(N); do printf '%s\\n' 'user_pref("ressac.telemetry.enabled", false);' 'user_pref("app.update.disabledForTesting", false);' >> "$p/user.js"; done`,
     );
     // Launched from ssh into the auto-logged-in GUI session; --allow-downgrade: the clone's profile last ran a newer build.
     const launch = () =>

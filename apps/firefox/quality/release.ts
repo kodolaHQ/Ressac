@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { takeLock } from "./lock.ts";
-import { mergeRecap } from "./merge.ts";
+import { mergeRecap, sideStatus } from "./merge.ts";
 import { appVersion, RELEASE_USER } from "./packaged.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
 
@@ -18,12 +18,19 @@ const SKIPS = ["mac", "update", "linux"];
 
 export const checkDmgVersion = (expected: string, actual: string): string | undefined => (actual === expected ? undefined : `Le DMG est en ${actual}, attendu ${expected}`);
 
-export function sideStatus(dir: string): { side: string; state: "reçu" | "pas reçu"; reason?: string } {
-  const side = path.basename(dir);
-  if (fs.existsSync(path.join(dir, "results.jsonl"))) return { side, state: "reçu" };
-  const reason = path.join(dir, "reason.txt");
-  return { side, state: "pas reçu", reason: fs.existsSync(reason) ? fs.readFileSync(reason, "utf8").trim() : fs.existsSync(dir) ? "aucun résultat" : "dossier absent" };
-}
+/**
+ * A pass killed mid-run leaves ressacqa's machine up (seen: hostagent alive, Lima `Broken`, a plain stop refused): with its
+ * Ressac closed, forced down with the app's own Lima, and an owner file whose pid is dead goes. Each fix prints a line, then `ok`.
+ */
+export const VM_LEFTOVERS = [
+  "vm=$HOME/Applications/Ressac.app/Contents/Resources/ressac-host/vm",
+  'lima() { LIMA_HOME=$HOME/.ressac-vm LIMA_DRIVERS_PATH="$vm/libexec/lima" "$vm/bin/limactl" "$@"; }',
+  `st=$([ -x "$vm/bin/limactl" ] && lima list --format '{{.Status}}' ressac 2>/dev/null)`,
+  'if [ -n "$st" ] && [ "$st" != Stopped ]; then lima stop -f ressac >/dev/null 2>&1 && echo "machine $st arrêtée (limactl stop -f)" || { echo "machine $st : limactl stop -f a échoué"; exit 1; }; fi',
+  "o=$(cat $HOME/.ressac-vm/owner 2>/dev/null)",
+  'if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then rm -f $HOME/.ressac-vm/owner; echo "owner $o mort, retiré"; fi',
+  "echo ok",
+].join("\n");
 
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const tail = (text: string, n = 15) => text.trim().split("\n").slice(-n).join("\n");
@@ -104,6 +111,9 @@ function macPackaged(side: string, dmg: string, id: string): void {
   if (pre.out.includes("nogui")) throw new Error(`session graphique de ${RELEASE_USER} fermée`);
   // Its own Ressac holds the real profile and machine the pass needs; it is not this run's to quit.
   if (pre.out.includes("running")) throw new Error(`Ressac déjà ouvert dans ${RELEASE_USER}`);
+  const vm = ssh(VM_LEFTOVERS);
+  if (vm.code !== 0 || !vm.out.endsWith("ok")) throw new Error(`machine de ${RELEASE_USER} : ${tail(vm.out, 3)}`);
+  for (const l of vm.out.split("\n").slice(0, -1)) console.log(`mac-packaged : ${l}`);
   if (pre.out.includes("nonode")) throw new Error(`node et corepack absents du shell de connexion de ${RELEASE_USER}`);
 
   const bundle = path.join(os.tmpdir(), `ressac-${id}.bundle`);
@@ -238,7 +248,7 @@ export function pullLinux(side: string, version: string, pc: string | undefined,
 function step(side: string, skipped: string | undefined, fn: () => void): void {
   fs.mkdirSync(side, { recursive: true });
   try {
-    if (skipped) throw new Error(`ignoré (--skip ${skipped})`);
+    if (skipped) throw new Error(`ignoré : --skip ${skipped}`);
     fn();
   } catch (e) {
     fs.writeFileSync(path.join(side, "reason.txt"), `${e instanceof Error ? e.message : String(e)}\n`);

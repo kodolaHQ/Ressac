@@ -70,3 +70,15 @@ it("a missing side folder says dossier absent", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
   expect(mergeRecap([{ name: "Linux", dir: path.join(root, "linux") }])).toContain("pas reçu (dossier absent)");
 });
+
+it("a side received with only unverified results is not verified in the headline", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Mise à jour", dir: side(root, "update", [r("u/1", "unverified")]) }]);
+  expect(out.split("\n")[0]).toBe("Aucun cassé ; Mise à jour non vérifié");
+});
+
+it("a skipped side reads one pair of parentheses", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Linux", dir: side(root, "linux", "ignoré : --skip linux\n") }]);
+  expect(out).toContain("| Linux | pas reçu (ignoré : --skip linux) |");
+});

@@ -1,8 +1,15 @@
 // One recap for the release: a table of the sides, then one section per side that came back (the per-result lines are recap.ts's).
+import fs from "node:fs";
 import path from "node:path";
-import { sideStatus } from "./release.ts";
 import { LABEL, line } from "./recap.ts";
 import { readResults, type Result, type Status } from "./results.ts";
+
+export function sideStatus(dir: string): { side: string; state: "reçu" | "pas reçu"; reason?: string } {
+  const side = path.basename(dir);
+  if (fs.existsSync(path.join(dir, "results.jsonl"))) return { side, state: "reçu" };
+  const reason = path.join(dir, "reason.txt");
+  return { side, state: "pas reçu", reason: fs.existsSync(reason) ? fs.readFileSync(reason, "utf8").trim() : fs.existsSync(dir) ? "aucun résultat" : "dossier absent" };
+}
 
 type Side = { name: "Mac (packagé)" | "Mac (dev, continuité)" | "Mise à jour" | "Linux"; dir: string };
 
@@ -41,6 +48,7 @@ export function mergeRecap(sides: Side[]): string {
     }
     const n = (...ss: Status[]) => results.filter((r) => ss.includes(r.status)).length;
     broken += n("broken");
+    if (n("unverified") === results.length) missing.push(s.name); // received, yet nothing on it was checked
     rows.push(`| ${s.name} | ${n("ok", "flaky")} | ${n("broken")} | ${n("unverified")} | ${n("to-accept")} |`);
     const body = (["broken", "to-accept", "unverified", "flaky", "ok"] as const).flatMap((k) => (n(k) ? [`### ${LABEL[k]}`, "", ...group(k, results.filter((r) => r.status === k)), ""] : []));
     sections.push(`## ${s.name}`, "", ...(body.length ? body : ["- aucun résultat"]));
