@@ -35,9 +35,16 @@ function ssh(script: string, input?: string, timeout?: number): { code: number; 
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
+// Without -q: scp's output is piped (no progress meter), and -q would hide ssh's own error (host off, refused).
+// The first `ssh:` line says why the connection failed; else scp's last line.
+const scpError = (stderr: string): string => {
+  const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => l.startsWith("ssh:")) ?? lines.at(-1) ?? "";
+};
+
 function scp(...args: string[]): void {
-  const r = spawnSync("scp", [...SSH_OPTS, "-q", "-r", ...args], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`scp ${args.join(" ")} : ${tail(r.stderr ?? "")}`);
+  const r = spawnSync("scp", [...SSH_OPTS, "-r", ...args], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`scp ${args.join(" ")} : ${scpError(r.stderr ?? "")}`);
 }
 
 function dmgVersion(dmg: string): string {
@@ -220,10 +227,10 @@ export function pullLinux(side: string, version: string, pc: string | undefined,
   if (!pc) throw new Error("RESSAC_QUALITY_PC non défini");
   const tmp = path.join(path.dirname(side), ".linux");
   fs.rmSync(tmp, { recursive: true, force: true });
-  const r = run([...SSH_OPTS, "-q", "-r", `${RELEASE_USER}@${pc}:quality-out/${version}`, tmp]);
+  const r = run([...SSH_OPTS, "-r", `${RELEASE_USER}@${pc}:quality-out/${version}`, tmp]);
   if (r.status !== 0) {
     fs.rmSync(tmp, { recursive: true, force: true });
-    throw new Error((r.stderr ?? "").trim().split(/\r?\n/).at(-1)?.trim() || `scp : code ${r.status ?? "signal"}`);
+    throw new Error(scpError(r.stderr ?? "") || `scp : code ${r.status ?? "signal"}`);
   }
   flatten(tmp, side);
 }

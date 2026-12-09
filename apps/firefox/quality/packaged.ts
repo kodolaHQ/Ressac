@@ -52,7 +52,7 @@ export function appVersion(app: string): string {
   if (!app.endsWith(".AppImage")) throw new Error("version Linux lisible seulement dans une AppImage (application.ini porte la version du moteur)");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-appimage-"));
   try {
-    execFileSync(app, ["--appimage-extract", "ressac.desktop"], { cwd: tmp, stdio: "ignore" });
+    execFileSync(app, ["--appimage-extract", "ressac.desktop"], { cwd: tmp, stdio: "ignore", timeout: 60_000 });
     const desktop = path.join(tmp, "squashfs-root/ressac.desktop");
     const version = fs.existsSync(desktop) ? /^X-AppImage-Version=(.+)$/m.exec(fs.readFileSync(desktop, "utf8"))?.[1]?.trim() : undefined;
     if (version) return version;

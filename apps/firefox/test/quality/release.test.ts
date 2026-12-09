@@ -27,7 +27,9 @@ test("the PC's pass is pulled into linux/, or its reason is one line", () => {
   fs.mkdirSync(side);
   expect(() => pullLinux(side, "0.1.41", undefined)).toThrow(/^RESSAC_QUALITY_PC non défini$/);
   const failing = () => ({ status: 255, stderr: "\nssh: connect to host pc port 22: Connection refused\r\nscp: Connection closed\n" });
-  expect(() => pullLinux(side, "0.1.41", "pc", failing)).toThrow(/^scp: Connection closed$/);
+  expect(() => pullLinux(side, "0.1.41", "pc", failing)).toThrow(/^ssh: connect to host pc port 22: Connection refused$/);
+  // No ssh line (the folder is missing on the PC): scp's last line.
+  expect(() => pullLinux(side, "0.1.41", "pc", () => ({ status: 1, stderr: "scp: quality-out/0.1.41: No such file or directory\n" }))).toThrow(/^scp: quality-out\/0.1.41: No such file or directory$/);
   let args: string[] = [];
   // scp copies the PC's quality root (runs/<stamp>-<branch>/) into the temporary folder it is given.
   const copying = (a: string[]) => {
