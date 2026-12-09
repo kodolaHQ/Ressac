@@ -45,6 +45,15 @@ Every rule below comes from a test that failed on a busy machine. A red must mea
 - **Teardown waits for processes**, not a retry on `rm` (`launch.ts` waits for Firefox's process group).
 - **Reproduce a flake before fixing it:** 6-12 copies of the file or test at once (`-t`), plus `yes > /dev/null` hogs, count failures before and after; probes go to a file (vitest hides console). Copies collide on fixed port blocks: give each its own while measuring.
 
+## Quality agent
+
+Before asking to merge a branch that changes the app, run the quality agent (`.claude/agents/quality.md`) on it. It replays the journeys of `apps/firefox/quality/` on the real app (`corepack pnpm --filter firefox-ressac run quality -- --scope branch`) after the branch's own `build:ui`, and writes a recap outside the repo.
+- The recap goes with the merge request.
+- « Cassé » blocks the merge.
+- « Changement à valider » waits for the owner (`quality:accept`, owner-only).
+- « Pas vérifié » lines are named in the request.
+- It never runs during the owner's `build:ui`, and one run at a time.
+
 ## Branches
 
 Trunk-based, releases are tags.
