@@ -819,6 +819,8 @@ describe("the workshop machine", () => {
     const m = machine(w, { ownerWaitMs: 50, idleMs: 60_000 });
     await expect(m.wake("user")).rejects.toThrow(/autre Ressac|Another Ressac/);
     expect(w.s.starts).toBe(0);
+    w.s.instance!.status = "Running"; // the other launch's machine, running: not up for this one (no command runs in it from here)
+    expect(await m.up()).toBe(false);
     expect(readFileSync(join(w.home, "owner"), "utf8")).toBe(String(process.ppid));
   });
 

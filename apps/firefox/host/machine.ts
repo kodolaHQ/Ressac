@@ -1056,7 +1056,8 @@ export function createMachine(o: {
     guestPath: (host: string) => (win ? windowsGuestPath(host, [[o.ressacRoot, GUEST_DATA], [o.engine, GUEST_ENGINE]]) : host),
     removeBroken: async (name: string) => (await shell(["sudo", "podman", "rm", "-f", name], { delayMs: 60_000 })).code === 0,
     async up() {
-      if (tooLong || !(await supported())) return false;
+      // Another live Ressac's machine is not this launch's to use: nothing runs commands in it from here (Workshop.down).
+      if (tooLong || !(await supported()) || (await otherOwner())) return false;
       return (await instance().catch(() => "absent")) === "Running" && (await pod(["info"], 10_000)).code === 0;
     },
     wake: (reason: WakeReason) => {

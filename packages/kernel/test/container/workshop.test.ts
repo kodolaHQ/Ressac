@@ -138,6 +138,16 @@ describe("a failed probe never removes the running workshop", () => {
     expect(removed(calls)).toEqual([]);
   });
 
+  test("removeOutdated: an engine that is not this launch's to use (another Ressac's machine, up() false) → nothing inspected nor removed", async () => {
+    const { run: runCall, calls } = fakeRunner([
+      [/ inspect -f .*Mounts/, { code: 0, stdout: "[]\n" }], // another data folder: outdated for this launch
+      [/ inspect /, { code: 0, stdout: "true\n" }],
+    ]);
+    const other: ContainerEngine = { kind: "machine", binary: () => "podman", args: () => ["--url", "unix:///s"], hostAddress: () => "192.168.5.2", up: async () => false, wake: async () => {} };
+    await new Workshop({ paths, run: runCall, engine: () => other }).removeOutdated();
+    expect(calls).toEqual([]);
+  });
+
   test("state() for display still reads a failed probe as absent", async () => {
     const { run: runCall } = fakeRunner([[/ inspect /, { code: 124 }]]);
     expect(await new Workshop({ paths, docker: "docker", run: runCall }).state()).toBe("absent");
