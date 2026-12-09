@@ -21,9 +21,9 @@ function globalBlock(changed: Result[]): string[] {
   return [`### Changement global (${changed.length} captures)`, "", changed.map((r) => r.id).join(", "), "", "Les trois plus grands écarts :", ...big.map(line), ""];
 }
 
-export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string; map?: Record<string, string[]> }): string {
+export function recap(results: Result[], o: { branch: string; areas: string[]; unmapped: string[]; platform: string; noScript?: Record<string, string[]>; e2e?: Record<string, string[]>; launchError?: string; map?: Record<string, string[]>; packaged?: { version: string; app: string } }): string {
   const by = (s: Status) => results.filter((r) => r.status === s);
-  const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, ""];
+  const out = [`# Passe qualité : ${o.branch}`, "", `Zones : ${o.areas.join(", ") || "aucune"} ; plateforme : ${o.platform}`, "", o.packaged ? `Build packagé ${o.packaged.version} (${o.packaged.app})` : "Build de dev", ""];
   if (o.launchError) out.push(`**Le lancement a échoué : ${o.launchError} — rien n'a été vérifié pour ces zones**`, "");
   else if (!o.areas.length || !results.length) out.push("**Aucune zone lancée : rien n'a été vérifié**", "");
   const changedScreens = results.filter((r) => r.status === "to-accept" && r.changed !== undefined);

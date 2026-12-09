@@ -9,12 +9,13 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { CONTAINER, keepClaudeLogin, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
+import { HOOK_SKIP, packaged, packagedGuard } from "./packaged.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
   m: Marionette;
   w: LaunchedRessac;
-  /** True when the owner's site cookies were copied in: logged-in steps can be checked. */
+  /** True when the owner's site cookies were copied in (or, packaged, the dedicated user's own profile): logged-in steps can be checked. */
   cookies: boolean;
   shot(name: string): Promise<string>;
   ask(question: string, mark: string, ms?: number): Promise<string | null>;
@@ -44,13 +45,15 @@ const claudeStatus = () =>
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left
  * running, ppid 1). Waits for the worker to go, then kills Ressac's group and wipes.
  */
-const reaperScript = (machine: boolean) =>
+const reaperScript = (machine: boolean, realProfile: boolean) =>
   [
     `while kill -0 "$Q_WORKER" 2>/dev/null; do sleep 1; done`,
     `for p in $(pgrep -f -- "--profile $Q_PROFILE"); do kill -9 -"$p" "$p" 2>/dev/null; done`,
     machine ? WIPE : "",
-    `rm -rf "$Q_PROFILE" "$Q_DATA"`,
+    // A real profile (packaged) is kept: only its user.js goes back.
+    realProfile ? `[ -f "$Q_PROFILE/${USER_JS_BACKUP}" ] && mv -f "$Q_PROFILE/${USER_JS_BACKUP}" "$Q_PROFILE/user.js"; rm -rf "$Q_DATA"` : `rm -rf "$Q_PROFILE" "$Q_DATA"`,
   ].join("\n");
+const USER_JS_BACKUP = "user.js.quality-backup";
 
 // Fixed data never reaches the web: any page but the local ones fails on a dead proxy (localhost is never proxied).
 const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 1 };
@@ -105,12 +108,30 @@ const CARD = CARDS.join(", ");
  */
 export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
   const fixed = !!o.fixedData;
+  const pack = packaged();
+  // The packaged build drops every RESSAC_TEST_* hook (host/host.ts) and carries no fixed data nor fake writer.
+  if (pack && (fixed || Object.keys(o.env ?? {}).some((k) => k.startsWith("RESSAC_TEST_")))) throw new Unverified(HOOK_SKIP);
+  if (pack && o.fresh) throw new Unverified("build packagé : la machine de l'utilisateur n'est jamais effacée");
+  const app = process.env.RESSAC_QUALITY_APP ?? "";
+  const refusal = pack ? packagedGuard(os.userInfo().username, app, os.homedir()) : undefined;
+  if (refusal) throw new Error(refusal);
   const started = Date.now();
   const runDir = process.env.RESSAC_QUALITY_RUN_DIR;
   // Each real session's start and agent wait, in order: which journey reused the machine, and what it cost.
   const log = (line: string) => runDir && fs.appendFileSync(path.join(runDir, "machine.log"), `${new Date().toISOString()} ${line}\n`);
-  if (!fixed) log(`session : machine ${prepareMachine(!!o.fresh)} (${Math.round((Date.now() - started) / 1000)} s)`);
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
+  if (pack) log("session : machine de l'utilisateur, jamais effacée");
+  else if (!fixed) log(`session : machine ${prepareMachine(!!o.fresh)} (${Math.round((Date.now() - started) / 1000)} s)`);
+  // Packaged: the dedicated user's real profile (its QA site logins live there; the build ignores RESSAC_DATA_DIR).
+  const real = pack ? ownerProfile() : undefined;
+  if (pack && !real) throw new Error("build packagé : aucun profil Ressac trouvé (profiles.ini)");
+  const profile = real ?? fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-profile-"));
+  if (real) {
+    const userJs = path.join(real, "user.js");
+    const backup = path.join(real, USER_JS_BACKUP);
+    // A backup left by an interrupted run is the original, never replaced by the user.js that run appended to. An empty
+    // backup when there was no user.js: restoring leaves an empty one, which sets nothing.
+    if (!fs.existsSync(backup)) fs.writeFileSync(backup, fs.existsSync(userJs) ? fs.readFileSync(userJs) : "");
+  }
   // Fixed data: a fixed folder, as Réglages › Données shows its path.
   const dataDir = fixed ? path.join(os.tmpdir(), "ressac-quality-fixed-data") : fs.mkdtempSync(path.join(os.tmpdir(), "ressac-quality-data-"));
   if (fixed) {
@@ -118,10 +139,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
     fs.mkdirSync(dataDir);
   }
   let pages: Awaited<ReturnType<typeof startPages>> | undefined;
-  const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed)], {
+  const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed && !pack, pack)], {
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, ...(fixed ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
+    env: { ...process.env, ...(fixed || pack ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
   });
   reaper.unref();
   let w: LaunchedRessac | undefined;
@@ -130,17 +151,19 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   const close = () =>
     (closing ??= (async () => {
       try {
-        if (!fixed) keepClaudeLogin(); // before the quit stops the machine: a stopped one cannot be read
+        if (!fixed && !pack) keepClaudeLogin(); // before the quit stops the machine: a stopped one cannot be read
         await w?.close();
       } finally {
         await pages?.close();
         if (!fixed && o.fresh) wipeMachine();
-        for (const dir of [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
+        if (real && fs.existsSync(path.join(real, USER_JS_BACKUP))) fs.renameSync(path.join(real, USER_JS_BACKUP), path.join(real, "user.js"));
+        for (const dir of real ? [dataDir] : [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
         reaper.kill();
       }
     })());
   try {
-    const cookies = !fixed && copyCookies(profile);
+    // Never the owner's cookies into the packaged pass: its profile has the QA account's own.
+    const cookies = pack || (!fixed && copyCookies(profile));
     if (fixed) {
       pages = await startPages();
       await seedHome(dataDir);
@@ -156,6 +179,17 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       writer: "claude",
       prefs: { ...NO_WEB, "ui.prefersReducedMotion": 1, "ui.systemUsesDarkTheme": o.theme === "dark" ? 1 : 0, "ui.caretBlinkTime": 0 },
       env: { RESSAC_TEST_HOME_NOW: HOME_NOW, RESSAC_OLLAMA_URL: "http://127.0.0.1:9", ...o.env },
+    } : pack ? {
+      headed: o.headed,
+      width: 1440,
+      height: 900,
+      realTools: true,
+      app,
+      profile,
+      dataDir,
+      prefs: { "ressac.telemetry.enabled": false },
+      // The machine and container are the user's own (machine.ts); the ports stay off the owner's running Ressac.
+      env: { RESSAC_CONTAINER_PORTS: "5400-5419", RESSAC_PORT_MCP_EXTERNAL: "0", MOZ_CRASHREPORTER_DISABLE: "1", ...o.env },
     } : {
       headed: o.headed,
       width: 1440,

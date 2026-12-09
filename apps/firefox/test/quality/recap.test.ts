@@ -18,6 +18,14 @@ describe("recap", () => {
   });
 });
 
+describe("build line", () => {
+  const opts = { branch: "b", areas: ["agent"], unmapped: [], platform: "mac" };
+  it("names the packaged build's version and app, or the dev build", () => {
+    expect(recap([], { ...opts, packaged: { version: "0.1.41", app: "/Users/ressacqa/Applications/Ressac.app" } })).toContain("Build packagé 0.1.41 (/Users/ressacqa/Applications/Ressac.app)");
+    expect(recap([], opts)).toContain("Build de dev");
+  });
+});
+
 describe("global change", () => {
   const screen = (n: number, changed: number): Result => ({ id: `continuity/s${n}-light`, area: "settings", status: "to-accept", shots: [`s${n}.png`], changed });
   const opts = { branch: "b", areas: ["settings"], unmapped: [], platform: "mac" };

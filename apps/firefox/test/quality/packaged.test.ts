@@ -1,0 +1,52 @@
+import { afterAll, expect, test } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { appVersion, HOOK_SKIP, packagedGuard } from "../../quality/packaged.ts";
+import { journey, readResults } from "../../quality/results.ts";
+import { openSession } from "../../quality/session.ts";
+
+test("only the dedicated user, with its own copy of the app, may run a packaged pass", () => {
+  expect(packagedGuard("thomaslacrambe", "/x/Ressac.app", "/Users/thomaslacrambe")).toBe("ce passage tourne seulement dans l'utilisateur ressacqa");
+  expect(packagedGuard("ressacqa", "/Applications/Ressac.app", "/Users/ressacqa")).toContain("/Applications");
+  expect(packagedGuard("ressacqa", "/Users/ressacqa/Applications/Ressac.app", "/Users/ressacqa")).toBeUndefined();
+  // A sibling home whose name starts the same is not inside the home.
+  expect(packagedGuard("ressacqa", "/Users/ressacqa2/Ressac.app", "/Users/ressacqa")).toBeDefined();
+});
+
+test("the Ressac version comes from the bundle's Info.plist, or application.ini on Linux", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-packaged-"));
+  const mac = path.join(dir, "Ressac.app");
+  fs.mkdirSync(path.join(mac, "Contents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mac, "Contents/Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.1.41</string><key>CFBundleVersion</key><string>0.1.18</string></dict></plist>\n`,
+  );
+  if (process.platform === "darwin") expect(appVersion(mac)).toBe("0.1.41");
+  fs.mkdirSync(path.join(dir, "bin"));
+  fs.writeFileSync(path.join(dir, "bin/application.ini"), "[App]\nVendor=Ressac\nName=Ressac\nVersion=0.1.41\nBuildID=20261208164905\n");
+  expect(appVersion(path.join(dir, "bin/ressac"))).toBe("0.1.41");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// A journey asking for a test hook on the packaged build is « Pas vérifié », before anything is launched.
+const run = fs.mkdtempSync(path.join(os.tmpdir(), "ressac-packaged-run-"));
+const saved = { dir: process.env.RESSAC_QUALITY_RUN_DIR, build: process.env.RESSAC_QUALITY_BUILD, areas: process.env.RESSAC_QUALITY_AREAS };
+afterAll(() => {
+  for (const [k, v] of [["RESSAC_QUALITY_RUN_DIR", saved.dir], ["RESSAC_QUALITY_BUILD", saved.build], ["RESSAC_QUALITY_AREAS", saved.areas]] as const)
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  fs.rmSync(run, { recursive: true, force: true });
+});
+test("packaged mode is set for the next journeys", () => {
+  process.env.RESSAC_QUALITY_RUN_DIR = run;
+  process.env.RESSAC_QUALITY_BUILD = "packaged";
+});
+journey("stub/fixed-data", "stub", { timeout: 10_000 }, async () => void (await openSession({ fixedData: true })));
+journey("stub/test-env", "stub", { timeout: 10_000 }, async () => void (await openSession({ env: { RESSAC_TEST_AI: "1" } })));
+test("both journeys recorded « Pas vérifié » with the hook reason", () => {
+  expect(readResults(run)).toEqual([
+    { id: "stub/fixed-data", area: "stub", status: "unverified", reason: HOOK_SKIP, shots: [] },
+    { id: "stub/test-env", area: "stub", status: "unverified", reason: HOOK_SKIP, shots: [] },
+  ]);
+});

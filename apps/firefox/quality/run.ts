@@ -1,9 +1,11 @@
-// `node quality/run.ts --scope branch [--areas a,b|none] [--full]` or `--scope release` (Node strips the types).
+// `node quality/run.ts --scope branch [--areas a,b|none] [--full]` or `--scope release [--build packaged --app <path>]` (Node strips the types).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { takeLock } from "./lock.ts";
 import { reapRun, wipeMachine } from "./machine.ts";
+import { appVersion, packagedGuard } from "./packaged.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { e2eCards, recap, unscriptedCards } from "./recap.ts";
 import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
@@ -42,9 +44,29 @@ function lockOrRefuse(root: string): () => void {
 }
 
 const scope = arg("scope");
-if (scope !== "branch" && scope !== "release") fail("Usage : quality --scope branch [--areas a,b|none] [--full] | quality --scope release");
+if (scope !== "branch" && scope !== "release") fail("Usage : quality --scope branch [--areas a,b|none] [--full] | quality --scope release [--build packaged --app <chemin>]");
 if (scope === "release" && (arg("areas") !== undefined || process.argv.includes("--full"))) fail("--scope release rejoue toutes les zones, les deux niveaux : sans --areas ni --full.");
 const tiers = scope === "release" || process.argv.includes("--full") ? "merge,release" : "merge";
+
+// Packaged: a built app, only in the dedicated user (packaged.ts), refused before the lock or any launch.
+const build = arg("build") ?? "dev";
+const app = arg("app");
+if (build !== "dev" && build !== "packaged") fail("--build dev ou --build packaged.");
+if (build === "dev" && app !== undefined) fail("--app va seulement avec --build packaged.");
+if (build === "packaged" && (app === undefined || scope !== "release")) fail("--build packaged demande --app <chemin> et --scope release.");
+const pack = build === "packaged" ? { app: path.resolve(app!), version: "" } : undefined;
+if (pack) {
+  const refusal = packagedGuard(os.userInfo().username, pack.app, os.homedir());
+  if (refusal) {
+    console.error(refusal);
+    process.exit(2);
+  }
+  try {
+    pack.version = appVersion(pack.app);
+  } catch (e) {
+    fail(`Version illisible pour ${pack.app} : ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 const map: Record<string, string[]> = JSON.parse(fs.readFileSync(path.join(APP, "quality/areas.json"), "utf8"));
 const known = Object.keys(map);
@@ -65,12 +87,13 @@ if (scope === "release") {
 // the build, package.json's version into __RESSAC_VERSION__. host and the kernel run from source in the dev build.
 const BUILT = ["src", "ui", "chrome", "core", "shared", "locales", "package.json"].map((p) => `apps/firefox/${p}`);
 const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", ...BUILT) || 0);
-if (areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
+if (!pack && areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
 
 const root = qualityRoot();
 fs.mkdirSync(root, { recursive: true });
 const release = lockOrRefuse(root);
-const stopReaper = areas.length > 0 ? reapRun(process.pid, path.join(root, "run.lock")) : () => {};
+// Packaged: the user's machine is never wiped (machine.ts); each session's reaper still ends the Ressac it started.
+const stopReaper = !pack && areas.length > 0 ? reapRun(process.pid, path.join(root, "run.lock")) : () => {};
 try {
   const dir = runDir(root, git("branch", "--show-current") || "detached", new Date());
   fs.mkdirSync(dir, { recursive: true });
@@ -81,7 +104,7 @@ try {
   const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...extra], {
     cwd: APP,
     stdio: "inherit",
-    env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir },
+    env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir, ...(pack ? { RESSAC_QUALITY_BUILD: "packaged", RESSAC_QUALITY_APP: pack.app } : {}) },
   }).status ?? 1;
   const report = (): Report | null => {
     try {
@@ -92,7 +115,7 @@ try {
   };
   // The journeys share one quality machine (session.ts): a leftover of an interrupted run goes first, this run's at the end (finally).
   if (areas.length > 0) {
-    wipeMachine();
+    if (!pack) wipeMachine();
     code = vitest([]);
     const first = report();
     failedLaunch = launchError(first, code);
@@ -103,7 +126,7 @@ try {
       // A journey that died before record() leaves no results.jsonl: fillMissing already counted it.
       if (fs.existsSync(path.join(dir, "results.jsonl"))) fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
       if (fs.existsSync(json)) fs.renameSync(json, path.join(dir, "vitest-first.json"));
-      wipeMachine(); // a clean second sample
+      if (!pack) wipeMachine(); // a clean second sample
       vitest(["-t", failed.map((r) => `^${escapeRegExp(r.id)}$`).join("|")]);
       results = merge(results, fillMissing(readResults(dir), report()));
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
@@ -113,7 +136,7 @@ try {
   }
   const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
   const e2e = e2eCards(areas, path.join(APP, "quality/journeys"));
-  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, map, platform: platformName(), noScript, e2e, launchError: failedLaunch ?? undefined });
+  const md = recap(results, { branch: git("branch", "--show-current") || "detached", areas, unmapped, map, platform: platformName(), noScript, e2e, launchError: failedLaunch ?? undefined, packaged: pack });
   fs.writeFileSync(path.join(dir, "recap.md"), md);
   // The whole « À tester par toi » section, then a few more lines.
   const lines = md.split("\n");
@@ -122,6 +145,6 @@ try {
   process.exitCode = code;
 } finally {
   stopReaper();
-  if (areas.length > 0) wipeMachine();
+  if (!pack && areas.length > 0) wipeMachine();
   release();
 }
