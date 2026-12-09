@@ -9,7 +9,7 @@ import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
 import { CONTAINER, LIMA_ENV, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
-import { claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
+import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
 export interface Session {
   m: Marionette;
@@ -240,8 +240,11 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         const line = new RegExp(`[●⏺]\\s*${escapeRegExp(mark)}[^\\n]*`);
         for (const end = Date.now() + ms; Date.now() < end && !closing; await sleep(1000)) {
           // Closed meanwhile (the journey failed elsewhere): no answer, not an error.
-          const hit = line.exec(await terminal(m).catch((e) => (closing ? "" : Promise.reject(e))))?.[0];
+          const shown = await terminal(m).catch((e) => (closing ? "" : Promise.reject(e)));
+          const hit = line.exec(shown)?.[0];
           if (hit) return hit.trim();
+          // A login whose refresh was revoked: `claude auth status` still says signed in, only the answer tells.
+          if (!fixed && claudeExpired(shown)) throw new Unverified("agent non connecté à Claude (connexion expirée)");
         }
         return null;
       },

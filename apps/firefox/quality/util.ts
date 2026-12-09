@@ -11,6 +11,9 @@ export const defaultQualityDir = (): string => `${os.homedir()}/.ressac-quality`
 export class Unverified extends Error {}
 
 // `claude auth status --json` (host/settings.ts trusts its JSON whatever the exit code); unreadable output (Claude Code not installed yet) is not a sign-out.
+/** Claude Code's answer to a question when its login can no longer be refreshed (« Login expired · Please run /login »). */
+export const claudeExpired = (terminal: string): boolean => /Login expired|Please run \/login/.test(terminal);
+
 export function claudeSignedOut(stdout: string): boolean {
   try {
     return (JSON.parse(stdout) as { loggedIn?: unknown }).loggedIn === false;
