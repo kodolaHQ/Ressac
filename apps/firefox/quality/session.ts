@@ -101,8 +101,18 @@ function ownerProfile(): string | undefined {
 function copyCookies(into: string): boolean {
   const from = ownerProfile();
   if (!from || !fs.existsSync(path.join(from, "cookies.sqlite"))) return false;
-  for (const f of ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm", "containers.json"])
-    if (fs.existsSync(path.join(from, f))) fs.copyFileSync(path.join(from, f), path.join(into, f));
+  // The owner's Ressac locks cookies.sqlite (measured: SQLite's .backup gets « database is locked »), so the files are
+  // copied while it writes: a copy torn at a checkpoint is checked and taken again. No sqlite3: the copy is kept as is.
+  const db = path.join(into, "cookies.sqlite");
+  for (let i = 0; i < 3; i++) {
+    for (const f of ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"]) {
+      fs.rmSync(path.join(into, f), { force: true });
+      if (fs.existsSync(path.join(from, f))) fs.copyFileSync(path.join(from, f), path.join(into, f));
+    }
+    const check = spawnSync("sqlite3", [db, "PRAGMA integrity_check;"], { encoding: "utf8", timeout: 30_000 });
+    if (check.error || check.stdout.trim() === "ok") break;
+  }
+  if (fs.existsSync(path.join(from, "containers.json"))) fs.copyFileSync(path.join(from, "containers.json"), path.join(into, "containers.json"));
   return true;
 }
 

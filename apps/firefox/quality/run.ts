@@ -55,8 +55,10 @@ if (override !== undefined) {
   ({ areas, unmapped } = areasFor(git("diff", "--name-only", "main...HEAD").split("\n").filter(Boolean), map));
 }
 
-// host/core/shared/kernel changes need no build (the dev build runs them from source), hence only src ui chrome.
-const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", "apps/firefox/src", "apps/firefox/ui", "apps/firefox/chrome") || 0);
+// What the build bundles (scripts/ui.sh, vite.config.ts): core and shared go into the UI bundles and actors, locales into
+// the build, package.json's version into __RESSAC_VERSION__. host and the kernel run from source in the dev build.
+const BUILT = ["src", "ui", "chrome", "core", "shared", "locales", "package.json"].map((p) => `apps/firefox/${p}`);
+const lastSource = Number(git("log", "-1", "--format=%ct", "main..HEAD", "--", ...BUILT) || 0);
 if (areas.length > 0 && !buildIsFresh(buildTime(), lastSource)) fail("Le build est absent ou plus ancien que la branche : lance build:ui d'abord.");
 
 const root = qualityRoot();
@@ -89,8 +91,9 @@ try {
     const failed = results.filter((r) => r.status === "broken");
     if (!failedLaunch && failed.length) {
       // One retry of the failed journeys only: a pass the second time is "flaky".
-      fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
-      fs.renameSync(json, path.join(dir, "vitest-first.json"));
+      // A journey that died before record() leaves no results.jsonl: fillMissing already counted it.
+      if (fs.existsSync(path.join(dir, "results.jsonl"))) fs.renameSync(path.join(dir, "results.jsonl"), path.join(dir, "results-first.jsonl"));
+      if (fs.existsSync(json)) fs.renameSync(json, path.join(dir, "vitest-first.json"));
       vitest(["-t", failed.map((r) => `^${escapeRegExp(r.id)}$`).join("|")]);
       results = merge(results, fillMissing(readResults(dir), report()));
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
