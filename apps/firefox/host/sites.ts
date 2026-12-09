@@ -823,6 +823,8 @@ export function createSites(o: {
     },
     async stop() {
       try {
+        // The first-run migration writes in the profile: done before anything after a stop removes or reads it.
+        await startsReady;
         for (const c of searches.values()) c.abort();
         await stopWatching().catch(() => {});
         await Promise.allSettled([...memories.keys()].map(clearMemory));

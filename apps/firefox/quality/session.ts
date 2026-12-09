@@ -38,8 +38,13 @@ export function machineShell(command: string): string {
 }
 
 /** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
-const claudeStatus = () =>
-  spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+function claudeStatus(): string {
+  try {
+    return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+  } catch {
+    return ""; // a fresh AppImage still copying its machine tools (packagedVm throws): asked again later
+  }
+}
 
 /**
  * The same cleanup from outside: Ctrl-C or vitest ending the worker kills it before afterAll (measured: Ressac left

@@ -248,8 +248,10 @@ describe("lancer, refusals and deletion", () => {
     const { h, create } = host({ issue: outcome });
     await h.launch("gitlab", null);
     await expect.poll(async () => (await h.list()).find((a) => a.id === "gitlab")?.denial).toBe("Docker n'est pas démarré");
+    // A host reads the refusals once, at its start: wait until one started now finds it on disk (the write is async).
+    await expect.poll(async () => (await create().list()).find((a) => a.id === "gitlab")?.denial).toBe("Docker n'est pas démarré");
     const after = create(fakeKernel(undefined, { status: "succeeded", run: "x" }).kernel);
-    await expect.poll(async () => (await after.list()).find((a) => a.id === "gitlab")?.denial).toBe("Docker n'est pas démarré");
+    expect((await after.list()).find((a) => a.id === "gitlab")?.denial).toBe("Docker n'est pas démarré");
     await after.launch("gitlab", null);
     await expect.poll(async () => (await create().list()).find((a) => a.id === "gitlab")?.denial).toBeUndefined();
   });
