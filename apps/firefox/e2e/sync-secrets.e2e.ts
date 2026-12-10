@@ -202,7 +202,9 @@ describe("sync: passwords and passport", () => {
     await launch(root, folder, "fail");
     await joinWithWords(words, false);
     await click(m, tid("sync-secrets"));
-    // « Must not happen » window, started after the refusal: the seam answers at once.
+    // Refused a second time, and waited for: the click's own refusal is over too.
+    await inUi(m, "return ui.ressac.settings.sync.secrets(true).then(() => true)");
+    // « Must not happen » window, started after the refusal.
     await new Promise((r) => setTimeout(r, 2000));
     expect(await inUi(m, "return doc.querySelector(arguments[0])?.checked", [tid("sync-secrets")])).toBe(false);
     expect(await saved(ORIGIN)).toEqual([]);

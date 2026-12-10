@@ -2,6 +2,7 @@ import { afterAll } from "vitest";
 import { dispatch } from "../../e2e/firefox.ts";
 import { inUi, pressKeys, waitUi } from "../../e2e/ui.ts";
 import { inPage, loaded, newTab } from "../page.ts";
+import { packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
@@ -11,6 +12,7 @@ let s: Session | undefined;
 afterAll(async () => s?.close());
 
 journey("command-bar/cmdt-web-search", "command-bar", { timeout: 10 * 60_000 }, async (ctx) => {
+  if (packaged()) return "build packagé : le moteur de recherche de l'utilisateur n'est pas touché";
   s = await openSession();
   ctx.session = s;
   const { m } = s;

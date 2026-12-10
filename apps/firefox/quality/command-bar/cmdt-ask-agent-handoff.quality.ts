@@ -1,6 +1,7 @@
 import { afterAll, expect } from "vitest";
 import { inUi, pressKeys, typeText, waitUi } from "../../e2e/ui.ts";
-import { finished, panelText, waitMachine } from "../chat.ts";
+import { finished, panelText, stopMachine, waitMachine } from "../chat.ts";
+import { packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
@@ -12,10 +13,12 @@ afterAll(async () => s?.close());
 const inField = "return doc.activeElement?.dataset.testid === 'command-input' && document.activeElement === document.getElementById('ressac-sidebar')";
 
 journey("command-bar/cmdt-ask-agent-handoff", "command-bar", { timeout: 40 * 60_000 }, async (ctx) => {
+  if (packaged()) return "build packagé : le profil n'est pas neuf";
   s = await openSession({ agentView: "chat" });
   ctx.session = s;
   const { m } = s;
   await waitMachine();
+  stopMachine();
   await pressKeys(m, "Meta+t");
   await waitUi(m, inField);
   await pressKeys(m, "Tab");

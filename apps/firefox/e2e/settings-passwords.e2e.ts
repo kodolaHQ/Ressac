@@ -170,8 +170,6 @@ describe("Réglages › Mots de passe", () => {
     await launch("fail", [["https://alpha.test", "camille", "mot-de-passe-test-1"]]);
     await openPasswords();
     await has(row("alpha.test"));
-    await click(m, tid("passwords-unlock"));
-    await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
     await click(m, `${row("alpha.test")} ${tid("password-show")}`);
     await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
     // The refusal is the answer: nothing can come after it.
@@ -179,6 +177,14 @@ describe("Réglages › Mots de passe", () => {
     expect(await textOf(tid("settings-passwords"))).not.toContain("mot-de-passe-test");
     // Nor through the API: no token without Touch ID.
     expect(await inUi(m, "return ui.ressac.settings.passwords.unlock()")).toBeNull();
+  });
+
+  it("Touch ID refused: « Déverrouiller » says so and stays locked", { timeout: 60_000 }, async () => {
+    await launch("fail", [["https://alpha.test", "camille", "mot-de-passe-test-1"]]);
+    await openPasswords();
+    await click(m, tid("passwords-unlock"));
+    await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [tid("passwords-lock")])).toBe(false);
   });
 
   it("the open list follows the login store (a login another device sent, one it removed)", { timeout: 60_000 }, async () => {

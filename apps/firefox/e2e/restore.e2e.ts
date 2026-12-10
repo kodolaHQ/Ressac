@@ -155,7 +155,11 @@ describe("restore at startup", () => {
     await dispatch(m, { type: "pinTab", id: await open("/a.html") });
     await dispatch(m, { type: "addEssential", id: await open("/b.html") });
     await dispatch(m, { type: "createSpace", name: "Boulot", icon: "💼", private: false, profile: "default", windowId } as Action);
-    await newWindow(m);
+    const other = await newWindow(m);
+    await inWindow(m, other, async () => {
+      await waitReady(m);
+      await dispatch(m, { type: "openTab", windowId: await m.execute<string>("return window.ressacWindow.windowId"), url: server.url + "/a.html?deux", activate: true });
+    });
     const last = await open("/texte.html", true);
     const before = await state(m);
     // Written 500 ms after the last change: a kill any sooner may lose that one change, never the session.
@@ -168,7 +172,7 @@ describe("restore at startup", () => {
     const after = await state(m);
     expect(after.spaces.map((e) => [e.name, e.icon, e.pinned.length])).toEqual(before.spaces.map((e) => [e.name, e.icon, e.pinned.length]));
     expect(after.essentials).toEqual(before.essentials);
-    expect(after.windows[0]!.order).toEqual(before.windows[0]!.order);
+    expect(after.windows.map((x) => x.order)).toEqual(before.windows.map((x) => x.order));
     expect(after.tabs[last]?.url).toBe(server.url + "/texte.html");
     expect(await noticeCount(m, "session-set-aside")).toBe(0);
   });

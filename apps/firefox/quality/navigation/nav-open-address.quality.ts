@@ -20,7 +20,7 @@ journey("navigation/nav-open-address", "navigation", { timeout: 10 * 60_000 }, a
   await typeText(m, "fr.wikipedia.org");
   const tab = await newTab(s, () => pressKeys(m, "Enter"));
   const home = await loaded(s, tab, (u) => u.startsWith("https://fr.wikipedia.org/wiki/"));
-  // First of the space's list, titled, with the site's own icon.
+  // In the space's list, titled, with the site's own icon.
   await waitUi(m, `const t = doc.querySelector('[data-testid="tab-' + arguments[0] + '"]'); return !!t && /Wikip/.test(t.textContent) && !!t.querySelector("img")`, [tab], 30_000);
   const win = (await state(m)).windows[0]!;
   expect(win.active[win.activeSpace]).toBe(tab);

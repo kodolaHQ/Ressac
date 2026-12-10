@@ -27,3 +27,6 @@ catches: []
   besoin. »
 - « Téléchargement en cours. Le suivi est dans Réglages › IA locale. »
 - L'agent répond.
+
+## Non vérifié par le test
+- Le pourcentage qui avance, et « Téléchargement en cours » du modèle de recherche.

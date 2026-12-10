@@ -23,3 +23,6 @@ catches:
 - La relecture « Relecture — … » liste les fichiers, sans ceux de `node_modules/`, qu'une retouche
   ne peut pas viser.
 - Le commentaire passe à « envoyé ».
+
+## Non vérifié par le test
+- L'absence des fichiers de `node_modules/` dans la liste.

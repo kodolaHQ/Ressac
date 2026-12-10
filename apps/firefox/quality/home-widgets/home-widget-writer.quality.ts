@@ -4,7 +4,7 @@ import { afterAll, expect } from "vitest";
 import { dispatch, state } from "../../e2e/firefox.ts";
 import { click, inUi, waitUi } from "../../e2e/ui.ts";
 import { writeWidget } from "../../e2e/workflows.ts";
-import { waitMachine } from "../chat.ts";
+import { stopMachine, waitMachine } from "../chat.ts";
 import { packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { CONTAINER, machineShell, openSession, type Session } from "../session.ts";
@@ -16,7 +16,7 @@ afterAll(async () => s?.close());
 
 const TITLES = ["La marée de dimanche atteint un coefficient de 112", "Le mascaret remonte la Dordogne", "Un phare breton rouvre au public"];
 
-journey("home-widgets/home-widget-writer", "home-widgets", { timeout: 40 * 60_000 }, async (ctx) => {
+journey("home-widgets/home-widget-writer", "home-widgets", { timeout: 40 * 60_000, tier: "release" }, async (ctx) => {
   if (packaged()) return "build packagé : rien n'est installé chez l'utilisateur";
   s = await openSession({ agentView: "chat" });
   ctx.session = s;
@@ -30,7 +30,7 @@ journey("home-widgets/home-widget-writer", "home-widgets", { timeout: 40 * 60_00
       version: 1,
       blocks: [
         { id: "titres", type: "code", params: { source: "titres.mjs" } },
-        { id: "resume", type: "ai.write", params: { perItem: true, field: "resume", prompt: "Réécris ce titre en majuscules, sans rien ajouter. --- DÉBUT --- {titre} --- FIN ---" } },
+        { id: "resume", type: "ai.write", params: { perItem: true, field: "resume", prompt: "Réécris ce titre en majuscules, sans rien ajouter. --- DÉBUT --- {title} --- FIN ---" } },
         { id: "sortie", type: "output", params: { to: "widget" } },
       ],
       links: [
@@ -38,11 +38,11 @@ journey("home-widgets/home-widget-writer", "home-widgets", { timeout: 40 * 60_00
         { from: "resume", to: "sortie" },
       ],
     },
-    files: { "titres.mjs": `export default async () => ${JSON.stringify(TITLES.map((titre) => ({ titre })))};\n`, "example.json": "[]" },
+    files: { "titres.mjs": `export default async () => ${JSON.stringify(TITLES.map((title) => ({ title })))};\n`, "example.json": "[]" },
   });
   await waitUi(m, `return !!doc.querySelector('[data-testid="widget-resume"]')`, [], 30_000);
-  // Asleep until now: nothing asked the machine anything.
-  expect(() => machineShell("true"), "la machine tourne déjà").toThrow();
+  // Asleep: the update itself must start it.
+  stopMachine();
   await click(m, '[data-testid="widget-resume"] button[aria-label="Options du widget"]');
   await click(m, '[role="menuitem"]', { text: "Mettre à jour maintenant" });
   const data = path.join(w.dataDir, "widgets", "resume", "data.json");

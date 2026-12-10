@@ -1,12 +1,13 @@
 import { afterAll, expect } from "vitest";
-import { appWindowExpr, inAppView, rowButton, rowState } from "../../e2e/apps.ts";
+import { answers, appWindowExpr, inAppView, rowButton, rowState } from "../../e2e/apps.ts";
 import { dispatch, state, waitFor } from "../../e2e/firefox.ts";
 import { inSiteBar, inSiteView, siteWindowExpr } from "../../e2e/sites.ts";
 import { click, inUi, pressKeys, waitUi } from "../../e2e/ui.ts";
-import { inPanel, openChat, say } from "../chat.ts";
+import { acceptCard, inPanel, openChat, say } from "../chat.ts";
 import { packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
+import { Unverified } from "../util.ts";
 
 // Cards journeys/apps/apps-agent-app.md and apps-site-app-open.md: the real agent in the lab's « Atelier » mode builds a web
 // app, then a site app. Minutes of Claude each: release tier.
@@ -15,6 +16,8 @@ afterAll(async () => s?.close());
 
 const session = async () => {
   if (s) return s;
+  // The owner's own machine, when up, holds these ports on the Mac.
+  if (await answers(5300)) throw new Unverified("le Ressac de l'utilisateur occupe les ports des applis");
   // The machine only forwards 5300-5319, not the quality runs' own range: an app could not be opened there.
   s = await openSession({ agentView: "chat", fresh: true, env: { RESSAC_CONTAINER_PORTS: "5300-5319" } });
   await dispatch(s.m, { type: "enableLab" });
@@ -26,7 +29,7 @@ const session = async () => {
 /** Accepts the cards the agent puts up for as long as it works. */
 const accepting = (s: Session) => async () => {
   while (await inPanel<boolean>(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`)) {
-    await inUi(s.m, `doc.querySelector('[data-testid="permission-request"] button[data-main], [data-testid="address-request"] button[data-main]')?.click()`);
+    await acceptCard(s, /(^|\.)youtube\.com$/);
     await new Promise((r) => setTimeout(r, 1000));
   }
 };
@@ -78,9 +81,11 @@ journey("apps/apps-site-app-open", "apps", { timeout: 60 * 60_000, tier: "releas
   for (const t of ["Ouvrir l'appli", "youtube.com"]) expect(start).toContain(t);
   const grant = await card("site-grant-card", "grant-site");
   for (const t of ["Autoriser les retouches de", "youtube.com"]) expect(grant).toContain(t);
-  await expect.poll(() => inSiteView<string>(m, id, "return location.host").catch(() => ""), { timeout: 60_000 }).toMatch(/youtube\.com$/);
-  // No Short in sight: the sidebar's entry and the shelves, whatever way the agent hides them.
-  await expect
-    .poll(() => inSiteView<number>(m, id, `return [...document.querySelectorAll('a[href^="/shorts"], a[title="Shorts"], ytd-reel-shelf-renderer')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().height > 0).length`).catch(() => -1), { timeout: 60_000, message: "des Shorts sont encore visibles" })
-    .toBe(0);
+  await expect.poll(() => inSiteView<string>(m, id, "return location.host").catch(() => ""), { timeout: 60_000 }).toBe("www.youtube.com");
+  // Signed out, YouTube's home is empty: its results page is not.
+  await inSiteView(m, id, `location.href = "https://www.youtube.com/results?search_query=chat+drole"`);
+  // Videos drawn (an empty page hides every Short), and no Short in sight: the sidebar's entry and the shelves.
+  const seen = `const shown = (q) => [...document.querySelectorAll(q)].filter((e) => e.checkVisibility() && e.getBoundingClientRect().height > 0).length;
+    return { videos: shown('a[href^="/watch"]') > 2, shorts: shown('a[href^="/shorts"], a[title="Shorts"], ytd-reel-shelf-renderer') };`;
+  await expect.poll(() => inSiteView(m, id, seen).catch(() => null), { timeout: 60_000, message: "des Shorts sont visibles, ou aucune vidéo" }).toEqual({ videos: true, shorts: 0 });
 });

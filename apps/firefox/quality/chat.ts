@@ -1,7 +1,9 @@
 // The real agent through the panel's « Discussion » view, the one users have by default (session.ts `ask` drives the terminal).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { inUi, pressKeys, waitUi, click } from "../e2e/ui.ts";
+import { limactl, limaEnv } from "./machine.ts";
 import { VM_HOME, type Session } from "./session.ts";
 import { Unverified } from "./util.ts";
 
@@ -13,6 +15,25 @@ export async function waitMachine(ms = 15 * 60_000): Promise<void> {
   for (const end = Date.now() + ms; !fs.existsSync(path.join(VM_HOME, "logins-copied")); await new Promise((r) => setTimeout(r, 1000)))
     if (Date.now() > end) throw new Error("the quality machine never took over the workshop");
 }
+
+/** The machine stopped, as after an idle pause: what comes next must start it again. */
+export function stopMachine(): void {
+  const lima = (...args: string[]) => spawnSync(limactl(), args, { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 60_000 });
+  lima("stop", "-f", "ressac");
+  const status = lima("list", "--format", "{{.Status}}", "ressac").stdout.trim();
+  if (status !== "Stopped") throw new Error(`la machine ne s'arrête pas (état : ${status || "inconnu"})`);
+}
+
+/** Accepts the card on screen, if any. An address on one of `hosts` only (none given: any); another one is refused. */
+export const acceptCard = (s: Session, hosts?: RegExp) =>
+  inUi(
+    s.m,
+    `const card = doc.querySelector('[data-testid="permission-request"], [data-testid="address-request"]');
+     const url = card?.querySelector('[data-testid="address-request-url"]')?.textContent;
+     const refused = url && arguments[0] && !new RegExp(arguments[0]).test(URL.parse(url)?.hostname ?? "");
+     card?.querySelector(refused ? "button[data-main]" : "button.allow")?.click();`,
+    [hosts?.source ?? ""],
+  );
 
 /** The panel open on a discussion that takes a message. The first time, its machine starts and may install Claude Code. */
 export async function openChat(s: Session, ms = 15 * 60_000): Promise<void> {
@@ -48,6 +69,9 @@ export async function compose(s: Session, text: string): Promise<void> {
   );
 }
 
+/** A turn's bound. */
+const TURN_MS = 6 * 60_000;
+
 const answers = (s: Session) => inPanel<string[]>(s, `return [...doc.querySelectorAll('[data-testid="chat-agent"]')].map((e) => e.innerText.trim())`);
 
 /** Sends `text` (`keep`: after what the composer holds, a cited page) and returns what the agent said until its turn ended. */
@@ -57,8 +81,21 @@ export async function say(s: Session, text: string, o: { ms?: number; keep?: boo
   await waitPanel(s, `return doc.querySelector('[data-testid="chat-send"]')?.disabled === false`);
   await click(s.m, '[data-testid="chat-send"]', { frame: "agent" });
   await waitPanel(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`);
-  await o.meanwhile?.();
-  return ended(s, before, o.ms);
+  const ms = o.ms ?? TURN_MS;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error(`l'agent n'a pas fini en ${Math.round(ms / 60_000)} min`)), ms);
+  });
+  try {
+    await Promise.race([o.meanwhile?.(), late]);
+    return await ended(s, before, ms);
+  } catch (e) {
+    // It spends the owner's subscription until it stops.
+    await inPanel(s, `doc.querySelector('[data-testid="chat-stop"]')?.click()`).catch(() => {});
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The answer of a question sent some other way (⌘T): waits for it to come, then for the turn's end. */
@@ -67,7 +104,7 @@ export async function finished(s: Session, before: number, ms: number): Promise<
   return ended(s, before, ms);
 }
 
-async function ended(s: Session, before: number, ms = 6 * 60_000): Promise<string> {
+async function ended(s: Session, before: number, ms: number): Promise<string> {
   await waitPanel(s, `return !doc.querySelector('[data-testid="chat-stop"]') && !doc.querySelector('[data-testid="chat-streaming"]')`, [], ms).catch(async () => {
     throw new Error(`l'agent n'a pas fini ; le panneau : ${await panelText(s)}`);
   });

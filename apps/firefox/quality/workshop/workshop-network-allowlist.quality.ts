@@ -1,6 +1,7 @@
 import { afterAll, expect } from "vitest";
 import { dispatch } from "../../e2e/firefox.ts";
 import { openChat, say } from "../chat.ts";
+import { packaged } from "../packaged.ts";
 import { journey } from "../results.ts";
 import { CONTAINER, machineShell, openSession, type Session } from "../session.ts";
 
@@ -15,7 +16,8 @@ const CURL = (url: string) => sh(`curl -sSI --max-time 20 ${url}`);
 /** Any answer of the site itself, whatever its status. A proxy refusal is « CONNECT tunnel failed ». */
 const answered = (out: string) => out.includes("[code 0]") && /^HTTP\/[\d.]+ [23]\d\d/m.test(out);
 
-journey("workshop/workshop-network-allowlist", "workshop", { timeout: 40 * 60_000 }, async (ctx) => {
+journey("workshop/workshop-network-allowlist", "workshop", { timeout: 40 * 60_000, tier: "release" }, async (ctx) => {
+  if (packaged()) return "build packagé : les domaines de l'utilisateur ne sont pas touchés";
   s = await openSession({ agentView: "chat" });
   ctx.session = s;
   const { m } = s;
