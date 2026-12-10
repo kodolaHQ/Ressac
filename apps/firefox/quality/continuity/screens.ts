@@ -89,7 +89,9 @@ const SCREENS_ONE_THEME: Omit<Screen, "theme" | "area">[] = [
       await waitUi(s.m, "return doc.activeElement?.dataset.testid === 'command-input'");
       await typeText(s.m, "mar");
       // Every result in: the open tab, then Firefox's default bookmark (it comes in later: measured, a capture without it).
-      await waitUi(s.m, "const t = [...doc.querySelectorAll(arguments[0])].map((r) => r.textContent).join(); return t.includes('Marées de la semaine') && t.includes('Personnaliser Firefox')", [tid("command-row")]);
+      // Found by its address: Windows' dev build names it in English (its unpacked engine cannot read res/multilocale.txt,
+      // a '/' path nsLocalFileWin refuses), the packaged app in French.
+      await waitUi(s.m, "const t = [...doc.querySelectorAll(arguments[0])].map((r) => r.textContent).join(); return t.includes('Marées de la semaine') && t.includes('customize-firefox')", [tid("command-row")]);
     },
   },
   { id: "agent-panel-wide", open: (s) => agentPanel(s, 480) },
