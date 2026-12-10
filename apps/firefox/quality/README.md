@@ -144,6 +144,12 @@ Two tiers: a merge run skips the `tier: release` journeys, which then show under
 `corepack pnpm --filter firefox-ressac run quality:accept <run folder> <screens…|all>` makes a run's captures the new
 references (the owner's call, never the agent's).
 
+Without Docker (Linux, Windows) no workshop volume holds the owner's Claude login: the agent journeys say « agent non
+connecté à Claude ». Once, by hand, `corepack pnpm --filter firefox-ressac run quality:login` opens a visible Ressac on a
+fresh quality machine: sign Claude in from the panel, then finish Claude Code's first run in the terminal view (>_). The
+machine's home volume then goes to `<quality root>/agent-home.tar` (mode 600, it holds the login); every new quality
+machine imports it, and each session puts the refreshed login back there.
+
 Each run goes to `<quality root>/runs/<date>-<branch>/`: `recap.md` (statuses, screenshots, before/after for
 « Changement à valider », the cards with no script yet under « Pas vérifié (pas encore de script) », those an e2e file covers under « Couvert par e2e »), `results.jsonl`,
 `vitest.json`. The quality root is `~/.ressac-quality`, or `RESSAC_QUALITY_DIR`; it is refused inside the repository.

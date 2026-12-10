@@ -20,6 +20,7 @@
     "release:publish": "zsh scripts/env.sh zsh scripts/publish.sh",
     "release:invite": "node scripts/invite-link.mjs",
     "quality": "node --disable-warning=ExperimentalWarning quality/run.ts",
+    "quality:login": "node --disable-warning=ExperimentalWarning quality/login.ts",
     "quality:accept": "node --disable-warning=ExperimentalWarning quality/continuity/accept.ts",
     "quality:release": "node --disable-warning=ExperimentalWarning quality/release.ts",
     "feeds:check": "node scripts/check-feed-catalogue.ts",

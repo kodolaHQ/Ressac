@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP } from "./paths.ts";
+import { APP, qualityRoot } from "./paths.ts";
 import { packaged, RELEASE_USER } from "./packaged.ts";
 
 // The quality run's own machine, container and ports: never the owner's ~/.ressac-vm nor the e2e ranges.
@@ -69,6 +69,50 @@ export function wipeMachine(): void {
 }
 
 const CREDENTIALS = "/home/node/.claude/.credentials.json";
+
+/** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
+export function claudeStatus(): string {
+  try {
+    return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+  } catch {
+    return ""; // a fresh AppImage still copying its machine tools (packagedVm throws): asked again later
+  }
+}
+const signedIn = (status: string): boolean => {
+  try {
+    return (JSON.parse(status) as { loggedIn?: unknown }).loggedIn === true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Without Docker (Linux, Windows) no workshop volume holds a login: the quality machine's own home volume is kept
+ * between runs instead, here, and a new machine imports it at its first start (host/machine.ts imports
+ * `<machine home>/webaios-home.tar`). Signed in once by hand: `quality:login`. Mode 600: it holds the login.
+ */
+export const agentHomeTar = (): string => path.join(qualityRoot(), "agent-home.tar");
+const hasDocker = (): boolean => !spawnSync("docker", ["version", "--format", "{{.Client.Version}}"], { timeout: 30_000 }).error;
+function seedAgentHome(): void {
+  if (packaged() || !fs.existsSync(agentHomeTar()) || hasDocker()) return;
+  fs.mkdirSync(VM_HOME, { recursive: true });
+  const tar = path.join(VM_HOME, "webaios-home.tar");
+  fs.copyFileSync(agentHomeTar(), tar);
+  fs.chmodSync(tar, 0o600);
+}
+/** The machine's home volume back to agentHomeTar, once signed in (a refreshed login revokes the copy it came from). */
+function keepAgentHome(): void {
+  if (!signedIn(claudeStatus())) return;
+  const out = `${agentHomeTar()}.part`;
+  const fd = fs.openSync(out, "w", 0o600);
+  try {
+    const r = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "volume", "export", "webaios-home"], { env: { ...process.env, ...limaEnv() }, stdio: ["ignore", fd, "ignore"], timeout: 5 * 60_000 });
+    if (r.status === 0 && fs.fstatSync(fd).size > 0) fs.renameSync(out, agentHomeTar());
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(out, { force: true });
+  }
+}
 const expiry = (json: string): number => {
   try {
     return Number(JSON.parse(json)?.claudeAiOauth?.expiresAt) || 0;
@@ -87,6 +131,7 @@ export const newerLogin = (machine: string, volume: string): boolean => expiry(m
 export function keepClaudeLogin(): void {
   try {
     if (!fs.existsSync(VM_HOME)) return;
+    if (!hasDocker()) return keepAgentHome();
     const machine = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "cat", CREDENTIALS], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 });
     if (machine.status !== 0) return;
     const docker = (script: string, input?: string) =>
@@ -133,6 +178,11 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
  * Returns what was done, for the run's machine.log.
  */
 export function prepareMachine(fresh: boolean): string {
+  const done = machineFor(fresh);
+  if (done !== "réutilisée") seedAgentHome();
+  return done;
+}
+function machineFor(fresh: boolean): string {
   if (fresh) return wipeMachine(), "neuve (demandée)";
   if (!fs.existsSync(VM_HOME)) return "neuve (aucune machine)";
   // The last launch's token: its quit stop carries `<T>-quit` (host/machine.ts QUIT_STOP), after a crash its watcher `<T>`
