@@ -87,7 +87,8 @@ export async function say(s: Session, text: string, o: { ms?: number; keep?: boo
   await compose(s, o.keep ? (await inPanel<string>(s, `return doc.querySelector('[data-testid="chat-input"]').value`)) + text : text);
   await waitPanel(s, `return doc.querySelector('[data-testid="chat-send"]')?.disabled === false`);
   await click(s.m, '[data-testid="chat-send"]', { frame: "agent" });
-  await waitPanel(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`);
+  // A message sent while the agent still prepares waits for it (« Un message attend le démarrage de l'agent »): minutes on a new machine.
+  await waitPanel(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`, [], 10 * 60_000);
   const ms = o.ms ?? TURN_MS;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, fail) => {
