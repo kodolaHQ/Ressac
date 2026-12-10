@@ -39,10 +39,14 @@ function checked(version: string, id: string): void {
 const IN = '$in = "$HOME\\quality-in"';
 const out = (id: string) => `$out = "$HOME\\quality-out\\${id}"`;
 
+// What a killed pass left running once its task is ended: its runner, and the Ressac installed for it (only the pass uses that
+// one). By path, not by tree: taskkill is refused over ssh.
+const KILL = '$left = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:LOCALAPPDATA\\RessacQuality\\*" -or $_.Path -like "*\\nodejs\\node.exe" }; $left | Stop-Process -Force -ErrorAction SilentlyContinue; $left | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue';
+
 /** Before anything is sent: one word per missing condition, then `ok`. What a killed pass left goes first. */
 export const PRECHECK = [
   `schtasks /Query /FO CSV /NH 2>$null | ForEach-Object { ($_ -split '","')[0].Trim('"\\') } | Where-Object { $_ -like '${TASK}*' } | Sort-Object -Unique | ForEach-Object { schtasks /End /TN $_ 2>$null | Out-Null; schtasks /Delete /TN $_ /F 2>$null | Out-Null }`,
-  `Get-ChildItem "$HOME\\quality-out\\*.pid" -ErrorAction SilentlyContinue | Where-Object { -not (Test-Path ($_.FullName -replace '\\.pid$', '.done')) } | ForEach-Object { taskkill /T /F /PID (Get-Content $_.FullName) 2>$null | Out-Null }`,
+  KILL,
   'Remove-Item -Recurse -Force "$HOME\\quality-in", "$HOME\\quality-out" -ErrorAction SilentlyContinue',
   'New-Item -ItemType Directory -Force "$HOME\\quality-in", "$HOME\\quality-out" | Out-Null',
   // The session's name, not its state: that one is in Windows' language.
@@ -64,7 +68,6 @@ export function jobScript(version: string, id: string): string {
     "$ProgressPreference = 'SilentlyContinue'",
     IN,
     out(id),
-    '$PID | Out-File "$out.pid" -Encoding ascii',
     'function Say($t) { Add-Content "$out.log" $t -Encoding utf8 }',
     'function Finish($code) { $code | Out-File "$out.done" -Encoding ascii; exit $code }',
     'function Run($what, $cmd) { cmd /c "$cmd >> `"$out.log`" 2>&1"; if ($LASTEXITCODE) { Say "$what : code $LASTEXITCODE"; Finish $LASTEXITCODE } }',
@@ -101,9 +104,8 @@ export function cleanupScript(id: string): string {
   return [
     out(id),
     `schtasks /End /TN ${TASK}-${id} 2>$null | Out-Null`,
-    `if ((Test-Path "$out.pid") -and -not (Test-Path "$out.done")) { taskkill /T /F /PID (Get-Content "$out.pid") 2>$null | Out-Null }`,
     `schtasks /Delete /TN ${TASK}-${id} /F 2>$null | Out-Null`,
-    'Get-Process ressac -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:LOCALAPPDATA\\RessacQuality\\*" } | Stop-Process -Force',
+    KILL,
     'Remove-Item -Recurse -Force "$HOME\\quality-in", $out, "$out.*" -ErrorAction SilentlyContinue',
   ].join("\n");
 }

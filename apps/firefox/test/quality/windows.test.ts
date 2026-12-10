@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { SKIPS } from "../../quality/release.ts";
-import { checkInstallerName, cleanupScript, encodePs, jobScript, windowsTarget, windowsUnreachable } from "../../quality/windows.ts";
+import { checkInstallerName, cleanupScript, encodePs, jobScript, PRECHECK, windowsTarget, windowsUnreachable } from "../../quality/windows.ts";
 
 test("a PowerShell script travels as UTF-16LE base64", () => {
   expect(Buffer.from(encodePs("é"), "base64")).toEqual(Buffer.from("é", "utf16le"));
@@ -27,10 +27,16 @@ test("a version or run id that could reach a shell as code is refused", () => {
   expect(() => jobScript("0.1.42", "a b")).toThrow("identifiant");
 });
 
-test("the cleanup ends and deletes this run's own task, and kills its tree only while it has not finished", () => {
-  const s = cleanupScript("run-1");
-  expect(s).toContain("schtasks /Delete /TN RessacQuality-run-1 /F");
-  expect(s).toMatch(/-not \(Test-Path "\$out\.done"\)[\s\S]*taskkill \/T \/F \/PID/);
+test("a killed pass leaves nothing: its task, then its runner and the Ressac it installed, never another one", () => {
+  for (const script of [PRECHECK, cleanupScript("run-1")]) {
+    expect(script).toContain("\\RessacQuality\\*");
+    expect(script).toContain("\\nodejs\\node.exe");
+    // Ended last, the task's shell would start the pass's next step.
+    expect(script.indexOf("schtasks /End")).toBeLessThan(script.indexOf("Stop-Process"));
+    // Refused over ssh (measured: access denied).
+    expect(script).not.toContain("taskkill");
+  }
+  expect(cleanupScript("run-1")).toContain("schtasks /Delete /TN RessacQuality-run-1 /F");
 });
 
 test("--skip windows exists", () => {
