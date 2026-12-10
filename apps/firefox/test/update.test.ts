@@ -134,22 +134,23 @@ describe("installUpdates", () => {
   const compare = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
   const calls: string[] = [];
   const prefs: Record<string, string> = {};
+  const observers: Record<string, () => void> = {};
   async function stubFirefox(AppUpdater: unknown, um: object, elevationRequired = false) {
     const { vi } = await import("vitest");
     calls.length = 0;
     vi.stubGlobal("__RESSAC_VERSION__", "0.1.4");
     vi.stubGlobal("Services", {
       env: { get: () => "" },
-      obs: { addObserver: () => {} },
+      obs: { addObserver: (o: () => void, topic: string) => void (observers[topic] = o) },
       vc: { compare },
       appinfo: { version: "0.1.1" },
       ww: { registerNotification: () => {} },
       prefs: { setCharPref: (k: string, v: string) => void (prefs[k] = v) },
     });
     vi.stubGlobal("ChromeUtils", { importESModule: () => ({ AppUpdater }) });
-    vi.stubGlobal("Ci", {});
+    vi.stubGlobal("Ci", { nsIApplicationUpdateService: { STATE_DOWNLOADING: 2 } });
     vi.stubGlobal("Cc", {
-      "@mozilla.org/updates/update-manager;1": { getService: () => ({ cleanupActiveUpdates: async () => void calls.push("cleanup"), ...um }) },
+      "@mozilla.org/updates/update-manager;1": { getService: () => ({ internal: { reload: async () => void calls.push("reload") }, cleanupActiveUpdates: async () => void calls.push("cleanup"), ...um }) },
       "@mozilla.org/updates/update-service;1": { getService: () => ({ elevationRequired, stopDownload: async () => void calls.push("stopDownload") }) },
     });
   }
@@ -176,7 +177,7 @@ describe("installUpdates", () => {
       const { installUpdates } = await import("../chrome/store/updates");
       const dispatched: unknown[] = [];
       installUpdates((a) => void dispatched.push(a), () => {});
-      await vi.waitFor(() => expect(calls).toEqual(["stop", "stopDownload", "cleanup"]));
+      await vi.waitFor(() => expect(calls).toEqual(["stop", "stopDownload", "reload", "cleanup"]));
       expect(dispatched).toEqual([{ type: "setUpdate", update: { phase: "idle", version: null, progress: null } }]);
     } finally {
       vi.unstubAllGlobals();
@@ -198,7 +199,7 @@ describe("installUpdates", () => {
       const { installUpdates } = await import("../chrome/store/updates");
       const dispatched: unknown[] = [];
       installUpdates((a) => void dispatched.push(a), () => {});
-      await vi.waitFor(() => expect(calls).toEqual(["stopDownload", "cleanup"]));
+      await vi.waitFor(() => expect(calls).toEqual(["stopDownload", "reload", "cleanup"]));
       expect(dispatched).toEqual([{ type: "setUpdate", update: { phase: "unwritable", version: null, progress: null } }]);
       expect(checked).toBe(false);
       // Firefox's background check skips an update needing elevation for this Gecko version.
@@ -236,6 +237,10 @@ describe("installUpdates", () => {
       readyVersion = "0.1.6";
       updates.check();
       await vi.waitFor(() => expect(dispatched.at(-1)).toEqual({ type: "setUpdate", update: { phase: "ready", version: "0.1.6", progress: null } }));
+      // Firefox's timer staged one in the background: shown without a press.
+      readyVersion = "0.1.7";
+      observers["update-staged"]!();
+      await vi.waitFor(() => expect(dispatched.at(-1)).toEqual({ type: "setUpdate", update: { phase: "ready", version: "0.1.7", progress: null } }));
     } finally {
       vi.unstubAllGlobals();
     }
