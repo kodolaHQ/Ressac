@@ -16,7 +16,7 @@
 
   let ready = $state(false);
   let code = $state("");
-  let result = $state<"ok" | "bad-code" | "unknown" | null>(null);
+  let result = $state<"ok" | "bad-code" | "unknown" | "cancelled" | null>(null);
   let busy = $state(false);
 
   async function approve(e?: SubmitEvent) {
@@ -25,7 +25,7 @@
     busy = true;
     try {
       const r = await sync.approve(request.id, code);
-      if (r !== "cancelled") result = r;
+      result = r;
       if (r === "ok") code = "";
     } catch {
       result = "unknown";
@@ -70,7 +70,7 @@
       {:else}
         <input data-testid="sync-request-code" aria-label={t("settings-sync-code")} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" bind:value={code} oninput={() => (result = null)} use:focus out:fade={{ duration: 150 }} />
       {/if}
-      {#if result === "bad-code" || result === "unknown"}<p class="said alert appear" role="alert" data-testid="sync-request-wrong" out:fade={{ duration: 150 }}>{t(`settings-sync-approve-${result}`)}</p>{/if}
+      {#if result !== null && result !== "ok"}<p class="said alert appear" role="alert" data-testid="sync-request-wrong" out:fade={{ duration: 150 }}>{t(result === "cancelled" ? "settings-passwords-refused" : `settings-sync-approve-${result}`)}</p>{/if}
       <div class="actions">
         {#if result === "ok"}
           <button type="button" data-testid="sync-request-retype" in:fade={{ duration: 150 }} onclick={() => (result = null)}>{t("chrome-sync-request-retype")}</button>

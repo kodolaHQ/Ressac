@@ -1,5 +1,6 @@
+import net from "node:net";
 import { afterAll, expect } from "vitest";
-import { answers, appWindowExpr, inAppView, rowButton, rowState } from "../../e2e/apps.ts";
+import { appWindowExpr, inAppView, rowButton, rowState } from "../../e2e/apps.ts";
 import { dispatch, state, waitFor } from "../../e2e/firefox.ts";
 import { inSiteBar, inSiteView, siteWindowExpr } from "../../e2e/sites.ts";
 import { click, inUi, pressKeys, waitUi } from "../../e2e/ui.ts";
@@ -14,10 +15,15 @@ import { Unverified } from "../util.ts";
 let s: Session | undefined;
 afterAll(async () => s?.close());
 
+const taken = (port: number) =>
+  new Promise<boolean>((done) => {
+    const c = net.connect(port, "127.0.0.1", () => (c.destroy(), done(true))).on("error", () => done(false));
+  });
+
 const session = async () => {
   if (s) return s;
   // The owner's own machine, when up, holds these ports on the Mac.
-  if (await answers(5300)) throw new Unverified("le Ressac de l'utilisateur occupe les ports des applis");
+  if ((await Promise.all(Array.from({ length: 20 }, (_, i) => taken(5300 + i)))).some(Boolean)) throw new Unverified("le Ressac de l'utilisateur occupe les ports des applis");
   // The machine only forwards 5300-5319, not the quality runs' own range: an app could not be opened there.
   s = await openSession({ agentView: "chat", fresh: true, env: { RESSAC_CONTAINER_PORTS: "5300-5319" } });
   await dispatch(s.m, { type: "enableLab" });

@@ -65,7 +65,8 @@ function inline(text: string, chip?: Chip): string {
   // A bold run holding code or a link goes around both: cut at them first, its `**` would stay apart, and shown.
   let out = "";
   let at = 0;
-  for (const m of text.matchAll(/`[^`\n]+`|\*\*((?:`[^`\n]+`|[^*`\n])+)\*\*/g)) {
+  // Code and links come first: neither is opened by a `**` inside it. The run holds no space just inside its `**`.
+  for (const m of text.matchAll(/`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|\*\*(?=\S)((?:`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|[^*`\n])+)(?<=\S)\*\*/g)) {
     if (!m[1] || !/`|\]\(/.test(m[1])) continue;
     out += `${unbold(text.slice(at, m.index), chip)}<strong>${unbold(m[1], chip)}</strong>`;
     at = m.index + m[0].length;
