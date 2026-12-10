@@ -147,9 +147,9 @@ describe("installUpdates", () => {
       prefs: { setCharPref: (k: string, v: string) => void (prefs[k] = v) },
     });
     vi.stubGlobal("ChromeUtils", { importESModule: () => ({ AppUpdater }) });
-    vi.stubGlobal("Ci", {});
+    vi.stubGlobal("Ci", { nsIApplicationUpdateService: { STATE_DOWNLOADING: 2 } });
     vi.stubGlobal("Cc", {
-      "@mozilla.org/updates/update-manager;1": { getService: () => ({ cleanupActiveUpdates: async () => void calls.push("cleanup"), ...um }) },
+      "@mozilla.org/updates/update-manager;1": { getService: () => ({ internal: { reload: async () => void calls.push("reload") }, cleanupActiveUpdates: async () => void calls.push("cleanup"), ...um }) },
       "@mozilla.org/updates/update-service;1": { getService: () => ({ elevationRequired, stopDownload: async () => void calls.push("stopDownload") }) },
     });
   }
@@ -176,7 +176,7 @@ describe("installUpdates", () => {
       const { installUpdates } = await import("../chrome/store/updates");
       const dispatched: unknown[] = [];
       installUpdates((a) => void dispatched.push(a), () => {});
-      await vi.waitFor(() => expect(calls).toEqual(["stop", "stopDownload", "cleanup"]));
+      await vi.waitFor(() => expect(calls).toEqual(["stop", "stopDownload", "reload", "cleanup"]));
       expect(dispatched).toEqual([{ type: "setUpdate", update: { phase: "idle", version: null, progress: null } }]);
     } finally {
       vi.unstubAllGlobals();
@@ -198,7 +198,7 @@ describe("installUpdates", () => {
       const { installUpdates } = await import("../chrome/store/updates");
       const dispatched: unknown[] = [];
       installUpdates((a) => void dispatched.push(a), () => {});
-      await vi.waitFor(() => expect(calls).toEqual(["stopDownload", "cleanup"]));
+      await vi.waitFor(() => expect(calls).toEqual(["stopDownload", "reload", "cleanup"]));
       expect(dispatched).toEqual([{ type: "setUpdate", update: { phase: "unwritable", version: null, progress: null } }]);
       expect(checked).toBe(false);
       // Firefox's background check skips an update needing elevation for this Gecko version.

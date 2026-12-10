@@ -40,9 +40,12 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
   const aus = Cc["@mozilla.org/updates/update-service;1"].getService(Ci.nsIApplicationUpdateService);
   const um = Cc["@mozilla.org/updates/update-manager;1"].getService(Ci.nsIUpdateManager);
   // Drops a download in progress and a ready update: Firefox applies a ready one at the next launch.
+  // cleanupActiveUpdates leaves the updater's state as it was (still "downloading"): every later check would wait on the
+  // dropped download. reload(true) is what puts it back to idle.
   const discard = () =>
-    void aus
+    aus
       .stopDownload()
+      .then(() => um.internal.reload(true))
       .then(() => um.cleanupActiveUpdates())
       .catch((e: unknown) => console.error("[update] update not discarded:", e));
   // macOS reports a non-writable app as updatable "with elevation" (UpdateService getCanApplyUpdates), so MANUAL_UPDATE
@@ -51,14 +54,17 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     dispatch({ type: "setUpdate", update: { phase: "unwritable", version: null, progress: null } });
     // Firefox's background check skips an update needing elevation for this Gecko version (UpdateService #selectUpdate).
     for (const pref of ["app.update.elevate.version", "app.update.elevate.never"]) Services.prefs.setCharPref(pref, Services.appinfo.version);
-    discard();
+    void discard();
     // shortcut: an update on a new Gecko version still downloads in the background and is only dropped once downloaded;
     // block the timer itself if engine updates ship to non-writable installs.
     Services.obs.addObserver(discard, "update-downloaded");
     return { check() {}, restart() {} };
   }
   const { AppUpdater } = ChromeUtils.importESModule("resource://gre/modules/AppUpdater.sys.mjs");
+  const { UpdateUtils } = ChromeUtils.importESModule("resource://gre/modules/UpdateUtils.sys.mjs");
   const updater = new AppUpdater();
+  const stale = (phase: UpdatePhase, version: string | null, staged: string | null) =>
+    dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b));
   // null when the update could not be staged (no Updated.app): decide() then refuses it.
   const stagedVersion = async (): Promise<string | null> => {
     const f = Services.dirsvc.get("UpdRootD", Ci.nsIFile);
@@ -86,13 +92,13 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     AsyncShutdown.profileBeforeChange.addBlocker("Ressac: drop an unchecked update", () => done);
   }, "quit-application");
   const decide = (phase: UpdatePhase, version: string | null, progress: number | null, staged: string | null): void => {
-    const stale = dropUpdate(phase, version, staged, __RESSAC_VERSION__, (a, b) => Services.vc.compare(a, b));
+    const old = stale(phase, version, staged);
     // A ready update with no staged app could only be judged by update.xml's unsigned version: refused, the DMG link stays.
-    if (stale || (phase === "ready" && staged === null)) {
+    if (old || (phase === "ready" && staged === null)) {
       // shortcut: a refused update (stale, or not staged) downloads again every app.update.interval; stop the timer after a refusal if testers report it.
-      dispatch({ type: "setUpdate", update: { phase: stale ? "idle" : "failed", version: null, progress: null } });
+      dispatch({ type: "setUpdate", update: { phase: old ? "idle" : "failed", version: null, progress: null } });
       updater.stop();
-      discard();
+      void discard();
     } else {
       if (phase === "ready") unjudged = false;
       dispatch({ type: "setUpdate", update: { phase, version, progress } });
@@ -105,6 +111,17 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     if (key === "STAGING") unjudged = true;
     const update = updater.update as { displayVersion?: string; errorCode?: number } | null;
     const version = update?.displayVersion ?? null;
+    // The check found an update and waits for a go (checkOnly): an old one is refused here, before any download.
+    if (key === "DOWNLOAD_AND_INSTALL") {
+      // Not at once: AppUpdater starts its stoppable wait right after this call, and an earlier stop is lost.
+      if (stale("downloading", version, null)) void Promise.resolve().then(() => updater.stop());
+      else if (!aus.manualUpdateOnly)
+        void UpdateUtils.getAppUpdateAutoEnabled().then(
+          (auto: boolean) => auto && updater.allowUpdateDownload(),
+          (e: unknown) => console.error("[update] download setting not read:", e),
+        );
+      return;
+    }
     const percent = phase === "downloading" && progress != null && progressMax ? Math.min(100, Math.round((progress / progressMax) * 100)) : null;
     // A check that finds the update already pending reports READY with no update object: its version is the manager's.
     if (phase === "ready" && !version)
@@ -118,7 +135,15 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     if (phase === "failed" && isSignatureFailure(update?.errorCode ?? 0))
       report({ source: "chrome", type: "UpdateVerificationFailed", message: `update ${version ?? "?"} refused, error ${update?.errorCode}` });
   });
-  const check = () => void updater.check().catch((e: unknown) => console.error("[update] check failed:", e));
+  const check = () =>
+    void (async () => {
+      // Firefox's timer downloads without asking: an old one is dropped before the updater waits on it.
+      if (aus.currentState === Ci.nsIApplicationUpdateService.STATE_DOWNLOADING) {
+        const update = (await um.getDownloadingUpdate()) as { displayVersion?: string } | null;
+        if (stale("downloading", update?.displayVersion ?? null, null)) await discard();
+      }
+      await updater.check({ checkOnly: true });
+    })().catch((e: unknown) => console.error("[update] check failed:", e));
   // A download Firefox's timer starts in the background: a new check follows it to READY_FOR_RESTART (ignored while busy).
   for (const topic of ["update-downloading", "update-downloaded"]) Services.obs.addObserver(check, topic);
   check();

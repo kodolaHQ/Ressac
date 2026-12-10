@@ -18,7 +18,7 @@ const PHASES: Record<string, UpdatePhase> = {
   MANUAL_UPDATE: "unwritable",
 };
 
-/** NEVER_CHECKED, NO_UPDATES_FOUND, DOWNLOAD_AND_INSTALL (auto mode downloads by itself) and unknown keys are "idle". */
+/** NEVER_CHECKED, NO_UPDATES_FOUND, DOWNLOAD_AND_INSTALL (handled in updates.ts) and unknown keys are "idle". */
 export function updatePhase(appUpdaterStatus: string): UpdatePhase {
   return Object.hasOwn(PHASES, appUpdaterStatus) ? PHASES[appUpdaterStatus]! : "idle";
 }
