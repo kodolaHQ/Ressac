@@ -59,6 +59,16 @@ const reaperScript = (machine: boolean, realProfile: boolean) =>
     realProfile ? `[ -f "$Q_PROFILE/${USER_JS_BACKUP}" ] && mv -f "$Q_PROFILE/${USER_JS_BACKUP}" "$Q_PROFILE/user.js"; rm -rf "$Q_DATA"` : `rm -rf "$Q_PROFILE" "$Q_DATA"`,
   ].join("\n");
 const USER_JS_BACKUP = "user.js.quality-backup";
+// Windows (packaged only: the dev build is not run there): the same cleanup in PowerShell, by command line.
+const winReaperScript = (realProfile: boolean) =>
+  [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "while (Get-Process -Id $env:Q_WORKER) { Start-Sleep 1 }",
+    "Get-CimInstance Win32_Process -Filter \"Name = 'ressac.exe'\" | Where-Object { $_.CommandLine -like \"*--profile*$env:Q_PROFILE*\" } | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }",
+    realProfile
+      ? `if (Test-Path "$env:Q_PROFILE\\${USER_JS_BACKUP}") { Move-Item -Force "$env:Q_PROFILE\\${USER_JS_BACKUP}" "$env:Q_PROFILE\\user.js" }; Remove-Item -Recurse -Force $env:Q_DATA`
+      : "Remove-Item -Recurse -Force $env:Q_PROFILE, $env:Q_DATA",
+  ].join("\n");
 
 // Fixed data never reaches the web: any page but the local ones fails on a dead proxy (localhost is never proxied).
 const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 1 };
@@ -68,7 +78,11 @@ const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "ne
  * folder first (used whenever it or ~/.mozilla exists), else XDG's (nsXREDirProvider.cpp).
  */
 export const profileRoots = (home: string, platform: NodeJS.Platform = process.platform, env: Record<string, string | undefined> = process.env): string[] =>
-  platform === "darwin" ? [path.join(home, "Library/Application Support/Ressac")] : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
+  platform === "darwin"
+    ? [path.join(home, "Library/Application Support/Ressac")]
+    : platform === "win32"
+      ? [path.win32.join(env.APPDATA || path.win32.join(home, "AppData", "Roaming"), "Mozilla", "Ressac")]
+      : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
 
 /** The profile paths profiles.ini marks default. [Install…] sections give Default=<path>; Firefox without them (Linux)
  * marks a [Profile…] section Default=1 with its Path=. */
@@ -172,7 +186,8 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
     fs.mkdirSync(dataDir);
   }
   let pages: Awaited<ReturnType<typeof startPages>> | undefined;
-  const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed && !pack, pack)], {
+  const win = process.platform === "win32";
+  const reaper = spawn(win ? "powershell" : "/bin/sh", win ? ["-NoProfile", "-NonInteractive", "-Command", winReaperScript(pack)] : ["-c", reaperScript(!fixed && !pack, pack)], {
     detached: true,
     stdio: "ignore",
     env: { ...process.env, ...(fixed || pack ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },

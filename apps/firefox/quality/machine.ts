@@ -17,12 +17,20 @@ export const VM_HOME = vmHome();
 export const CONTAINER = packaged() ? "ressac-workshop-firefox" : "ressac-workshop-quality";
 const TOOLS = path.join(APP, "dist/cache/vm-tools");
 
-// Our Lima driver per system, as host/machine.ts VM_DRIVERS: Virtualization.framework, Cloud Hypervisor on Linux.
-const DRIVER_NAME = process.platform === "linux" ? "ressac-ch" : "ressac-vz";
-/** A packaged run drives the app's own Lima, as host.ts vmTools: inside the .app on macOS; on Linux the copy the AppImage
+// Our Lima driver per system, as host/machine.ts VM_DRIVERS: Virtualization.framework, Cloud Hypervisor on Linux, Hyper-V on Windows.
+const DRIVERS: Partial<Record<NodeJS.Platform, string>> = { darwin: "ressac-vz", linux: "ressac-ch", win32: "ressac-hcs" };
+/** The Lima an installed app ships (host.ts vmTools): inside the .app on macOS, next to ressac.exe on Windows. */
+export const installedVm = (app: string, platform: NodeJS.Platform = process.platform): string =>
+  platform === "win32" ? path.win32.join(path.win32.dirname(app), "ressac-host", "vm") : path.posix.join(app, "Contents/Resources/ressac-host/vm");
+export const limaTools = (vm: string, platform: NodeJS.Platform = process.platform): { limactl: string; driver: string } => {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const exe = platform === "win32" ? ".exe" : "";
+  return { limactl: p.join(vm, "bin", `limactl${exe}`), driver: p.join(vm, "libexec", "lima", `lima-driver-${DRIVERS[platform]}${exe}`) };
+};
+/** A packaged run drives the app's own Lima, as host.ts vmTools: the installed app's on macOS and Windows; on Linux the copy the AppImage
  * makes in ~/.ressac-vm-tools at launch (vm-<hash>; the newest is the running app's, each launch marks it). */
 function packagedVm(): string {
-  if (process.platform === "darwin") return path.join(process.env.RESSAC_QUALITY_APP ?? "", "Contents/Resources/ressac-host/vm");
+  if (process.platform !== "linux") return installedVm(process.env.RESSAC_QUALITY_APP ?? "");
   const dir = path.join(os.homedir(), ".ressac-vm-tools");
   const copies = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.startsWith("vm-")).map((n) => path.join(dir, n));
   const newest = copies.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
@@ -31,8 +39,9 @@ function packagedVm(): string {
 }
 // Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
 export const limactl = (): string =>
-  packaged() ? path.join(packagedVm(), "bin/limactl") : path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
-const driver = (): string => (packaged() ? path.join(packagedVm(), "libexec/lima", `lima-driver-${DRIVER_NAME}`) : path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`));
+  packaged() ? limaTools(packagedVm()).limactl : path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
+const DRIVER_NAME = DRIVERS[process.platform] ?? "ressac-vz";
+const driver = (): string => (packaged() ? limaTools(packagedVm()).driver : path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`));
 export const limaEnv = () => ({ LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: driver() });
 
 /**

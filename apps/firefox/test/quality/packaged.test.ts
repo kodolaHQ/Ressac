@@ -71,6 +71,7 @@ test("the owner's Ressac profiles: Application Support on macOS, Gecko's legacy 
   expect(profileRoots("/Users/a", "darwin", {})).toEqual(["/Users/a/Library/Application Support/Ressac"]);
   expect(profileRoots("/home/a", "linux", {})).toEqual(["/home/a/.mozilla/ressac", "/home/a/.config/mozilla/ressac"]);
   expect(profileRoots("/home/a", "linux", { XDG_CONFIG_HOME: "/x" })).toEqual(["/home/a/.mozilla/ressac", "/x/mozilla/ressac"]);
+  expect(profileRoots("C:\\Users\\a", "win32", { APPDATA: "C:\\Users\\a\\AppData\\Roaming" })).toEqual(["C:\\Users\\a\\AppData\\Roaming\\Mozilla\\Ressac"]);
 });
 
 // A journey asking for a test hook on the packaged build is « Pas vérifié », before anything is launched.
