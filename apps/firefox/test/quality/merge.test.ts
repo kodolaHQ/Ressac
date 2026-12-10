@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { mergeRecap } from "../../quality/merge.ts";
+import { failedPass, readResults } from "../../quality/results.ts";
 
 const side = (root: string, name: string, lines: object[] | string) => {
   const dir = path.join(root, name);
@@ -96,4 +97,14 @@ it("a group of journeys, not screens, reads « parcours »", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
   const ok = Array.from({ length: 4 }, (_, i) => r(`agent/${i}`, "ok"));
   expect(mergeRecap([{ name: "Linux", dir: side(root, "linux", ok) }])).toContain("- 4 parcours");
+});
+
+it("a pass that failed with no broken journey still blocks the release", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const dir = side(root, "windows", [r("a/1", "ok")]);
+  failedPass(dir, "la passe a quitté avec le code 1");
+  expect(mergeRecap([{ name: "Windows", dir }]).split("\n")[0]).toBe("Release bloquée : 1 cassé(s)");
+  // Already explained by a broken journey: nothing is added.
+  failedPass(dir, "autre");
+  expect(readResults(dir)).toHaveLength(2);
 });

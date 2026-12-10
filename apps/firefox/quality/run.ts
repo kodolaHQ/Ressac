@@ -8,7 +8,7 @@ import { reapRun, wipeMachine } from "./machine.ts";
 import { appVersion, packagedGuard } from "./packaged.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { e2eCards, recap, unscriptedCards } from "./recap.ts";
-import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
+import { failedPass, fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, buildTime, qualityRoot, runDir } from "./paths.ts";
 import { escapeRegExp, platformName } from "./util.ts";
 
@@ -133,7 +133,10 @@ try {
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
       code = results.some((r) => r.status === "broken") ? 1 : 0;
     }
-    if (failedLaunch) code = 1;
+    if (failedLaunch) {
+      code = 1;
+      if (scope === "release") failedPass(dir, failedLaunch); // the merged recap reads results.jsonl only
+    }
   }
   const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
   const e2e = e2eCards(areas, path.join(APP, "quality/journeys"));

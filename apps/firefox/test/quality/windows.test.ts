@@ -39,6 +39,12 @@ test("a killed pass leaves nothing: its task, then its runner and the Ressac it 
   expect(cleanupScript("run-1")).toContain("schtasks /Delete /TN RessacQuality-run-1 /F");
 });
 
+test("the build is installed in an emptied folder: a file the new installer forgot is missing, as for a new user", () => {
+  const job = jobScript("0.1.42", "id");
+  expect(job).toContain("Remove-Item -Recurse -Force $dir");
+  expect(job.indexOf("Remove-Item -Recurse -Force $dir")).toBeLessThan(job.indexOf("Start-Process"));
+});
+
 test("--skip windows exists", () => {
   expect(SKIPS).toContain("windows");
 });

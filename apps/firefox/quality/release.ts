@@ -9,6 +9,7 @@ import { takeLock } from "./lock.ts";
 import { mergeRecap, sideStatus } from "./merge.ts";
 import { appVersion, RELEASE_USER } from "./packaged.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
+import { failedPass } from "./results.ts";
 import { windowsPackaged } from "./windows.ts";
 
 const HOST = `${RELEASE_USER}@localhost`;
@@ -184,6 +185,7 @@ function macPackaged(side: string, dmg: string, id: string): void {
       flatten(tmp, side);
     }
     if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${done}`);
+    if (done !== "0") failedPass(side, `la passe a quitté avec le code ${done}`);
   } finally {
     // bootout ends the job's process group if it still runs (timeout): only what this run started.
     ssh(`launchctl bootout gui/$(id -u)/${label} 2>/dev/null; rm -rf ~/quality-in ${out} ${out}.log ${out}.done`);
@@ -209,6 +211,7 @@ function macDev(side: string, root: string): void {
     fs.rmdirSync(path.join(runs, d));
   }
   if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
+  if (r.status !== 0) failedPass(side, `la passe a quitté avec le code ${r.status ?? "signal"}`);
 }
 
 // The A→B journey in a Tart clone (quality/update/): A is the previous release's DMG, B the candidate's update.xml + MAR
@@ -228,6 +231,7 @@ function update(side: string, version: string, dmg: string): void {
   });
   fs.closeSync(fd);
   if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${r.status ?? "signal"}`);
+  if (r.status !== 0) failedPass(side, `la passe a quitté avec le code ${r.status ?? "signal"}`);
 }
 
 /**

@@ -59,16 +59,6 @@ const reaperScript = (machine: boolean, realProfile: boolean) =>
     realProfile ? `[ -f "$Q_PROFILE/${USER_JS_BACKUP}" ] && mv -f "$Q_PROFILE/${USER_JS_BACKUP}" "$Q_PROFILE/user.js"; rm -rf "$Q_DATA"` : `rm -rf "$Q_PROFILE" "$Q_DATA"`,
   ].join("\n");
 const USER_JS_BACKUP = "user.js.quality-backup";
-// Windows (packaged only: the dev build is not run there): the same cleanup in PowerShell, by command line.
-const winReaperScript = (realProfile: boolean) =>
-  [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    "while (Get-Process -Id $env:Q_WORKER) { Start-Sleep 1 }",
-    "Get-CimInstance Win32_Process -Filter \"Name = 'ressac.exe'\" | Where-Object { $_.CommandLine -like \"*--profile*$env:Q_PROFILE*\" } | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }",
-    realProfile
-      ? `if (Test-Path "$env:Q_PROFILE\\${USER_JS_BACKUP}") { Move-Item -Force "$env:Q_PROFILE\\${USER_JS_BACKUP}" "$env:Q_PROFILE\\user.js" }; Remove-Item -Recurse -Force $env:Q_DATA`
-      : "Remove-Item -Recurse -Force $env:Q_PROFILE, $env:Q_DATA",
-  ].join("\n");
 
 // Fixed data never reaches the web: any page but the local ones fails on a dead proxy (localhost is never proxied).
 const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 1, "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 1 };
@@ -186,13 +176,14 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
     fs.mkdirSync(dataDir);
   }
   let pages: Awaited<ReturnType<typeof startPages>> | undefined;
-  const win = process.platform === "win32";
-  const reaper = spawn(win ? "powershell" : "/bin/sh", win ? ["-NoProfile", "-NonInteractive", "-Command", winReaperScript(pack)] : ["-c", reaperScript(!fixed && !pack, pack)], {
+  // None on Windows, where a detached PowerShell does not start: a killed pass is cleaned by the next one (windows.ts), and
+  // its user.js goes back at the end of the next session.
+  const reaper = process.platform === "win32" ? undefined : spawn("/bin/sh", ["-c", reaperScript(!fixed && !pack, pack)], {
     detached: true,
     stdio: "ignore",
     env: { ...process.env, ...(fixed || pack ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
   });
-  reaper.unref();
+  reaper?.unref();
   let w: LaunchedRessac | undefined;
   let m!: Marionette;
   let closing: Promise<void> | undefined;
@@ -216,7 +207,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         if (!fixed && o.fresh) wipeMachine();
         if (real && fs.existsSync(path.join(real, USER_JS_BACKUP))) fs.renameSync(path.join(real, USER_JS_BACKUP), path.join(real, "user.js"));
         for (const dir of real ? [dataDir] : [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
-        reaper.kill();
+        reaper?.kill();
       }
     })());
   try {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { RELEASE_USER } from "./packaged.ts";
 import { REPO } from "./paths.ts";
+import { failedPass } from "./results.ts";
 import { flatten, noResults, scpError, sleep, SSH_OPTS, tail } from "./release.ts";
 
 const PASS_TIMEOUT = 90 * 60_000;
@@ -84,10 +85,13 @@ export function jobScript(version: string, id: string): string {
     'Run "git fetch" "git fetch -q --update-head-ok `"$in\\ressac.bundle`" HEAD +refs/heads/main:refs/heads/main"',
     'Run "git checkout" "git checkout -qf --detach FETCH_HEAD"',
     'Run "pnpm install" "corepack pnpm install --frozen-lockfile"',
-    // Over the previous one, never uninstalled: Ressac's uninstaller takes accounts out of Hyper-V Administrators. The
-    // folder's older entries go, or the version read could be theirs.
+    // The previous one's folder and entries go by hand: Ressac's uninstaller takes accounts out of Hyper-V Administrators,
+    // and installing over it would hide a file the new installer forgot.
+    'Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue; if (Test-Path $dir) { Say "ancienne installation pas retiree : $dir"; Finish 1 }',
     "$mine = { Get-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { \"$($_.InstallLocation)\".TrimEnd('\\') -eq $dir } }",
     "& $mine | ForEach-Object { Remove-Item $_.PSPath -Recurse }",
+    // Two builds of one version look the same otherwise.
+    'Say "installateur sha256 $((Get-FileHash "$in\\ressac-setup.exe").Hash)"',
     '$p = Start-Process "$in\\ressac-setup.exe" -ArgumentList "/S", "/InstallDirectoryPath=$dir", "/DesktopShortcut=false", "/StartMenuShortcut=false" -PassThru -Wait',
     'if ($p.ExitCode) { Say "installation : code $($p.ExitCode)"; Finish 1 }',
     "$got = (& $mine).DisplayVersion",
@@ -116,7 +120,7 @@ const jumpOpts = (t: Target) => [...SSH_OPTS, "-o", "LogLevel=ERROR", "-o", `Pro
 function ps(t: Target, script: string, timeout = STEP_TIMEOUT): { code: number; out: string; err: string } {
   const prelude = "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n";
   const r = spawnSync("ssh", [...jumpOpts(t), "-p", t.port, t.host, `powershell -NoProfile -NonInteractive -EncodedCommand ${encodePs(prelude + script)}`], { encoding: "utf8", timeout });
-  return { code: r.status ?? 1, out: (r.stdout ?? "").trim(), err: r.stderr ?? "" };
+  return { code: r.status ?? 1, out: (r.stdout ?? "").trim(), err: r.stderr || (r.error?.message ?? "") };
 }
 
 function copy(t: Target, ...args: string[]): void {
@@ -159,8 +163,9 @@ export function windowsPackaged(side: string, version: string, id: string): void
     const start = ps(
       t,
       [
-        // /TR is limited to 261 characters: a script file. /IT: in the logged-on desktop.
-        `cmd /c "schtasks /Create /TN ${TASK}-${id} /TR \`"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $HOME\\quality-in\\job.ps1\`" /SC ONCE /ST 23:59 /IT /F 2>&1"`,
+        // /TR is limited to 261 characters: a script file. /IT: in the logged-on desktop. 00:00 is past: started
+        // below, and never again alone when this command is killed.
+        `cmd /c "schtasks /Create /TN ${TASK}-${id} /TR \`"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $HOME\\quality-in\\job.ps1\`" /SC ONCE /ST 00:00 /IT /F 2>&1"`,
         "if ($LASTEXITCODE) { exit 1 }",
         `cmd /c "schtasks /Run /TN ${TASK}-${id} 2>&1"`,
         "exit $LASTEXITCODE",
@@ -169,6 +174,7 @@ export function windowsPackaged(side: string, version: string, id: string): void
     if (start.code !== 0) throw new Error(`tâche planifiée Windows : ${tail(start.out || start.err, 3)}`);
 
     let done = "";
+    let missed = 0;
     // Done only on a read that worked.
     for (const end = Date.now() + PASS_TIMEOUT; Date.now() < end; sleep(30_000)) {
       const r = ps(t, `${out(id)}\nif (Test-Path "$out.done") { Get-Content "$out.done" }`, 60_000);
@@ -176,6 +182,8 @@ export function windowsPackaged(side: string, version: string, id: string): void
         done = r.out;
         break;
       }
+      missed = r.code === 0 ? 0 : missed + 1;
+      if (missed === 10) throw new Error(`${windowsUnreachable(r.err)}, en pleine passe`);
     }
     const log = path.join(side, "run.log");
     try {
@@ -191,6 +199,7 @@ export function windowsPackaged(side: string, version: string, id: string): void
       flatten(pulled, side);
     }
     if (!fs.existsSync(path.join(side, "results.jsonl"))) noResults(log, `code ${done}`);
+    if (done !== "0") failedPass(side, `la passe a quitté avec le code ${done}`);
   } finally {
     ps(t, cleanupScript(id), 120_000);
     fs.rmSync(tmp, { recursive: true, force: true });
