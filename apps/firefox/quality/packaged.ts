@@ -14,10 +14,13 @@ export const packaged = (): boolean => process.env.RESSAC_QUALITY_BUILD === "pac
  * Why a packaged pass may not run here, in French, or undefined. It drives the user's real profile and machine, so only the
  * dedicated user, on an app inside its own home: /Applications is shared, the owner's installed app.
  */
-export function packagedGuard(user: string, app: string, home: string): string | undefined {
+export function packagedGuard(user: string, app: string, home: string, platform: NodeJS.Platform = process.platform): string | undefined {
   if (user !== RELEASE_USER) return `ce passage tourne seulement dans l'utilisateur ${RELEASE_USER}`;
-  const rel = path.relative(home, path.resolve(app));
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel))
+  // Windows paths ignore case and take either slash; C:\Program Files is shared like /Applications.
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const norm = (s: string) => (platform === "win32" ? p.resolve(s).toLowerCase() : p.resolve(s));
+  const rel = p.relative(norm(home), norm(app));
+  if (rel === "" || rel.startsWith("..") || p.isAbsolute(rel))
     return `l'app doit être dans ${home} (${app} est partagée${app.startsWith("/Applications/") ? " : /Applications est l'app installée du propriétaire" : ""})`;
   return undefined;
 }
@@ -42,11 +45,28 @@ export function userSettings(file: string, current: UserSettings): UserSettings 
   return mine;
 }
 
+/** The current user's installed programs (HKCU: a per-user install writes there), as install folder and version. */
+function uninstallEntries(): { location: string; version: string }[] {
+  const out = execFileSync(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-Command", "Get-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object InstallLocation | ForEach-Object { $_.InstallLocation + '|' + $_.DisplayVersion }"],
+    { encoding: "utf8" },
+  );
+  return out.split(/\r?\n/).filter(Boolean).map((l) => ({ location: l.split("|")[0]!, version: (l.split("|")[1] ?? "").trim() }));
+}
+
 /**
  * The Ressac version of a built app (never Services.appinfo.version: that one is the frozen engine displayVersion). On Linux,
  * the AppImage's desktop entry (scripts/package-appimage.sh writes X-AppImage-Version from package.json), extracted alone.
  */
-export function appVersion(app: string): string {
+export function appVersion(app: string, o: { uninstallEntries?: () => { location: string; version: string }[] } = {}): string {
+  // Windows: ressac.exe's own version is the engine's (162.0 / 0.1.18); the installer's uninstall entry names Ressac's.
+  if (app.toLowerCase().endsWith(".exe")) {
+    const dir = path.win32.dirname(app).toLowerCase().replace(/\\+$/, "");
+    const entry = (o.uninstallEntries ?? uninstallEntries)().find((e) => e.location.toLowerCase().replace(/\\+$/, "") === dir);
+    if (!entry) throw new Error(`pas d'entrée de désinstallation pour ${path.win32.dirname(app)}`);
+    return entry.version;
+  }
   if (app.endsWith(".app")) return execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", path.join(app, "Contents/Info.plist")], { encoding: "utf8" }).trim();
   // application.ini's Version= is the frozen engine displayVersion (0.1.18 in a 0.1.41 build), never Ressac's.
   if (!app.endsWith(".AppImage")) throw new Error("version Linux lisible seulement dans une AppImage (application.ini porte la version du moteur)");
