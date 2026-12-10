@@ -17,6 +17,12 @@ export function readResults(dir: string): Result[] {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 
+/** A pass that failed with no broken journey to show for it (a file that does not load, a runner that died) is broken itself: its ok lines alone would read green. */
+export function failedPass(dir: string, reason: string): void {
+  if (readResults(dir).some((r) => r.status === "broken")) return;
+  fs.appendFileSync(path.join(dir, "results.jsonl"), JSON.stringify({ id: "passe", area: "passe", status: "broken", reason, shots: [] } satisfies Result) + "\n");
+}
+
 // The runner's one retry: failed then passed is flaky, failed twice stays broken (second run's reason), failed then unverified keeps both reasons.
 export function merge(first: Result[], retry: Result[]): Result[] {
   return first.map((r) => {

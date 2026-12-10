@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { mergeRecap } from "../../quality/merge.ts";
+import { failedPass, readResults } from "../../quality/results.ts";
 
 const side = (root: string, name: string, lines: object[] | string) => {
   const dir = path.join(root, name);
@@ -23,7 +24,7 @@ it("a table row per side, then one section per side", () => {
   expect(out).toContain("| Mise à jour | 0 | 0 | 0 | 1 |");
   expect(out).toContain("## Mac (packagé)");
   expect(out).toContain("## Mise à jour");
-  expect(out).toContain("| Windows | pas encore outillé");
+  expect(out).not.toContain("Windows");
   expect(out.split("\n")[0]).toBe("Aucun cassé");
 });
 
@@ -32,6 +33,15 @@ it("a missing Linux says why and is not verified", () => {
   const out = mergeRecap([{ name: "Linux", dir: side(root, "linux", "ssh: connexion refusée\n") }]);
   expect(out).toContain("| Linux | pas reçu (ssh: connexion refusée) |");
   expect(out.split("\n")[0]).toContain("Linux non vérifié");
+});
+
+it("Windows is a side like the others", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Windows", dir: side(root, "windows", [r("a/1", "ok"), r("a/2", "unverified")]) }]);
+  expect(out).toContain("| Windows | 1 | 0 | 1 | 0 |");
+  expect(out).not.toContain("pas encore outillé");
+  const skipped = mergeRecap([{ name: "Windows", dir: side(root, "skipped", "ignoré : --skip windows\n") }]);
+  expect(skipped).toContain("| Windows | pas reçu (ignoré : --skip windows) |");
 });
 
 it("any broken result blocks the release", () => {
@@ -87,4 +97,14 @@ it("a group of journeys, not screens, reads « parcours »", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
   const ok = Array.from({ length: 4 }, (_, i) => r(`agent/${i}`, "ok"));
   expect(mergeRecap([{ name: "Linux", dir: side(root, "linux", ok) }])).toContain("- 4 parcours");
+});
+
+it("a pass that failed with no broken journey still blocks the release", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const dir = side(root, "windows", [r("a/1", "ok")]);
+  failedPass(dir, "la passe a quitté avec le code 1");
+  expect(mergeRecap([{ name: "Windows", dir }]).split("\n")[0]).toBe("Release bloquée : 1 cassé(s)");
+  // Already explained by a broken journey: nothing is added.
+  failedPass(dir, "autre");
+  expect(readResults(dir)).toHaveLength(2);
 });

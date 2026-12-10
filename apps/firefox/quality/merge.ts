@@ -11,7 +11,7 @@ export function sideStatus(dir: string): { side: string; state: "reçu" | "pas r
   return { side, state: "pas reçu", reason: fs.existsSync(reason) ? fs.readFileSync(reason, "utf8").trim() : fs.existsSync(dir) ? "aucun résultat" : "dossier absent" };
 }
 
-type Side = { name: "Mac (packagé)" | "Mac (dev, continuité)" | "Mise à jour" | "Linux"; dir: string };
+type Side = { name: "Mac (packagé)" | "Mac (dev, continuité)" | "Mise à jour" | "Linux" | "Windows"; dir: string };
 
 /** Same reason on more than this many ok / unverified results is one line (continuity screens: dozens with one cause). */
 const GROUP_FROM = 3;
@@ -53,7 +53,6 @@ export function mergeRecap(sides: Side[]): string {
     const body = (["broken", "to-accept", "unverified", "flaky", "ok"] as const).flatMap((k) => (n(k) ? [`### ${LABEL[k]}`, "", ...group(k, results.filter((r) => r.status === k)), ""] : []));
     sections.push(`## ${s.name}`, "", ...(body.length ? body : ["- aucun résultat"]));
   }
-  rows.push("| Windows | pas encore outillé | | | |");
   const head = broken ? `Release bloquée : ${broken} cassé(s)` : "Aucun cassé";
   return [`${head}${missing.length ? ` ; ${missing.map((m) => `${m} non vérifié`).join(", ")}` : ""}`, "", "| Côté | OK | Cassé | Pas vérifié | À valider |", "|---|---|---|---|---|", ...rows, "", ...sections].join("\n");
 }

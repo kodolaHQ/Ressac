@@ -14,6 +14,21 @@ test("only the dedicated user, with its own copy of the app, may run a packaged 
   expect(packagedGuard("ressacqa", "/Users/ressacqa2/Ressac.app", "/Users/ressacqa")).toBeDefined();
 });
 
+test("on Windows, the exe must sit in the account's own profile, whatever the case or slashes", () => {
+  expect(packagedGuard("ressacqa", "c:/users/RESSACQA/AppData/Local/RessacQuality/ressac.exe", "C:\\Users\\ressacqa", "win32")).toBeUndefined();
+  expect(packagedGuard("ressacqa", "C:\\Program Files\\Ressac\\ressac.exe", "C:\\Users\\ressacqa", "win32")).toMatch(/doit être dans/);
+  expect(packagedGuard("ressacqa", "C:\\Users\\ressacqa2\\ressac.exe", "C:\\Users\\ressacqa", "win32")).toBeDefined();
+});
+
+test("a Windows install's version is its uninstall entry's, never the exe's engine version", () => {
+  const entries = () => [
+    { location: "C:\\Program Files\\Ressac", version: "0.1.41" },
+    { location: "C:\\Users\\ressacqa\\AppData\\Local\\RessacQuality\\", version: "0.1.42" },
+  ];
+  expect(appVersion("C:\\Users\\ressacqa\\AppData\\Local\\RessacQuality\\ressac.exe", { uninstallEntries: entries })).toBe("0.1.42");
+  expect(() => appVersion("C:\\Other\\ressac.exe", { uninstallEntries: entries })).toThrow("pas d'entrée de désinstallation pour C:\\Other");
+});
+
 test("the user's own settings are written down once, and a backup left by an interrupted pass wins over the session's values", () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ressac-settings-")), "backup.json");
   const user = { agentView: "chat", language: "system", agentProfile: "codex", agentMode: "workshop" } as const;
@@ -56,6 +71,7 @@ test("the owner's Ressac profiles: Application Support on macOS, Gecko's legacy 
   expect(profileRoots("/Users/a", "darwin", {})).toEqual(["/Users/a/Library/Application Support/Ressac"]);
   expect(profileRoots("/home/a", "linux", {})).toEqual(["/home/a/.mozilla/ressac", "/home/a/.config/mozilla/ressac"]);
   expect(profileRoots("/home/a", "linux", { XDG_CONFIG_HOME: "/x" })).toEqual(["/home/a/.mozilla/ressac", "/x/mozilla/ressac"]);
+  expect(profileRoots("C:\\Users\\a", "win32", { APPDATA: "C:\\Users\\a\\AppData\\Roaming" })).toEqual(["C:\\Users\\a\\AppData\\Roaming\\Mozilla\\Ressac"]);
 });
 
 // A journey asking for a test hook on the packaged build is « Pas vérifié », before anything is launched.

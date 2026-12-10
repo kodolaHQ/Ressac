@@ -68,7 +68,11 @@ const NO_WEB = { "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "ne
  * folder first (used whenever it or ~/.mozilla exists), else XDG's (nsXREDirProvider.cpp).
  */
 export const profileRoots = (home: string, platform: NodeJS.Platform = process.platform, env: Record<string, string | undefined> = process.env): string[] =>
-  platform === "darwin" ? [path.join(home, "Library/Application Support/Ressac")] : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
+  platform === "darwin"
+    ? [path.join(home, "Library/Application Support/Ressac")]
+    : platform === "win32"
+      ? [path.win32.join(env.APPDATA || path.win32.join(home, "AppData", "Roaming"), "Mozilla", "Ressac")]
+      : [path.join(home, ".mozilla/ressac"), path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla/ressac")];
 
 /** The profile paths profiles.ini marks default. [Install…] sections give Default=<path>; Firefox without them (Linux)
  * marks a [Profile…] section Default=1 with its Path=. */
@@ -172,12 +176,14 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
     fs.mkdirSync(dataDir);
   }
   let pages: Awaited<ReturnType<typeof startPages>> | undefined;
-  const reaper = spawn("/bin/sh", ["-c", reaperScript(!fixed && !pack, pack)], {
+  // None on Windows, where a detached PowerShell does not start: a killed pass is cleaned by the next one (windows.ts), and
+  // its user.js goes back at the end of the next session.
+  const reaper = process.platform === "win32" ? undefined : spawn("/bin/sh", ["-c", reaperScript(!fixed && !pack, pack)], {
     detached: true,
     stdio: "ignore",
     env: { ...process.env, ...(fixed || pack ? {} : wipeEnv()), Q_WORKER: String(process.pid), Q_PROFILE: profile, Q_DATA: dataDir },
   });
-  reaper.unref();
+  reaper?.unref();
   let w: LaunchedRessac | undefined;
   let m!: Marionette;
   let closing: Promise<void> | undefined;
@@ -201,7 +207,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         if (!fixed && o.fresh) wipeMachine();
         if (real && fs.existsSync(path.join(real, USER_JS_BACKUP))) fs.renameSync(path.join(real, USER_JS_BACKUP), path.join(real, "user.js"));
         for (const dir of real ? [dataDir] : [profile, dataDir]) fs.rmSync(dir, { recursive: true, force: true });
-        reaper.kill();
+        reaper?.kill();
       }
     })());
   try {

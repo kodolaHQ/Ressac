@@ -8,7 +8,7 @@ import { reapRun, wipeMachine } from "./machine.ts";
 import { appVersion, packagedGuard } from "./packaged.ts";
 import { areasFor, buildIsFresh } from "./areas.ts";
 import { e2eCards, recap, unscriptedCards } from "./recap.ts";
-import { fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
+import { failedPass, fillMissing, launchError, merge, readResults, type Report } from "./results.ts";
 import { APP, REPO, buildTime, qualityRoot, runDir } from "./paths.ts";
 import { escapeRegExp, platformName } from "./util.ts";
 
@@ -101,7 +101,8 @@ try {
   let results: ReturnType<typeof readResults> = [];
   let failedLaunch: string | null = null;
   const json = path.join(dir, "vitest.json");
-  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...(continuityOnly ? ["quality/continuity/"] : []), ...extra], {
+  // Not npx: on Windows it is a .cmd, which spawnSync does not find without a shell.
+  const vitest = (extra: string[]) => spawnSync(process.execPath, [path.join(APP, "node_modules/vitest/vitest.mjs"), "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...(continuityOnly ? ["quality/continuity/"] : []), ...extra], {
     cwd: APP,
     stdio: "inherit",
     env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir, ...(pack ? { RESSAC_QUALITY_BUILD: "packaged", RESSAC_QUALITY_APP: pack.app } : {}) },
@@ -132,7 +133,10 @@ try {
       fs.writeFileSync(path.join(dir, "results.jsonl"), results.map((r) => JSON.stringify(r)).join("\n") + "\n");
       code = results.some((r) => r.status === "broken") ? 1 : 0;
     }
-    if (failedLaunch) code = 1;
+    if (failedLaunch) {
+      code = 1;
+      if (scope === "release") failedPass(dir, failedLaunch); // the merged recap reads results.jsonl only
+    }
   }
   const noScript = unscriptedCards(areas, path.join(APP, "quality/journeys"));
   const e2e = e2eCards(areas, path.join(APP, "quality/journeys"));
