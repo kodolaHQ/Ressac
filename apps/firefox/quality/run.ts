@@ -101,7 +101,8 @@ try {
   let results: ReturnType<typeof readResults> = [];
   let failedLaunch: string | null = null;
   const json = path.join(dir, "vitest.json");
-  const vitest = (extra: string[]) => spawnSync("npx", ["vitest", "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...(continuityOnly ? ["quality/continuity/"] : []), ...extra], {
+  // Not npx: on Windows it is a .cmd, which spawnSync does not find without a shell.
+  const vitest = (extra: string[]) => spawnSync(process.execPath, [path.join(APP, "node_modules/vitest/vitest.mjs"), "run", "-c", "vitest.quality.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...(continuityOnly ? ["quality/continuity/"] : []), ...extra], {
     cwd: APP,
     stdio: "inherit",
     env: { ...process.env, RESSAC_QUALITY_AREAS: areas.join(","), RESSAC_QUALITY_TIERS: tiers, RESSAC_QUALITY_RUN_DIR: dir, ...(pack ? { RESSAC_QUALITY_BUILD: "packaged", RESSAC_QUALITY_APP: pack.app } : {}) },
