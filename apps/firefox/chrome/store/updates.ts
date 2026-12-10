@@ -145,7 +145,8 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
       await updater.check({ checkOnly: true });
     })().catch((e: unknown) => console.error("[update] check failed:", e));
   // A download Firefox's timer starts in the background: a new check follows it to READY_FOR_RESTART (ignored while busy).
-  for (const topic of ["update-downloading", "update-downloaded"]) Services.obs.addObserver(check, topic);
+  // Only "update-staged" fires by default: "update-downloading" needs app.update.notifyDuringDownload, "update-downloaded" staging off.
+  for (const topic of ["update-downloading", "update-downloaded", "update-staged"]) Services.obs.addObserver(check, topic);
   check();
   return {
     check,

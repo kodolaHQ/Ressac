@@ -134,13 +134,14 @@ describe("installUpdates", () => {
   const compare = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
   const calls: string[] = [];
   const prefs: Record<string, string> = {};
+  const observers: Record<string, () => void> = {};
   async function stubFirefox(AppUpdater: unknown, um: object, elevationRequired = false) {
     const { vi } = await import("vitest");
     calls.length = 0;
     vi.stubGlobal("__RESSAC_VERSION__", "0.1.4");
     vi.stubGlobal("Services", {
       env: { get: () => "" },
-      obs: { addObserver: () => {} },
+      obs: { addObserver: (o: () => void, topic: string) => void (observers[topic] = o) },
       vc: { compare },
       appinfo: { version: "0.1.1" },
       ww: { registerNotification: () => {} },
@@ -236,6 +237,10 @@ describe("installUpdates", () => {
       readyVersion = "0.1.6";
       updates.check();
       await vi.waitFor(() => expect(dispatched.at(-1)).toEqual({ type: "setUpdate", update: { phase: "ready", version: "0.1.6", progress: null } }));
+      // Firefox's timer staged one in the background: shown without a press.
+      readyVersion = "0.1.7";
+      observers["update-staged"]!();
+      await vi.waitFor(() => expect(dispatched.at(-1)).toEqual({ type: "setUpdate", update: { phase: "ready", version: "0.1.7", progress: null } }));
     } finally {
       vi.unstubAllGlobals();
     }
