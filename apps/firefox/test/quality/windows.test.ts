@@ -1,0 +1,38 @@
+import { expect, test } from "vitest";
+import { SKIPS } from "../../quality/release.ts";
+import { checkInstallerName, cleanupScript, encodePs, jobScript, windowsTarget, windowsUnreachable } from "../../quality/windows.ts";
+
+test("a PowerShell script travels as UTF-16LE base64", () => {
+  expect(Buffer.from(encodePs("é"), "base64")).toEqual(Buffer.from("é", "utf16le"));
+});
+
+test("the side needs both the PC and the VM", () => {
+  expect(() => windowsTarget(undefined, "localhost:2222")).toThrow("RESSAC_QUALITY_PC non défini");
+  expect(() => windowsTarget("192.168.1.93", undefined)).toThrow("RESSAC_QUALITY_WINDOWS non défini");
+  expect(() => windowsTarget("192.168.1.93", "localhost")).toThrow("RESSAC_QUALITY_WINDOWS");
+  expect(windowsTarget("192.168.1.93", "localhost:2222")).toEqual({ jump: "ressacqa@192.168.1.93", host: "ressacqa@localhost", port: "2222" });
+});
+
+test("an unreachable VM is said with ssh's own reason", () => {
+  expect(windowsUnreachable("ssh: connect to host localhost port 2222: Connection refused\n")).toBe("VM Windows injoignable (ssh: connect to host localhost port 2222: Connection refused)");
+});
+
+test("only the release's own installer is taken", () => {
+  expect(checkInstallerName("0.1.42", "Ressac-0.1.41-win64-setup.exe")).toMatch(/0\.1\.42/);
+  expect(checkInstallerName("0.1.42", "Ressac-0.1.42-win64-setup.exe")).toBeUndefined();
+});
+
+test("a version or run id that could reach a shell as code is refused", () => {
+  expect(() => jobScript("0.1.42'; calc", "id")).toThrow("version");
+  expect(() => jobScript("0.1.42", "a b")).toThrow("identifiant");
+});
+
+test("the cleanup ends and deletes this run's own task, and kills its tree only while it has not finished", () => {
+  const s = cleanupScript("run-1");
+  expect(s).toContain("schtasks /Delete /TN RessacQuality-run-1 /F");
+  expect(s).toMatch(/-not \(Test-Path "\$out\.done"\)[\s\S]*taskkill \/T \/F \/PID/);
+});
+
+test("--skip windows exists", () => {
+  expect(SKIPS).toContain("windows");
+});

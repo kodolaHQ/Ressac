@@ -23,7 +23,7 @@ it("a table row per side, then one section per side", () => {
   expect(out).toContain("| Mise à jour | 0 | 0 | 0 | 1 |");
   expect(out).toContain("## Mac (packagé)");
   expect(out).toContain("## Mise à jour");
-  expect(out).toContain("| Windows | pas encore outillé");
+  expect(out).not.toContain("Windows");
   expect(out.split("\n")[0]).toBe("Aucun cassé");
 });
 
@@ -32,6 +32,15 @@ it("a missing Linux says why and is not verified", () => {
   const out = mergeRecap([{ name: "Linux", dir: side(root, "linux", "ssh: connexion refusée\n") }]);
   expect(out).toContain("| Linux | pas reçu (ssh: connexion refusée) |");
   expect(out.split("\n")[0]).toContain("Linux non vérifié");
+});
+
+it("Windows is a side like the others", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-"));
+  const out = mergeRecap([{ name: "Windows", dir: side(root, "windows", [r("a/1", "ok"), r("a/2", "unverified")]) }]);
+  expect(out).toContain("| Windows | 1 | 0 | 1 | 0 |");
+  expect(out).not.toContain("pas encore outillé");
+  const skipped = mergeRecap([{ name: "Windows", dir: side(root, "skipped", "ignoré : --skip windows\n") }]);
+  expect(skipped).toContain("| Windows | pas reçu (ignoré : --skip windows) |");
 });
 
 it("any broken result blocks the release", () => {

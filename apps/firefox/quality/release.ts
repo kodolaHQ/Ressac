@@ -1,4 +1,4 @@
-// `node quality/release.ts <version> <dmg> [--skip mac|update|linux]...`: the release pass, from the owner's Mac account (Node strips the types).
+// `node quality/release.ts <version> <dmg> [--skip mac|update|linux|windows]...`: the release pass, from the owner's Mac account (Node strips the types).
 // Each side lands in its folder of `<root>/runs/<stamp>-<version>/`; a side that could not run leaves a reason.txt for the merge.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -9,12 +9,13 @@ import { takeLock } from "./lock.ts";
 import { mergeRecap, sideStatus } from "./merge.ts";
 import { appVersion, RELEASE_USER } from "./packaged.ts";
 import { APP, REPO, qualityRoot, runDir } from "./paths.ts";
+import { windowsPackaged } from "./windows.ts";
 
 const HOST = `${RELEASE_USER}@localhost`;
-const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
+export const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
 const PACKAGED_TIMEOUT = 90 * 60_000;
 const SETUP_TIMEOUT = 15 * 60_000;
-const SKIPS = ["mac", "update", "linux"];
+export const SKIPS = ["mac", "update", "linux", "windows"];
 
 export const checkDmgVersion = (expected: string, actual: string): string | undefined => (actual === expected ? undefined : `Le DMG est en ${actual}, attendu ${expected}`);
 
@@ -32,8 +33,8 @@ export const VM_LEFTOVERS = [
   "echo ok",
 ].join("\n");
 
-const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const tail = (text: string, n = 15) => text.trim().split("\n").slice(-n).join("\n");
+export const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const tail = (text: string, n = 15) => text.trim().split("\n").slice(-n).join("\n");
 const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 function ssh(script: string, input?: string, timeout?: number): { code: number; out: string } {
@@ -44,7 +45,7 @@ function ssh(script: string, input?: string, timeout?: number): { code: number; 
 
 // Without -q: scp's output is piped (no progress meter), and -q would hide ssh's own error (host off, refused).
 // The first `ssh:` line says why the connection failed; else scp's last line.
-const scpError = (stderr: string): string => {
+export const scpError = (stderr: string): string => {
   const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   return lines.find((l) => l.startsWith("ssh:")) ?? lines.at(-1) ?? "";
 };
@@ -78,13 +79,13 @@ function dmgVersion(dmg: string): string {
 }
 
 // run.ts writes `<root>/runs/<stamp>-<branch>/`: its files move up into the side folder, the root goes.
-function flatten(root: string, side: string): void {
+export function flatten(root: string, side: string): void {
   const runs = path.join(root, "runs");
   for (const r of fs.existsSync(runs) ? fs.readdirSync(runs) : []) for (const f of fs.readdirSync(path.join(runs, r))) fs.renameSync(path.join(runs, r, f), path.join(side, f));
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-function noResults(log: string, code: string | number): never {
+export function noResults(log: string, code: string | number): never {
   throw new Error(`passe sans résultat (${code}) : ${fs.existsSync(log) ? tail(fs.readFileSync(log, "utf8")) : "pas de journal"}`);
 }
 
@@ -267,7 +268,7 @@ function main(): void {
   for (let i = 0; i < args.length; i++) if (args[i] === "--skip") skip.push(args[++i] ?? "");
   else positional.push(args[i]!);
   const [version, dmgArg] = positional;
-  if (!version || !dmgArg || positional.length > 2 || skip.some((s) => !SKIPS.includes(s))) fail("Usage : quality:release <version> <dmg> [--skip mac|update|linux]...");
+  if (!version || !dmgArg || positional.length > 2 || skip.some((s) => !SKIPS.includes(s))) fail("Usage : quality:release <version> <dmg> [--skip mac|update|linux|windows]...");
   const dmg = path.resolve(process.env.INIT_CWD ?? "", dmgArg); // pnpm runs us from apps/firefox: a relative path is the caller's
   let actual: string;
   try {
@@ -291,9 +292,10 @@ function main(): void {
     step(path.join(run, "mac-dev"), has("mac"), () => macDev(path.join(run, "mac-dev"), root));
     step(path.join(run, "update"), has("update"), () => update(path.join(run, "update"), version, dmg));
     step(path.join(run, "linux"), has("linux"), () => pullLinux(path.join(run, "linux"), version, process.env.RESSAC_QUALITY_PC));
-    const statuses = ["mac-packaged", "mac-dev", "update", "linux"].map((d) => sideStatus(path.join(run, d)));
+    step(path.join(run, "windows"), has("windows"), () => windowsPackaged(path.join(run, "windows"), version, id));
+    const statuses = ["mac-packaged", "mac-dev", "update", "linux", "windows"].map((d) => sideStatus(path.join(run, d)));
     for (const s of statuses) console.log(`${s.side} : ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
-    const sides = [["Mac (packagé)", "mac-packaged"], ["Mac (dev, continuité)", "mac-dev"], ["Mise à jour", "update"], ["Linux", "linux"]] as const;
+    const sides = [["Mac (packagé)", "mac-packaged"], ["Mac (dev, continuité)", "mac-dev"], ["Mise à jour", "update"], ["Linux", "linux"], ["Windows", "windows"]] as const;
     const recap = mergeRecap(sides.map(([name, d]) => ({ name, dir: path.join(run, d) })));
     fs.writeFileSync(path.join(run, "recap.md"), recap + "\n");
     // A script or agent reads the code: blocked, or a side that was asked for and did not come back.
