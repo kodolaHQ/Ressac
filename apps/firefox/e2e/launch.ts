@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,9 +13,12 @@ import { Marionette } from "./marionette";
 export const FAKE_TOOLS = path.resolve(import.meta.dirname, "../test/tools");
 // The engine's object folder and the app inside it, per platform (the same as scripts/platform.sh).
 const LINUX_OBJ = (process.env.RESSAC_ARCH ?? os.arch()) === "arm64" || process.env.RESSAC_ARCH === "aarch64" ? "obj-aarch64-unknown-linux-gnu" : "obj-x86_64-pc-linux-gnu";
-const DIST = path.resolve(import.meta.dirname, "../engine", process.platform === "darwin" ? "obj-aarch64-apple-darwin" : LINUX_OBJ, "dist");
-/** The app's binary and its resources folder (browser/, distribution/…): the bundle on macOS, dist/bin on Linux. */
-const APP = process.platform === "darwin" ? { exe: "Ressac.app/Contents/MacOS/ressac", resources: "Ressac.app/Contents/Resources" } : { exe: "bin/ressac", resources: "bin" };
+const OBJ: Partial<Record<NodeJS.Platform, string>> = { darwin: "obj-aarch64-apple-darwin", win32: "obj-x86_64-pc-windows-msvc" };
+export const DIST = path.resolve(import.meta.dirname, "../engine", OBJ[process.platform] ?? LINUX_OBJ, "dist");
+/** The app's binary and its resources folder (browser/, distribution/…): the bundle on macOS, dist/bin elsewhere. */
+const APP = process.platform === "darwin" ? { exe: "Ressac.app/Contents/MacOS/ressac", resources: "Ressac.app/Contents/Resources" } : { exe: process.platform === "win32" ? "bin/ressac.exe" : "bin/ressac", resources: "bin" };
+// Windows has no process groups to signal: the tree under the browser goes by taskkill.
+const killTree = (pid: number) => spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
 // The product's starter widgets, the ones the space setup copies into a new space.
 const STARTER_WIDGETS = path.resolve(import.meta.dirname, "../../../packages/kernel/templates/fr/widgets");
 
@@ -204,7 +207,8 @@ let hooked = false;
 const killLive = () => {
   for (const pgid of live)
     try {
-      process.kill(-pgid, "SIGKILL");
+      if (process.platform === "win32") killTree(pgid);
+      else process.kill(-pgid, "SIGKILL");
     } catch {
       // Already gone.
     }
@@ -231,6 +235,8 @@ function track(pgid: number): void {
  * process that stays is left to the folder's removal, which then says so.
  */
 async function groupEnded(pgid: number): Promise<void> {
+  // shortcut: on Windows the browser's tree is killed, not waited for; a host command still writing then fails the folder's removal.
+  if (process.platform === "win32") return void killTree(pgid);
   for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
     try {
       process.kill(-pgid, 0);

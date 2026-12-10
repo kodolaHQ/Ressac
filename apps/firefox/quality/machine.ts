@@ -37,11 +37,19 @@ function packagedVm(): string {
   if (!newest) throw new Error(`build packagé : aucune copie des outils de la machine dans ${dir} (Ressac jamais lancé ?)`);
   return newest;
 }
+/** A Windows dev build runs the host staged next to it (README « Windows dev pass »: its ressac-host from the Windows package), and so its Lima. */
+const windowsDevVm = (): string => installedVm(path.join(APP, "engine", "obj-x86_64-pc-windows-msvc", "dist", "bin", "ressac.exe"), "win32");
+const ownVm = (): string | undefined => (packaged() ? packagedVm() : process.platform === "win32" ? windowsDevVm() : undefined);
 // Read at first use: importing this module (run.ts, the fixed-data journeys) needs no vm-tools.sh.
-export const limactl = (): string =>
-  packaged() ? limaTools(packagedVm()).limactl : path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
+export const limactl = (): string => {
+  const vm = ownVm();
+  return vm ? limaTools(vm).limactl : path.join(TOOLS, `lima-${/^lima_version=(\S+)/m.exec(fs.readFileSync(path.join(APP, "scripts/vm-tools.sh"), "utf8"))![1]}/bin/limactl`);
+};
 const DRIVER_NAME = DRIVERS[process.platform] ?? "ressac-vz";
-const driver = (): string => (packaged() ? limaTools(packagedVm()).driver : path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`));
+const driver = (): string => {
+  const vm = ownVm();
+  return vm ? limaTools(vm).driver : path.join(TOOLS, DRIVER_NAME, `lima-driver-${DRIVER_NAME}`);
+};
 export const limaEnv = () => ({ LIMA_HOME: VM_HOME, LIMA_DRIVERS_PATH: driver() });
 
 /**
@@ -62,10 +70,26 @@ export const WIPE = [
   `rm -rf "$Q_VM"`,
 ].join("\n");
 export const wipeEnv = () => ({ Q_VM: VM_HOME, Q_LIMACTL: limactl(), Q_DRIVER: driver(), Q_CONTAINER: CONTAINER });
+/** WIPE on Windows (no sh): Ressac's own processes are found by their command line, the same patterns as above. */
+const WIPE_WINDOWS = [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  "$procs = { param($p) Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($p) } }",
+  "$t = (Get-Content \"$env:Q_VM\\launch\" -Raw); if ($t) { $t = $t.Trim() -replace '-quit$', ''; & $procs $t | ForEach-Object { taskkill /T /F /PID $_.ProcessId 2>$null | Out-Null } }",
+  "if (Test-Path $env:Q_VM) { $env:LIMA_HOME = $env:Q_VM; $env:LIMA_DRIVERS_PATH = $env:Q_DRIVER; & $env:Q_LIMACTL delete --force ressac 2>$null | Out-Null }",
+  "& $procs $env:Q_VM | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+  "Remove-Item -Recurse -Force $env:Q_VM",
+].join("\n");
+/** Is a process whose command line holds `pattern` running (this one excluded)? */
+export function running(pattern: string): boolean {
+  if (process.platform !== "win32") return spawnSync("pgrep", ["-f", "--", pattern]).status === 0;
+  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($env:Q_PATTERN) }).Count"], { env: { ...process.env, Q_PATTERN: pattern }, encoding: "utf8", windowsHide: true });
+  return Number(r.stdout.trim()) > 0;
+}
 export function wipeMachine(): void {
   if (packaged()) throw new Error("build packagé : la machine de l'utilisateur n'est jamais effacée");
   keepClaudeLogin(); // in case the session's close did not run (reaper, Ctrl-C) while the machine still runs
-  spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
+  if (process.platform === "win32") spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIPE_WINDOWS], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore", windowsHide: true });
+  else spawnSync("/bin/sh", ["-c", WIPE], { env: { ...process.env, ...wipeEnv() }, stdio: "ignore" });
 }
 
 const CREDENTIALS = "/home/node/.claude/.credentials.json";
@@ -152,6 +176,8 @@ export function keepClaudeLogin(): void {
  * Returns the stop for a run that ends normally.
  */
 export function reapRun(pid: number, lockPath: string): () => void {
+  // shortcut: no reaper on Windows (no sh); a run killed there leaves its machine to the next run's wipe.
+  if (process.platform === "win32") return () => {};
   const script = [
     `while kill -0 "$Q_RUN" 2>/dev/null; do sleep 1; done`,
     `i=0; while [ $i -lt 60 ] && pgrep -f -- "$Q_PROFILES" >/dev/null; do sleep 1; i=$((i + 1)); done`,
@@ -193,7 +219,7 @@ function machineFor(fresh: boolean): string {
   } catch {
     // never launched (a creation cut short): Lima's listing decides
   }
-  const stopping = () => !!token && spawnSync("pgrep", ["-f", "--", token]).status === 0;
+  const stopping = () => !!token && running(token);
   for (const end = Date.now() + 60_000; stopping(); sleepSync(500))
     if (Date.now() > end) return wipeMachine(), "neuve : l'arrêt de la machine précédente dure encore après 1 min";
   const r = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 });

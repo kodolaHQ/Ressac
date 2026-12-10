@@ -373,7 +373,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       async relaunchAfterKill(alsoKill) {
         // Its own group (launch.ts spawns it detached): the host and what it runs go with it, as when the Mac loses power.
         try {
-          process.kill(-w!.pid, "SIGKILL");
+          // Windows has no groups: the tree under the browser, as a power cut would leave nothing of it.
+          if (process.platform === "win32") {
+            if (spawnSync("taskkill", ["/T", "/F", "/PID", String(w!.pid)], { windowsHide: true }).status !== 0) throw new Error("taskkill a échoué");
+          } else process.kill(-w!.pid, "SIGKILL");
         } catch (e) {
           throw new Error(`Ressac (groupe ${w!.pid}) n'a pas pu être tué : ${e instanceof Error ? e.message : String(e)}`);
         }
