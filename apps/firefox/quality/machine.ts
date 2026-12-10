@@ -79,6 +79,12 @@ const WIPE_WINDOWS = [
   "& $procs $env:Q_VM | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
   "Remove-Item -Recurse -Force $env:Q_VM",
 ].join("\n");
+/** Kills -9 every process whose command line holds `pattern` (this one excluded); false when none was found. */
+export function killAll(pattern: string): boolean {
+  if (process.platform !== "win32") return spawnSync("pkill", ["-9", "-f", "--", pattern]).status === 0;
+  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$p = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($env:Q_PATTERN) }); $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; $p.Count"], { env: { ...process.env, Q_PATTERN: pattern }, encoding: "utf8", windowsHide: true });
+  return Number(r.stdout.trim()) > 0;
+}
 /** Is a process whose command line holds `pattern` running (this one excluded)? */
 export function running(pattern: string): boolean {
   if (process.platform !== "win32") return spawnSync("pgrep", ["-f", "--", pattern]).status === 0;
