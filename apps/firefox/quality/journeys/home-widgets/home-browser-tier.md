@@ -3,6 +3,7 @@ id: home-browser-tier
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/ai-off.e2e.ts + e2e/home-sources.e2e.ts
 continuity: [home-ai-off]
 priority: true
 catches:

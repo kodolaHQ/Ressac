@@ -3,6 +3,7 @@ id: apps-review-changes
 area: apps
 platforms: [mac, linux, windows]
 accounts: [claude]
+e2e: e2e/review.e2e.ts + e2e/review-comments.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -19,5 +20,9 @@ catches:
 2. Commenter une ligne, « Envoyer ».
 
 ## À voir
-- La relecture « Relecture — … » liste tous les fichiers, celui de `node_modules/` compris.
+- La relecture « Relecture — … » liste les fichiers, sans ceux de `node_modules/`, qu'une retouche
+  ne peut pas viser.
 - Le commentaire passe à « envoyé ».
+
+## Non vérifié par le test
+- L'absence des fichiers de `node_modules/` dans la liste.

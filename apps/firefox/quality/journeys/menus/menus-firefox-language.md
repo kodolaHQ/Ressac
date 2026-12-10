@@ -3,6 +3,7 @@ id: menus-firefox-language
 area: menus
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/settings.e2e.ts
 continuity: []
 priority: true
 catches:

@@ -4,6 +4,7 @@ area: workshop
 platforms: [mac, linux, windows]
 accounts: [claude]
 script: workshop/workshop-two-copies.quality.ts
+tier: release
 continuity: []
 priority: true
 catches:

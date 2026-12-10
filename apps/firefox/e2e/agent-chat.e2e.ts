@@ -124,6 +124,11 @@ it("une partie d'une réponse ou de son propre message se sélectionne à la sou
   // Not the whole message: only the words dragged over (body is user-select: none, the chat's text is not).
   expect(await dragSelect('[data-testid="chat-user"]', "le monde")).toBe("le monde");
   expect(await dragSelect('[data-testid="chat-agent"] .md', "reçu")).toBe("reçu");
+  // Copied and pasted in the composer as it is (headless Firefox keeps its own clipboard).
+  await pressKeys(m, "Meta+c");
+  await click(m, '[data-testid="chat-input"]', { frame: "agent" });
+  await pressKeys(m, "Meta+v");
+  await waitAgent("return doc.querySelector('[data-testid=\"chat-input\"]')?.value === 'reçu'");
 });
 
 it("une adresse du passeport tapée part masquée", async () => {
@@ -174,6 +179,7 @@ it("deux discussions gardent chacune leur contexte", async () => {
   await expect.poll(() => new Set(sessionIds()).size, { timeout: 20_000 }).toBe(2);
   expect(said()).toEqual(expect.arrayContaining([expect.stringContaining("première"), expect.stringContaining("deuxième")]));
   await click(m, '[data-testid="chat-picker"]', { frame: "agent" });
+  await waitAgent("const t = doc.querySelector('[data-testid=\"chat-list\"]')?.textContent ?? ''; return t.includes('Terminé') && t.includes('Chaque discussion a son propre contexte : elle ne voit pas les autres.')");
   // Both live, under « En cours », none paused.
   await waitAgent(
     `const list = doc.querySelector('[data-testid="chat-list"]');
@@ -409,6 +415,8 @@ it("carte des consignes, panneau étroit et fenêtre basse : le détail défile 
   await launch({ writer: "claude" });
   await send("première");
   await agentSays("Bien reçu.");
+  // Nothing changed yet: the first session asks nothing.
+  expect(await inUi<boolean>(m, "return !!doc.querySelector('[data-testid=\"agent-review\"]')", [], "agent")).toBe(false);
   const file = join(root(), "AGENTS.md");
   const before = readFileSync(file, "utf8");
   // A long rewrite (like a whole LICENSE): its diff is far taller than the panel.
@@ -420,6 +428,7 @@ it("carte des consignes, panneau étroit et fenêtre basse : le détail défile 
   await type("deuxième");
   await pressKeys(m, "Enter");
   await waitAgent("return !!doc.querySelector('[data-testid=\"agent-review-detail\"]')");
+  for (const text of ["Les réglages de l'agent ont changé", "Consignes de l'agent", "Je l'ai demandé, garder", "Annuler les changements"]) expect(await textOf("agent-review")).toContain(text);
   await click(m, '[data-testid="agent-review-detail"]', { frame: "agent" });
   await waitAgent("return doc.querySelector('#agent-review-detail')?.textContent.includes('PLANTED 399')");
   // Both choices inside the panel's visible height, the detail scrolling on its own.
@@ -437,6 +446,7 @@ it("carte des consignes, panneau étroit et fenêtre basse : le détail défile 
 it("compte déconnecté : la carte de connexion", async () => {
   await launch();
   await waitAgent("return !!doc.querySelector('[data-testid=\"chat-login\"]')");
+  for (const text of ["Connectez votre compte Claude", "Pas d'abonnement ?"]) expect(await textOf("chat-login")).toContain(text);
   await click(m, '[data-testid="chat-login-start"]', { frame: "agent" });
   // The CLI's own sign-in runs in the login card's terminal; the fake holds it until the test signs in.
   await waitAgent("return doc.querySelector('[data-testid=\"chat-login\"] .xterm-rows')?.textContent.includes('fake login: waiting')");

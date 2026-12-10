@@ -3,6 +3,7 @@ id: apps-site-app-placement
 area: apps
 platforms: [mac, linux, windows]
 accounts: [youtube]
+e2e: e2e/sites-placement.e2e.ts
 continuity: [sidebar, apps-page]
 priority: true
 catches:

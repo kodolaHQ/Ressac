@@ -23,10 +23,10 @@ class AppUpdater {
 }
 const g = globalThis as any;
 g.__RESSAC_VERSION__ = "0.1.30";
-g.Ci = { nsIApplicationUpdateService: {}, nsIUpdateManager: {}, nsIFile: {}, nsIAppStartup: {} };
+g.Ci = { nsIApplicationUpdateService: { STATE_DOWNLOADING: 3 }, nsIUpdateManager: {}, nsIFile: {}, nsIAppStartup: {} };
 g.Cc = {
-  "@mozilla.org/updates/update-service;1": { getService: () => ({ disabled: false, elevationRequired: false, stopDownload: async () => {} }) },
-  "@mozilla.org/updates/update-manager;1": { getService: () => ({ cleanupActiveUpdates: cleanup, getReadyUpdate: async () => current }) },
+  "@mozilla.org/updates/update-service;1": { getService: () => ({ disabled: false, elevationRequired: false, currentState: 0, stopDownload: async () => {} }) },
+  "@mozilla.org/updates/update-manager;1": { getService: () => ({ cleanupActiveUpdates: cleanup, internal: { reload: async () => {} }, getReadyUpdate: async () => current }) },
 };
 g.ChromeUtils = {
   importESModule: (url: string) =>

@@ -3,6 +3,7 @@ id: nav-close-window-keeps-tabs
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/restore.e2e.ts
 continuity: []
 priority: true
 catches:

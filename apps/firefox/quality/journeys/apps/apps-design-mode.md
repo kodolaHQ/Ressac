@@ -3,6 +3,7 @@ id: apps-design-mode
 area: apps
 platforms: [mac, linux, windows]
 accounts: [claude]
+e2e: e2e/design-apps.e2e.ts + e2e/design-send.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -23,3 +24,6 @@ catches:
 - La bulle « Votre remarque sur cet élément ».
 - « Panier (1) », la remarque « en attente », puis « lu » quand l'agent l'a reçue, même s'il démarrait.
 - L'agent modifie le titre.
+
+## Non vérifié par l'e2e
+- Le texte de la bulle, et la retouche faite par le vrai agent.

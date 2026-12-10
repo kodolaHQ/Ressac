@@ -63,6 +63,12 @@
     recovery = null;
   });
 
+  /** Touch ID (or the session password) refused: said, nothing else changes. */
+  const refused = (r: unknown): r is "cancelled" => {
+    if (r === "cancelled") notice = { key: "settings-passwords-refused", alert: true };
+    return r === "cancelled";
+  };
+
   /** Runs one call, the buttons waiting meanwhile; a failure says so (the chrome's error names only the method). */
   async function act(f: () => Promise<void>) {
     if (busy) return;
@@ -106,7 +112,7 @@
   const makeWords = () =>
     act(async () => {
       const words = await (status?.kind === "on" && status.recovery ? sync.regenerateRecovery() : sync.createRecovery());
-      if (words === "cancelled") return;
+      if (refused(words)) return;
       offer = false;
       renewWords = false;
       recovery = { words, asked: null, answers: ["", "", ""], wrong: false };
@@ -141,29 +147,31 @@
     !!codes[id]?.trim() &&
     act(async () => {
       const r = await sync.approve(id, codes[id] ?? "");
-      if (r === "cancelled") return;
+      if (refused(r)) return;
       approved[id] = `settings-sync-approve-${r}`;
       if (r === "ok") codes[id] = "";
     });
   const remove = (id: string) =>
     act(async () => {
       const r = await sync.remove(id);
+      if (refused(r)) return;
       if (r === "refused") notice = { key: "settings-sync-remove-refused", alert: true };
       else if (r === "ok" && status?.kind === "on" && status.recovery) renewWords = true;
     });
   const confirm = (id: string) =>
     act(async () => {
-      if ((await sync.confirm(id)) === "refused") notice = { key: "settings-sync-confirm-refused", alert: true };
+      const r = await sync.confirm(id);
+      if (!refused(r) && r === "refused") notice = { key: "settings-sync-confirm-refused", alert: true };
     });
   const secrets = (box: HTMLInputElement) => {
     const on = box.checked;
     // The box shows the stored setting only: it moves once the setting does (not on a refused reauth or a busy pane).
     box.checked = !on;
-    void act(async () => void (await sync.secrets(on)));
+    void act(async () => void refused(await sync.secrets(on)));
   };
   const disable = () =>
     act(async () => {
-      if ((await sync.disable()) === "cancelled") return;
+      if (refused(await sync.disable())) return;
       offer = false;
       recovery = null;
       renewWords = false;

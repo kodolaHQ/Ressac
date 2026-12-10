@@ -162,5 +162,3 @@ Release pass, from the owner's account: `corepack pnpm --filter firefox-ressac r
 Prerequisites: ressacqa's graphical session open and its Ressac closed; node 22 (nvm) on its login shell's PATH; the QA accounts signed in and Claude Code's first run done in its terminal view; a fresh `build:ui` for `mac-dev`; Tart with the `ressac-test` base VM. Environment: `RESSAC_QUALITY_UPDATE_A` (required for the update side), `RESSAC_QUALITY_UPDATE_B` (optional), `RESSAC_QUALITY_PC` (Linux and Windows sides), `RESSAC_QUALITY_WINDOWS` (Windows side).
 
 A side that could not run leaves a `reason.txt`; the command ends with each side's state.
-
-Not built yet: the Windows side.

@@ -3,6 +3,7 @@ id: apps-action-run
 area: apps
 platforms: [mac, linux, windows]
 accounts: [claude, github]
+e2e: e2e/actions-results.e2e.ts + e2e/actions-run.e2e.ts
 continuity: []
 priority: true
 catches:

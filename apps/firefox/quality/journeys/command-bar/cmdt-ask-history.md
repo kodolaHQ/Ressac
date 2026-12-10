@@ -3,6 +3,7 @@ id: cmdt-ask-history
 area: command-bar
 platforms: [mac, linux, windows]
 accounts: [youtube]
+e2e: e2e/command-bar-ask.e2e.ts
 continuity: [command-bar-ask]
 priority: true
 catches:
@@ -23,3 +24,6 @@ catches:
 - La pastille « Chercher » / « Demander » avec « ⇥ pour changer » ; le champ dit « Posez une question ».
 - « Recherche dans l'historique… », puis la vidéo en premier, datée « hier ».
 - Entrée ouvre la vidéo.
+
+## Non vérifié par l'e2e
+- Le vrai modèle de recherche (le test en a un faux).

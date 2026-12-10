@@ -3,6 +3,7 @@ id: passport-hide-click
 area: passwords-passport
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/hide.e2e.ts
 continuity: []
 priority: true
 catches:

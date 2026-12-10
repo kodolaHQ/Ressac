@@ -3,6 +3,7 @@ id: sync-secrets-box
 area: sync
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/sync-secrets.e2e.ts
 continuity: [settings-sync]
 priority: true
 catches:

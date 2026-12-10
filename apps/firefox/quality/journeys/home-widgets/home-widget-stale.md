@@ -3,6 +3,7 @@ id: home-widget-stale
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/journee.e2e.ts + e2e/home.e2e.ts
 continuity: [home]
 priority: true
 catches:

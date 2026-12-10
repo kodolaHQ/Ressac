@@ -3,6 +3,7 @@ id: nav-popup-opener-loop
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/tabs.e2e.ts
 continuity: []
 priority: true
 catches:

@@ -3,6 +3,8 @@ id: first-welcome-ai
 area: first-launch
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: first-launch/first-welcome-ai.quality.ts
+tier: release
 continuity: [welcome]
 priority: true
 catches: []
@@ -25,3 +27,6 @@ catches: []
   besoin. »
 - « Téléchargement en cours. Le suivi est dans Réglages › IA locale. »
 - L'agent répond.
+
+## Non vérifié par le test
+- Le pourcentage qui avance, et « Téléchargement en cours » du modèle de recherche.

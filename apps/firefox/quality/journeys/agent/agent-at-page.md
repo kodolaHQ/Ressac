@@ -3,6 +3,7 @@ id: agent-at-page
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: agent/agent-discussion.quality.ts
 continuity: [agent-chat]
 priority: true
 catches:
@@ -25,3 +26,6 @@ catches:
 - La page est lue sans carte ; sous le message, la petite ligne de la page jointe.
 - Le menu « / » filtre en direct et reste ouvert.
 - Après « Couper l'accès », une nouvelle lecture redemande la carte.
+
+## Non vérifié par le test
+- Le « Bonjour » envoyé dès l'ouverture de la discussion.

@@ -3,6 +3,7 @@ id: settings-privacy
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/settings-data.e2e.ts + e2e/settings.e2e.ts
 continuity: [settings-privacy]
 priority: true
 catches:
@@ -12,7 +13,7 @@ catches:
 # Confidentialité et permissions
 
 ## Avant
-- Une permission caméra accordée à un site de test, une notification refusée à un autre.
+- Six sites ou plus ont une permission (la recherche ne s'affiche qu'à partir de six), dont une caméra accordée.
 
 ## Étapes
 1. Réglages › Confidentialité.
