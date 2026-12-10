@@ -3,9 +3,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { inUi, pressKeys, waitUi, click } from "../e2e/ui.ts";
-import { limactl, limaEnv } from "./machine.ts";
+import { claudeStatus, limactl, limaEnv } from "./machine.ts";
 import { VM_HOME, type Session } from "./session.ts";
-import { Unverified } from "./util.ts";
+import { claudeSignedOut, Unverified } from "./util.ts";
 
 export const inPanel = <T>(s: Session, body: string, args: unknown[] = []) => inUi<T>(s.m, body, args, "agent");
 export const waitPanel = <T>(s: Session, body: string, args: unknown[] = [], ms = 20_000) => waitUi<T>(s.m, body, args, ms, "agent");
@@ -14,6 +14,13 @@ export const waitPanel = <T>(s: Session, body: string, args: unknown[] = [], ms 
 export async function waitMachine(ms = 15 * 60_000): Promise<void> {
   for (const end = Date.now() + ms; !fs.existsSync(path.join(VM_HOME, "logins-copied")); await new Promise((r) => setTimeout(r, 1000)))
     if (Date.now() > end) throw new Error("the quality machine never took over the workshop");
+  // The panel shows its login card only once it asked the engine: a journey sending before that waits on a turn that never starts.
+  // Claude Code's own answer says it first (unreadable while the workshop starts: asked again, then left to the journey).
+  for (const end = Date.now() + 2 * 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 2000))) {
+    const status = claudeStatus();
+    if (claudeSignedOut(status)) throw new Unverified("agent non connecté à Claude");
+    if (status.trim().startsWith("{")) return;
+  }
 }
 
 /** The machine stopped, as after an idle pause: what comes next must start it again. */

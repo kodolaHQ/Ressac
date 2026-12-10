@@ -8,7 +8,7 @@ import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
-import { CONTAINER, keepClaudeLogin, limaEnv, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
+import { claudeStatus, CONTAINER, keepClaudeLogin, limaEnv, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
 import { HOOK_SKIP, packaged, packagedGuard, PASS_SETTINGS, sameSettings, SETTINGS_BACKUP, userSettings as keepUserSettings, type UserSettings } from "./packaged.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
@@ -35,15 +35,6 @@ export function machineShell(command: string): string {
   const r = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 60_000 });
   if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
   return r.stdout.trim();
-}
-
-/** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
-function claudeStatus(): string {
-  try {
-    return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
-  } catch {
-    return ""; // a fresh AppImage still copying its machine tools (packagedVm throws): asked again later
-  }
 }
 
 /**
