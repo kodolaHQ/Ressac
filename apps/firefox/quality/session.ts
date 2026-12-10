@@ -138,10 +138,11 @@ const CARD = CARDS.join(", ");
  * Ressac on the dev build with real tools, the run's quality machine and a throwaway profile carrying the owner's site cookies.
  * The machine a previous session left Stopped is reused and left in place at close (Ressac's quit stops it; run.ts wipes
  * it after the run); `fresh` wipes it before and after instead (a journey asserting the agent's history passes `fresh: true`: the shared machine keeps Claude Code's conversations). A crash wipes it either way (the reaper).
+ * `agentView`: the agent panel's view, the terminal `ask` reads unless « chat » (chat.ts).
  * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
  * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
  */
-export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
+export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; agentView?: "chat" | "terminal"; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
   const fixed = !!o.fixedData;
   const pack = packaged();
   // The packaged build drops every RESSAC_TEST_* hook (host/host.ts) and carries no fixed data nor fake writer.
@@ -246,6 +247,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       realTools: true,
       profile,
       dataDir,
+      agentView: o.agentView,
       env: {
         RESSAC_VM_HOME: VM_HOME,
         RESSAC_CONTAINER: CONTAINER,
@@ -271,7 +273,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         // The user's data folder is its own (the build ignores RESSAC_DATA_DIR): what launch.ts seeds in a new one (the
         // terminal view, French) is set here, and its restored tabs (a mailbox among them) leave the driven window.
         userSettings ??= keepUserSettings(path.join(real!, SETTINGS_BACKUP), (await state(m)).settings);
-        await applySettings(m, PASS_SETTINGS);
+        await applySettings(m, { ...PASS_SETTINGS, agentView: o.agentView ?? PASS_SETTINGS.agentView });
         await dispatch(m, { type: "showBlankPage", windowId: await m.execute<string>("return window.ressacWindow.windowId") });
       }
     };
