@@ -302,7 +302,21 @@
     const aim = () => visible && !notePending() && focusTarget();
     void tick().then(aim);
     const relaunches = [100, 500].map((ms) => setTimeout(() => !targetHasFocus() && aim(), ms));
-    return () => relaunches.forEach(clearTimeout);
+    // The user went elsewhere (a shortcut such as ⌘T, a click): the keyboard stays there. windowRoot sees every frame's events.
+    const top = window.top?.windowRoot;
+    const leave = (e: Event) => {
+      if (e.type === "mousedown" || (e as KeyboardEvent).metaKey || (e as KeyboardEvent).ctrlKey) relaunches.forEach(clearTimeout);
+    };
+    for (const type of ["keydown", "mousedown"]) top?.addEventListener(type, leave, true);
+    const last = setTimeout(stop, 500);
+    function stop() {
+      for (const type of ["keydown", "mousedown"]) top?.removeEventListener(type, leave, true);
+    }
+    return () => {
+      relaunches.forEach(clearTimeout);
+      clearTimeout(last);
+      stop();
+    };
   });
   /** Asleep, then waking until active: the terminal stays shown, so it keeps the keyboard for the keys typed meanwhile. */
   let waking = $state(false);

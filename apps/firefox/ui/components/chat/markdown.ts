@@ -62,6 +62,18 @@ function links(text: string, chip?: Chip): string {
 }
 
 function inline(text: string, chip?: Chip): string {
+  // A bold run holding code or a link goes around both: cut at them first, its `**` would stay apart, and shown.
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(/`[^`\n]+`|\*\*((?:`[^`\n]+`|[^*`\n])+)\*\*/g)) {
+    if (!m[1] || !/`|\]\(/.test(m[1])) continue;
+    out += `${unbold(text.slice(at, m.index), chip)}<strong>${unbold(m[1], chip)}</strong>`;
+    at = m.index + m[0].length;
+  }
+  return out + unbold(text.slice(at), chip);
+}
+
+function unbold(text: string, chip?: Chip): string {
   return text
     .split(/(`[^`\n]+`)/)
     .map((part, i) => (i % 2 ? `<code>${escape(part.slice(1, -1))}</code>` : links(part, chip)))

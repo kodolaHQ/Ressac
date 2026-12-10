@@ -56,7 +56,7 @@ export function createSettingsApi(o: {
   const agents = () => ask<AgentAccount[]>("settings.agents", undefined, []);
   const siteRows = async (): Promise<GrantRow[]> => {
     const list = await o.sitePermissions.list();
-    return list.map(({ profile, origin, permissions }) => {
+    return list.flatMap(({ profile, origin, permissions }): GrantRow[] => {
       let name = origin;
       try {
         name = new URL(origin).host;
@@ -66,7 +66,8 @@ export function createSettingsApi(o: {
         .map(([k, d]) => say("agent-grants-site-permission", { label: say(`agent-permission-${k}`), decision: DECISIONS.has(d) ? say(`agent-grants-${d === "allow" ? "allowed" : "denied"}`) : d }))
         .sort()
         .join(" · ");
-      return { kind: "site", key: `${profile}\n${origin}`, name, profile, detail };
+      // Nothing the user decided (full screen, always granted): no row.
+      return detail ? [{ kind: "site", key: `${profile}\n${origin}`, name, profile, detail }] : [];
     });
   };
   const nameOf = (profile: string) => passportName(o.spaces(), profile, say("settings-passport-no-space"));

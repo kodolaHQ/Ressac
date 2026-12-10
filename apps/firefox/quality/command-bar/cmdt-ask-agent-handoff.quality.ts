@@ -27,8 +27,6 @@ journey("command-bar/cmdt-ask-agent-handoff", "command-bar", { timeout: 40 * 60_
   await pressKeys(m, "Enter");
   // A history answer comes first: « Demander à l'agent » is its last line. None here (a fresh profile): straight to the agent.
   await waitUi(m, "return !doc.querySelector('[data-testid=\"command-bar\"]')");
-  // The panel's own focus request and its retries (100 and 500 ms, AgentPanel.svelte) are over.
-  await new Promise((r) => setTimeout(r, 1000));
   await pressKeys(m, "Meta+t");
   await waitUi(m, inField);
   await typeText(m, "maree");
