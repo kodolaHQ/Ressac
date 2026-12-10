@@ -219,6 +219,20 @@ const older = (a: string, b: string): boolean => {
   return false;
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Windows: Lima's host agent outlives a stop for a while with its logs open, and `limactl start` fails to unlink them
+ * ("used by another process"). Removes them once that agent lets go, as start would; false if it still holds them after `ms`.
+ */
+export async function agentLogsFree(dir: string, ms = 60_000, remove = (f: string) => rm(f, { force: true })): Promise<boolean> {
+  for (const end = Date.now() + ms; ; await sleep(500)) {
+    try {
+      for (const f of ["ha.stdout.log", "ha.stderr.log"]) await remove(join(dir, f));
+      return true;
+    } catch (e) {
+      if (!["EBUSY", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "") || Date.now() > end) return false;
+    }
+  }
+}
 const BROKEN_WAIT_MS = 10_000;
 const BROKEN_STEP_MS = 500;
 /** A pausable machine is paused (saved by lima-driver-ressac-vz) after this long with nothing using it. */
@@ -810,6 +824,8 @@ export function createMachine(o: {
       await writeFile(join(dir, "lima.yaml"), await render());
       set({ kind: "starting" });
       const saved = existsSync(join(dir, SAVED_STATE));
+      // A start right after a stop (a session that ends and the next one) would race the last host agent's exit.
+      if (win) await agentLogsFree(dir);
       const limaStart = () => lima(["start", "--tty=false", NAME], { delayMs: 5 * 60_000 });
       let r = await limaStart();
       if (r.code !== 0 && saved) r = await limaStart(); // the state is gone by now: a cold boot
