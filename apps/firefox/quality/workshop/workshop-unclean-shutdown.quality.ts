@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll } from "vitest";
 import { inUi } from "../../e2e/ui.ts";
-import { killAll } from "../machine.ts";
+import { cutMachine } from "../machine.ts";
 import { journey } from "../results.ts";
-import { CONTAINER, machineShell, openSession, VM_HOME, type Session } from "../session.ts";
+import { CONTAINER, machineShell, openSession, type Session } from "../session.ts";
 
 // Card journeys/workshop/workshop-unclean-shutdown.md: the storage damage of the cut seen in 0.1.41 (the container's layer
 // loses its `link` and `lower` files), then Ressac and its machine killed at once (SIGKILL, by the pid this run launched
@@ -28,7 +28,7 @@ journey("workshop/workshop-unclean-shutdown", "workshop", { timeout: 40 * 60_000
   machineShell(`truncate -s 0 ${dir}/link ${dir}/lower && sync`);
   // The Mac's cut: Ressac's group first, then at once the machine's processes (they name this run's home).
   await s.relaunchAfterKill(() => {
-    if (!killAll(VM_HOME)) throw new Error("aucun processus de la machine à tuer : la coupure n'a pas eu lieu");
+    if (!cutMachine()) throw new Error("aucun processus de la machine à tuer : la coupure n'a pas eu lieu");
   });
 
   // The panel never shows the storage error while the agent comes back: the first sighting fails the journey at once.

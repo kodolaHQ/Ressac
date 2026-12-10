@@ -85,6 +85,14 @@ export function killAll(pattern: string): boolean {
   const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$p = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($env:Q_PATTERN) }); $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; $p.Count"], { env: { ...process.env, Q_PATTERN: pattern }, encoding: "utf8", windowsHide: true });
   return Number(r.stdout.trim()) > 0;
 }
+/**
+ * The machine's power cut. Windows: killing Ressac's tree already took its host agent and driver, and the VM itself runs
+ * in Hyper-V's own process: HCS terminates it (the driver's forced stop, no flush). Elsewhere its processes are killed.
+ */
+export function cutMachine(): boolean {
+  if (process.platform !== "win32") return killAll(VM_HOME);
+  return spawnSync(driver(), ["--stop-machine", path.join(VM_HOME, "ressac"), "--force"], { env: { ...process.env, ...limaEnv() }, windowsHide: true, timeout: 120_000 }).status === 0;
+}
 /** Is a process whose command line holds `pattern` running (this one excluded)? */
 export function running(pattern: string): boolean {
   if (process.platform !== "win32") return spawnSync("pgrep", ["-f", "--", pattern]).status === 0;
