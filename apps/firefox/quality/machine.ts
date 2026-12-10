@@ -94,10 +94,17 @@ export function wipeMachine(): void {
 
 const CREDENTIALS = "/home/node/.claude/.credentials.json";
 
+/** Runs `podman <args>` in the quality machine: on Windows through its socket, as the host does (Lima's ssh is not dependable there). */
+function podman(args: string[], o: Parameters<typeof spawnSync>[2]) {
+  if (process.platform !== "win32") return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", ...args], { env: { ...process.env, ...limaEnv() }, ...o });
+  const socket = path.join(VM_HOME, "ressac", "sock", "podman.sock").replaceAll("\\", "/");
+  return spawnSync(path.join(path.dirname(path.dirname(limactl())), "podman.exe"), ["--url", `unix:////./${socket}`, ...args], { windowsHide: true, ...o });
+}
+
 /** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
 export function claudeStatus(): string {
   try {
-    return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+    return String(podman(["exec", CONTAINER, "claude", "auth", "status", "--json"], { encoding: "utf8", timeout: 30_000 }).stdout ?? "");
   } catch {
     return ""; // a fresh AppImage still copying its machine tools (packagedVm throws): asked again later
   }
@@ -130,7 +137,7 @@ function keepAgentHome(): void {
   const out = `${agentHomeTar()}.part`;
   const fd = fs.openSync(out, "w", 0o600);
   try {
-    const r = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "volume", "export", "webaios-home"], { env: { ...process.env, ...limaEnv() }, stdio: ["ignore", fd, "ignore"], timeout: 5 * 60_000 });
+    const r = podman(["volume", "export", "webaios-home"], { stdio: ["ignore", fd, "ignore"], timeout: 5 * 60_000 });
     if (r.status === 0 && fs.fstatSync(fd).size > 0) fs.renameSync(out, agentHomeTar());
   } finally {
     fs.closeSync(fd);
