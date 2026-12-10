@@ -3,6 +3,7 @@ id: home-start-on-home
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/restore.e2e.ts
 continuity: [home]
 priority: true
 catches:

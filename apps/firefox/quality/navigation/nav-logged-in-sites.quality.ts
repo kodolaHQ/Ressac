@@ -1,5 +1,6 @@
 import { afterAll } from "vitest";
 import { dispatch, state, waitFor } from "../../e2e/firefox.ts";
+import { inPage } from "../page.ts";
 import { journey } from "../results.ts";
 import { openSession, type Session } from "../session.ts";
 
@@ -11,22 +12,7 @@ afterAll(async () => s?.close());
 
 /** The page's account, read in the tab's own content: GitHub names the signed-in user in <meta name="user-login">. */
 async function githubLogin(s: Session, tabId: string): Promise<{ login: string; url: string; text: string }> {
-  const { m } = s;
-  const handle = await m.execute<string>(
-    `const t = gBrowser.tabs.find((t) => t.getAttribute("ressac-tab-id") === arguments[0]);
-     if (!t) throw new Error("onglet " + arguments[0] + " absent de la fenêtre pilotée");
-     return ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs").NavigableManager.getIdForBrowser(t.linkedBrowser);`,
-    [tabId],
-  );
-  const chrome = await m.command<{ value: string }>("WebDriver:GetWindowHandle", {});
-  await m.command("WebDriver:SwitchToWindow", { handle, focus: false });
-  await m.setContext("content");
-  try {
-    return await m.execute(`return { login: document.querySelector('meta[name="user-login"]')?.content ?? "", url: location.href, text: document.body?.innerText.slice(0, 2000) ?? "" };`);
-  } finally {
-    await m.setContext("chrome");
-    await m.command("WebDriver:SwitchToWindow", { handle: chrome.value, focus: false });
-  }
+  return inPage(s, tabId, `return { login: document.querySelector('meta[name="user-login"]')?.content ?? "", url: location.href, text: document.body?.innerText.slice(0, 2000) ?? "" };`);
 }
 
 journey("navigation/nav-logged-in-sites", "navigation", { timeout: 20 * 60_000, tier: "release" }, async (ctx) => {

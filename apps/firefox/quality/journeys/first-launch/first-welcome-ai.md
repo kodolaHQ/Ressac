@@ -3,6 +3,8 @@ id: first-welcome-ai
 area: first-launch
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: first-launch/first-welcome-ai.quality.ts
+tier: release
 continuity: [welcome]
 priority: true
 catches: []

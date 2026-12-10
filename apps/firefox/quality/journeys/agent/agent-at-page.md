@@ -3,6 +3,7 @@ id: agent-at-page
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: agent/agent-discussion.quality.ts
 continuity: [agent-chat]
 priority: true
 catches:

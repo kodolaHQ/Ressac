@@ -3,6 +3,7 @@ id: first-welcome-browser
 area: first-launch
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/welcome.e2e.ts
 continuity: [welcome, home-ai-off]
 priority: true
 catches: []

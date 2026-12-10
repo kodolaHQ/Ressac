@@ -3,6 +3,7 @@ id: home-widget-writer
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: home-widgets/home-widget-writer.quality.ts
 continuity: []
 priority: true
 catches:

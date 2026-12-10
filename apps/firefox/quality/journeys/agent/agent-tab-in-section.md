@@ -3,6 +3,7 @@ id: agent-tab-in-section
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude, google]
+script: agent/agent-tab-in-section.quality.ts
 continuity: [sidebar-agent-section, search-band]
 priority: true
 catches:

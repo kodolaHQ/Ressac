@@ -8,11 +8,15 @@ import { Unverified } from "./util.ts";
 export const inPanel = <T>(s: Session, body: string, args: unknown[] = []) => inUi<T>(s.m, body, args, "agent");
 export const waitPanel = <T>(s: Session, body: string, args: unknown[] = [], ms = 20_000) => waitUi<T>(s.m, body, args, ms, "agent");
 
-/** The panel open on a discussion that takes a message. The first time, its machine starts and may install Claude Code. */
-export async function openChat(s: Session, ms = 15 * 60_000): Promise<void> {
-  // The workshop's hand-over cuts a discussion opened before it (session.ts ask).
+/** The machine took over the workshop: its hand-over cuts a discussion opened before it (session.ts ask). */
+export async function waitMachine(ms = 15 * 60_000): Promise<void> {
   for (const end = Date.now() + ms; !fs.existsSync(path.join(VM_HOME, "logins-copied")); await new Promise((r) => setTimeout(r, 1000)))
     if (Date.now() > end) throw new Error("the quality machine never took over the workshop");
+}
+
+/** The panel open on a discussion that takes a message. The first time, its machine starts and may install Claude Code. */
+export async function openChat(s: Session, ms = 15 * 60_000): Promise<void> {
+  await waitMachine(ms);
   if (await s.m.execute<boolean>("return document.getElementById('ressac-agent').hidden")) await pressKeys(s.m, "Meta+j");
   const got = await waitPanel<string>(
     s,
@@ -46,15 +50,21 @@ export async function compose(s: Session, text: string): Promise<void> {
 
 const answers = (s: Session) => inPanel<string[]>(s, `return [...doc.querySelectorAll('[data-testid="chat-agent"]')].map((e) => e.innerText.trim())`);
 
-/** Sends `text` and returns what the agent said until its turn ended. */
-export async function say(s: Session, text: string, o: { ms?: number; meanwhile?: () => Promise<void> } = {}): Promise<string> {
+/** Sends `text` (`keep`: after what the composer holds, a cited page) and returns what the agent said until its turn ended. */
+export async function say(s: Session, text: string, o: { ms?: number; keep?: boolean; meanwhile?: () => Promise<void> } = {}): Promise<string> {
   const before = (await answers(s)).length;
-  await compose(s, text);
+  await compose(s, o.keep ? (await inPanel<string>(s, `return doc.querySelector('[data-testid="chat-input"]').value`)) + text : text);
   await waitPanel(s, `return doc.querySelector('[data-testid="chat-send"]')?.disabled === false`);
   await click(s.m, '[data-testid="chat-send"]', { frame: "agent" });
   await waitPanel(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`);
   await o.meanwhile?.();
   return ended(s, before, o.ms);
+}
+
+/** The answer of a question sent some other way (⌘T): waits for it to come, then for the turn's end. */
+export async function finished(s: Session, before: number, ms: number): Promise<string> {
+  await waitPanel(s, `return doc.querySelectorAll('[data-testid="chat-agent"]').length > arguments[0]`, [before], ms);
+  return ended(s, before, ms);
 }
 
 async function ended(s: Session, before: number, ms = 6 * 60_000): Promise<string> {

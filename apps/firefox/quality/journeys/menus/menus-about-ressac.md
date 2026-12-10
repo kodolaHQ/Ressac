@@ -3,6 +3,7 @@ id: menus-about-ressac
 area: menus
 platforms: [mac]
 accounts: []
+e2e: e2e/menus.e2e.ts
 continuity: [settings-about]
 priority: true
 catches:

@@ -3,6 +3,7 @@ id: nav-external-link
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/external-links.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -21,3 +22,6 @@ catches:
 ## À voir
 - Un nouvel onglet avec l'article, l'onglet Wikipédia d'avant intact dans la liste.
 - La fenêtre de Ressac passe au premier plan.
+
+## Non vérifié par l'e2e
+- La fenêtre qui passe devant les autres applis.

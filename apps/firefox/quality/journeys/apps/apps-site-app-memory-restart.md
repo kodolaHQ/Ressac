@@ -3,6 +3,7 @@ id: apps-site-app-memory-restart
 area: apps
 platforms: [mac, linux, windows]
 accounts: [youtube]
+e2e: e2e/sites-resume.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -21,3 +22,6 @@ catches:
 
 ## À voir
 - La vidéo reprend à la minute où elle s'était arrêtée.
+
+## Non vérifié par l'e2e
+- Le redémarrage de la vraie machine (le test redémarre le service de l'hôte).

@@ -3,6 +3,7 @@ id: workshop-network-allowlist
 area: workshop
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: workshop/workshop-network-allowlist.quality.ts
 continuity: []
 priority: true
 catches:

@@ -3,6 +3,7 @@ id: nav-http-only-address
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/command-bar.e2e.ts
 continuity: []
 priority: true
 catches:

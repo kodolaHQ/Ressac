@@ -46,9 +46,9 @@ journey("agent/agent-at-page", "agent", { timeout: 40 * 60_000 }, async (ctx) =>
   const card = () => inUi<boolean>(m, `return !!doc.querySelector('[data-testid="permission-request"]')`);
   await click(m, '[data-testid="chat-page-suggestion"]', { frame: "agent" });
   const question = "Sur combien de fleuves, rivières et baies dans le monde ce phénomène se produit-il ? Réponds avec le nombre seulement.";
-  const drafted = await inPanel<string>(s, `return doc.querySelector('[data-testid="chat-input"]').value`);
   let asked = false;
-  const answer = await say(s, `${drafted}${question}`, {
+  const answer = await say(s, question, {
+    keep: true,
     meanwhile: async () => {
       while (!asked && (await inPanel<boolean>(s, `return !!doc.querySelector('[data-testid="chat-stop"]')`))) asked = await card();
     },

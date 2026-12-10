@@ -3,6 +3,7 @@ id: settings-local-ai
 area: settings
 platforms: [mac, linux, windows]
 accounts: [claude]
+e2e: e2e/settings.e2e.ts + e2e/watch.e2e.ts
 continuity: [settings-ai]
 priority: true
 catches:
@@ -17,9 +18,12 @@ catches:
 
 ## Étapes
 1. Réglages › IA locale.
-2. « Rédaction » : « Votre modèle », arrêter Ollama, revenir ; relancer Ollama, revenir.
+2. Réglages › Agent › « Rédaction » : « Votre modèle », arrêter Ollama, revenir ; relancer Ollama, revenir.
 
 ## À voir
 - « Modèle de recherche » : « EmbeddingGemma (Google), 334 Mo … », « installé » (ou le téléchargement en %).
 - Ollama arrêté : « Votre modèle ne répond pas : … » ; relancé, la ligne disparaît.
 - Aucun champ ne déborde.
+
+## Non vérifié par l'e2e
+- L'avertissement qui disparaît quand le même modèle revient.
