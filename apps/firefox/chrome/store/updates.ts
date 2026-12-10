@@ -113,13 +113,13 @@ export function installUpdates(dispatch: (a: Action) => void, report: (e: Report
     const version = update?.displayVersion ?? null;
     // The check found an update and waits for a go (checkOnly): an old one is refused here, before any download.
     if (key === "DOWNLOAD_AND_INSTALL") {
-      // Not at once: AppUpdater starts its stoppable wait right after this call, and an earlier stop is lost.
-      if (stale("downloading", version, null)) void Promise.resolve().then(() => updater.stop());
-      else if (!aus.manualUpdateOnly)
-        void UpdateUtils.getAppUpdateAutoEnabled().then(
-          (auto: boolean) => auto && updater.allowUpdateDownload(),
-          (e: unknown) => console.error("[update] download setting not read:", e),
-        );
+      void (async () => {
+        const old = stale("downloading", version, null);
+        // Awaited even for an old one: AppUpdater starts its stoppable wait right after this call, an earlier stop is lost.
+        const auto = await UpdateUtils.getAppUpdateAutoEnabled().catch(() => false);
+        if (auto && !old && !aus.manualUpdateOnly) updater.allowUpdateDownload();
+        else updater.stop();
+      })();
       return;
     }
     const percent = phase === "downloading" && progress != null && progressMax ? Math.min(100, Math.round((progress / progressMax) * 100)) : null;

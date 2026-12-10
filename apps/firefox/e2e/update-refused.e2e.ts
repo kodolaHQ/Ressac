@@ -66,6 +66,9 @@ it.skipIf(process.platform !== "darwin")("after a refused update, « Rechercher 
   const before = checks();
   await press();
   await expect.poll(checks).toBeGreaterThan(before);
+  await expect.poll(update).toMatchObject({ phase: "idle" });
+  // Long enough for a download to start, once the check is over.
+  await new Promise((r) => setTimeout(r, 500));
   expect(asked.filter((u) => u.startsWith("/mar/"))).toEqual([]);
 
   // Firefox's own timer does download it: the next press drops it, and the button still works.
@@ -80,7 +83,15 @@ it.skipIf(process.platform !== "darwin")("after a refused update, « Rechercher 
   await expect.poll(() => m.execute(`const a = Cc["@mozilla.org/updates/update-service;1"].getService(Ci.nsIApplicationUpdateService); return a.getStateName(a.currentState)`)).toBe("STATE_IDLE");
   await expect.poll(update).toMatchObject({ phase: "idle" });
 
+  // Automatic updates off: nothing downloads and the button stays.
   offered = "99.0.0";
+  await m.execute(`Services.prefs.setBoolPref("app.update.auto", false)`);
+  const off = checks();
+  await press();
+  await expect.poll(checks).toBeGreaterThan(off);
+  await expect.poll(update).toMatchObject({ phase: "idle" });
+  await m.execute(`Services.prefs.setBoolPref("app.update.auto", true)`);
+
   await press();
   await expect.poll(update).toMatchObject({ phase: "downloading", version: "99.0.0" });
 });
