@@ -74,6 +74,8 @@ function binary(): string {
 /** Run once per e2e run (vitest globalSetup): the built app must carry package.json's version, or version tests fail far from the cause. */
 export function checkBuildCurrent(): void {
   binary();
+  // Windows runs neither test/tools/docker's shebang nor a .cmd without a shell: the fake docker is an .exe.
+  if (process.platform === "win32" && !existsSync(path.join(FAKE_TOOLS, "docker.exe"))) throw new Error("test/tools/docker.exe missing: zsh scripts/fake-docker-exe.sh on the build machine");
   const store = path.join(DIST, APP.resources, "browser/chrome/browser/content/browser/ressac/store.sys.mjs");
   const built = /version: \(\) => "([^"]+)"/.exec(readFileSync(store, "utf8"))?.[1];
   const source = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8")).version;
