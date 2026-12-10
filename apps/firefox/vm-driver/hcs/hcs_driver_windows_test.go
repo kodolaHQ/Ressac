@@ -16,14 +16,25 @@ import (
 )
 
 func TestNamesCarryUserSid(t *testing.T) {
-	s, n, e := names("ressac", "S-1-5-21-1-2-3-1001")
+	s, n, e := names("ressac", `C:\Users\u\.ressac-vm\ressac`, "S-1-5-21-1-2-3-1001")
 	for _, name := range []string{s, n, e} {
 		assert.Assert(t, strings.Contains(name, "1001") && strings.Contains(name, "ressac"), name)
 		assert.Assert(t, len(name) <= 64, name)
 	}
 	assert.Assert(t, s != n && n != e && s != e)
-	s2, n2, e2 := names("ressac", "S-1-5-21-9-8-7-1001")
+	s2, n2, e2 := names("ressac", `C:\Users\u\.ressac-vm\ressac`, "S-1-5-21-9-8-7-1001")
 	assert.Assert(t, s != s2 && n != n2 && e != e2)
+}
+
+// Two LIMA_HOMEs of one user: each machine keeps its own network (a start removes only its own leftovers).
+func TestNamesCarryInstanceFolder(t *testing.T) {
+	sid := "S-1-5-21-1-2-3-1001"
+	s, n, e := names("ressac", `C:\Users\u\.ressac-vm\ressac`, sid)
+	s2, n2, e2 := names("ressac", `C:\Users\u\.ressac-vm-quality\ressac`, sid)
+	assert.Assert(t, s != s2 && n != n2 && e != e2)
+	// The same folder however it is spelled.
+	s3, _, _ := names("ressac", `c:\users\u\.ressac-vm\ressac\`, sid)
+	assert.Equal(t, s, s3)
 }
 
 func TestConfigShares(t *testing.T) {
@@ -81,8 +92,8 @@ func (f fakeObject) Delete() error { *f.deleted = append(*f.deleted, f.name); re
 
 func TestStartRemovesLeftNetwork(t *testing.T) {
 	var deleted []string
-	_, ownNet, ownEp := names("ressac", "S-1-5-21-1-2-3-1001")
-	_, otherNet, otherEp := names("ressac", "S-1-5-21-9-8-7-1002")
+	_, ownNet, ownEp := names("ressac", `C:\Users\u\.ressac-vm\ressac`, "S-1-5-21-1-2-3-1001")
+	_, otherNet, otherEp := names("ressac", `C:\Users\v\.ressac-vm\ressac`, "S-1-5-21-9-8-7-1002")
 	held := map[string]bool{ownNet: true, ownEp: true, otherNet: true, otherEp: true}
 	find := func(name string) (deletable, error) {
 		if held[name] {
