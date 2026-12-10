@@ -109,7 +109,7 @@ export function wipeMachine(): void {
 const CREDENTIALS = "/home/node/.claude/.credentials.json";
 
 /** Runs `podman <args>` in the quality machine: on Windows through its socket, as the host does (Lima's ssh is not dependable there). */
-function podman(args: string[], o: Parameters<typeof spawnSync>[2]) {
+export function podman(args: string[], o: Parameters<typeof spawnSync>[2]) {
   if (process.platform !== "win32") return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", ...args], { env: { ...process.env, ...limaEnv() }, ...o });
   const socket = path.join(VM_HOME, "ressac", "sock", "podman.sock").replaceAll("\\", "/");
   return spawnSync(path.join(path.dirname(path.dirname(limactl())), "podman.exe"), ["--url", `unix:////./${socket}`, ...args], { windowsHide: true, ...o });
@@ -137,7 +137,11 @@ const signedIn = (status: string): boolean => {
  * `<machine home>/webaios-home.tar`). Signed in once by hand: `quality:login`. Mode 600: it holds the login.
  */
 export const agentHomeTar = (): string => path.join(qualityRoot(), "agent-home.tar");
-const hasDocker = (): boolean => !spawnSync("docker", ["version", "--format", "{{.Client.Version}}"], { timeout: 30_000 }).error;
+/** Docker holds the login: elsewhere than on macOS (where its app may only be asleep), a docker with no such volume does not. */
+const hasDocker = (): boolean => {
+  const r = spawnSync("docker", ["volume", "inspect", "webaios-home"], { stdio: "ignore", timeout: 30_000 });
+  return process.platform === "darwin" ? !r.error : r.status === 0;
+};
 function seedAgentHome(): void {
   if (packaged() || !fs.existsSync(agentHomeTar()) || hasDocker()) return;
   fs.mkdirSync(VM_HOME, { recursive: true });
@@ -149,12 +153,17 @@ function seedAgentHome(): void {
 function keepAgentHome(): void {
   if (!signedIn(claudeStatus())) return;
   const out = `${agentHomeTar()}.part`;
-  const fd = fs.openSync(out, "w", 0o600);
   try {
-    const r = podman(["volume", "export", "webaios-home"], { stdio: ["ignore", fd, "ignore"], timeout: 5 * 60_000 });
-    if (r.status === 0 && fs.fstatSync(fd).size > 0) fs.renameSync(out, agentHomeTar());
+    const fd = fs.openSync(out, "w", 0o600);
+    let ok = false;
+    try {
+      const r = podman(["volume", "export", "webaios-home"], { stdio: ["ignore", fd, "ignore"], timeout: 5 * 60_000 });
+      ok = r.status === 0 && fs.fstatSync(fd).size > 0;
+    } finally {
+      fs.closeSync(fd); // before the rename: Windows may refuse to move an open file
+    }
+    if (ok) fs.renameSync(out, agentHomeTar());
   } finally {
-    fs.closeSync(fd);
     fs.rmSync(out, { force: true });
   }
 }

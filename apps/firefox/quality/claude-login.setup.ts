@@ -6,9 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { takeLock } from "./lock.ts";
-import { agentHomeTar, claudeStatus, CONTAINER, wipeMachine } from "./machine.ts";
+import { agentHomeTar, claudeStatus, CONTAINER, podman, wipeMachine } from "./machine.ts";
 import { qualityRoot } from "./paths.ts";
-import { machineShell, openSession } from "./session.ts";
+import { openSession } from "./session.ts";
 
 const signedIn = () => {
   try {
@@ -20,7 +20,7 @@ const signedIn = () => {
 // Claude Code's first run in a terminal (theme…) writes this: without it the terminal journeys stop at its menu.
 const onboarded = () => {
   try {
-    return (JSON.parse(machineShell(`podman exec ${CONTAINER} cat /home/node/.claude.json`)) as { hasCompletedOnboarding?: unknown }).hasCompletedOnboarding === true;
+    return (JSON.parse(String(podman(["exec", CONTAINER, "cat", "/home/node/.claude.json"], { encoding: "utf8", timeout: 30_000 }).stdout)) as { hasCompletedOnboarding?: unknown }).hasCompletedOnboarding === true;
   } catch {
     return false;
   }
