@@ -366,6 +366,7 @@ describe("Settings page", () => {
       await openPage();
       await go("workshop");
       await shows("machine-usage", "1,8 Go sur le disque");
+      await shows("settings-workshop", "En veille, elle démarre quand l'agent en a besoin");
       expect(await text("machine-usage")).not.toContain("mémoire");
       // The idle delay: 5 min by default, 30 min kept after leaving and reopening the section.
       const idle = () => inUi<string>(m, `return doc.querySelector('[data-testid="machine-idle"]')?.value ?? ""`);
@@ -558,11 +559,17 @@ describe("Settings page", () => {
     await shows("settings-language-note", "The agent will speak English from its next session.");
     expect(await language()).toBe("en");
     await fileMenu("File");
+    const labels = (wanted: string[]) =>
+      waitFor<string[]>(m, `return ["edit-menu", "menu_copy", "menu_paste", "context-copy"].map((id) => document.getElementById(id)?.getAttribute("label") ?? "")`, (v) => JSON.stringify(v) === JSON.stringify(wanted));
+    await labels(["Edit", "Copy", "Paste", "Copy"]);
+    await waitUi(m, `return doc.querySelector('[data-testid="new-tab"]')?.textContent.includes("New tab")`);
     await pick("fr");
     await shows("settings-nav-about", "À propos");
     await shows("settings-language-note", "L'agent parlera français à sa prochaine session.");
     expect(await language()).toBe("fr");
     await fileMenu("Fichier");
+    await labels(["Édition", "Copier", "Coller", "Copier"]);
+    await waitUi(m, `return doc.querySelector('[data-testid="new-tab"]')?.textContent.includes("Nouvel onglet")`);
   });
 
   it("default browser: the button asks, then the row says it is the default", async () => {

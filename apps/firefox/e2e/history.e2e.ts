@@ -370,6 +370,32 @@ describe("history panel", () => {
     await until(panelLinks, (l) => l.length === 0);
   });
 
+  it("« Dernière heure » empties the list, and ⌘T no longer offers the page", async () => {
+    await visitedAB();
+    const word = "page b";
+    await pressKeys(m, "Meta+y");
+    await panelOpen(true);
+    const search = (v: string) =>
+      inUi(m, `const f = doc.querySelector('${PANEL} [type=search]'); f.value = arguments[0]; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`, [v]);
+    await search(word);
+    await until(panelLinks, (l) => l.length === 1);
+    await search("");
+    await until(panelLinks, (l) => l.length === 2);
+    expect(await inUi<string>(m, `return doc.querySelector('${PANEL}').textContent`)).toContain("Aujourd'hui");
+    await click(m, `${PANEL} button`, { text: "Effacer l'historique" });
+    await click(m, `${PANEL} button`, { text: "Dernière heure" });
+    await until(panelLinks, (l) => l.length === 0);
+    await waitUi(m, `return doc.querySelector('${PANEL}').textContent.includes("L'historique est vide.")`);
+    await pressKeys(m, "Meta+y");
+    await panelOpen(false);
+    await pressKeys(m, "Meta+t");
+    await waitUi(m, "return doc.activeElement?.dataset.testid === 'command-input'");
+    await inUi(m, `const f = doc.activeElement; f.value = arguments[0]; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`, [word]);
+    // The bar lists its own rows for the word at once; the history's would come with them.
+    await waitUi(m, `return [...doc.querySelectorAll('[data-testid="command-row"]')].some((e) => e.textContent.includes(arguments[0]))`, [word]);
+    expect(await inUi(m, `return doc.querySelectorAll('[data-testid="command-row"][data-type="history"]').length`)).toBe(0);
+  });
+
   it("⌘Y shows a lock on private visits only", async () => {
     await open(`${base}/a.html`);
     await loaded("/a.html");

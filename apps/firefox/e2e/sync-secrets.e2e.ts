@@ -82,9 +82,9 @@ async function macVault() {
   return { root, folder, words };
 }
 
-async function launch(root: string, folder: string) {
+async function launch(root: string, folder: string, reauth = "pass") {
   w = await launchRessac({
-    env: { RESSAC_TEST_REAUTH: "pass", RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(root, "keychain"), RESSAC_TEST_PASSPORT_CIPHER: "memory", RESSAC_TEST_PASSPORT_TIMES: "600000,1500" },
+    env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(root, "keychain"), RESSAC_TEST_PASSPORT_CIPHER: "memory", RESSAC_TEST_PASSPORT_TIMES: "600000,1500" },
   });
   m = w.marionette;
   await m.setContext("chrome");
@@ -195,6 +195,17 @@ describe("sync: passwords and passport", () => {
     await click(m, tid("sync-secrets"));
     await expect.poll(async () => (await saved(ORIGIN)).map((l) => l.password), { timeout: 60_000 }).toEqual([MAC_PASS]);
     await expect.poll(passportTexts, { timeout: 60_000 }).toContain(MAC_EMAIL);
+  });
+
+  it("Touch ID refused: the passwords box stays unchecked and nothing comes in", { timeout: 240_000 }, async () => {
+    const { root, folder, words } = await macVault();
+    await launch(root, folder, "fail");
+    await joinWithWords(words, false);
+    await click(m, tid("sync-secrets"));
+    // « Must not happen » window, started after the refusal: the seam answers at once.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await inUi(m, "return doc.querySelector(arguments[0])?.checked", [tid("sync-secrets")])).toBe(false);
+    expect(await saved(ORIGIN)).toEqual([]);
   });
 
   it("a primary password here: the pane says so and the other device's login stays out", { timeout: 240_000 }, async () => {

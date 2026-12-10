@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -100,6 +100,23 @@ describe("Réglages › Synchronisation", () => {
     await click(m, tid("sync-disable"));
     await has(tid("sync-setup-pick"));
     await gone(tid("sync-device"));
+  });
+
+  it("« Plus tard »: on without a recovery key, synced just now, and no space name in the folder in clear", { timeout: 180_000 }, async () => {
+    const folder = await openSync();
+    await click(m, tid("sync-setup-pick"));
+    await has(tid("sync-recovery-offer"), 30_000);
+    await click(m, tid("sync-recovery-later"));
+    await shows(tid("settings-sync"), "Aucune clé de secours");
+    await shows(selfRow, "à l'instant", 30_000);
+    const name = "Zorglub-secret";
+    const files = () => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+    const size = () => files().reduce((n, f) => n + statSync(f).size, 0);
+    const before = size();
+    await dispatch(m, { type: "createSpace", name, icon: "💼", private: false, profile: "default", windowId: (await state(m)).windows[0]!.id });
+    // Written to the folder: then read whole, the name is nowhere.
+    await expect.poll(size, { timeout: 60_000 }).toBeGreaterThan(before);
+    for (const f of files()) expect(readFileSync(f, "latin1").includes(name), f).toBe(false);
   });
 
   it("a folder holding a vault: the recovery words refuse a wrong word and join with the right ones; another device's code shows", { timeout: 180_000 }, async () => {

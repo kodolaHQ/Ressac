@@ -464,6 +464,8 @@ describe("welcome", () => {
     await press("welcome-finish");
     await layerGone();
     await saved((s) => s.settings?.onboarded === true && s.settings.aiEnabled === false && s.settings.lab === false);
+    // The home without AI, and no machine made for it.
+    await waitUi(m, `return !!doc.querySelector('[data-testid="home"]') && !doc.querySelector('[data-testid^="ai-asleep"]')`);
   });
 
   it("IA mène à l'agent puis à la recherche", async () => {

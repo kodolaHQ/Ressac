@@ -87,6 +87,12 @@ describe("Réglages › Mots de passe", () => {
     expect(listed).toContain("Vos mots de passe sont communs à tous vos espaces.");
     expect(listed).not.toContain("mot-de-passe-test");
 
+    // « Déverrouiller », then « Verrouiller ».
+    await click(m, tid("passwords-unlock"));
+    await has(tid("passwords-lock"));
+    await click(m, tid("passwords-lock"));
+    await has(tid("passwords-unlock"));
+
     // Search by host, then by username.
     await fill(tid("passwords-search"), "zeta");
     await waitUi(m, "return doc.querySelectorAll(arguments[0]).length === 1", [tid("password-row")]);
@@ -164,6 +170,8 @@ describe("Réglages › Mots de passe", () => {
     await launch("fail", [["https://alpha.test", "camille", "mot-de-passe-test-1"]]);
     await openPasswords();
     await has(row("alpha.test"));
+    await click(m, tid("passwords-unlock"));
+    await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
     await click(m, `${row("alpha.test")} ${tid("password-show")}`);
     await shows(tid("passwords-notice"), `${REAUTH_START} refusé : rien n'a changé.`);
     // The refusal is the answer: nothing can come after it.

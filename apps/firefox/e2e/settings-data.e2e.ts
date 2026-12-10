@@ -87,11 +87,11 @@ describe("Settings page, permissions and data", () => {
 
   it("permissions: past five sites, a search filters on the site and the access", async () => {
     await prepare();
-    const sites = { "https://alpha.fr media-camera": "allow", "https://beta.fr media-micro": "allow", "https://gamma.fr notifications": "deny", "https://delta.fr geolocation": "allow", "https://epsilon.fr midi": "allow", "https://zeta.fr drm": "allow" };
+    const sites = { "https://alpha.fr media-camera": "allow", "https://beta.fr media-micro": "allow", "https://gamma.fr notifications": "deny", "https://delta.fr geolocation": "allow", "https://epsilon.fr midi": "allow", "https://zeta.fr drm": "allow", "https://eta.fr fullscreen": "allow" };
     writeFileSync(join(dataDir, "permissions.json"), JSON.stringify(sites));
     await launch();
     await openPage("privacy");
-    await count('[data-testid="grant-row"]', 6);
+    await count('[data-testid="grant-row"]', 7);
     const search = (q: string) => inUi(m, "const f = doc.querySelector('[data-testid=\"permissions-search\"]'); f.value = arguments[0]; f.dispatchEvent(new ui.Event('input', { bubbles: true }));", [q]);
     await search("BETA");
     await count('[data-testid="grant-row"]', 1);
@@ -102,7 +102,7 @@ describe("Settings page, permissions and data", () => {
     await count('[data-testid="grant-row"]', 0);
     await waitUi(m, "return doc.querySelector('[data-testid=\"permissions-no-match\"]')?.textContent === 'Aucun site ne correspond.'");
     await search("");
-    await count('[data-testid="grant-row"]', 6);
+    await count('[data-testid="grant-row"]', 7);
   });
 
   it("the browsing notes button reveals the notes file", async () => {

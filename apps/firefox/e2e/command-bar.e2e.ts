@@ -207,6 +207,7 @@ describe("Command bar", () => {
     const b = ids.find((id) => id !== a)!;
     await waitTitle(b, "Page B");
     expect((await state(m)).tabs[b]!.url).toMatch(/^http:\/\/boite\.invalide:\d+\/b\.html$/);
+    await waitUi(m, "return doc.querySelector('[data-testid=\"address-connection\"]')?.getAttribute('aria-label') === 'Connexion non sécurisée'");
   });
 
   it("« Commandes »: a browser feature typed by name runs, with its keys shown; vim turns on then off", async () => {

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -38,6 +38,15 @@ async function quit(): Promise<void> {
   await w!.close();
   w = undefined;
 }
+/** Marionette in the state window `id`: after a relaunch it starts on either. */
+async function shownIn(m: Marionette, id: string): Promise<void> {
+  for (const handle of await windowHandles(m)) {
+    await m.command("WebDriver:SwitchToWindow", { handle, focus: false });
+    await waitReady(m);
+    if ((await m.execute<string>("return window.ressacWindow.windowId")) === id) return;
+  }
+  throw new Error(`no window ${id}`);
+}
 const win = async (m: Marionette) => (await state(m)).windows[0]!;
 const marked = (m: Marionette) => m.execute<number>("return gBrowser.tabs.filter((t) => t.hasAttribute('ressac-tab-id')).length");
 
@@ -54,12 +63,19 @@ describe("restore at startup", () => {
     const after = await dispatch(m, { type: "openTab", windowId: (await win(m)).id, url: server.url + "/a.html", activate: true });
     const tab = Object.keys(after.tabs)[0]!;
     expect((await win(m)).active[(await win(m)).activeSpace]).toBe(tab);
+    const other = await newWindow(m);
+    await inWindow(m, other, async () => {
+      await waitReady(m);
+      await dispatch(m, { type: "openTab", windowId: await m.execute<string>("return window.ressacWindow.windowId"), url: server.url + "/b.html", activate: true });
+    });
     await dispatch(m, { type: "setStartOnHome", enabled: true });
     await quit();
     m = await start();
     const f = await win(m);
-    expect(f.active[f.activeSpace]).toBeNull();
+    await waitWindowCount(m, 2);
+    for (const x of (await state(m)).windows) expect(x.active[x.activeSpace] ?? null).toBeNull();
     expect(f.order[f.activeSpace]).toEqual([tab]);
+    await shownIn(m, f.id);
     await waitUi(m, `return !!doc.querySelector('[data-testid="empty-page"]') && !!doc.querySelector('[data-testid="tab-${tab}"]')`);
   });
 
@@ -125,6 +141,61 @@ describe("restore at startup", () => {
     await quit();
     m = await start();
     expect(urls(await state(m))).toEqual(urls(before));
+  });
+
+  it("killed at once: the next launch has both windows' tabs, spaces, pins and essentials, with no « session neuve »", async () => {
+    fresh();
+    let m = await start();
+    const windowId = (await win(m)).id;
+    const open = async (p: string, activate = false) => {
+      const before = new Set(Object.keys((await state(m)).tabs));
+      const after = await dispatch(m, { type: "openTab", windowId, url: server.url + p, activate });
+      return Object.keys(after.tabs).find((id) => !before.has(id))!;
+    };
+    await dispatch(m, { type: "pinTab", id: await open("/a.html") });
+    await dispatch(m, { type: "addEssential", id: await open("/b.html") });
+    await dispatch(m, { type: "createSpace", name: "Boulot", icon: "💼", private: false, profile: "default", windowId } as Action);
+    await newWindow(m);
+    const last = await open("/texte.html", true);
+    const before = await state(m);
+    // Written 500 ms after the last change: a kill any sooner may lose that one change, never the session.
+    await expect.poll(async () => (await readFile(path.join(dataDir, "session.json"), "utf8").catch(() => "")).includes(last), { timeout: 10_000 }).toBe(true);
+    process.kill(w!.pid, "SIGKILL");
+    await quit();
+
+    m = await start();
+    await waitWindowCount(m, 2);
+    const after = await state(m);
+    expect(after.spaces.map((e) => [e.name, e.icon, e.pinned.length])).toEqual(before.spaces.map((e) => [e.name, e.icon, e.pinned.length]));
+    expect(after.essentials).toEqual(before.essentials);
+    expect(after.windows[0]!.order).toEqual(before.windows[0]!.order);
+    expect(after.tabs[last]?.url).toBe(server.url + "/texte.html");
+    expect(await noticeCount(m, "session-set-aside")).toBe(0);
+  });
+
+  it("⇧⌘W on a window of two tabs, then a relaunch: both are in the remaining window's list", async () => {
+    fresh();
+    let m = await start();
+    const other = await newWindow(m);
+    const ids = await inWindow(m, other, async () => {
+      await waitReady(m);
+      const windowId = await m.execute<string>("return window.ressacWindow.windowId");
+      const before = new Set(Object.keys((await state(m)).tabs));
+      await dispatch(m, { type: "openTab", windowId, url: server.url + "/a.html", activate: true });
+      await dispatch(m, { type: "openTab", windowId, url: server.url + "/b.html", activate: true });
+      const mine = Object.keys((await state(m)).tabs).filter((id) => !before.has(id));
+      await waitFor(m, "return gBrowser.selectedTab.getAttribute('ressac-tab-id')", (v) => v === mine[1]);
+      // The key closes the window under its own answer.
+      await pressKeys(m, "Meta+Shift+w").catch(() => {});
+      return mine;
+    });
+    await waitWindowCount(m, 1);
+    await quit();
+
+    m = await start();
+    const f = await win(m);
+    expect((await state(m)).windows).toHaveLength(1);
+    expect(Object.values(f.order).flat()).toEqual(expect.arrayContaining(ids));
   });
 
   it("a window's size is recorded and restored", async () => {
