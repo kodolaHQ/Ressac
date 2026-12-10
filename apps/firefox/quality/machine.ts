@@ -226,7 +226,9 @@ function machineFor(fresh: boolean): string {
   } catch {
     // never launched (a creation cut short): Lima's listing decides
   }
-  const stopping = () => !!token && running(token);
+  // Windows: Lima's host agent outlives the stop for a while and keeps ha.stdout.log open; a start then fails to unlink it.
+  const agent = path.join(VM_HOME, "ressac", "ha.pid");
+  const stopping = () => (!!token && running(token)) || (process.platform === "win32" && running(agent));
   for (const end = Date.now() + 60_000; stopping(); sleepSync(500))
     if (Date.now() > end) return wipeMachine(), "neuve : l'arrêt de la machine précédente dure encore après 1 min";
   const r = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 });
