@@ -1,4 +1,4 @@
-// A call's video floats when its tab is left, and goes back when the tab is shown again: Firefox's own automatic
+// A call's videos float when its tab is left, and go back when the tab is shown again: Firefox's own automatic
 // picture-in-picture (enable-when-switching-tabs), kept for calls only. Firefox would take any long video with sound
 // and refuses a call's (a live stream, no sound track of its own): the tab's call actor chooses instead.
 
@@ -14,8 +14,9 @@ export function installCallPlayer(): void {
     const browser = context.top.embedderElement;
     // A tab switch only: a hidden window keeps its videos where they are.
     if (!browser || browser.ownerDocument?.defaultView?.gBrowser?.selectedBrowser === browser) return undefined;
-    // As Firefox: a player the user closed does not come back until the tab was shown again.
-    if (PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) return void PictureInPicture.weakAutoPipBrowserClosedDeliberately.delete(browser);
+    // As Firefox: a player the user closed does not come back until the tab was shown again (chrome/window/calls.ts lifts
+    // it then; Firefox lifts it here, but its closing player hides the page too, and the next video would float).
+    if (PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) return undefined;
     try {
       context.currentWindowGlobal?.getActor("RessacCall").sendAsyncMessage("call:leave");
     } catch {

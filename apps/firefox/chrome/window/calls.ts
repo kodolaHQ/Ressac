@@ -33,8 +33,21 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
     store.dispatch({ type: "setCall", id, call: c ? { mic: c.mic === true, camera: c.camera === true } : null });
   };
 
+  /** To every frame of the tab: a call may be in one of them. */
+  const tell = (browser: any, message: string) => {
+    for (const context of browser.browsingContext?.getAllBrowsingContextsInSubtree() ?? [])
+      try {
+        context.currentWindowGlobal?.getActor("RessacCall").sendAsyncMessage(message);
+      } catch {
+        // not an http(s) frame
+      }
+  };
+
   const onSelect = (e: any) => {
     const [shown, left] = [idOf(e.target), idOf(e.detail?.previousTab)];
+    // A player the user closed may float again once the tab is left again.
+    PictureInPicture.weakAutoPipBrowserClosedDeliberately.delete(e.target.linkedBrowser);
+    tell(e.target.linkedBrowser, "call:back");
     if (shown && store.state.tabs[shown]?.call) {
       actor(e.target)?.sendAsyncMessage("call:unwatch");
       set(shown, null);
@@ -47,19 +60,13 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
       .catch(() => {});
   };
   const { PictureInPicture } = ChromeUtils.importESModule("moz-src:///toolkit/components/pictureinpicture/PictureInPicture.sys.mjs") as any;
-  /** Asks the tab's frames for the call's video, a few times: the site shows it a moment after the camera starts. */
+  /** Asks the tab's frames to float the call's videos, a few times: a site may show one a moment later. */
   const float = (tab: any) => {
     for (const ms of [300, 1000, 2500])
       win.setTimeout(() => {
         const browser = tab.linkedBrowser;
         // Not shown again meanwhile, and not a player the user closed.
-        if (!browser?.browsingContext || gBrowser.selectedTab === tab || PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) return;
-        for (const context of browser.browsingContext.getAllBrowsingContextsInSubtree())
-          try {
-            context.currentWindowGlobal?.getActor("RessacCall").sendAsyncMessage("call:leave");
-          } catch {
-            // not an http(s) frame
-          }
+        if (browser && gBrowser.selectedTab !== tab && !PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) tell(browser, "call:leave");
       }, ms);
   };
   // A tab closed while its player was still opening leaves it behind (Firefox closes only a player already there).
@@ -82,8 +89,8 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
       const tab = gBrowser.tabs.find((t: any) => t.linkedBrowser?.browserId === browserId);
       const id = idOf(tab);
       if (!id || gBrowser.selectedTab === tab) return;
-      // The camera is back on: its video floats again (the player closed with the video when the camera went off).
-      if (call?.camera && store.state.tabs[id]?.call?.camera === false) float(tab);
+      // The page shows a video again: it floats again (the player closed with the last one). Nothing when it floats already.
+      if (call?.video) float(tab);
       if (!call) actor(tab)?.sendAsyncMessage("call:unwatch");
       set(id, call);
     },
