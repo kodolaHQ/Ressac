@@ -50,6 +50,8 @@ navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(async () 
   await Promise.all(videos.map((v) => v.play()));
   addEventListener("message", (e) => {
     if (Array.isArray(e.data)) return set(videos, ...e.data);
+    // A camera off as Jitsi shows it: the video stays in the page, live and playing, under an avatar.
+    if (e.data.hide) return Object.assign(videos[0].style, e.data.hide);
     // One participant's track ends; the others film something else.
     videos[e.data.stop].srcObject.getTracks()[0].stop();
     colors.reverse();
@@ -229,6 +231,20 @@ it("a participant whose camera stops leaves the mosaic, and the others keep movi
   // The first one's: the one Firefox's player follows.
   await inPage(m, call, "window.postMessage({ stop: 0 }, '*')");
   await expectFloating([[0.25, 0.25], [0.75, 0.25], [0.5, 0.75]], ["#00f", "#0f0", "#f00"], 16 / 9);
+});
+
+it("a participant the page hides without removing their video leaves the mosaic, and comes back", async () => {
+  const call = await open("/meeting");
+  await callTitle(call, "Réunion en cours");
+  await open("/other");
+  const corners: [number, number][] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  await expectFloating(corners, COLORS, 16 / 9);
+  for (const [hidden, shown] of [[{ visibility: "hidden" }, { visibility: "" }], [{ opacity: "0" }, { opacity: "" }]]) {
+    await inPage(m, call, `window.postMessage({ hide: ${JSON.stringify(hidden)} }, '*')`);
+    await expectFloating([[0.25, 0.25], [0.75, 0.25], [0.5, 0.75]], COLORS.slice(1), 16 / 9);
+    await inPage(m, call, `window.postMessage({ hide: ${JSON.stringify(shown)} }, '*')`);
+    await expect.poll(() => floating(corners), { timeout: 20_000, interval: 200 }).toMatchObject({ colors: expect.arrayContaining(COLORS) });
+  }
 });
 
 it("a video the user floats themselves stays the only floating window", async () => {

@@ -19,6 +19,9 @@ const CAPTURE_ENABLED = 1;
 /** Readings without a video before the floating window closes: a site may replace its videos one moment to the next. */
 const EMPTY_TICKS = 3;
 
+/** A camera off may leave its video in the page, live and playing but hidden under an avatar (Jitsi). */
+const SEEN = { visibilityProperty: true, opacityProperty: true };
+
 /** A screen, window or tab captured here: only a captured track has a `resizeMode`, and only a camera's a `deviceId`. */
 const ownScreen = (track: any): boolean => {
   const settings = track.getSettings();
@@ -75,7 +78,7 @@ export class RessacCallChild extends JSWindowActorChild {
     const seen = new Set<any>();
     return [...this.document.querySelectorAll("video")]
       .map((video: any) => ({ video, track: video.srcObject?.getVideoTracks()[0], area: video.clientWidth * video.clientHeight }))
-      .filter(({ video, track, area }) => track?.readyState === "live" && area > 0 && !video.paused && video.readyState >= 2 && video.checkVisibility())
+      .filter(({ video, track, area }) => track?.readyState === "live" && area > 0 && !video.paused && video.readyState >= 2 && video.checkVisibility(SEEN))
       .filter(({ track }) => !ownScreen(track))
       .sort((a, b) => b.area - a.area)
       .filter(({ track }) => !seen.has(track) && seen.add(track));
