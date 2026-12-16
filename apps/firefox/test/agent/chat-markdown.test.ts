@@ -24,6 +24,16 @@ test("bold, emphasis and inline code", () => {
   expect(renderMarkdown("`**x** <b>`")).toBe("<p><code>**x** &lt;b&gt;</code></p>");
 });
 
+// Each link used to double the time of the bold's regular expression: 26 froze the chat for 13 s, 40 for days.
+test("many links after an unclosed bold render at once", { timeout: 5_000 }, () => {
+  const links = Array.from({ length: 24 }, (_, i) => `[a${i}](https://a.fr/${i})`).join(", ");
+  const start = process.cpuUsage().user;
+  expect(renderMarkdown(`**Sources : ${links}`).match(/<a /g)).toHaveLength(24);
+  // CPU time, far under the old cost (over 2 s, doubling with each link).
+  expect((process.cpuUsage().user - start) / 1000).toBeLessThan(500);
+  expect(renderMarkdown(`**Sources : ${links}**`)).toMatch(/^<p><strong>Sources : <a .*<\/strong><\/p>$/);
+});
+
 test("fenced code is kept verbatim and escaped", () => {
   const html = renderMarkdown("avant\n\n```js\nconst a = **b** < 2;\n\n  [x](https://a.fr)\n```\napres");
   expect(html).toContain("<code>const a = **b** &lt; 2;\n\n  [x](https://a.fr)</code>");

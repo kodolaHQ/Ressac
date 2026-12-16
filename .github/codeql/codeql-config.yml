@@ -4,3 +4,4 @@ paths-ignore:
   - "**/test/**"
   - "**/*.test.ts"
   - "bench/**"
+  - "apps/firefox/quality/**"
