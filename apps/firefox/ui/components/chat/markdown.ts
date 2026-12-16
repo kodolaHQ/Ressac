@@ -61,15 +61,22 @@ function links(text: string, chip?: Chip): string {
   return out + emphasis(text.slice(at), chip);
 }
 
+/** A piece of code or a link: neither is opened by a `**` inside it. */
+const ATOM = /`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)/g;
+
 function inline(text: string, chip?: Chip): string {
   // A bold run holding code or a link goes around both: cut at them first, its `**` would stay apart, and shown.
+  // The runs are read on a copy where code and links are blanked, at the same length: one expression reading both
+  // backtracked for a time doubling with each link of an unclosed bold.
+  const blanked = text.replace(ATOM, (atom) => "\0".repeat(atom.length));
   let out = "";
   let at = 0;
-  // Code and links come first: neither is opened by a `**` inside it. The run holds no space just inside its `**`.
-  for (const m of text.matchAll(/`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|\*\*(?=\S)((?:`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|[^*`\n])+)(?<=\S)\*\*/g)) {
-    if (!m[1] || !/`|\]\(/.test(m[1])) continue;
-    out += `${unbold(text.slice(at, m.index), chip)}<strong>${unbold(m[1], chip)}</strong>`;
-    at = m.index + m[0].length;
+  // The run holds no space just inside its `**`.
+  for (const m of blanked.matchAll(/\*\*(?=\S)([^*`\n]+)(?<=\S)\*\*/g)) {
+    if (!m[1]!.includes("\0")) continue;
+    const end = m.index + m[0].length;
+    out += `${unbold(text.slice(at, m.index), chip)}<strong>${unbold(text.slice(m.index + 2, end - 2), chip)}</strong>`;
+    at = end;
   }
   return out + unbold(text.slice(at), chip);
 }
