@@ -26,6 +26,8 @@ journey("agent/agent-tab-in-section", "agent", { timeout: 40 * 60_000 }, async (
     return w.active[w.activeSpace];
   };
   const own = (await mine())!;
+  // The packaged pass keeps ressacqa's profile: an agent's tab left by an earlier pass is not this search's.
+  const before = new Set(Object.keys((await state(m)).tabs));
   const seen: Seen = { band: false, stop: false, halo: false, pill: false, section: false };
   let shown = false;
   const answer = await say(s, "Cherche sur le web les horaires des marées à Saint-Malo demain, lis une des pages trouvées, puis donne-les en deux lignes avec l'adresse de la page.", {
@@ -35,7 +37,7 @@ journey("agent/agent-tab-in-section", "agent", { timeout: 40 * 60_000 }, async (
         // Each card (the engine's results, a page) is accepted as the user would.
         await acceptCard(s!);
         const st = await state(m);
-        seen.tab ??= Object.values(st.tabs).find((t) => t.profile === "agent")?.id;
+        seen.tab ??= Object.values(st.tabs).find((t) => t.profile === "agent" && !before.has(t.id))?.id;
         if (!seen.tab || !st.tabs[seen.tab]) continue;
         seen.section ||= await inUi<boolean>(m, `return !!doc.querySelector('[data-testid="agent-tabs"]')`);
         // First over the user's own tab (the vignette), then on the agent's (its band).
