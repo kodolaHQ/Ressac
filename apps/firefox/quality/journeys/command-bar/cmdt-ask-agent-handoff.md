@@ -3,6 +3,7 @@ id: cmdt-ask-agent-handoff
 area: command-bar
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: command-bar/cmdt-ask-agent-handoff.quality.ts
 continuity: [command-bar-ask]
 priority: true
 catches:

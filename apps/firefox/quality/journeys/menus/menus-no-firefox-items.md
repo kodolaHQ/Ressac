@@ -3,6 +3,7 @@ id: menus-no-firefox-items
 area: menus
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/menus.e2e.ts + e2e/firefox-items.e2e.ts
 continuity: [tab-context-menu]
 priority: true
 catches:
@@ -23,3 +24,6 @@ catches:
 - Le menu de l'onglet : « Épingler », « Ajouter aux essentiels », « Envoyer vers … », « Déplacer vers une nouvelle
   fenêtre », « Fermer ».
 - Aucune fenêtre ni onglet Firefox ne s'ouvre en cliquant une entrée.
+
+## Non vérifié par l'e2e
+- Tous les libellés du menu d'un onglet.

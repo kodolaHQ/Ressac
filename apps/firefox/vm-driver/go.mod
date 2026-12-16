@@ -13,7 +13,7 @@ require (
 	github.com/lima-vm/go-qcow2reader v0.8.0
 	github.com/lima-vm/lima/v2 v2.3.0
 	github.com/sirupsen/logrus v1.10.2
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	gotest.tools/v3 v3.5.2
 )
 
@@ -87,7 +87,7 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20241108190413-2d47ceb2692f // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

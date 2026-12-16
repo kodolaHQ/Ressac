@@ -34,7 +34,7 @@ export function runDir(root: string, branch: string, now: Date): string {
  */
 export function buildTime(engine = path.join(APP, "engine"), platform: NodeJS.Platform = process.platform, arch = process.env.RESSAC_ARCH ?? os.arch()): number | null {
   const linuxObj = arch === "arm64" || arch === "aarch64" ? "obj-aarch64-unknown-linux-gnu" : "obj-x86_64-pc-linux-gnu";
-  const rel = platform === "darwin" ? "obj-aarch64-apple-darwin/dist/Ressac.app/Contents/Resources" : `${linuxObj}/dist/bin`;
+  const rel = platform === "darwin" ? "obj-aarch64-apple-darwin/dist/Ressac.app/Contents/Resources" : platform === "win32" ? "obj-x86_64-pc-windows-msvc/dist/bin" : `${linuxObj}/dist/bin`;
   const st = fs.statSync(path.join(engine, rel, "distribution/policies.json"), { throwIfNoEntry: false });
   return st ? Math.floor(st.mtimeMs / 1000) : null;
 }

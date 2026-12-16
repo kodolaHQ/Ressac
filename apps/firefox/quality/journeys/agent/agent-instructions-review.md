@@ -3,6 +3,7 @@ id: agent-instructions-review
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+e2e: e2e/agent-chat.e2e.ts
 continuity: []
 priority: true
 catches:

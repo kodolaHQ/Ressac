@@ -335,6 +335,9 @@ it("the context menu on a two-word selection: « Cacher pour l'agent » opens th
   expect(await m.execute<string>("return document.getElementById('ressac-context-hide').getAttribute('label');")).toBe("Cacher pour l'agent");
   await m.execute("const p = document.getElementById('contentAreaContextMenu'); p.activateItem(document.getElementById('ressac-context-hide'));");
   expect(await bubbleText("hide-question")).toBe("Cacher « lundi matin » pour l'agent ?");
+  await click(m, '[data-testid="hide-confirm"]', { frame: "hideBubble" });
+  await endingShown();
+  await expect.poll(async () => (await readPassport(profile!)).map((e) => e.field), { timeout: 10_000 }).toContain("libre");
 });
 
 it("reduced motion: the toast appears and nothing in the layer or the bubble animates longer than 150 ms (Review Focus 3)", { timeout: 120_000 }, async () => {

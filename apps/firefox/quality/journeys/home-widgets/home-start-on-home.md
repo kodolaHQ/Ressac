@@ -3,6 +3,7 @@ id: home-start-on-home
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/restore.e2e.ts
 continuity: [home]
 priority: true
 catches:
@@ -22,3 +23,6 @@ catches:
 - Chaque fenêtre montre l'accueil ; les onglets sont toujours dans la liste.
 - La tuile « Votre journée » avec la météo et les lectures « Pour le café ».
 - L'agent arrêté, les widgets restent affichés.
+
+## Non vérifié par le test
+- La météo, « Pour le café », et les widgets gardés quand l'agent s'arrête.

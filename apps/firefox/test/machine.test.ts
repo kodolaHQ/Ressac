@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Workshop, spacePaths, type Runner } from "../../../packages/kernel/src/index.ts";
-import { PAUSE_IDLE_MS, QUIT_STOP, QUIT_STOP_PS, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, shippedVmTools, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
+import { PAUSE_IDLE_MS, agentLogsFree, QUIT_STOP, QUIT_STOP_PS, UPGRADE, VM_IMAGES, createMachine, createWakeGrace, engineCopy, shippedVmTools, vmToolsCopy, needsStorageConf, podmanWithStorageConf, linuxMachineMemoryMB, linuxSupport, type MachineStatus } from "../host/machine";
 
 const VM_IMAGE = VM_IMAGES.arm64;
 const TEMPLATE = readFileSync(join(__dirname, "../scripts/vm/lima.yaml"), "utf8");
@@ -1729,5 +1729,23 @@ describe("shippedVmTools", () => {
   it("keeps ressac-vz and ressac-ch without an extension", () => {
     expect(shippedVmTools("/a/vm", "darwin").driver).toBe("/a/vm/libexec/lima/lima-driver-ressac-vz");
     expect(shippedVmTools("/a/vm", "linux")).toMatchObject({ limactl: "/a/vm/bin/limactl", podman: "/a/vm/podman", driver: "/a/vm/libexec/lima/lima-driver-ressac-ch" });
+  });
+});
+
+describe("agentLogsFree (Windows: Lima's host agent outlives a stop)", () => {
+  const busy = () => Object.assign(new Error("busy"), { code: "EBUSY" });
+  it("waits for the last host agent to let its logs go, then removes them", async () => {
+    let held = 3;
+    const removed: string[] = [];
+    const remove = async (f: string) => {
+      if (held-- > 0) throw busy();
+      removed.push(f.replace(/^.*[\\/]/, ""));
+    };
+    expect(await agentLogsFree("/m", 10_000, remove)).toBe(true);
+    expect(removed).toEqual(["ha.stdout.log", "ha.stderr.log"]);
+  });
+  it("gives up after its wait, and never on another error", async () => {
+    expect(await agentLogsFree("/m", 0, async () => { throw busy(); })).toBe(false);
+    expect(await agentLogsFree("/m", 10_000, async () => { throw Object.assign(new Error("no"), { code: "EACCES" }); })).toBe(false);
   });
 });

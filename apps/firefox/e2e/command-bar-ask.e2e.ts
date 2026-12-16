@@ -188,6 +188,20 @@ describe("the ⌘T bar's Chercher / Demander switch", () => {
     expect(embed.inputs.filter((t) => t.includes("poème"))).toEqual([]);
   });
 
+  it("⌘T right after a question sent: the agent's panel does not take the keyboard back", async () => {
+    await ask("écris-moi un poème sur la mer");
+    await pressKeys(m, "Enter");
+    await waitBar(false);
+    await pressKeys(m, "Meta+t");
+    await fieldFocused();
+    await agentPanelShown();
+    // « Must not happen »: past the panel's focus retries (100 and 500 ms after the question).
+    await new Promise((r) => setTimeout(r, 1200));
+    await fieldFocused();
+    await type("marée");
+    expect(await fieldValue()).toBe("marée");
+  });
+
   it("an action request holding a phone reaches the agent with its label, never the number", async () => {
     const phone = "06 12 34 " + "56 78";
     await ask(`écris un message au ${phone} pour dire bonjour`);

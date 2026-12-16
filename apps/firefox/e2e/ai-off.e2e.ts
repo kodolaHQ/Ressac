@@ -186,6 +186,11 @@ it("off: after « Activer l'IA » and the AI setup, the agent panel attaches the
 // « Plus tard » at the welcome, AI turned on from Réglages, then back to the home page.
 it("on from Réglages, then home: the panel stays closed; opened, it shows the agent, not the card", async () => {
   await launch(false);
+  // « Plus tard » first: the card it closed used to stay on once the AI was turned on.
+  await pressKeys(m, "Meta+j");
+  await panelShown(true);
+  await click(m, tid("ai-asleep-later"), { frame: "agent" });
+  await panelShown(false);
   const windowId = (await state(m)).windows[0]!.id;
   const before = new Set(Object.keys((await state(m)).tabs));
   const settings = Object.keys((await dispatch(m, { type: "openSettings", windowId })).tabs).find((id) => !before.has(id))!;

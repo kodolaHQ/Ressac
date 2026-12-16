@@ -274,7 +274,7 @@ func (l *LimaHcsDriver) names() (system, network, endpoint, sid string, err erro
 	if err != nil {
 		return "", "", "", "", err
 	}
-	system, network, endpoint = names(l.Instance.Name, sid)
+	system, network, endpoint = names(l.Instance.Name, l.Instance.Dir, sid)
 	return system, network, endpoint, sid, nil
 }
 

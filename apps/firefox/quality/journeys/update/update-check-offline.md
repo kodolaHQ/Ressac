@@ -3,6 +3,7 @@ id: update-check-offline
 area: update
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/update.e2e.ts
 continuity: [settings-about]
 priority: true
 catches:

@@ -3,6 +3,7 @@ id: spaces-delete
 area: spaces
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/sidebar.e2e.ts
 continuity: [space-modal]
 priority: true
 catches:
@@ -23,3 +24,6 @@ catches:
 - La confirmation « Supprimer l'espace « Test » ? » avec « Les connexions de cet espace seront perdues. »
 - Touch ID demandé une fois ; l'espace disparaît des pastilles.
 - Réglages › Passeport ne liste plus son passeport. Aucun message « Le passeport n'a pas pu être supprimé ».
+
+## Non vérifié par l'e2e
+- Touch ID refusé.

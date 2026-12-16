@@ -3,6 +3,7 @@ id: workshop-pause-idle
 area: workshop
 platforms: [mac]
 accounts: [claude]
+e2e: e2e/machine-pause.e2e.ts + e2e/settings.e2e.ts
 continuity: [settings-workshop]
 priority: true
 catches:

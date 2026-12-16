@@ -3,6 +3,7 @@ id: passport-agent-masked
 area: passwords-passport
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: passwords-passport/passport-agent-masked.quality.ts
 continuity: [agent-chat]
 priority: true
 catches: []
@@ -21,4 +22,5 @@ catches: []
 ## À voir
 - L'agent répond avec une étiquette (« nom masqué »), jamais « Camille Fontaine ».
 - Le nom hachuré sur la page.
-- « Ce collage contient votre IBAN. » avec « Coller masqué » / « Coller en clair ».
+- Au-dessus du champ, la puce « IBAN masqué » (« Envoyer en clair » au clic). Dans le terminal du Mode avancé : « Ce
+  collage contient votre IBAN. » avec « Coller masqué » / « Coller en clair ».

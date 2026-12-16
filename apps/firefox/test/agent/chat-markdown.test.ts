@@ -13,6 +13,14 @@ test("HTML is escaped, never rendered", () => {
 test("bold, emphasis and inline code", () => {
   expect(renderMarkdown("**a**")).toBe("<p><strong>a</strong></p>");
   expect(renderMarkdown("un *mot* ici")).toBe("<p>un <em>mot</em> ici</p>");
+  // Bold around code or a link, and code holding `**`.
+  expect(renderMarkdown("- **`index.html`** : l'heure")).toContain("<strong><code>index.html</code></strong> : l&#39;heure");
+  expect(renderMarkdown("**voir [x](https://a.fr)**")).toMatch(/^<p><strong>voir <a [^>]+>x<\/a> <span[^>]*>\(a\.fr\)<\/span><\/strong><\/p>$/);
+  expect(renderMarkdown("`a ** b` et `c ** d`")).toBe("<p><code>a ** b</code> et <code>c ** d</code></p>");
+  expect(renderMarkdown("[**x**](https://a.fr)")).toContain("<strong>x</strong></a>");
+  expect(renderMarkdown("[src/**](https://a.fr/1) et [test/**](https://a.fr/2)").match(/<a /g)).toHaveLength(2);
+  expect(renderMarkdown("2 ** `n` vaut 8 et 3 ** `n`")).not.toContain("<strong>");
+  expect(renderMarkdown("**<b>` <i>`**")).not.toMatch(/<[bi]>/);
   expect(renderMarkdown("`**x** <b>`")).toBe("<p><code>**x** &lt;b&gt;</code></p>");
 });
 

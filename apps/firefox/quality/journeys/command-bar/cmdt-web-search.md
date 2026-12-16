@@ -3,6 +3,7 @@ id: cmdt-web-search
 area: command-bar
 platforms: [mac, linux, windows]
 accounts: [google]
+script: command-bar/cmdt-web-search.quality.ts
 continuity: [command-bar]
 priority: true
 catches: []

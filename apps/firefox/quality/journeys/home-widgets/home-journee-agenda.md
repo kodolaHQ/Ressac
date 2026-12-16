@@ -3,6 +3,7 @@ id: home-journee-agenda
 area: home-widgets
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/connections.e2e.ts
 continuity: [home]
 priority: true
 catches:

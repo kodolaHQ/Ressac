@@ -3,6 +3,7 @@ id: settings-spellcheck
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/spellcheck.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -20,3 +21,6 @@ catches:
 
 ## À voir
 - « bonjourr » et « maizon » soulignés ; clic droit propose « bonjour » et « maison ».
+
+## Non vérifié par l'e2e
+- Les propositions du clic droit.

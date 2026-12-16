@@ -8,7 +8,7 @@ import type { Marionette } from "../e2e/marionette.ts";
 import { click, inUi, waitUi } from "../e2e/ui.ts";
 import { HOME_NOW } from "../e2e/journee.ts";
 import { seedHome, seedTabs, startPages } from "./continuity/fixed-data.ts";
-import { CONTAINER, keepClaudeLogin, limaEnv, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
+import { claudeStatus, CONTAINER, keepClaudeLogin, limaEnv, limactl, prepareMachine, VM_HOME, WIPE, wipeEnv, wipeMachine } from "./machine.ts";
 import { HOOK_SKIP, packaged, packagedGuard, PASS_SETTINGS, sameSettings, SETTINGS_BACKUP, userSettings as keepUserSettings, type UserSettings } from "./packaged.ts";
 import { claudeExpired, claudeSignedOut, escapeRegExp, Unverified } from "./util.ts";
 
@@ -35,15 +35,6 @@ export function machineShell(command: string): string {
   const r = spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "sh", "-c", command], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 60_000 });
   if (r.status !== 0) throw new Error(`machine: ${command}: ${r.stderr || r.error?.message || `code ${r.status}`}`);
   return r.stdout.trim();
-}
-
-/** Claude Code's own sign-in state in the quality workshop; "" when it cannot be asked yet. */
-function claudeStatus(): string {
-  try {
-    return spawnSync(limactl(), ["shell", "--workdir", "/", "ressac", "sudo", "podman", "exec", CONTAINER, "claude", "auth", "status", "--json"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8", timeout: 30_000 }).stdout ?? "";
-  } catch {
-    return ""; // a fresh AppImage still copying its machine tools (packagedVm throws): asked again later
-  }
 }
 
 /**
@@ -138,10 +129,12 @@ const CARD = CARDS.join(", ");
  * Ressac on the dev build with real tools, the run's quality machine and a throwaway profile carrying the owner's site cookies.
  * The machine a previous session left Stopped is reused and left in place at close (Ressac's quit stops it; run.ts wipes
  * it after the run); `fresh` wipes it before and after instead (a journey asserting the agent's history passes `fresh: true`: the shared machine keeps Claude Code's conversations). A crash wipes it either way (the reaper).
+ * `agentView`: the agent panel's view, the terminal `ask` reads unless « chat » (chat.ts).
+ * `prepare`: files put in the throwaway profile before the launch (dev build only).
  * `fixedData`: the continuity screens' profile instead (continuity/fixed-data.ts): the e2e fake tools, no machine, no cookie,
  * no real site, a frozen home clock, reduced motion, no caret blink, `theme` light or dark.
  */
-export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; theme?: "light" | "dark"; env?: Record<string, string> } = {}): Promise<Session> {
+export async function openSession(o: { headed?: boolean; fixedData?: boolean; fresh?: boolean; agentView?: "chat" | "terminal"; theme?: "light" | "dark"; env?: Record<string, string>; prepare?: (profile: string) => Promise<void> } = {}): Promise<Session> {
   const fixed = !!o.fixedData;
   const pack = packaged();
   // The packaged build drops every RESSAC_TEST_* hook (host/host.ts) and carries no fixed data nor fake writer.
@@ -213,6 +206,8 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
   try {
     // Never the owner's cookies into the packaged pass: its profile has the QA account's own.
     const cookies = pack || (!fixed && copyCookies(profile));
+    if (o.prepare && pack) throw new Unverified("build packagé : le profil de l'utilisateur n'est jamais préparé");
+    await o.prepare?.(profile);
     if (fixed) {
       pages = await startPages();
       await seedHome(dataDir);
@@ -246,6 +241,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       realTools: true,
       profile,
       dataDir,
+      agentView: o.agentView,
       env: {
         RESSAC_VM_HOME: VM_HOME,
         RESSAC_CONTAINER: CONTAINER,
@@ -271,7 +267,7 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
         // The user's data folder is its own (the build ignores RESSAC_DATA_DIR): what launch.ts seeds in a new one (the
         // terminal view, French) is set here, and its restored tabs (a mailbox among them) leave the driven window.
         userSettings ??= keepUserSettings(path.join(real!, SETTINGS_BACKUP), (await state(m)).settings);
-        await applySettings(m, PASS_SETTINGS);
+        await applySettings(m, { ...PASS_SETTINGS, agentView: o.agentView ?? PASS_SETTINGS.agentView });
         await dispatch(m, { type: "showBlankPage", windowId: await m.execute<string>("return window.ressacWindow.windowId") });
       }
     };
@@ -377,7 +373,10 @@ export async function openSession(o: { headed?: boolean; fixedData?: boolean; fr
       async relaunchAfterKill(alsoKill) {
         // Its own group (launch.ts spawns it detached): the host and what it runs go with it, as when the Mac loses power.
         try {
-          process.kill(-w!.pid, "SIGKILL");
+          // Windows has no groups: the tree under the browser, as a power cut would leave nothing of it.
+          if (process.platform === "win32") {
+            if (spawnSync("taskkill", ["/T", "/F", "/PID", String(w!.pid)], { windowsHide: true }).status !== 0) throw new Error("taskkill a échoué");
+          } else process.kill(-w!.pid, "SIGKILL");
         } catch (e) {
           throw new Error(`Ressac (groupe ${w!.pid}) n'a pas pu être tué : ${e instanceof Error ? e.message : String(e)}`);
         }

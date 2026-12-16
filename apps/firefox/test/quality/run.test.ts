@@ -15,6 +15,8 @@ test("the dev build's end is read from this platform's object folder: dist/bin o
   touch("obj-aarch64-apple-darwin/dist/Ressac.app/Contents/Resources/distribution/policies.json", 3000);
   touch("obj-x86_64-pc-linux-gnu/dist/bin/distribution/policies.json", 2000);
   touch("obj-aarch64-unknown-linux-gnu/dist/bin/distribution/policies.json", 1000);
+  touch("obj-x86_64-pc-windows-msvc/dist/bin/distribution/policies.json", 4000);
+  expect(buildTime(engine, "win32", "x64")).toBe(4000);
   expect(buildTime(engine, "linux", "x64")).toBe(2000);
   expect(buildTime(engine, "linux", "arm64")).toBe(1000);
   expect(buildTime(engine, "darwin", "arm64")).toBe(3000);

@@ -3,6 +3,8 @@ id: apps-site-app-open
 area: apps
 platforms: [mac, linux, windows]
 accounts: [claude, youtube]
+script: apps/apps-by-agent.quality.ts
+tier: release
 continuity: [site-app-window]
 priority: true
 catches: []

@@ -303,8 +303,8 @@ describe("mar.sh update archive", () => {
 describe("vm-tools.sh driver build", () => {
   const sh = script("vm-tools.sh");
   it("pins Go by version and SHA-256 and builds offline-safe", () => {
-    expect(sh).toMatch(/^go_version=1\.26\.11$/m);
-    expect(sh).toContain("e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57");
+    expect(sh).toMatch(/^go_version=1\.26\.12$/m);
+    expect(sh).toContain("8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d");
     expect(sh).toContain("GOTOOLCHAIN=local");
     expect(sh).toMatch(/-mod=readonly/);
   });
@@ -313,6 +313,8 @@ describe("vm-tools.sh driver build", () => {
     expect(sh).toContain("local bin=$out/lima-driver-ressac-$name");
     expect(sh).toMatch(/if \[\[ \$name == vz \]\]; then\n\s+codesign --force --sign - --entitlements \S+limactl-entitlements\.plist \$bin\.part/);
     expect(sh).toContain("-X main.version=$lima_version-ressac-$sum");
+    // A Go security release alone rebuilds the driver.
+    expect(sh).toContain("sum=$(cd $src && { print -r -- $go_version; find .");
     expect(sh).toMatch(/^lima_version=2\.3\.0$/m);
   });
 });

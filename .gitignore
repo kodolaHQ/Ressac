@@ -32,3 +32,6 @@ apps/firefox/dist/
 
 # Maintainer-only Claude notes
 CLAUDE.local.md
+
+# The fake docker of Windows e2e (scripts/fake-docker-exe.sh)
+apps/firefox/test/tools/docker.exe

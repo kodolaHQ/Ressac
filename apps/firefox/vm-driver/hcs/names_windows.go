@@ -3,6 +3,7 @@ package hcs
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
 	"strings"
 
 	"github.com/Microsoft/hcsshim/hcn"
@@ -12,8 +13,10 @@ import (
 // names gives the compute system, HCN network and endpoint of an instance for one Windows user. HCS names are
 // PC-wide and any member of Hyper-V Administrators can open any of them: carrying the user's SID (its last part to
 // read, a hash of the whole to be unique) keeps two accounts from stopping, deleting or joining each other's machine.
-func names(instance, sid string) (system, network, endpoint string) {
-	sum := sha256.Sum256([]byte(sid))
+// The hash takes the instance's folder too: two LIMA_HOMEs of one user (Ressac's machine and a test's) both name their
+// instance `ressac`, and one's start would delete the other's network.
+func names(instance, instDir, sid string) (system, network, endpoint string) {
+	sum := sha256.Sum256([]byte(sid + "\x00" + strings.ToLower(filepath.Clean(instDir))))
 	system = "ressac-" + sid[strings.LastIndex(sid, "-")+1:] + "-" + hex.EncodeToString(sum[:4]) + "-" + instance
 	return system, system + "-net", system + "-ep"
 }

@@ -370,6 +370,43 @@ describe("history panel", () => {
     await until(panelLinks, (l) => l.length === 0);
   });
 
+  it("« Dernière heure » empties the list, and ⌘T no longer offers the page", async () => {
+    await visitedAB();
+    const word = "page b";
+    const offered = async () => {
+      await pressKeys(m, "Meta+t");
+      await waitUi(m, "return doc.activeElement?.dataset.testid === 'command-input'");
+      await inUi(m, `const f = doc.activeElement; f.value = arguments[0]; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`, [word]);
+      await waitUi(m, `return [...doc.querySelectorAll('[data-testid="command-row"]')].some((e) => e.textContent.toLowerCase().includes(arguments[0]))`, [word]);
+    };
+    const historyRows = () => inUi<number>(m, `return doc.querySelectorAll('[data-testid="command-row"][data-type="history"]').length`);
+    // An open tab is offered as a tab: closed, the page is history's.
+    const b = Object.values((await state(m)).tabs).find((o) => o.url.endsWith("/b.html"))!;
+    await dispatch(m, { type: "closeTab", id: b.id });
+    await offered();
+    await until(historyRows, (n) => n === 1);
+    await pressKeys(m, "Escape");
+    await pressKeys(m, "Meta+y");
+    await panelOpen(true);
+    const search = (v: string) =>
+      inUi(m, `const f = doc.querySelector('${PANEL} [type=search]'); f.value = arguments[0]; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`, [v]);
+    await search(word);
+    await until(panelLinks, (l) => l.length === 1);
+    await search("");
+    await until(panelLinks, (l) => l.length === 2);
+    expect(await inUi<string>(m, `return doc.querySelector('${PANEL}').textContent`)).toContain("Aujourd'hui");
+    await click(m, `${PANEL} button`, { text: "Effacer l'historique" });
+    await click(m, `${PANEL} button`, { text: "Dernière heure" });
+    await until(panelLinks, (l) => l.length === 0);
+    await waitUi(m, `return doc.querySelector('${PANEL}').textContent.includes("L'historique est vide.")`);
+    await pressKeys(m, "Meta+y");
+    await panelOpen(false);
+    await offered();
+    // « Must not happen »: the bar's own history search starts 150 ms after the typing.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await historyRows()).toBe(0);
+  });
+
   it("⌘Y shows a lock on private visits only", async () => {
     await open(`${base}/a.html`);
     await loaded("/a.html");

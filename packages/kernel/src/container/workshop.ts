@@ -52,6 +52,8 @@ export function containerPortRange(): [number, number] {
 /** The docker probes must not block if Docker Desktop is stuck at startup. */
 const PROBE_DELAY_MS = 30_000;
 const OUTDATED_PROBE_MS = 5_000;
+/** The rules and the proxy (a privileged exec that starts Node): past 30 s on a slow machine (Hyper-V nested in a VM), yet bounded. */
+export const NETWORK_APPLY_DELAY_MS = 2 * 60_000;
 /** First build: download of the base image and install of the agent. Beyond that, it is blocked. */
 export const BUILD_DELAY_MS = 20 * 60_000;
 
@@ -726,7 +728,7 @@ export class Workshop {
     const { ports, domains, locked } = rules;
     const apply = await this.launch(
       ["exec", "--privileged", "-u", "root", "-w", "/", "-i", containerName(), "node", "/opt/ressac/ressac-network.mjs", "apply"],
-      PROBE_DELAY_MS,
+      NETWORK_APPLY_DELAY_MS,
       JSON.stringify({ ports, domains: domains.filter(validDomain), locked: locked === true }),
     );
     if (apply.code !== 0) fail(tail(apply.stderr) || `code ${apply.code}`);

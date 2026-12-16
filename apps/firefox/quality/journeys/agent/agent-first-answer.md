@@ -3,6 +3,7 @@ id: agent-first-answer
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: agent/agent-discussion.quality.ts
 continuity: [agent-panel-wide, agent-chat]
 priority: true
 catches: []

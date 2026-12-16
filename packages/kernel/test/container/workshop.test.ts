@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { spacePaths } from "../../src/paths.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Workshop, homeInstant, BUILD_DELAY_MS, parseBuildStep, IMAGE, dockerfileHash, harvestName, containerPortRange, sessionStopScript } from "../../src/container/workshop.js";
+import { Workshop, homeInstant, BUILD_DELAY_MS, NETWORK_APPLY_DELAY_MS, parseBuildStep, IMAGE, dockerfileHash, harvestName, containerPortRange, sessionStopScript } from "../../src/container/workshop.js";
 import { findDocker } from "../../src/container/engine.js";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -834,6 +834,8 @@ describe("agent network", () => {
     await workshop.secureNetwork();
     expect(calls[0]!.args).toEqual(["exec", "--privileged", "-u", "root", "-w", "/", "-i", "ressac-workshop", "node", "/opt/ressac/ressac-network.mjs", "apply"]);
     expect(JSON.parse(calls[0]!.opts!.input!)).toEqual({ ports: [5281, 5282], domains: ["ok.example.com", "*.good.dev"], locked: false });
+    // A slow machine (Hyper-V nested in a VM) took past the 30 s of a probe to apply them.
+    expect(calls[0]!.opts!.delayMs).toBe(NETWORK_APPLY_DELAY_MS);
     expect(calls[1]!.args).toEqual(["exec", "ressac-workshop", "curl", "-s", "--noproxy", "*", "--max-time", "3", "https://1.1.1.1"]);
   });
 

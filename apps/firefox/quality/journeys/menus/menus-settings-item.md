@@ -3,6 +3,7 @@ id: menus-settings-item
 area: menus
 platforms: [mac]
 accounts: []
+e2e: e2e/menus.e2e.ts
 continuity: [settings-general]
 priority: true
 catches:

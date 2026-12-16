@@ -21,7 +21,7 @@ afterAll(async () => {
 
 const OTHER = /Un autre Ressac ouvert sur cet ordinateur/;
 
-journey("workshop/workshop-two-copies", "workshop", { timeout: 30 * 60_000 }, async (ctx) => {
+journey("workshop/workshop-two-copies", "workshop", { timeout: 30 * 60_000, tier: "release" }, async (ctx) => {
   // The second copy is the dev build with its machine hooks (RESSAC_VM_HOME…), which a packaged app ignores.
   if (packaged()) return HOOK_SKIP;
   a = await openSession();
@@ -55,5 +55,5 @@ journey("workshop/workshop-two-copies", "workshop", { timeout: 30 * 60_000 }, as
   // Checked before asking: an ask would wake a stopped machine again and hide the stop.
   const state = spawnSync(limactl(), ["list", "--format", "{{.Status}}", "ressac"], { env: { ...process.env, ...limaEnv() }, encoding: "utf8" }).stdout.trim();
   if (state !== "Running") throw new Error(`la fermeture du second Ressac a arrêté la machine du premier (état : ${state || "inconnu"})`);
-  if (!(await a.ask("Réponds en une seule ligne qui commence par APRES:", "APRES"))) throw new Error("le premier Ressac n'a plus de réponse après la fermeture du second");
+  if (!(await a.ask("Réponds en une seule ligne qui commence par ENFIN:", "ENFIN"))) throw new Error("le premier Ressac n'a plus de réponse après la fermeture du second");
 });

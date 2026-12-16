@@ -177,6 +177,15 @@ describe("site app placement", () => {
     await expect.poll(() => windows("vidola"), { timeout: 10_000 }).toBe(0);
   });
 
+  it("« Nulle part »: out of the essentials and the bar; back in the essentials for the next test", async () => {
+    await openPage();
+    await place("vidola", "Nulle part");
+    await shown("essential-site-vidola", false);
+    await shown("site-bar-vidola", false);
+    await place("vidola", "Dans les essentiels");
+    await shown("essential-site-vidola");
+  });
+
   it("« Ouvrir » on an app in the essentials shows its tab, no window", async () => {
     await openPage();
     await click(m, '[data-testid="site-vidola-open"]');

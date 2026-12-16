@@ -3,6 +3,8 @@ id: apps-agent-app
 area: apps
 platforms: [mac, linux, windows]
 accounts: [claude]
+script: apps/apps-by-agent.quality.ts
+tier: release
 continuity: [apps-page]
 priority: true
 catches:

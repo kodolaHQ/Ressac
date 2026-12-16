@@ -3,6 +3,7 @@ id: nav-history-clear
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/history.e2e.ts
 continuity: []
 priority: true
 catches:
@@ -13,7 +14,7 @@ catches:
 # Historique : chercher et effacer
 
 ## Avant
-- Quelques pages visitées dans l'heure (Wikipédia), dont une avec un mot rare dans son texte.
+- Quelques pages visitées dans l'heure (Wikipédia), dont une avec un mot rare dans son titre.
 
 ## Étapes
 1. Ouvrir l'historique (⌘Y, Ctrl+Y sur Linux et Windows), « Rechercher dans l'historique » le mot rare.

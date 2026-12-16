@@ -4,7 +4,7 @@ import { openAction, runsOnDisk, startActionServers, tid, uiQueries, waitKernel,
 import { dispatch, state, waitReady } from "./firefox";
 import { launchRessac, type LaunchedRessac } from "./launch";
 import type { Marionette } from "./marionette";
-import { click, inUi, missingApi, waitUi } from "./ui";
+import { click, inUi, missingApi, pressKeys, waitUi } from "./ui";
 
 // An action page's outcomes: a stopped workshop, empty results, an account
 // grant, a private space, a closed tab, a run or an action that no longer exists.
@@ -79,6 +79,16 @@ describe("action results", () => {
     await q.waitCount(card, 0);
     await q.waitContains(tid("page-render"), "Bonjour", 30_000);
     expect(await runsOnDisk(w.dataDir, "courrier")).toHaveLength(1);
+  });
+
+  it("the same action from ⌘T shows the card too, not an error", { timeout: 60_000 }, async () => {
+    await writeRunnableAction(w.dataDir, "releve", { name: "Relevé", account: ["127.0.0.1"], code: `export default async () => ({ messages: [] });` });
+    await pressKeys(m, "Meta+t");
+    await waitUi(m, "return doc.activeElement?.dataset.testid === 'command-input'");
+    await inUi(m, `const f = doc.activeElement; f.value = "Relevé"; f.dispatchEvent(new ui.Event("input", { bubbles: true }));`);
+    await waitUi(m, `return [...doc.querySelectorAll('[data-testid="command-row"]')].some((e) => e.dataset.type === "action" && e.textContent.includes("Relevé"))`, [], 15_000);
+    await click(m, '[data-testid="command-row"][data-type="action"]', { text: "Relevé" });
+    await q.waitText(`${tid("grant-card")} :is(h1, h2, h3, h4)`, "Autoriser l'action « Relevé » à lire avec votre compte", 30_000);
   });
 
   // actions.spec.ts:734

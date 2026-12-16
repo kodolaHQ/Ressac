@@ -3,6 +3,7 @@ id: agent-tab-in-section
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude, google]
+script: agent/agent-tab-in-section.quality.ts
 continuity: [sidebar-agent-section, search-band]
 priority: true
 catches:
@@ -25,3 +26,6 @@ catches:
 - La bande de recherche sur l'onglet dit ce que fait l'agent, avec « Arrêter » ; le halo reste allumé jusqu'à la fin.
 - La vignette de l'agent par-dessus les autres onglets, avec « Voir l'onglet de l'agent ».
 - La réponse arrive avec ses sources ; « Garder dans mes onglets » ramène l'onglet parmi les vôtres.
+
+## Non vérifié par le test
+- « Garder dans mes onglets » et le nom de la discussion au-dessus de l'onglet.

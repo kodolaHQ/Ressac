@@ -3,6 +3,7 @@ id: agent-chats
 area: agent
 platforms: [mac, linux, windows]
 accounts: [claude]
+e2e: e2e/agent-chat.e2e.ts
 continuity: [agent-chat]
 priority: true
 catches:
@@ -25,4 +26,4 @@ catches:
 - La liste avec l'état de chacune (« Travaille », « Terminé … ») et « Chaque discussion a son propre contexte : elle ne
   voit pas les autres. »
 - La phrase se sélectionne et se colle telle quelle.
-- La discussion supprimée quitte la liste ; ses onglets quittent la section « Agent ».
+- La discussion supprimée quitte la liste ; ses onglets passent dans « Sans discussion ».

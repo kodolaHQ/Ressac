@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,12 +42,12 @@ const texts = (sel: string) => inUi<string[]>(m, "return [...doc.querySelectorAl
 const fill = (sel: string, value: string, index = 0) =>
   inUi(m, "const el = doc.querySelectorAll(arguments[0])[arguments[2]]; el.focus(); el.value = arguments[1]; el.dispatchEvent(new ui.Event('input', { bubbles: true }));", [sel, value, index]);
 
-async function openSync() {
+async function openSync(reauth = "pass") {
   const temp = tempDir("ressac-sync-e2e-");
   const folder = join(temp, "cloud");
   mkdirSync(folder);
   w = await launchRessac({
-    env: { RESSAC_TEST_REAUTH: "pass", RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(temp, "keychain") },
+    env: { RESSAC_TEST_REAUTH: reauth, RESSAC_TEST_SYNC_PICK: folder, RESSAC_TEST_KEYCHAIN: join(temp, "keychain") },
   });
   m = w.marionette;
   await m.setContext("chrome");
@@ -100,6 +100,23 @@ describe("Réglages › Synchronisation", () => {
     await click(m, tid("sync-disable"));
     await has(tid("sync-setup-pick"));
     await gone(tid("sync-device"));
+  });
+
+  it("« Plus tard »: on without a recovery key, synced just now, and no space name in the folder in clear", { timeout: 180_000 }, async () => {
+    const folder = await openSync();
+    await click(m, tid("sync-setup-pick"));
+    await has(tid("sync-recovery-offer"), 30_000);
+    await click(m, tid("sync-recovery-later"));
+    await shows(tid("settings-sync"), "Aucune clé de secours");
+    await shows(selfRow, "à l'instant", 30_000);
+    const name = "Zorglub-secret";
+    const files = () => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+    const size = () => files().reduce((n, f) => n + statSync(f).size, 0);
+    const before = size();
+    await dispatch(m, { type: "createSpace", name, icon: "💼", private: false, profile: "default", windowId: (await state(m)).windows[0]!.id });
+    // Written to the folder: then read whole, the name is nowhere.
+    await expect.poll(size, { timeout: 60_000 }).toBeGreaterThan(before);
+    for (const f of files()) expect(readFileSync(f, "latin1").includes(name), f).toBe(false);
   });
 
   it("a folder holding a vault: the recovery words refuse a wrong word and join with the right ones; another device's code shows", { timeout: 180_000 }, async () => {
@@ -164,8 +181,8 @@ describe("Réglages › Synchronisation", () => {
     // The pane, open behind, lists the same request with the same test ids: aim inside the dialog.
     const inDialog = (id: string) => `${tid("sync-request-dialog")} ${tid(id)}`;
     /** Sync on here, then another device (this test process) asks to join: its pairing code. */
-    async function ask(): Promise<{ code: string; folder: string }> {
-      const folder = await openSync();
+    async function ask(reauth?: string): Promise<{ code: string; folder: string }> {
+      const folder = await openSync(reauth);
       await click(m, tid("sync-setup-pick"));
       await has(tid("sync-recovery-offer"), 30_000);
       joiner = createSync({ dataDir: tempDir("ressac-joiner-"), appVersion: "1.0.0", key: newStore(), apply: () => {}, pollMs: 500, device: { name: "PC de bureau", platform: "linux" } });
@@ -192,6 +209,15 @@ describe("Réglages › Synchronisation", () => {
       await expect.poll(() => joiner!.status().kind, { timeout: 60_000 }).toMatch(/^(waiting|on)$/);
       // Joined: the request is gone from the host, the dialog with it.
       await gone(tid("sync-request-dialog"), 60_000);
+    });
+
+    it("Touch ID refused: the dialog says so, and can be tried again", { timeout: 180_000 }, async () => {
+      const { code } = await ask("fail");
+      await has(inDialog("sync-request-code"), 30_000);
+      await fill(inDialog("sync-request-code"), code);
+      await click(m, inDialog("sync-request-approve"));
+      await shows(inDialog("sync-request-wrong"), "refusé : rien n'a changé");
+      await has(inDialog("sync-request-approve"));
     });
 
     it("over a web page, the dialog takes the whole window (not the sidebar column), the window behind inert", { timeout: 180_000 }, async () => {

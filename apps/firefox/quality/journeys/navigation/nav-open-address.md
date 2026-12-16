@@ -3,6 +3,7 @@ id: nav-open-address
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+script: navigation/nav-open-address.quality.ts
 continuity: [sidebar, command-bar]
 priority: true
 catches: []

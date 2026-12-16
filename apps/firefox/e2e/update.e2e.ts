@@ -76,6 +76,16 @@ it("unreachable: no card, À propos says so and offers a new check, not the down
   expect(await has("update-card")).toBe(false);
 });
 
+for (const [seam, text] of [
+  ["checking:", "Recherche…"],
+  ["idle:", "À jour"],
+] as const)
+  it(`« ${text} » in À propos`, async () => {
+    await launch({ RESSAC_TEST_UPDATE: seam });
+    await openAbout();
+    await waitUi(m, `return doc.querySelector('[data-testid="update-status"]')?.textContent.trim().startsWith(arguments[0])`, [text]);
+  });
+
 it("updater disabled (the dev app's policy): no card, no status", async () => {
   await launch();
   await openAbout();

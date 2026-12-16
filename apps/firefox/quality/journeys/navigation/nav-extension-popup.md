@@ -3,6 +3,7 @@ id: nav-extension-popup
 area: navigation
 platforms: [mac, linux, windows]
 accounts: []
+script: navigation/nav-extension-popup.quality.ts
 continuity: []
 priority: true
 catches:

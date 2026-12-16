@@ -26,6 +26,7 @@ const MEET = "https://meet.google.com/abc-defg-hij";
 const YOUTUBE = "https://www.youtube.com/watch?v=e2eRessac01";
 // The secret part of an iCal address: what must never land in a file.
 const TOKEN = "e2esecret7f3a9c2e7b1d4f60aa5e";
+const TOKEN_BAD = "e2esecretbad7c20b9a4e61d8f35";
 const TOKEN_WORK = "e2esecretwork51c0d8e6f2a49b17";
 const TOKEN_LATER = "e2esecretlater9d41b7c03e6a28f5";
 const calendarUrl = (token: string) => `https://calendar.google.com/calendar/ical/${token}/basic.ics`;
@@ -73,6 +74,7 @@ const CALENDARS: Record<string, () => string> = {
       { uid: "live@e2e", title: "Conférence en direct", start: s, minutes: 60, extra: [`DESCRIPTION:Le direct : ${YOUTUBE}`, `URL:${YOUTUBE}`] },
     ]);
   },
+  [TOKEN_BAD]: () => "<html>pas un agenda</html>",
   [TOKEN_WORK]: () => ics([{ uid: "work@e2e", title: "Comité Pro", start: soon(), minutes: 45 }]),
   // Nothing today: one event three days on.
   [TOKEN_LATER]: () => {
@@ -384,6 +386,13 @@ describe("Agenda and Mails in Votre journée", () => {
     await expect.poll(() => readJson(path.join(WIDGET_FOLDER(dataDir!, "agenda"), "widget.json")).then((d) => d?.builtin ?? null)).toBe("agenda");
     await closeSettings();
     await waitMoment("Point d'équipe");
+  });
+
+  it("an address that is not a calendar is refused in words, nothing added", { timeout: 120_000 }, async () => {
+    await launch();
+    await openConnections();
+    expect(await addCalendar("default", TOKEN_BAD, "Cassé")).toContain("Cette adresse ne donne pas un agenda iCal.");
+    expect(await inUi(m, "return !!doc.querySelector(arguments[0])", [`${group("default")} ${tid("connections-calendar")}`])).toBe(false);
   });
 
   it("Votre journée shows the meeting with an accented Rejoindre, click opens the Meet URL in a tab", { timeout: 120_000 }, async () => {

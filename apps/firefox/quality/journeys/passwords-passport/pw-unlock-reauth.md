@@ -3,6 +3,7 @@ id: pw-unlock-reauth
 area: passwords-passport
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/settings-passwords.e2e.ts
 continuity: [settings-passwords]
 priority: true
 catches: []
@@ -21,5 +22,5 @@ catches: []
 ## À voir
 - « Touch ID refusé : rien n'a changé. » (« Mot de passe de session refusé », « Windows Hello refusé » : suit le
   système).
-- Après accord : la liste, « Rechercher un site ou un identifiant », « Verrouiller ».
+- La liste (sites et identifiants) se voit avant l'accord ; après : les mots de passe, « Rechercher un site ou un identifiant », « Verrouiller ».
 - « Vos mots de passe sont communs à tous vos espaces. »

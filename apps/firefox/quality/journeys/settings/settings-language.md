@@ -3,6 +3,7 @@ id: settings-language
 area: settings
 platforms: [mac, linux, windows]
 accounts: []
+e2e: e2e/settings.e2e.ts
 continuity: [settings-general]
 priority: true
 catches:
