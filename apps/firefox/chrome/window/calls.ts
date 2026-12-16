@@ -55,13 +55,8 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
     if (!left) return;
     void actor(e.detail.previousTab)
       ?.sendQuery("call:watch", moreSites())
-      .then((call: any) => {
-        // Shown again meanwhile: its call needs no bar.
-        if (!call || gBrowser.selectedTab === e.detail.previousTab) return actor(e.detail.previousTab)?.sendAsyncMessage("call:unwatch");
-        set(left, call);
-        // A tab shown too briefly never tells it was hidden (chrome/store/call-player.ts). Nothing when it floats already.
-        if (call.video) float(e.detail.previousTab);
-      })
+      // Shown again meanwhile: its call needs no bar.
+      .then((call: unknown) => (call && gBrowser.selectedTab !== e.detail.previousTab ? set(left, call) : actor(e.detail.previousTab)?.sendAsyncMessage("call:unwatch")))
       .catch(() => {});
   };
   const { PictureInPicture } = ChromeUtils.importESModule("moz-src:///toolkit/components/pictureinpicture/PictureInPicture.sys.mjs") as any;

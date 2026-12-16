@@ -44,6 +44,8 @@ export class RessacCallChild extends JSWindowActorChild {
   private readonly tiles = new Map<any, any>();
   private shape = "";
   private empty = 0;
+  /** Paused by the user, in the player. */
+  private held = false;
 
   /** The camera's and the microphone's capture in this window: [camera, microphone], each on only while it sends. */
   private capture(): { any: boolean; camera: boolean; mic: boolean } {
@@ -105,7 +107,12 @@ export class RessacCallChild extends JSWindowActorChild {
       // The window's shape is the mosaic's, and it stays open when the anchor's own stream ends.
       for (const type of ["resize", "emptied"]) anchor.removeEventListener(type, player);
       // The player's play / pause button. A track that ends pauses the anchor too: not the others.
-      for (const type of ["play", "pause"] as const) anchor.addEventListener(type, () => anchor.ended || this.tiles.forEach((t) => t[type]()));
+      for (const type of ["play", "pause"] as const)
+        anchor.addEventListener(type, () => {
+          if (anchor.ended) return;
+          this.held = type === "pause";
+          this.tiles.forEach((t) => t[type]());
+        });
       this.layout = setInterval(() => this.layOut(), WATCH_MS);
       this.layOut();
     } catch {
@@ -134,7 +141,7 @@ export class RessacCallChild extends JSWindowActorChild {
     // Its participant's track ended: it follows another, or the player's button would stay on pause.
     if (this.anchor.ended) {
       this.anchor.srcObject = this.only(videos[0]!.track);
-      this.anchor.play().catch(() => {});
+      if (!this.held) this.anchor.play().catch(() => {});
     }
     const doc = player.document;
     let grid = doc.getElementById("ressac-mosaic");
@@ -159,7 +166,7 @@ export class RessacCallChild extends JSWindowActorChild {
       const tile = doc.createElement("video");
       // The page plays the sound.
       tile.muted = true;
-      tile.autoplay = !this.anchor.paused;
+      tile.autoplay = !this.held;
       tile.srcObject = this.only(track);
       // As on the page: one's own camera is often mirrored.
       tile.style.cssText = `width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; ${video.getTransformToViewport().a < 0 ? "transform: scaleX(-1)" : ""}`;
@@ -191,6 +198,7 @@ export class RessacCallChild extends JSWindowActorChild {
     this.tiles.clear();
     this.shape = "";
     this.empty = 0;
+    this.held = false;
   }
 
   /**

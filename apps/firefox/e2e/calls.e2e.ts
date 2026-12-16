@@ -278,3 +278,22 @@ it("coming back to the call while its window opens closes it", async () => {
   await new Promise((r) => setTimeout(r, 3000)); // past the last of the tries (2.5 s)
   expect(await m.execute(players)).toBe(0);
 });
+
+it("a mosaic the user pauses stays paused when a participant's camera stops, until they play it again", async () => {
+  const call = await open("/meeting");
+  await callTitle(call, "Réunion en cours");
+  await open("/other");
+  const corners: [number, number][] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  await expectFloating(corners, COLORS, 16 / 9);
+  const playPause = `Services.wm.getMostRecentWindow("Toolkit:PictureInPicture").document.getElementById("playpause").click()`;
+  await m.execute(playPause);
+  await waitFor(m, `return Services.wm.getMostRecentWindow("Toolkit:PictureInPicture").document.getElementById("controls").classList.contains("playing")`, (v: boolean) => v === false);
+  await inPage(m, call, "window.postMessage({ stop: 0 }, '*')");
+  const three: [number, number][] = [[0.25, 0.25], [0.75, 0.25], [0.5, 0.75]];
+  // Laid out again without the one who left, still on the pictures of the pause.
+  await expectFloating(three, COLORS.slice(1), 16 / 9);
+  await new Promise((r) => setTimeout(r, 1500)); // three more readings of the page, 500 ms apart
+  await expectFloating(three, COLORS.slice(1), 16 / 9);
+  await m.execute(playPause);
+  await expectFloating(three, ["#00f", "#0f0", "#f00"], 16 / 9);
+});
