@@ -37,6 +37,11 @@ const ALLOWED_LINES: { file: string; match: string; reason: string }[] = [
     reason: "a web page's default background, to find text drawn in its own background colour; not a UI colour",
   },
   {
+    file: "chrome/agent/call-actor.ts",
+    match: "background: #000",
+    reason: "the bars around a call's videos in Firefox's player, black as Firefox's own; that page cannot read the UI's tokens",
+  },
+  {
     file: "chrome/store/design.ts",
     match: '"white", { drawView: true }',
     reason: "the backdrop of a web page's snapshot for the design mode, not a UI colour",

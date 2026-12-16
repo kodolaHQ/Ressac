@@ -35,6 +35,8 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
 
   const onSelect = (e: any) => {
     const [shown, left] = [idOf(e.target), idOf(e.detail?.previousTab)];
+    // A player the user closed may float again once the tab is left again.
+    PictureInPicture.weakAutoPipBrowserClosedDeliberately.delete(e.target.linkedBrowser);
     if (shown && store.state.tabs[shown]?.call) {
       actor(e.target)?.sendAsyncMessage("call:unwatch");
       set(shown, null);
@@ -47,7 +49,7 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
       .catch(() => {});
   };
   const { PictureInPicture } = ChromeUtils.importESModule("moz-src:///toolkit/components/pictureinpicture/PictureInPicture.sys.mjs") as any;
-  /** Asks the tab's frames for the call's video, a few times: the site shows it a moment after the camera starts. */
+  /** Asks the tab's frames to float the call's videos, a few times: a site may show one a moment later. */
   const float = (tab: any) => {
     for (const ms of [300, 1000, 2500])
       win.setTimeout(() => {
@@ -82,8 +84,8 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
       const tab = gBrowser.tabs.find((t: any) => t.linkedBrowser?.browserId === browserId);
       const id = idOf(tab);
       if (!id || gBrowser.selectedTab === tab) return;
-      // The camera is back on: its video floats again (the player closed with the video when the camera went off).
-      if (call?.camera && store.state.tabs[id]?.call?.camera === false) float(tab);
+      // The page shows a video again: it floats again (the player closed with the last one). Nothing when it floats already.
+      if (call?.video) float(tab);
       if (!call) actor(tab)?.sendAsyncMessage("call:unwatch");
       set(id, call);
     },
