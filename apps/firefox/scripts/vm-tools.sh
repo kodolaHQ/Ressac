@@ -4,7 +4,7 @@
 source ${${(%):-%x}:A:h}/portable.sh
 lima_version=2.3.0
 podman_version=5.8.10
-go_version=1.26.11
+go_version=1.26.12
 # Linux hosts: the machine runs in Cloud Hypervisor (vm-driver/ch), with virtiofsd for the shared folders and passt for
 # the network. CH and its edk2 firmware are release binaries (asset digests on github.com/cloud-hypervisor); virtiofsd
 # (crates.io, sources only) and passt (passt.top, no pinned build) are built static in an Alpine container, from the
@@ -35,7 +35,7 @@ case $vm_host in
     podman_zip=podman-remote-release-darwin_arm64.zip
     podman_sha256=3f8aa144b49c9e8eaa8c8a0321e09d786660e0fdc3d42ea2913b548ba64b205e
     go_tar=go$go_version.darwin-arm64.tar.gz
-    go_sha256=e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57
+    go_sha256=8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d
     ;;
   linux-x86_64)
     lima_tar=lima-$lima_version-Linux-x86_64.tar.gz
@@ -43,7 +43,7 @@ case $vm_host in
     podman_zip=podman-remote-static-linux_amd64.tar.gz
     podman_sha256=6a216fef5b33ae974d524757b37b4d6032ec1c882c9430f1179633b2a5576643
     go_tar=go$go_version.linux-amd64.tar.gz
-    go_sha256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
+    go_sha256=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
     ch_asset=cloud-hypervisor-static
     ch_sha256=ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59
     ch_firmware=CLOUDHV.fd
@@ -55,7 +55,7 @@ case $vm_host in
     podman_zip=podman-remote-release-windows_amd64.zip
     podman_sha256=d866e18aebf67d40567acf93b18b7d78d0b1760f74f1b55a4f70d7794d59b07e
     go_tar=go$go_version.linux-amd64.tar.gz
-    go_sha256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
+    go_sha256=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
     ;;
   linux-aarch64)
     lima_tar=lima-$lima_version-Linux-aarch64.tar.gz
@@ -63,7 +63,7 @@ case $vm_host in
     podman_zip=podman-remote-static-linux_arm64.tar.gz
     podman_sha256=d6a5c61e43eb212070a10889e5a7b4586290da0c3fb7b0dc38e1c28f5fe7bb1d
     go_tar=go$go_version.linux-arm64.tar.gz
-    go_sha256=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e
+    go_sha256=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
     ch_asset=cloud-hypervisor-static-aarch64
     ch_sha256=446de7552dacc83bc86d1137e7ffa7c2d204cdda4850eac4f2d2666d63c0f697
     # The aarch64 build of the firmware (ArmVirtPkg), saved under x86_64's name: the driver looks for CLOUDHV.fd.
@@ -191,7 +191,7 @@ vm_image_url() {
 }
 
 # build_vm_driver <cache>: builds vm-driver/ into <cache>/ressac-<name>/lima-driver-ressac-<name>, with
-# <cache>/ressac-<name>/stamp holding the hash of the sources it was built from (a no-op when they did not change).
+# <cache>/ressac-<name>/stamp holding the hash of Go's version and of the sources it was built from (a no-op when they did not change).
 # macOS: ressac-vz, ad hoc signed for Virtualization.framework. Linux: ressac-ch, with Cloud Hypervisor's tools next to
 # it in ch-tools/, where the driver looks for them. Windows: ressac-hcs.exe, with the guest's ressac-guest (Linux)
 # next to it, which its boot script brings into the machine.
@@ -210,8 +210,9 @@ build_vm_driver() {
   local -a goenv=(CGO_ENABLED=1)
   [[ $name == hcs ]] && bin+=.exe goenv=(GOOS=windows GOARCH=amd64 CGO_ENABLED=0)
   if [[ $name == ch ]]; then fetch_ch_tools $out/ch-tools || return 1; fi
-  # Names and contents of every source file, so a rename or a new file also rebuilds.
-  sum=$(cd $src && find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done | sha256_of /dev/stdin | cut -c1-12)
+  # Go's version (its standard library is in the binary), then names and contents of every source file, so a rename or a
+  # new file also rebuilds.
+  sum=$(cd $src && { print -r -- $go_version; find . -type f | LC_ALL=C sort | while read -r f; do print -r -- "$f"; cat "$f"; done } | sha256_of /dev/stdin | cut -c1-12)
   [[ -x $bin && $(cat $out/stamp 2>/dev/null) == $sum ]] && return 0
   fetch_go $cache || return 1
   mkdir -p $out
