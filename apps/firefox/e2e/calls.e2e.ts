@@ -33,20 +33,27 @@ navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => {
 const COLORS = ["#f00", "#0f0", "#00f", "#ff0"];
 const MEETING = `<title>Réunion</title><style>body { margin: 0 } video { display: inline-block }</style><script>
 const COLORS = ${JSON.stringify(COLORS)};
-const streamOf = (color) => {
+// What each participant films: changed, it shows whether the mosaic still plays.
+const colors = [...COLORS];
+const streamOf = (i) => {
   const c = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
   const g = c.getContext("2d");
   let n = 0;
-  setInterval(() => { g.fillStyle = color; g.fillRect(0, 0, 320, 180); g.fillRect(n++ % 320, 0, 1, 1); }, 50);
+  setInterval(() => { g.fillStyle = colors[i]; g.fillRect(0, 0, 320, 180); g.fillRect(n++ % 320, 0, 1, 1); }, 50);
   return c.captureStream(20);
 };
 const add = (stream) => document.body.appendChild(Object.assign(document.createElement("video"), { muted: true, autoplay: true, srcObject: stream }));
 const set = (videos, ...widths) => videos.forEach((v, i) => widths[i] ? (v.style.cssText = "width:" + widths[i] + "px;height:" + widths[i] * 9 / 16 + "px", document.body.append(v), v.play()) : v.remove());
 navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(async () => {
-  const videos = COLORS.map((c) => add(streamOf(c)));
+  const videos = COLORS.map((c, i) => add(streamOf(i)));
   set(videos, 160, 160, 160, 160);
   await Promise.all(videos.map((v) => v.play()));
-  addEventListener("message", (e) => set(videos, ...e.data));
+  addEventListener("message", (e) => {
+    if (Array.isArray(e.data)) return set(videos, ...e.data);
+    // One participant's track ends; the others film something else.
+    videos[e.data.stop].srcObject.getTracks()[0].stop();
+    colors.reverse();
+  });
   // The first click shares a tab (no macOS permission, unlike a screen), shown larger than anyone.
   addEventListener("click", async () => {
     const screen = add(await navigator.mediaDevices.getUserMedia({ video: { mediaSource: "browser", browserWindow: 0, scrollWithPage: false } }).catch((e) => (document.title = "ERR " + e)));
@@ -212,4 +219,62 @@ it("a floating window the user closes stays closed until the call is shown again
   await dispatch(m, { type: "activateTab", id: call });
   await dispatch(m, { type: "activateTab", id: other });
   await waitFor(m, players, (v: number) => v === 1);
+});
+
+it("a participant whose camera stops leaves the mosaic, and the others keep moving", async () => {
+  const call = await open("/meeting");
+  await callTitle(call, "Réunion en cours");
+  await open("/other");
+  await expectFloating([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]], COLORS, 16 / 9);
+  // The first one's: the one Firefox's player follows.
+  await inPage(m, call, "window.postMessage({ stop: 0 }, '*')");
+  await expectFloating([[0.25, 0.25], [0.75, 0.25], [0.5, 0.75]], ["#00f", "#0f0", "#f00"], 16 / 9);
+});
+
+it("a video the user floats themselves stays the only floating window", async () => {
+  const call = await open("/meeting");
+  await callTitle(call, "Réunion en cours");
+  await m.execute(`gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.getActor("PictureInPictureLauncher").sendAsyncMessage("PictureInPicture:KeyToggle")`);
+  await expectFloating([[0.25, 0.25]], ["#f00"], 16 / 9);
+  await open("/other");
+  await waitBar("true", "true");
+  await new Promise((r) => setTimeout(r, 1000)); // the first try to float, at the tab switch
+  // A change of the call's state, which asks to float again.
+  await click(m, '[data-testid="call-mic"]');
+  await waitBar("false", "true");
+  await new Promise((r) => setTimeout(r, 4000)); // the last of the tries (2.5 s)
+  expect(await m.execute(players)).toBe(1);
+});
+
+it("coming back to the call while its window opens closes it", async () => {
+  const call = await open("/meeting");
+  await callTitle(call, "Réunion en cours");
+  const other = await open("/other");
+  await waitFor(m, players, (v: number) => v === 1);
+  await dispatch(m, { type: "activateTab", id: call });
+  await waitFor(m, players, (v: number) => v === 0);
+  // Back as soon as the window exists, before Firefox has tied it to the tab.
+  await m.execute(
+    `return (async () => {
+     window.__opened = 0;
+     const store = await ChromeUtils.importESModule("chrome://browser/content/ressac/store.sys.mjs").ready;
+     const back = (win, topic) => {
+       if (topic !== "domwindowopened") return;
+       Services.ww.unregisterNotification(back);
+       // Not inside the tab switch that opened it.
+       setTimeout(() => {
+         window.__opened++;
+         store.dispatch({ type: "activateTab", id: arguments[0] });
+       });
+     };
+     Services.ww.registerNotification(back);
+     })();`,
+    [call],
+  );
+  await dispatch(m, { type: "activateTab", id: other });
+  await waitFor(m, "return window.__opened", (v: number) => v === 1);
+  await waitFor(m, `return gBrowser.selectedTab.getAttribute("ressac-tab-id")`, (v: string) => v === call);
+  await waitFor(m, players, (v: number) => v === 0);
+  await new Promise((r) => setTimeout(r, 3000)); // past the last of the tries (2.5 s)
+  expect(await m.execute(players)).toBe(0);
 });

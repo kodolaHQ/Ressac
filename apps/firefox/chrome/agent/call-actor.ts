@@ -9,6 +9,10 @@ import { platform } from "../../shared/platform";
 
 const { setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
+/** Firefox's actor in the player of `video`, undefined when it does not float. */
+const playerOf = (video: any): any =>
+  video?.isCloningElementVisually ? (ChromeUtils.importESModule("moz-src:///toolkit/actors/PictureInPictureChild.sys.mjs") as any).getActorFor(video) : undefined;
+
 /** How often the watched state is read again (ms): the site's buttons and the capture change without an event of ours. */
 const WATCH_MS = 500;
 const CAPTURE_ENABLED = 1;
@@ -75,42 +79,50 @@ export class RessacCallChild extends JSWindowActorChild {
       .filter(({ track }) => !seen.has(track) && seen.add(track));
   }
 
+  /** The track alone: with its sound too, the player's sound button would play the call twice; and the page may empty its own stream. */
+  private only(track: any): any {
+    return new (this.contentWindow as any).MediaStream([track]);
+  }
+
   /** Opens the player on the call's videos; nothing outside a call, without a video, or when it floats already. */
   private async float(): Promise<void> {
     if (this.anchor && (this.layout === undefined || this.anchor.isCloningElementVisually)) return;
     this.unfloat();
     const win = this.contentWindow as any;
     const [first] = this.capture().any ? this.videos() : [];
-    // The site already floats its own window.
-    if (!first || win.documentPictureInPicture?.window) return;
+    // The site already floats its own window, or the user one of the videos.
+    if (!first || win.documentPictureInPicture?.window || [...this.document.querySelectorAll("video")].some((v: any) => v.isCloningElementVisually)) return;
     const anchor = (this.anchor = this.document.createElement("video") as any);
     anchor.muted = true;
-    anchor.srcObject = first.video.srcObject;
+    anchor.srcObject = this.only(first.track);
     try {
       await anchor.play();
       await win.windowGlobalChild.getActor("PictureInPictureLauncher").togglePictureInPicture({ video: anchor, reason: "AutoPip" }, false);
-      const player = this.player();
+      const player = playerOf(anchor);
+      // Shown again while it opened: Firefox closes only a player that was there when the tab was shown.
+      if (this.anchor !== anchor) return void player?.closePictureInPicture({ reason: "Foregrounded" });
       if (!player) return this.unfloat();
       // The window's shape is the mosaic's, and it stays open when the anchor's own stream ends.
       for (const type of ["resize", "emptied"]) anchor.removeEventListener(type, player);
-      // The player's play / pause button.
-      for (const type of ["play", "pause"] as const) anchor.addEventListener(type, () => this.tiles.forEach((t) => t[type]()));
+      // The player's play / pause button. A track that ends pauses the anchor too: not the others.
+      for (const type of ["play", "pause"] as const) anchor.addEventListener(type, () => anchor.ended || this.tiles.forEach((t) => t[type]()));
       this.layout = setInterval(() => this.layOut(), WATCH_MS);
       this.layOut();
     } catch {
-      this.unfloat(); // the page went away, or the player did not open
+      if (this.anchor === anchor) this.unfloat(); // the page went away, or the player did not open
     }
   }
 
-  /** Firefox's actor in the player, undefined once the player is closed. */
-  private player(): any {
-    const { getActorFor } = ChromeUtils.importESModule("moz-src:///toolkit/actors/PictureInPictureChild.sys.mjs") as any;
-    return this.anchor?.isCloningElementVisually ? getActorFor(this.anchor) : undefined;
+  /** The tab is shown again: closes a player Firefox does not close itself, or the one still opening (float sees it). */
+  private back(): void {
+    const player = playerOf(this.anchor);
+    this.unfloat();
+    void player?.closePictureInPicture({ reason: "Foregrounded" });
   }
 
-  /** Puts the call's present videos in the player: each one another view of the page's own stream, nothing is copied. */
+  /** Puts the call's present videos in the player: each one another view of the page's own track, nothing is copied. */
   private layOut(): void {
-    const player = this.player();
+    const player = playerOf(this.anchor);
     if (!player) return this.unfloat();
     const videos = this.videos();
     if (!videos.length) {
@@ -119,6 +131,11 @@ export class RessacCallChild extends JSWindowActorChild {
       return this.unfloat();
     }
     this.empty = 0;
+    // Its participant's track ended: it follows another, or the player's button would stay on pause.
+    if (this.anchor.ended) {
+      this.anchor.srcObject = this.only(videos[0]!.track);
+      this.anchor.play().catch(() => {});
+    }
     const doc = player.document;
     let grid = doc.getElementById("ressac-mosaic");
     if (!grid) {
@@ -126,6 +143,8 @@ export class RessacCallChild extends JSWindowActorChild {
       grid.id = "ressac-mosaic";
       grid.style.cssText = "position: fixed; inset: 0; display: grid; gap: 2px; background: #000";
       doc.body.append(grid);
+      // Autoplay refused to every site: the page's capture lifts it for the page, not for the player's own document.
+      doc.notifyUserGestureActivation();
     }
     const m = mosaic(videos.map((v) => v.area));
     const shown = videos.slice(0, m.shown);
@@ -141,7 +160,7 @@ export class RessacCallChild extends JSWindowActorChild {
       // The page plays the sound.
       tile.muted = true;
       tile.autoplay = !this.anchor.paused;
-      tile.srcObject = video.srcObject;
+      tile.srcObject = this.only(track);
       // As on the page: one's own camera is often mirrored.
       tile.style.cssText = `width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; ${video.getTransformToViewport().a < 0 ? "transform: scaleX(-1)" : ""}`;
       grid.append(tile);
@@ -223,6 +242,8 @@ export class RessacCallChild extends JSWindowActorChild {
       // The tab is left: a call's videos float. Other pages keep theirs.
       case "call:leave":
         return void this.float();
+      case "call:back":
+        return this.back();
       // The tab is in the background: the call's state now (null outside a call), then each change.
       case "call:watch": {
         this.unwatch();

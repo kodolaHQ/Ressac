@@ -33,10 +33,21 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
     store.dispatch({ type: "setCall", id, call: c ? { mic: c.mic === true, camera: c.camera === true } : null });
   };
 
+  /** To every frame of the tab: a call may be in one of them. */
+  const tell = (browser: any, message: string) => {
+    for (const context of browser.browsingContext?.getAllBrowsingContextsInSubtree() ?? [])
+      try {
+        context.currentWindowGlobal?.getActor("RessacCall").sendAsyncMessage(message);
+      } catch {
+        // not an http(s) frame
+      }
+  };
+
   const onSelect = (e: any) => {
     const [shown, left] = [idOf(e.target), idOf(e.detail?.previousTab)];
     // A player the user closed may float again once the tab is left again.
     PictureInPicture.weakAutoPipBrowserClosedDeliberately.delete(e.target.linkedBrowser);
+    tell(e.target.linkedBrowser, "call:back");
     if (shown && store.state.tabs[shown]?.call) {
       actor(e.target)?.sendAsyncMessage("call:unwatch");
       set(shown, null);
@@ -55,13 +66,7 @@ export function mountCalls(win: any, store: RessacStore): { press(id: TabId, whi
       win.setTimeout(() => {
         const browser = tab.linkedBrowser;
         // Not shown again meanwhile, and not a player the user closed.
-        if (!browser?.browsingContext || gBrowser.selectedTab === tab || PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) return;
-        for (const context of browser.browsingContext.getAllBrowsingContextsInSubtree())
-          try {
-            context.currentWindowGlobal?.getActor("RessacCall").sendAsyncMessage("call:leave");
-          } catch {
-            // not an http(s) frame
-          }
+        if (browser && gBrowser.selectedTab !== tab && !PictureInPicture.weakAutoPipBrowserClosedDeliberately.has(browser)) tell(browser, "call:leave");
       }, ms);
   };
   // A tab closed while its player was still opening leaves it behind (Firefox closes only a player already there).
