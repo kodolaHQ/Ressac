@@ -10,6 +10,30 @@ export type ReleaseVideo = { url: string; title: string; poster?: "passport" };
  */
 export const RELEASE_NOTES: { version: string; date: string; items: string[]; en?: string[]; video?: ReleaseVideo }[] = [
   {
+    version: "0.1.43",
+    date: "décembre 2026",
+    items: [
+      "Appels vidéo : quand vous quittez l'onglet d'un appel, la fenêtre flottante montre tous les participants dont la caméra est allumée (jusqu'à 9), au lieu d'un seul. Quand la page affiche une vidéo en grand, elle l'est aussi dans la fenêtre, avec les autres en dessous.",
+      "Ressac passe au moteur Firefox 162.0.1.",
+      "Sécurité : le pilote de la machine de l'agent est reconstruit avec une version corrigée de Go et de sa bibliothèque réseau.",
+      "Mises à jour : « Rechercher une mise à jour » ne reste plus sans effet après une mise à jour écartée ou avec les mises à jour automatiques désactivées, et une mise à jour téléchargée en arrière-plan affiche bien sa carte.",
+      "⌘T (Ctrl+T sur PC) juste après l'ouverture de l'agent garde le clavier : vos premières lettres ne partent plus dans le panneau de l'agent.",
+      "Synchronisation : si la confirmation de votre identité est refusée ou annulée, Ressac le dit, au lieu de ne rien afficher.",
+      "Windows : l'agent démarre plus sûrement. Un redémarrage juste après un arrêt n'échoue plus, et un PC lent a plus de temps pour sécuriser son réseau.",
+      "Corrections : le gras s'affiche correctement autour d'un lien ou de code dans les réponses de l'agent, et Réglages ne liste plus de site sans aucune autorisation.",
+    ],
+    en: [
+      "Video calls: when you leave a call's tab, the floating window shows every participant whose camera is on (up to 9), instead of just one. When the page shows one video large, so does the window, with the others below it.",
+      "Ressac moves to the Firefox 162.0.1 engine.",
+      "Security: the driver of the agent's machine is rebuilt with a fixed version of Go and of its network library.",
+      "Updates: \"Check for updates\" no longer does nothing after an update was set aside or with automatic updates off, and an update downloaded in the background now shows its card.",
+      "⌘T (Ctrl+T on a PC) right after opening the agent keeps the keyboard: your first letters no longer go to the agent panel.",
+      "Sync: when confirming your identity is refused or cancelled, Ressac says so instead of showing nothing.",
+      "Windows: the agent starts more reliably. A restart right after a stop no longer fails, and a slow PC gets more time to secure its network.",
+      "Fixes: bold text displays properly around a link or code in the agent's answers, and Settings no longer lists a site with no permission at all.",
+    ],
+  },
+  {
     version: "0.1.42",
     date: "décembre 2026",
     items: [
