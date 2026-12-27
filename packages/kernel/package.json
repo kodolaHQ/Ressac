@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@fluent/bundle": "0.19.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "chokidar": "^6.0.1",
     "ical.js": "2.2.1",
     "node-pty": "^1.1.0",

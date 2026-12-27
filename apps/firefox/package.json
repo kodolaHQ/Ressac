@@ -33,7 +33,7 @@
     "@ressac/kernel": "workspace:*"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",
